@@ -17,8 +17,9 @@
 //! `Ring`'s — equivalent shoelace sum and even-odd ray formulas to upstream's, from the one
 //! implementation instead of a second copy (the ray test's crossing expression is arranged
 //! differently from `point_in_loop`'s, so ties exactly on an edge can differ); upstream's
-//! private `point_in_loop` and `seg_dist` have no public counterpart here (`seg_dist` stays
-//! private, feeding [`Region::edge_distance`]). Upstream's `[f64; 2]` points are [`Vec2`]s.
+//! private `point_in_loop` has no counterpart here (`Ring::contains` is the same test);
+//! `seg_dist` is crate-private, as upstream's was, feeding [`Region::edge_distance`] and the
+//! pocket module's area checks. Upstream's `[f64; 2]` points are [`Vec2`]s.
 
 use cad_geom::ring::Ring;
 use cad_geom::vec_geom::Vec2Geom;
@@ -65,8 +66,9 @@ impl Region {
 }
 
 /// The distance from `p` to the segment `a`..=`b`, clamped to the segment's ends (upstream's
-/// `seg_dist`).
-fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
+/// `seg_dist`; crate-private here as upstream's was, shared with the pocket module's area
+/// checks).
+pub(crate) fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let l2 = dx * dx + dy * dy;
     let t = if l2 == 0.0 {

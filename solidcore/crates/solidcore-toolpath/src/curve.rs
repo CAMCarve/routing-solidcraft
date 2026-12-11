@@ -2,7 +2,7 @@
 //! toolpath operation works on, whether it came from a sketch profile or a picked curve.
 //!
 //! Upstream: `CAMCarve/carvepath` `crates/engine/src/lib.rs` (`flatten`, `Path`, `sketch_paths`,
-//! `build_loop`).
+//! `build_loop`, `simplify`).
 //!
 //! | Rust            | Upstream       |
 //! |-----------------|----------------|
@@ -10,6 +10,7 @@
 //! | [`Path`]        | `Path`         |
 //! | [`chain_paths`] | `sketch_paths` |
 //! | [`chain_loop`]  | `build_loop`   |
+//! | [`simplify`]    | `simplify`     |
 //!
 //! Deviations: upstream's plugin `Curve` JSON is gone — the segments are `cad-values`' `Seg2`,
 //! which carries a circle as a full-turn arc and a conic by its weight (upstream by the shape
@@ -28,15 +29,19 @@
 //! non-positive or non-finite step samples at the fewest points instead of dividing by it and
 //! hanging, and the chord count is capped (`MAX_CHORDS`), so a step too small or a length that
 //! overflows to infinity gives a bounded answer instead of an allocation without bound (upstream
-//! turned an infinite length into `usize::MAX` chords and a capacity panic). The chain tolerance,
-//! the sampling formulas and the chaining algorithm are upstream's otherwise.
+//! turned an infinite length into `usize::MAX` chords and a capacity panic). Upstream's
+//! `simplify` indexed its points and its keep flags directly (`pts[a]`, `keep[0]`); here the
+//! indices go through `.get()` — the walk never reaches outside the points, and one out of range
+//! would skip its split rather than panic — and its squared distances are products rather than
+//! `powi(2)`, the same bits. The chain tolerance, the sampling formulas and the chaining
+//! algorithm are upstream's otherwise.
 
 use std::collections::HashMap;
 
 use cad_geom::det;
 use cad_geom::sketch::seg_point_at;
 use cad_geom::vec_geom::Vec2Geom;
-use cad_values::{Seg2, Vec2};
+use cad_values::{Seg2, Vec2, Vec3};
 
 /// The chain tolerance: segment ends within it join, as upstream's `TOL`.
 const TOL: f64 = 1e-3;
@@ -331,12 +336,67 @@ fn end(p: &[Vec2]) -> Vec2 {
     p.last().copied().unwrap_or_default()
 }
 
+/// Drop the points a chord covers: the first and last points are kept, and a stretch between two
+/// kept points splits further wherever a point between them is more than `tol` from the chord
+/// (upstream's `simplify`, its recursive Douglas-Peucker test on an explicit stack). A point
+/// exactly `tol` off stays dropped, and of equal worst deviations the first wins (upstream's
+/// strict `>`). Fewer than three points come back as they are.
+pub fn simplify(pts: &[Vec3], tol: f64) -> Vec<Vec3> {
+    let n = pts.len();
+    if n < 3 {
+        return pts.to_vec();
+    }
+    let mut keep = vec![false; n];
+    if let Some(first) = keep.get_mut(0) {
+        *first = true;
+    }
+    if let Some(last) = keep.get_mut(n - 1) {
+        *last = true;
+    }
+    let mut stack = vec![(0, n - 1)];
+    while let Some((a, b)) = stack.pop() {
+        let (Some(&pa), Some(&pb)) = (pts.get(a), pts.get(b)) else {
+            continue;
+        };
+        let (dx, dy, dz) = (pb.x - pa.x, pb.y - pa.y, pb.z - pa.z);
+        let l2 = dx * dx + dy * dy + dz * dz;
+        let (mut worst, mut idx) = (0.0, a);
+        for (i, q) in pts.iter().enumerate().take(b).skip(a + 1) {
+            let (ax, ay, az) = (q.x - pa.x, q.y - pa.y, q.z - pa.z);
+            let t = if l2 == 0.0 {
+                0.0
+            } else {
+                (ax * dx + ay * dy + az * dz) / l2
+            };
+            let t = t.clamp(0.0, 1.0);
+            let (ex, ey, ez) = (ax - t * dx, ay - t * dy, az - t * dz);
+            let d = (ex * ex + ey * ey + ez * ez).sqrt();
+            if d > worst {
+                worst = d;
+                idx = i;
+            }
+        }
+        if worst > tol {
+            if let Some(k) = keep.get_mut(idx) {
+                *k = true;
+            }
+            stack.push((a, idx));
+            stack.push((idx, b));
+        }
+    }
+    pts.iter()
+        .zip(keep)
+        .filter(|(_, k)| *k)
+        .map(|(p, _)| *p)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use cad_geom::det;
-    use cad_values::{Seg2, Vec2};
+    use cad_values::{Seg2, Vec2, Vec3};
 
-    use super::{chain_loop, chain_paths, flatten, ChainError, Path, MAX_CHORDS};
+    use super::{chain_loop, chain_paths, flatten, simplify, ChainError, Path, MAX_CHORDS};
 
     fn p(x: f64, y: f64) -> Vec2 {
         Vec2::new(x, y)
@@ -595,5 +655,122 @@ mod tests {
             .expect_err("a lone open arc is not a loop");
         assert_eq!(lone_arc, ChainError::NotClosed);
         assert_eq!(chain_loop(&[], 20.0), Err(ChainError::Empty));
+    }
+
+    fn v3(x: f64, y: f64, z: f64) -> Vec3 {
+        Vec3::new(x, y, z)
+    }
+
+    fn dist_to_segment(p: Vec3, a: Vec3, b: Vec3) -> f64 {
+        let (dx, dy, dz) = (b.x - a.x, b.y - a.y, b.z - a.z);
+        let l2 = dx * dx + dy * dy + dz * dz;
+        let t = if l2 == 0.0 {
+            0.0
+        } else {
+            (((p.x - a.x) * dx + (p.y - a.y) * dy + (p.z - a.z) * dz) / l2).clamp(0.0, 1.0)
+        };
+        let (ex, ey, ez) = (p.x - a.x - t * dx, p.y - a.y - t * dy, p.z - a.z - t * dz);
+        (ex * ex + ey * ey + ez * ez).sqrt()
+    }
+
+    #[test]
+    fn simplify_drops_the_points_a_chord_covers() {
+        // Hand-checked: on a straight line the middles are within the tolerance of the
+        // end-to-end chord, so only the ends stay; a corner is 0.7 mm off its chord and stays;
+        // a depth change is a deviation too, in 3D.
+        let line = [
+            v3(0.0, 0.0, 0.0),
+            v3(1.0, 0.0, 0.0),
+            v3(2.0, 0.0, 0.0),
+            v3(3.0, 0.0, 0.0),
+        ];
+        assert_eq!(
+            simplify(&line, 0.002),
+            vec![v3(0.0, 0.0, 0.0), v3(3.0, 0.0, 0.0)],
+            "the middles are on the chord"
+        );
+        let corner = [v3(0.0, 0.0, 0.0), v3(1.0, 0.0, 0.0), v3(1.0, 1.0, 0.0)];
+        assert_eq!(
+            simplify(&corner, 0.002),
+            corner.to_vec(),
+            "the corner is 0.7 mm off the chord"
+        );
+        let ramp = [v3(0.0, 0.0, 0.0), v3(1.0, 0.0, -1.0), v3(2.0, 0.0, 0.0)];
+        assert_eq!(
+            simplify(&ramp, 0.002),
+            ramp.to_vec(),
+            "1 mm of depth is a deviation"
+        );
+        // Fewer than three points come back as they are.
+        assert_eq!(
+            simplify(&[v3(0.0, 0.0, 0.0)], 0.25),
+            vec![v3(0.0, 0.0, 0.0)]
+        );
+        assert!(simplify(&[], 0.25).is_empty());
+        assert_eq!(
+            simplify(&[v3(0.0, 0.0, 0.0), v3(1.0, 1.0, 0.0)], 0.25),
+            vec![v3(0.0, 0.0, 0.0), v3(1.0, 1.0, 0.0)]
+        );
+    }
+
+    #[test]
+    fn simplify_drops_a_point_exactly_at_the_tolerance() {
+        // Upstream's test is strict (`worst > tol`), so a point exactly tol off its chord is
+        // dropped and one a hair further off is kept. 0.25 and its square are exact in binary,
+        // so the deviation is exactly 0.25.
+        let at = [v3(0.0, 0.0, 0.0), v3(1.0, 0.25, 0.0), v3(2.0, 0.0, 0.0)];
+        assert_eq!(
+            simplify(&at, 0.25),
+            vec![v3(0.0, 0.0, 0.0), v3(2.0, 0.0, 0.0)],
+            "exactly at the tolerance: dropped"
+        );
+        assert_eq!(
+            simplify(&at, 0.24),
+            at.to_vec(),
+            "a hair over the tolerance: kept"
+        );
+    }
+
+    #[test]
+    fn simplify_keeps_every_point_within_the_tolerance() {
+        // Upstream's `simplifying_keeps_every_point_within_the_tolerance` (crates/engine/tests/
+        // ops.rs, on its simplify_indices): after simplifying, the first and last points stay,
+        // the run thins, and every original point lies within tol of the chord between the kept
+        // points that bracket it. Hand-checked on a 90-degree arc of radius 25 sampled every
+        // degree (91 points, 0.44 mm apart): halving until each chord's sagitta reaches the
+        // 0.02 mm tolerance leaves chords near 2.8 degrees (sagitta 0.0075 mm), so the arc
+        // thins to about a third of its points; the exact count depends on ties, the invariant
+        // does not.
+        let arc: Vec<Vec3> = (0..=90)
+            .map(|k| {
+                let a = (f64::from(k)).to_radians();
+                v3(25.0 * det::cos(a), 25.0 * det::sin(a), 0.0)
+            })
+            .collect();
+        assert_eq!(arc.len(), 91);
+        let kept = simplify(&arc, 0.02);
+        assert_eq!(kept.first(), Some(&arc[0]), "the first point stays");
+        assert_eq!(
+            kept.last(),
+            Some(&arc[arc.len() - 1]),
+            "the last point stays"
+        );
+        assert!(
+            kept.len() < arc.len() / 2,
+            "the arc thins: {} of {}",
+            kept.len(),
+            arc.len()
+        );
+        // Every original point is within tol of the kept chord that brackets it.
+        let mut i = 0;
+        for w in kept.windows(2) {
+            while arc.get(i).is_some_and(|&q| q != w[1]) {
+                let d = dist_to_segment(arc[i], w[0], w[1]);
+                assert!(d <= 0.02 + 1e-12, "point {i} is {d} from the chord");
+                i += 1;
+            }
+            i += 1;
+        }
+        assert_eq!(i, arc.len(), "every point is bracketed by a kept chord");
     }
 }
