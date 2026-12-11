@@ -18,8 +18,10 @@
 //! included), except the two the crate adds: the pitch, length and tool-diameter checks also
 //! carry `is_finite`, and the thread depth and major diameter are refused when they are not
 //! finite (the review's finding: `+∞` passed and made every move non-finite; 0 still means the
-//! default). The helix's sample count is capped ([`MAX_HELIX_SEGS`], where upstream's
-//! `(turns * 72.0).ceil() as usize` turned an infinite turn count into `usize::MAX` moves). The
+//! default). The helix's sample count is capped ([`MAX_HELIX_SEGS`]): a thread past the cap is
+//! refused instead of coarsened (the review's finding: upstream drew 72 segments per turn at any
+//! length, and capping the count spread the helix out — 0.031 mm of chord sag at 2 000 turns;
+//! upstream's own count saturated to `usize::MAX` moves on an infinite turn count). The
 //! radii, the 0.6134 pitch fraction, the 72 samples per turn, the approach moves and the climb
 //! directions are upstream's otherwise; the approach heights use
 //! [`DRILL_CLEARANCE`](crate::drill::DRILL_CLEARANCE), as upstream's shared it.
@@ -31,8 +33,10 @@ use super::drill::DRILL_CLEARANCE;
 use super::offset::ToolSpec;
 use super::{Move, Pass, Toolpath};
 
-/// Helix samples per pass, so a hostile turn count samples at the cap instead of
-/// `usize::MAX` moves (curve.rs's `MAX_CHORDS`, for the same reason).
+/// Helix samples per pass, the cap at which [`thread_mill`] refuses instead of coarsening:
+/// past it the helix would spread below upstream's 72 samples per turn (the review's finding),
+/// and upstream's own count saturated to `usize::MAX` moves on an infinite turn count
+/// (curve.rs's `MAX_CHORDS`, the same shape of guard).
 const MAX_HELIX_SEGS: usize = 1 << 16;
 
 /// The thread milling operation's parameters: upstream's `ThreadParams`. The defaults are
@@ -85,9 +89,9 @@ impl Default for ThreadSpec {
 }
 
 /// Why [`thread_mill`] refused its parameters or found nothing to thread. Each message is
-/// upstream's, verbatim, except the one the crate adds: `ThreadDepthOrMajorDiameterNotFinite`;
-/// [`ThreadError::ToolTooBig`]'s numbers are the tool's and the thread's. No `Eq`: its too-big
-/// variant carries f64s.
+/// upstream's, verbatim, except the two the crate adds: `ThreadDepthOrMajorDiameterNotFinite`
+/// and `ThreadTooLong` (the review's findings); [`ThreadError::ToolTooBig`]'s numbers are the
+/// tool's and the thread's. No `Eq`: its too-big variant carries f64s.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ThreadError {
     /// The pitch, length, tool diameter or radial passes are not positive.
@@ -106,6 +110,9 @@ pub enum ThreadError {
     /// The thread depth or the major diameter is not a finite number (the review's finding:
     /// `+∞` passed and made every move non-finite; 0 still means the default).
     ThreadDepthOrMajorDiameterNotFinite,
+    /// The thread is too long for the helix's segment cap: at 72 samples per turn, past the
+    /// cap the helix would be coarsened below upstream's resolution (the review's finding).
+    ThreadTooLong,
 }
 
 impl std::fmt::Display for ThreadError {
@@ -129,6 +136,9 @@ impl std::fmt::Display for ThreadError {
             ThreadError::ThreadDepthOrMajorDiameterNotFinite => {
                 f.write_str("thread milling: the thread depth and major diameter must be finite")
             }
+            ThreadError::ThreadTooLong => f.write_str(
+                "thread milling: the thread is too long to cut at full helix resolution",
+            ),
         }
     }
 }
@@ -195,7 +205,14 @@ pub fn thread_mill(circles: &[(Vec2, f64)], p: &ThreadSpec) -> Result<Toolpath, 
             });
         }
         let turns = p.length / p.pitch;
-        let segs = (turns * 72.0).ceil().max(8.0).min(MAX_HELIX_SEGS as f64) as usize;
+        // The review's finding: capping the segments instead of refusing would coarsen the
+        // helix below upstream's 72 samples per turn (0.031 mm of chord sag at 2 000 turns,
+        // where upstream cut at full resolution), so a thread past the cap is refused; past it
+        // the count cannot reach the cap, so no clamp is needed here.
+        if turns * 72.0 > MAX_HELIX_SEGS as f64 {
+            return Err(ThreadError::ThreadTooLong);
+        }
+        let segs = (turns * 72.0).ceil().max(8.0) as usize;
         // Rising helix turns CCW for a right-hand thread.
         let ccw_rising = p.right_hand;
         // Climb milling (CW spindle): internal bottom-up, external top-down.
@@ -522,6 +539,28 @@ mod tests {
                 .unwrap_err()
                 .to_string(),
             "thread milling: a 4.00 mm thread mill is too big for a 2.00 mm thread"
+        );
+    }
+
+    #[test]
+    fn a_thread_past_the_helix_cap_is_refused_not_coarsened() {
+        // The review's finding: capping the segments would spread the helix out below
+        // upstream's 72 samples per turn, so the cap refuses instead. 910 turns fit the
+        // 65 536-segment cap (910 × 72 = 65 520); 911 do not (65 592).
+        let circles = [(Vec2::ZERO, 3.0)];
+        let p = ThreadSpec {
+            pitch: 1.0,
+            length: 910.0,
+            radial_passes: 1,
+            ..ThreadSpec::default()
+        };
+        let op = thread_mill(&circles, &p).unwrap();
+        // The approach's 3 moves, the helix's 65 520, the exit.
+        assert_eq!(op.passes[0].moves.len(), 65_524);
+        let p = ThreadSpec { length: 911.0, ..p };
+        assert_eq!(
+            thread_mill(&circles, &p).unwrap_err().to_string(),
+            "thread milling: the thread is too long to cut at full helix resolution"
         );
     }
 }
