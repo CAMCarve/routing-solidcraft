@@ -174,7 +174,7 @@ mod tests {
             op.deepest()
         );
         // The final pass runs with its tip on the outline at full depth.
-        for q in op.passes.last().unwrap() {
+        for q in op.passes.last().unwrap().points() {
             let d = distance_to_loops(Vec2::new(q.x, q.y), &[rect(0.0, 0.0, 20.0, 4.0)]);
             assert!(d < 1e-6 && (q.z + op.deepest()).abs() < 1e-9);
         }

@@ -1,38 +1,134 @@
 //! The result of one CAM operation: the passes the machine cuts, in order, and the warnings
 //! about what the parameters could not give.
 //!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/ops.rs` (`Operation`).
+//! Upstream: `CAMCarve/carvepath` `crates/engine/src/ops.rs` (`Operation`, `Pass`, `Move`).
 //!
 //! | Rust       | Upstream    |
 //! |------------|-------------|
 //! | [`Toolpath`] | `Operation` |
+//! | [`Pass`]   | `Pass`      |
+//! | [`Move`]   | `Move`      |
 //!
 //! Deviations: upstream's `Operation` also carries the operation's name, the tool it was cut
 //! with and a dwell time; those are the feature crate's (P2), which owns the tool library and
-//! the machine's post. Upstream's passes are `Pass`es of `Move`s, each a point and a flag for
-//! rapid or feed; the maths models no move types: a pass is its points as drawn, every one a
-//! feed move (as upstream's `Pass::cut` fed them), and the joining moves between passes are
-//! [`joined_by_travel`]'s, as the G-code writer's are.
+//! the machine's post. A pass is its moves in order, each a point and a flag for rapid or feed
+//! (upstream's `Pass`/`Move`); [`Pass::cut`] is upstream's, every move a cut, and the joining
+//! moves between passes are [`joined_by_travel`]'s, as the G-code writer's are. Upstream's
+//! `Operation::cut_length` (the cut's length, rapids excluded) is P1.7's.
 
 use cad_values::Vec3;
+
+/// One move of the tool: where it goes, and whether the machine runs it as a rapid or as a cut
+/// at the feed rate (upstream's `Move`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Move {
+    /// Where the tool goes, mm.
+    pub to: Vec3,
+    /// True for a rapid: the writer's G0, not a cut (upstream's `Move::rapid`).
+    pub rapid: bool,
+}
+
+/// A run of moves: one pass of a toolpath (upstream's `Pass`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Pass {
+    /// The moves, in order.
+    pub moves: Vec<Move>,
+}
+
+impl Pass {
+    /// A pass where every move cuts: the tool feeds through every point (upstream's
+    /// `Pass::cut`).
+    pub fn cut(points: impl IntoIterator<Item = Vec3>) -> Pass {
+        Pass {
+            moves: points
+                .into_iter()
+                .map(|to| Move { to, rapid: false })
+                .collect(),
+        }
+    }
+
+    /// The pass's first point, where the tool enters it (upstream's `Pass::start`).
+    pub fn start(&self) -> Option<Vec3> {
+        self.moves.first().map(|m| m.to)
+    }
+
+    /// The pass's points, in order.
+    pub fn points(&self) -> impl Iterator<Item = &Vec3> + '_ {
+        self.moves.iter().map(|m| &m.to)
+    }
+}
 
 /// The result of one CAM operation.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Toolpath {
-    /// The passes, in cutting order, each as its points once each.
-    pub passes: Vec<Vec<Vec3>>,
+    /// The passes, in cutting order.
+    pub passes: Vec<Pass>,
     /// What the parameters could not give, as the caller's messages (upstream's `Operation`
     /// warnings, verbatim).
     pub warnings: Vec<String>,
 }
 
 impl Toolpath {
-    /// The deepest point of any pass, mm below the top (upstream's `Operation::deepest`).
+    /// The deepest point of any pass, mm below the top (upstream's `Operation::deepest`; it
+    /// counts every move, rapids included, as upstream's does).
     pub fn deepest(&self) -> f64 {
         self.passes
             .iter()
-            .flatten()
+            .flat_map(Pass::points)
             .map(|q| -q.z)
             .fold(0.0, f64::max)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cut_pass_feeds_through_every_point_and_a_rapid_is_flagged() {
+        let pts = [Vec3::new(0.0, 0.0, -1.0), Vec3::new(1.0, 0.0, -1.0)];
+        let pass = Pass::cut(pts.iter().copied());
+        assert_eq!(pass.moves.len(), 2);
+        assert!(
+            pass.moves.iter().all(|m| !m.rapid),
+            "a cut pass feeds every move"
+        );
+        assert_eq!(pass.start(), Some(pts[0]));
+        assert_eq!(pass.points().count(), 2);
+
+        let rapid = Pass {
+            moves: vec![
+                Move {
+                    to: pts[0],
+                    rapid: true,
+                },
+                Move {
+                    to: pts[1],
+                    rapid: false,
+                },
+            ],
+        };
+        assert!(rapid.moves[0].rapid);
+        assert!(!rapid.moves[1].rapid);
+        assert_eq!(rapid.start(), Some(pts[0]));
+        assert_eq!(Pass::default().start(), None, "an empty pass has no start");
+    }
+
+    #[test]
+    fn deepest_counts_every_move_of_every_pass() {
+        let tp = Toolpath {
+            passes: vec![
+                Pass::cut([Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 0.0, -2.5)]),
+                Pass {
+                    moves: vec![Move {
+                        to: Vec3::new(5.0, 5.0, -4.0),
+                        rapid: false,
+                    }],
+                },
+            ],
+            warnings: Vec::new(),
+        };
+        assert!((tp.deepest() - 4.0).abs() < 1e-12);
+        assert_eq!(Toolpath::default().deepest(), 0.0);
     }
 }

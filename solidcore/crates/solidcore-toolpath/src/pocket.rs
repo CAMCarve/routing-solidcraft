@@ -27,8 +27,7 @@
 //! check (P2.1); the maths keeps its own parameter checks, whose messages are upstream's (in
 //! [`PocketError`]'s `Display`). The result is a [`Toolpath`] — upstream's `Operation` without
 //! the name, tool and dwell time, which are the feature crate's (P2). [`stay_down`] returns each
-//! pass's points (simplified at 0.002 mm, which upstream fed to `Pass::cut` as feed moves) where
-//! upstream returned passes: this crate models no pass or move types yet. Guards where upstream
+//! pass simplified at 0.002 mm and cut with [`Pass::cut`], as upstream's did. Guards where upstream
 //! hung or panicked: a raster spacing that is not positive or not finite gives no lines (upstream
 //! divided by it and looped `usize::MAX` times on a zero spacing), the line count is capped
 //! (`MAX_RASTER_LINES`), an area thinner than the scanlines' 1 nm edge margin clamps to its top
@@ -55,7 +54,7 @@ use super::offset::{concentric_loops, inset, ToolError, ToolSpec};
 use super::profile::{orient, Direction};
 use super::ramp::{ramp_closed, ramp_open};
 use super::region::{seg_dist, signed_area, Region};
-use super::Toolpath;
+use super::{Pass, Toolpath};
 
 /// How a pocket's floor is cleared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,7 +195,7 @@ pub fn pocket(regions: &[Region], p: &PocketSpec) -> Result<Toolpath, PocketErro
     let spacing = p.tool.stepover_width;
     let depths = pass_depths(p.depth, p.tool.pass_depth);
     // Each pocket is cleared to full depth before the next; within one, depth by depth.
-    let mut passes: Vec<Vec<Vec3>> = Vec::new();
+    let mut passes: Vec<Pass> = Vec::new();
     for region in regions {
         let edge = inset(&region.outer, &region.holes, r + clear, p.step);
         if edge.is_empty() {
@@ -250,8 +249,8 @@ pub fn pocket(regions: &[Region], p: &PocketSpec) -> Result<Toolpath, PocketErro
             let walls = inset(&region.outer, &region.holes, r + p.allowance, p.step);
             let from = passes
                 .last()
-                .and_then(|ps| ps.last())
-                .map(|q| Vec2::new(q.x, q.y));
+                .and_then(|ps| ps.moves.last())
+                .map(|m| Vec2::new(m.to.x, m.to.y));
             let mut laps: Vec<Piece> = walls.iter().cloned().map(lap).collect();
             if let (Some(from), Some(Piece::Closed(first))) = (from, laps.first_mut()) {
                 *first = start_nearest(first, from);
@@ -424,11 +423,11 @@ pub fn raster_paths(loops: &[Ring<Vec2>], angle_deg: f64, spacing: f64) -> Vec<V
 /// depth by a straight feed move when that move is at most `max_link` long and keeps the tool
 /// centre in `area`, so the tool stays down. Otherwise the pass ends (the tool lifts) and the
 /// piece starts a new pass with its own ramp. A loop is entered at its point nearest the tool; a
-/// run from its nearer end. Each pass comes back simplified at 0.002 mm, as upstream's
-/// `stay_down` did before feeding the points to `Pass::cut` (which marks every point a feed
-/// move). `None` when a piece's own ramp refuses (an angle too shallow for the point cap): the
-/// caller treats that as an error, where upstream's ramps could not refuse — a piece skipped here
-/// would leave the later depths and the final pass cutting beside a slot that was never ramped.
+/// run from its nearer end. Each pass comes back simplified at 0.002 mm and built with
+/// [`Pass::cut`], as upstream's `stay_down` did (every move a feed move). `None` when a piece's
+/// own ramp refuses (an angle too shallow for the point cap): the caller treats that as an error,
+/// where upstream's ramps could not refuse — a piece skipped here would leave the later depths
+/// and the final pass cutting beside a slot that was never ramped.
 pub fn stay_down(
     pieces: &[Piece],
     z: f64,
@@ -436,8 +435,8 @@ pub fn stay_down(
     ramp_deg: f64,
     area: &[Ring<Vec2>],
     max_link: f64,
-) -> Option<Vec<Vec<Vec3>>> {
-    let mut passes: Vec<Vec<Vec3>> = Vec::new();
+) -> Option<Vec<Pass>> {
+    let mut passes: Vec<Pass> = Vec::new();
     let mut current: Vec<Vec3> = Vec::new();
     for piece in pieces {
         if let Some(&end) = current.last() {
@@ -468,7 +467,7 @@ pub fn stay_down(
                     continue;
                 }
             }
-            passes.push(simplify(&current, 0.002));
+            passes.push(Pass::cut(simplify(&current, 0.002)));
         }
         current = match piece {
             Piece::Closed(ring) => ramp_closed(ring, z, start_z, ramp_deg)?,
@@ -476,7 +475,7 @@ pub fn stay_down(
         };
     }
     if !current.is_empty() {
-        passes.push(simplify(&current, 0.002));
+        passes.push(Pass::cut(simplify(&current, 0.002)));
     }
     Some(passes)
 }
@@ -536,7 +535,7 @@ mod tests {
 
     use super::{
         link_stays_in, pocket, raster_paths, region_loops_contain, simplify, start_nearest,
-        stay_down, Piece, PocketError, PocketSpec, PocketStyle, ToolSpec, Toolpath,
+        stay_down, Pass, Piece, PocketError, PocketSpec, PocketStyle, ToolSpec, Toolpath,
     };
     use crate::region::{distance_to_loops, Region};
 
@@ -582,9 +581,9 @@ mod tests {
     /// within `r` of it (upstream's `covered`).
     fn covered(op: &Toolpath, q: Vec2, r: f64, z: f64) -> bool {
         op.passes.iter().any(|pass| {
-            pass.windows(2).any(|w| {
-                (w[0].z - z).abs() < 1e-6 && (w[1].z - z).abs() < 1e-6 && {
-                    let (a, b) = (w[0], w[1]);
+            pass.moves.windows(2).any(|w| {
+                (w[0].to.z - z).abs() < 1e-6 && (w[1].to.z - z).abs() < 1e-6 && {
+                    let (a, b) = (&w[0].to, &w[1].to);
                     let (dx, dy) = (b.x - a.x, b.y - a.y);
                     let l2 = dx * dx + dy * dy;
                     let t = if l2 == 0.0 {
@@ -634,8 +633,8 @@ mod tests {
         // Never into the island or past the walls, anywhere along the moves
         // (checked every 0.05 mm, not just at the vertices).
         for pass in &op.passes {
-            for w in pass.windows(2) {
-                let (a, b) = (w[0], w[1]);
+            for w in pass.moves.windows(2) {
+                let (a, b) = (&w[0].to, &w[1].to);
                 let n = (det::hypot(b.x - a.x, b.y - a.y) / 0.05).ceil().max(1.0) as usize;
                 for k in 0..=n {
                     let t = k as f64 / n as f64;
@@ -673,8 +672,8 @@ mod tests {
         op.passes
             .iter()
             .map(|pass| {
-                let deepest = pass.iter().map(|q| -q.z).fold(0.0, f64::max);
-                let right = pass.iter().all(|q| q.x > 50.0);
+                let deepest = pass.points().map(|q| -q.z).fold(0.0, f64::max);
+                let right = pass.points().all(|q| q.x > 50.0);
                 ((deepest * 1000.0).round() / 1000.0, right)
             })
             .collect()
@@ -704,10 +703,11 @@ mod tests {
 
     /// Every pass stays at one depth once its ramp is done: the tool never lifts within a pass
     /// (upstream's `stays_down`).
-    fn stays_down(pass: &[Vec3]) -> bool {
-        let z = pass.iter().map(|q| q.z).fold(f64::MAX, f64::min);
-        let down = pass.iter().position(|q| (q.z - z).abs() < 1e-9).unwrap();
-        pass[down..].iter().all(|q| (q.z - z).abs() < 1e-9)
+    fn stays_down(pass: &Pass) -> bool {
+        let zs: Vec<f64> = pass.points().map(|q| q.z).collect();
+        let z = zs.iter().copied().fold(f64::MAX, f64::min);
+        let down = zs.iter().position(|&q| (q - z).abs() < 1e-9).unwrap();
+        zs[down..].iter().all(|&q| (q - z).abs() < 1e-9)
     }
 
     /// The distance from `p` to the segment `a`..=`b`, clamped to the segment's ends (the same
@@ -964,15 +964,15 @@ mod tests {
         let passes = stay_down(&[a, b], -2.0, 0.0, 0.0, &area, 10.0)
             .expect("a zero angle is a plunge, which never refuses");
         assert_eq!(passes.len(), 1, "the link stays down: one pass");
-        assert_eq!(passes[0].first(), Some(&v3(0.0, 0.0, -2.0)));
+        assert_eq!(passes[0].start(), Some(v3(0.0, 0.0, -2.0)));
         assert!(
-            passes[0].iter().all(|q| (q.z + 2.0).abs() < 1e-12),
+            passes[0].points().all(|q| (q.z + 2.0).abs() < 1e-12),
             "every point of the joined pass is at depth: {:?}",
             passes[0]
         );
         assert!(
             passes[0]
-                .iter()
+                .points()
                 .any(|q| (q.x - 10.0).abs() < 1e-9 && (q.y).abs() < 1e-9),
             "the second loop's entered point (10, 0) is in the pass: {:?}",
             passes[0]
@@ -998,8 +998,8 @@ mod tests {
             2,
             "the link is too long: the tool lifts between the loops"
         );
-        assert_eq!(passes[0].first(), Some(&v3(0.0, 0.0, -2.0)));
-        assert_eq!(passes[1].first(), Some(&v3(10.0, 0.0, -2.0)));
+        assert_eq!(passes[0].start(), Some(v3(0.0, 0.0, -2.0)));
+        assert_eq!(passes[1].start(), Some(v3(10.0, 0.0, -2.0)));
     }
 
     #[test]
@@ -1028,8 +1028,8 @@ mod tests {
         let passes = stay_down(&[a, b], -2.0, 0.0, 0.0, &area, 20.0)
             .expect("a zero angle is a plunge, which never refuses");
         assert_eq!(passes.len(), 2, "the island refuses the link");
-        assert_eq!(passes[0].first(), Some(&v3(0.0, 3.0, -2.0)));
-        assert_eq!(passes[1].first(), Some(&v3(16.0, 3.0, -2.0)));
+        assert_eq!(passes[0].start(), Some(v3(0.0, 3.0, -2.0)));
+        assert_eq!(passes[1].start(), Some(v3(16.0, 3.0, -2.0)));
     }
 
     #[test]
@@ -1048,7 +1048,11 @@ mod tests {
         assert_eq!(passes.len(), 1, "the link stays down");
         assert_eq!(
             passes[0],
-            vec![v3(0.0, 0.0, -2.0), v3(8.0, 0.0, -2.0), v3(8.0, 4.0, -2.0)],
+            Pass::cut(vec![
+                v3(0.0, 0.0, -2.0),
+                v3(8.0, 0.0, -2.0),
+                v3(8.0, 4.0, -2.0)
+            ]),
             "the run is entered at its nearer end (8, 0), in its own order: {:?}",
             passes[0]
         );
@@ -1062,12 +1066,12 @@ mod tests {
         assert_eq!(passes.len(), 1);
         assert_eq!(
             passes[0],
-            vec![
+            Pass::cut(vec![
                 v3(0.0, 4.0, -2.0),
                 v3(8.0, 3.9, -2.0),
                 v3(8.0, 4.0, -2.0),
                 v3(8.0, 0.0, -2.0),
-            ],
+            ]),
             "the run is reversed and entered at its nearer end (8, 4): {:?}",
             passes[0]
         );
@@ -1122,13 +1126,13 @@ mod tests {
             };
             let op = pocket(&plate_with_hole(), &p).unwrap();
             let walls = vec![rect(0.0, 0.0, 40.0, 20.0), rect(15.0, 7.0, 25.0, 13.0)];
-            let nearest = |pass: &[Vec3]| {
-                pass.iter()
+            let nearest = |pass: &Pass| {
+                pass.points()
                     .map(|q| distance_to_loops(v2(q.x, q.y), &walls))
                     .fold(f64::MAX, f64::min)
             };
             // The laps of the walls come last: the outside and the island, each once.
-            let finals: Vec<&Vec<Vec3>> = op
+            let finals: Vec<&Pass> = op
                 .passes
                 .iter()
                 .rev()
@@ -1141,22 +1145,23 @@ mod tests {
             let lapped: usize = finals
                 .iter()
                 .map(|pass| {
-                    pass.windows(2)
-                        .filter(|w| det::hypot(w[0].x - w[1].x, w[0].y - w[1].y) > 1e-6)
+                    pass.moves
+                        .windows(2)
+                        .filter(|w| det::hypot(w[0].to.x - w[1].to.x, w[0].to.y - w[1].to.y) > 1e-6)
                         .count()
                 })
                 .sum();
             assert!(lapped > 0);
             for pass in &finals {
                 assert!(
-                    pass.iter().all(|q| (q.z + 4.0).abs() < 1e-9),
+                    pass.points().all(|q| (q.z + 4.0).abs() < 1e-9),
                     "{style:?}: the final laps are at full depth"
                 );
             }
             // Both walls are in the final laps.
             let pts: Vec<Vec3> = finals
                 .iter()
-                .flat_map(|pass| pass.iter().copied())
+                .flat_map(|pass| pass.points().copied())
                 .collect();
             assert!(
                 pts.iter().any(|q| q.x < 5.0)
@@ -1436,10 +1441,10 @@ mod tests {
             3,
             "one pass a depth: the raster, then the edge lap, joined"
         );
-        assert!(op.passes.iter().all(|pass| stays_down(pass)));
+        assert!(op.passes.iter().all(stays_down));
         // The pass ends with the edge lap: back where the lap began, on the tool-radius inset
         // (3 mm).
-        let last = *op.passes[0].last().unwrap();
+        let last = *op.passes[0].points().last().unwrap();
         assert!(
             last.x < 3.0 + 1e-6
                 || last.x > 37.0 - 1e-6
@@ -1464,7 +1469,7 @@ mod tests {
             "one depth, one continuous pass: no lift between loops"
         );
         // Once the ramp reaches depth it stays there to the end of the pass.
-        let zs: Vec<f64> = op.passes[0].iter().map(|q| q.z).collect();
+        let zs: Vec<f64> = op.passes[0].points().map(|q| q.z).collect();
         let down = zs.iter().position(|z| (*z + 2.0).abs() < 1e-9).unwrap();
         assert!(zs[down..].iter().all(|z| (*z + 2.0).abs() < 1e-9), "{zs:?}");
         assert!(down < zs.len() / 2, "only the first loop ramps");
@@ -1473,9 +1478,9 @@ mod tests {
         assert_eq!(deep.passes.len(), 3);
         for (pass, top) in deep.passes.iter().zip([0.0, -2.0, -4.0]) {
             assert!(
-                (pass[0].z - top).abs() < 1e-9,
+                (pass.moves[0].to.z - top).abs() < 1e-9,
                 "starts at the depth before: {:?}",
-                pass[0]
+                pass.moves[0].to
             );
         }
     }
@@ -1497,11 +1502,11 @@ mod tests {
             // across the island would cut millimetres in.
             let r = tool.diameter / 2.0 - 0.01;
             for pass in &op.passes {
-                for w in pass.windows(2) {
+                for w in pass.moves.windows(2) {
                     for i in 0..=20 {
                         let t = f64::from(i) / 20.0;
-                        let x = w[0].x + (w[1].x - w[0].x) * t;
-                        let y = w[0].y + (w[1].y - w[0].y) * t;
+                        let x = w[0].to.x + (w[1].to.x - w[0].to.x) * t;
+                        let y = w[0].to.y + (w[1].to.y - w[0].to.y) * t;
                         let inside_grown =
                             x > 15.0 - r && x < 25.0 + r && y > 7.0 - r && y < 13.0 + r;
                         let near_corner = (x < 15.0 || x > 25.0) && (y < 7.0 || y > 13.0);
@@ -1540,7 +1545,7 @@ mod tests {
         let op = two_cups();
         let tol = 0.02;
         for pass in op.passes.iter().take(20) {
-            let pts: Vec<Vec3> = pass.clone();
+            let pts: Vec<Vec3> = pass.points().copied().collect();
             let keep = simplify(&pts, tol);
             assert_eq!(keep.first(), Some(&pts[0]), "the first point stays");
             assert_eq!(
