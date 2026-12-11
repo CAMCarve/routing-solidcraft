@@ -19,9 +19,10 @@
 //! [`Vec2Geom::dist`] (the pinned `det::hypot`, the same bits). [`tab_slope`] takes the two feeds
 //! as arguments: upstream's `Tool` is the feature crate's parameter type (P2.1) and this crate
 //! models no tools. [`TabShape`] carries no serde derive until the parameter types do (P2.1):
-//! this crate depends on no serializer. A pass segment's lap count is capped (`MAX_LAPS`), where
-//! upstream's `as i64 + 1` overflowed to a panic on a non-finite path length and looped without
-//! bound on a finite one (as `curve.rs` caps its chord count). The formulas, the tolerances
+//! this crate depends on no serializer. Segments of non-finite length are skipped, and a pass
+//! segment's lap count is capped (`MAX_LAPS`), where upstream's `as i64 + 1` overflowed to a
+//! panic on a non-finite path length and looped without bound on a finite one (as `curve.rs`
+//! caps its chord count). The formulas, the tolerances
 //! (`STRAIGHT_TOL`, the 1e-9 point deduplication, the 1e-12 cut spacing) and the tie-breaking (a
 //! last of equal turns wins `max_by`, a first of equal distances wins `min_by` — Rust's iterator
 //! rules, as upstream's calls have) are upstream's otherwise.
@@ -204,9 +205,10 @@ pub fn tab_intervals(ring: &[Vec2], centres: &[Vec2], within: f64, lift: f64) ->
 }
 
 /// The most laps one pass segment may run around the ring: a real pass runs a lap or two, and
-/// the cap bounds the interval-edge search where a non-finite path length or a too-small
-/// perimeter would otherwise turn upstream's `as i64 + 1` into an overflow panic and a loop
-/// without bound (as `curve.rs`'s `MAX_CHORDS` caps the chord count).
+/// the cap bounds the interval-edge search where a too-small perimeter would otherwise turn
+/// upstream's `as i64 + 1` into an overflow panic and a loop without bound (as `curve.rs`'s
+/// `MAX_CHORDS` caps the chord count). Segments of non-finite length are skipped before this:
+/// a NaN pass point would otherwise run the cap for every later segment.
 const MAX_LAPS: i64 = 1 << 16;
 
 /// Holding tabs on a closed-loop pass: within each interval of arc length (measured along the
@@ -234,6 +236,12 @@ pub fn apply_tabs(
             continue;
         };
         let l = Vec2::new(p0.x, p0.y).dist(Vec2::new(p1.x, p1.y));
+        // Skip a segment of non-finite length (a NaN pass point) without advancing the arc
+        // length: its lerp points would be NaN, and the lap searches below would run their
+        // capped MAX_LAPS laps for every later segment.
+        if !l.is_finite() {
+            continue;
+        }
         // Interval edges crossed on this segment.
         let mut cuts = vec![0.0, 1.0];
         if l > 0.0 {
@@ -305,6 +313,12 @@ pub fn apply_ramped_tabs(
             continue;
         };
         let l = Vec2::new(p0.x, p0.y).dist(Vec2::new(p1.x, p1.y));
+        // Skip a segment of non-finite length (a NaN pass point) without advancing the arc
+        // length: its lerp points would be NaN, and the lap searches below would run their
+        // capped MAX_LAPS laps for every later segment.
+        if !l.is_finite() {
+            continue;
+        }
         // The tabs (as arc-length intervals on this lap or a neighbouring one) near this move.
         let laps = (((s + l) / perimeter).floor().min(MAX_LAPS as f64)) as i64 + 1;
         let mut near: Vec<(f64, f64)> = Vec::new();
@@ -570,5 +584,49 @@ mod tests {
     fn tab_shape_defaults_to_flat() {
         // The feature crate's default (P2.1) is upstream's: flat tabs.
         assert_eq!(TabShape::default(), TabShape::Flat);
+    }
+
+    #[test]
+    fn a_nan_pass_point_skips_its_segments_and_tabs_the_rest() {
+        // A NaN point makes both segments touching it non-finite in length: they are skipped
+        // without advancing the arc length, and the rest is tabbed as usual. Hand-checked: the
+        // (6, 0)..(10, 0) segment runs from s 0 with the (1, 2) interval on it, so the cut is
+        // held up at z 0 across x 7..8. Without the skip, the NaN segments would run their
+        // capped MAX_LAPS laps and emit NaN points.
+        let pass = [
+            v3(0.0, 0.0, -1.0),
+            v3(f64::NAN, 0.0, -1.0),
+            v3(6.0, 0.0, -1.0),
+            v3(10.0, 0.0, -1.0),
+        ];
+        assert_eq!(
+            apply_tabs(&pass, 10.0, &[(1.0, 2.0)], 0.0),
+            vec![
+                v3(6.0, 0.0, -1.0),
+                v3(7.0, 0.0, -1.0),
+                v3(7.0, 0.0, 0.0),
+                v3(8.0, 0.0, 0.0),
+                v3(8.0, 0.0, -1.0),
+                v3(10.0, 0.0, -1.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn ramped_tabs_skip_the_segments_of_a_nan_pass_point() {
+        // The same skip in the ramped form. Hand-checked: with the arc length kept at 0, the
+        // (7, 8) tab and its 1 mm ramp reach (slope 1) fall beyond the (6, 0)..(10, 0)
+        // segment — the tab's near end is 6 mm, past the segment's 4 mm end — so no tab is
+        // near and the segment is emitted as it is.
+        let pass = [
+            v3(0.0, 0.0, -1.0),
+            v3(f64::NAN, 0.0, -1.0),
+            v3(6.0, 0.0, -1.0),
+            v3(10.0, 0.0, -1.0),
+        ];
+        assert_eq!(
+            apply_ramped_tabs(&pass, 10.0, &[(7.0, 8.0)], 0.0, 1.0),
+            vec![v3(6.0, 0.0, -1.0), v3(10.0, 0.0, -1.0)]
+        );
     }
 }

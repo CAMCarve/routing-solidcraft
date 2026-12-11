@@ -22,7 +22,7 @@
 //! this crate models no pass or move types yet. Guards where upstream hung or panicked: a raster
 //! spacing that is not positive or not finite gives no lines (upstream divided by it and looped
 //! `usize::MAX` times on a zero spacing), the line count is capped (`MAX_RASTER_LINES`), an area
-//! thinner than the scanlines' 1 µm edge margin clamps to its top edge instead of `f64::clamp`
+//! thinner than the scanlines' 1 nm edge margin clamps to its top edge instead of `f64::clamp`
 //! panicking on the inverted range, a link's check points are capped (`MAX_LINK_STEPS`, where
 //! upstream's `(len / 0.25).ceil() as usize` turned an infinite length into `usize::MAX` steps),
 //! and a piece whose own ramp refuses (an angle too shallow for the point cap) is skipped and
@@ -96,8 +96,8 @@ pub fn raster_paths(loops: &[Ring<Vec2>], angle_deg: f64, spacing: f64) -> Vec<V
     }
     let lines = ((((ymax - ymin) / spacing).ceil().max(1.0)).min(MAX_RASTER_LINES as f64)) as usize;
     let step = (ymax - ymin) / lines as f64;
-    // The scanlines' heights, kept a micrometre off the area's edges. An area thinner than that
-    // inverts the range, which clamps to the top edge instead of panicking as upstream's
+    // The scanlines' heights, kept 1e-6 mm (1 nm) off the area's edges. An area thinner than
+    // that inverts the range, which clamps to the top edge instead of panicking as upstream's
     // `f64::clamp` did (min above max).
     let ys: Vec<f64> = (0..=lines)
         .map(|k| (ymin + step * k as f64).max(ymin + 1e-6).min(ymax - 1e-6))
@@ -351,8 +351,8 @@ mod tests {
 
     #[test]
     fn raster_zigzags_a_square_into_one_path() {
-        // Hand-checked: the 4x4 square at spacing 2 takes three scanlines (y at 1 µm, 2 and
-        // 4−1 µm), each one segment (0..4); the links between the rows run along the square's
+        // Hand-checked: the 4x4 square at spacing 2 takes three scanlines (y at 1 nm, 2 and
+        // 4−1 nm), each one segment (0..4); the links between the rows run along the square's
         // own edges, which the 1 µm band keeps inside, so all three join into one zig-zag of
         // six points.
         let area = vec![ring(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]])];
@@ -581,34 +581,38 @@ mod tests {
     #[test]
     fn stay_down_joins_open_runs_from_their_nearer_end() {
         // Two open runs at depth, no ramp. Hand-checked: the first run (0, 0)..(4, 0) plunges
-        // to depth; the second run (8, 0)..(8, 4) is entered at the end nearer the previous
-        // end (4, 0) — a tie between (8, 0) and (8, 4) keeps the run's own order, so it is
-        // entered at (8, 0), 4 mm within max_link and inside the area (along the area's bottom
-        // edge, which the 1 µm band keeps in).
+        // to depth; the second run (8, 0)..(8, 4) is entered at its nearer end (8, 0) — 4 mm
+        // from the previous end (4, 0), against 5.66 mm to (8, 4) — so it keeps its own order.
+        // The link is 4 mm, within max_link, and runs along the area's bottom edge, which the
+        // 1 µm band keeps in. The whole pass is asserted: simplify drops the collinear (4, 0),
+        // and the sequence proves the entry end, which either end's presence alone cannot.
         let a = Piece::Open(vec![v2(0.0, 0.0), v2(4.0, 0.0)]);
         let b = Piece::Open(vec![v2(8.0, 0.0), v2(8.0, 4.0)]);
         let area = vec![ring(&[[0.0, 0.0], [12.0, 0.0], [12.0, 8.0], [0.0, 8.0]])];
         let passes = stay_down(&[a, b], -2.0, 0.0, 0.0, &area, 5.0);
         assert_eq!(passes.len(), 1, "the link stays down");
-        assert_eq!(passes[0].first(), Some(&v3(0.0, 0.0, -2.0)));
-        assert!(
-            passes[0]
-                .iter()
-                .any(|q| (q.x - 8.0).abs() < 1e-9 && (q.y).abs() < 1e-9),
-            "the run is entered at (8, 0), not (8, 4): {:?}",
+        assert_eq!(
+            passes[0],
+            vec![v3(0.0, 0.0, -2.0), v3(8.0, 0.0, -2.0), v3(8.0, 4.0, -2.0)],
+            "the run is entered at its nearer end (8, 0), in its own order: {:?}",
             passes[0]
         );
         // The nearer end wins: the previous pass ends at (8, 3.9), 0.1 mm from the run's end
-        // (8, 4) and 3.9 mm from (8, 0), so the run is reversed and entered at (8, 4).
+        // (8, 4) and 3.9 mm from (8, 0), so the run is reversed and entered at (8, 4): after
+        // (8, 3.9) comes (8, 4), then (8, 0).
         let prev = Piece::Open(vec![v2(0.0, 4.0), v2(8.0, 3.9)]);
         let run = Piece::Open(vec![v2(8.0, 0.0), v2(8.0, 4.0)]);
         let passes = stay_down(&[prev, run], -2.0, 0.0, 0.0, &area, 5.0);
         assert_eq!(passes.len(), 1);
-        assert!(
-            passes[0]
-                .iter()
-                .any(|q| (q.x - 8.0).abs() < 1e-9 && (q.y - 4.0).abs() < 1e-9),
-            "the run is entered at its nearer end (8, 4): {:?}",
+        assert_eq!(
+            passes[0],
+            vec![
+                v3(0.0, 4.0, -2.0),
+                v3(8.0, 3.9, -2.0),
+                v3(8.0, 4.0, -2.0),
+                v3(8.0, 0.0, -2.0),
+            ],
+            "the run is reversed and entered at its nearer end (8, 4): {:?}",
             passes[0]
         );
     }
