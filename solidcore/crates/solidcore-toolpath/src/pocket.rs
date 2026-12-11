@@ -267,6 +267,7 @@ pub fn pocket(regions: &[Region], p: &PocketSpec) -> Result<Toolpath, PocketErro
     }
     Ok(Toolpath {
         passes,
+        dwell_s: 0.0,
         warnings: Vec::new(),
     })
 }

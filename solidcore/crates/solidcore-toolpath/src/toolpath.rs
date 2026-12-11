@@ -63,6 +63,10 @@ impl Pass {
 pub struct Toolpath {
     /// The passes, in cutting order.
     pub passes: Vec<Pass>,
+    /// Pause at the bottom of each drilled hole, seconds (upstream's `Operation::dwell_s`): the
+    /// writer's dwell line (P2.3) and the time estimate's dwell integration (P1.7) read it. Every
+    /// operation but drilling leaves it at 0.
+    pub dwell_s: f64,
     /// What the parameters could not give, as the caller's messages (upstream's `Operation`
     /// warnings, verbatim).
     pub warnings: Vec<String>,
@@ -126,6 +130,7 @@ mod tests {
                     }],
                 },
             ],
+            dwell_s: 0.0,
             warnings: Vec::new(),
         };
         assert!((tp.deepest() - 4.0).abs() < 1e-12);

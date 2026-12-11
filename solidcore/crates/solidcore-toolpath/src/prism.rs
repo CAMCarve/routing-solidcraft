@@ -124,6 +124,7 @@ pub fn prism(regions: &[Region], p: &PrismSpec) -> Result<Toolpath, PrismError> 
     }
     Ok(Toolpath {
         passes,
+        dwell_s: 0.0,
         warnings: Vec::new(),
     })
 }
