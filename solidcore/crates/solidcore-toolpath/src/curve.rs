@@ -22,12 +22,14 @@
 //! curves up by id: here the caller leaves out the curves it does not want, and [`chain_loop`]
 //! reports a curve by its index. Upstream's `flatten` and `build_loop` returned string errors
 //! and `sketch_paths` could not fail at all: here [`chain_loop`] returns a [`ChainError`] and
-//! [`chain_paths`] is infallible (a `Seg2` always flattens). A non-positive or non-finite step
-//! samples at the fewest points instead of dividing by it and hanging, and the chord count is
-//! capped (`MAX_CHORDS`), so a step too small or a length that overflows to infinity gives a
-//! bounded answer instead of an allocation without bound (upstream turned an infinite length into
-//! `usize::MAX` chords and a capacity panic). The chain tolerance, the sampling formulas and the
-//! chaining algorithm are upstream's otherwise.
+//! [`chain_paths`] is infallible (a `Seg2` always flattens). Upstream's `build_loop` took a lone
+//! open curve for a loop, returning its points without the last one — a ring would cut a closing
+//! chord that is not in the design; here a lone piece whose ends do not meet is refused. A
+//! non-positive or non-finite step samples at the fewest points instead of dividing by it and
+//! hanging, and the chord count is capped (`MAX_CHORDS`), so a step too small or a length that
+//! overflows to infinity gives a bounded answer instead of an allocation without bound (upstream
+//! turned an infinite length into `usize::MAX` chords and a capacity panic). The chain tolerance,
+//! the sampling formulas and the chaining algorithm are upstream's otherwise.
 
 use std::collections::HashMap;
 
@@ -265,17 +267,22 @@ pub fn chain_paths(curves: &[Seg2], step: f64) -> Vec<Path> {
 
 /// Join the curves end to end into one closed polyline (the first point not repeated). The
 /// curves may be listed in any order and direction; each is placed at whichever of its ends is
-/// nearer the chain's current end.
+/// nearer the chain's current end. A lone curve is a loop only when its own ends meet: an open
+/// one taken as a ring would cut a closing chord that is not in the design, so it is refused.
 pub fn chain_loop(curves: &[Seg2], step: f64) -> Result<Vec<Vec2>, ChainError> {
     let pieces: Vec<Vec<Vec2>> = curves.iter().map(|c| flatten(c, step)).collect();
     if pieces.is_empty() {
         return Err(ChainError::Empty);
     }
     if pieces.len() == 1 {
-        // A lone piece is taken as its own loop: its last point repeats its first.
+        // A lone piece is its own loop only when its ends meet; its last point then repeats
+        // its first and is dropped.
         let mut p = pieces.first().cloned().unwrap_or_default();
-        p.pop();
-        return Ok(p);
+        if p.len() >= 2 && dist(start(&p), end(&p)) <= TOL {
+            p.pop();
+            return Ok(p);
+        }
+        return Err(ChainError::NotClosed);
     }
     let mut iter = pieces.into_iter();
     let Some(mut out) = iter.next() else {
@@ -577,6 +584,14 @@ mod tests {
         )
         .expect_err("an open chain does not close");
         assert_eq!(open, ChainError::NotClosed);
+        // A lone open curve is not a loop: taken as a ring it would cut a closing chord that
+        // is not in the design (upstream's `build_loop` returned its points without the last).
+        let lone_line = chain_loop(&[line((0.0, 0.0), (10.0, 0.0))], 20.0)
+            .expect_err("a lone open line is not a loop");
+        assert_eq!(lone_line, ChainError::NotClosed);
+        let lone_arc = chain_loop(&[arc((0.0, 0.0), 1.0, 0.0, std::f64::consts::PI)], 20.0)
+            .expect_err("a lone open arc is not a loop");
+        assert_eq!(lone_arc, ChainError::NotClosed);
         assert_eq!(chain_loop(&[], 20.0), Err(ChainError::Empty));
     }
 }
