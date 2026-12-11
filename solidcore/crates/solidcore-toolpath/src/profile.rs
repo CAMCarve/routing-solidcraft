@@ -21,8 +21,8 @@
 //! on no serializer. Upstream's `p.tool.validate(..)` runs as [`ToolSpec::validate`] (its
 //! tool-kind checks stay with the feature crate's tool, P2.1); the maths keeps its own
 //! parameter checks, whose messages are upstream's (in [`ProfileError`]'s `Display`), plus two
-//! upstream had none of — a non-finite allowance or step is refused, where upstream passed them
-//! to the offset unchecked. The result is a [`Toolpath`] — upstream's `Operation` without the
+//! upstream had none of — a non-finite allowance, or a step that is not positive and finite, is
+//! refused, where upstream passed them to the offset unchecked. The result is a [`Toolpath`] — upstream's `Operation` without the
 //! name, tool and dwell time, which are the feature crate's (P2). A ring whose ramp refuses (an
 //! angle too shallow for the point cap) is an error ([`ProfileError::RampTooShallow`]), where
 //! upstream's ramps could not refuse: [`ramp_closed`] caps, and a skipped pass would leave the
@@ -88,8 +88,8 @@ pub enum ProfileError {
     RampTooShallow,
     /// The allowance is not a finite number.
     AllowanceNotFinite,
-    /// The offset's flattening step is not a finite number.
-    StepNotFinite,
+    /// The offset's flattening step is not positive and finite.
+    StepNotPositive,
     /// The tool failed [`ToolSpec::validate`]; the message is the tool's own, already prefixed
     /// with the operation's name.
     Tool(ToolError),
@@ -118,7 +118,9 @@ impl std::fmt::Display for ProfileError {
                 f.write_str("profile: the ramp angle is too shallow to reach depth")
             }
             ProfileError::AllowanceNotFinite => f.write_str("profile: the allowance must be finite"),
-            ProfileError::StepNotFinite => f.write_str("profile: the step must be finite"),
+            ProfileError::StepNotPositive => {
+                f.write_str("profile: the step must be positive and finite")
+            }
             ProfileError::Tool(e) => write!(f, "{e}"),
         }
     }
@@ -219,14 +221,17 @@ pub fn profile(regions: &[Region], p: &ProfileSpec) -> Result<Toolpath, ProfileE
     if last > 0.0 && last >= p.tool.radius() {
         return Err(ProfileError::FinalPassTooWide);
     }
-    // The two checks upstream had none of: the allowance and the step feed the offset, and a
-    // non-finite one has no offset (`inset` gives no loops for a non-finite distance, where
-    // cavalier's index panicked in a dev build and cut nothing in a release one).
+    // The two checks upstream had none of: the allowance and the step feed the offset. A
+    // non-finite distance has no offset (`inset` gives no loops for a non-finite distance, where
+    // cavalier's index panicked in a dev build and cut nothing in a release one), and a step of 0
+    // or less leaves every offset arc a single chord inside it, so the cut goes into the part at
+    // every corner (the re-review's probe, a 40 mm square with the default tool: the closest tool
+    // centre 1.1225 mm from the part instead of 1.5875); upstream divided by the step and hung.
     if !p.allowance.is_finite() {
         return Err(ProfileError::AllowanceNotFinite);
     }
-    if !p.step.is_finite() {
-        return Err(ProfileError::StepNotFinite);
+    if !(p.step > 0.0 && p.step.is_finite()) {
+        return Err(ProfileError::StepNotPositive);
     }
     let r = p.tool.radius();
     let d = if p.side == Side::On {
@@ -1202,9 +1207,11 @@ mod tests {
     }
 
     #[test]
-    fn a_non_finite_allowance_or_step_is_refused() {
-        // Carvepath had no such check: it passed both to the offset, where a non-finite distance
-        // made cavalier's spatial index panic in a dev build and cut nothing in a release one.
+    fn a_bad_allowance_or_step_is_refused() {
+        // Carvepath had no such checks: it passed both to the offset, where a non-finite distance
+        // made cavalier's spatial index panic in a dev build and cut nothing in a release one, and
+        // a step of 0 or less left every offset arc a single chord, gouging the part's corners
+        // (the re-review's probe). Upstream divided by the step and hung.
         let err = profile(
             &rect_region(),
             &ProfileSpec {
@@ -1215,28 +1222,43 @@ mod tests {
         .unwrap_err();
         assert_eq!(err, ProfileError::AllowanceNotFinite);
         assert_eq!(err.to_string(), "profile: the allowance must be finite");
-        let err = profile(
-            &rect_region(),
-            &ProfileSpec {
-                step: f64::INFINITY,
-                ..ProfileSpec::default()
-            },
-        )
-        .unwrap_err();
-        assert_eq!(err, ProfileError::StepNotFinite);
-        assert_eq!(err.to_string(), "profile: the step must be finite");
+        for step in [f64::INFINITY, 0.0, -1.0] {
+            let err = profile(
+                &rect_region(),
+                &ProfileSpec {
+                    step,
+                    ..ProfileSpec::default()
+                },
+            )
+            .unwrap_err();
+            assert_eq!(err, ProfileError::StepNotPositive);
+            assert_eq!(
+                err.to_string(),
+                "profile: the step must be positive and finite"
+            );
+        }
     }
 
     #[test]
     fn a_tool_the_operation_cannot_cut_with_is_refused() {
         // Upstream's `Tool::validate` ran here in Carvepath, and its messages are the crate's
         // contract, prefixed with the operation's name. The checks are negated comparisons, so a
-        // NaN is refused too. (The 0.05–0.95 step-over fraction is a tool-kind check the feature
-        // crate's tool makes, P2.1; here the step-over is a width.)
+        // NaN is refused too, and each carries `is_finite`, so an infinity is refused too (the
+        // re-review's probe: `> 0.0` alone let an infinite diameter or pass depth through, and
+        // `profile()` returned `Ok` with no passes and `pocket()` said "the tool is too large").
+        // (The 0.05–0.95 step-over fraction is a tool-kind check the feature crate's tool makes,
+        // P2.1; here the step-over is a width.)
         let cases: Vec<(ToolSpec, &str)> = vec![
             (
                 ToolSpec {
                     diameter: 0.0,
+                    ..ToolSpec::default()
+                },
+                "profile: tool diameter must be positive",
+            ),
+            (
+                ToolSpec {
+                    diameter: f64::INFINITY,
                     ..ToolSpec::default()
                 },
                 "profile: tool diameter must be positive",
@@ -1257,7 +1279,28 @@ mod tests {
             ),
             (
                 ToolSpec {
+                    feed: f64::INFINITY,
+                    ..ToolSpec::default()
+                },
+                "profile: feeds must be positive",
+            ),
+            (
+                ToolSpec {
+                    plunge_feed: f64::INFINITY,
+                    ..ToolSpec::default()
+                },
+                "profile: feeds must be positive",
+            ),
+            (
+                ToolSpec {
                     pass_depth: 0.0,
+                    ..ToolSpec::default()
+                },
+                "profile: pass depth must be positive",
+            ),
+            (
+                ToolSpec {
+                    pass_depth: f64::INFINITY,
                     ..ToolSpec::default()
                 },
                 "profile: pass depth must be positive",

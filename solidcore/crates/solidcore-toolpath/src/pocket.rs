@@ -39,7 +39,8 @@
 //! where upstream's ramps could not refuse: skipping the piece would leave the final pass cutting
 //! full depth beside a slot that was never cut. Upstream's `p.tool.validate(..)` runs as
 //! [`ToolSpec::validate`] (its tool-kind checks stay with the feature crate's tool, P2.1); a
-//! non-finite allowance or step is refused, where upstream passed them to the offset unchecked.
+//! non-finite allowance, or a step that is not positive and finite, is refused, where upstream
+//! passed them to the offset unchecked.
 //! The scanline crossing, the greedy zig-zag, the even-odd containment with its 1 µm on-loop band,
 //! the 0.25 mm link checks, the wall laps and the tolerances are upstream's otherwise.
 
@@ -81,8 +82,8 @@ pub enum PocketError {
     RampTooShallow,
     /// The allowance is not a finite number.
     AllowanceNotFinite,
-    /// The offset's flattening step is not a finite number.
-    StepNotFinite,
+    /// The offset's flattening step is not positive and finite.
+    StepNotPositive,
     /// The tool does not fit in any of the selected areas.
     ToolTooLarge,
     /// The tool failed [`ToolSpec::validate`]; the message is the tool's own, already prefixed
@@ -104,7 +105,9 @@ impl std::fmt::Display for PocketError {
                 f.write_str("pocket: the ramp angle is too shallow to reach depth")
             }
             PocketError::AllowanceNotFinite => f.write_str("pocket: the allowance must be finite"),
-            PocketError::StepNotFinite => f.write_str("pocket: the step must be finite"),
+            PocketError::StepNotPositive => {
+                f.write_str("pocket: the step must be positive and finite")
+            }
             PocketError::ToolTooLarge => {
                 f.write_str("pocket: the tool is too large for every selected area")
             }
@@ -175,14 +178,17 @@ pub fn pocket(regions: &[Region], p: &PocketSpec) -> Result<Toolpath, PocketErro
     if p.final_pass > 0.0 && p.final_pass >= p.tool.radius() {
         return Err(PocketError::FinalPassTooWide);
     }
-    // The two checks upstream had none of: the allowance and the step feed the offset, and a
-    // non-finite one has no offset (`inset` gives no loops for a non-finite distance, where
-    // cavalier's index panicked in a dev build and cut nothing in a release one).
+    // The two checks upstream had none of: the allowance and the step feed the offset. A
+    // non-finite distance has no offset (`inset` gives no loops for a non-finite distance, where
+    // cavalier's index panicked in a dev build and cut nothing in a release one), and a step of 0
+    // or less leaves every offset arc a single chord inside it, so the cut goes into the part at
+    // every corner (the re-review's probe, a 40 mm square with the default tool: the closest tool
+    // centre 1.1225 mm from the part instead of 1.5875); upstream divided by the step and hung.
     if !p.allowance.is_finite() {
         return Err(PocketError::AllowanceNotFinite);
     }
-    if !p.step.is_finite() {
-        return Err(PocketError::StepNotFinite);
+    if !(p.step > 0.0 && p.step.is_finite()) {
+        return Err(PocketError::StepNotPositive);
     }
     let r = p.tool.radius();
     // With a final pass the clearing stops that much short of the walls.
@@ -1264,9 +1270,11 @@ mod tests {
     }
 
     #[test]
-    fn a_non_finite_allowance_or_step_is_refused() {
-        // Carvepath had no such check: it passed both to the offset, where a non-finite distance
-        // made cavalier's spatial index panic in a dev build and cut nothing in a release one.
+    fn a_bad_allowance_or_step_is_refused() {
+        // Carvepath had no such checks: it passed both to the offset, where a non-finite distance
+        // made cavalier's spatial index panic in a dev build and cut nothing in a release one, and
+        // a step of 0 or less left every offset arc a single chord, gouging the part's corners
+        // (the re-review's probe). Upstream divided by the step and hung.
         let err = pocket(
             &rect_region(),
             &PocketSpec {
@@ -1277,28 +1285,43 @@ mod tests {
         .unwrap_err();
         assert_eq!(err, PocketError::AllowanceNotFinite);
         assert_eq!(err.to_string(), "pocket: the allowance must be finite");
-        let err = pocket(
-            &rect_region(),
-            &PocketSpec {
-                step: f64::INFINITY,
-                ..PocketSpec::default()
-            },
-        )
-        .unwrap_err();
-        assert_eq!(err, PocketError::StepNotFinite);
-        assert_eq!(err.to_string(), "pocket: the step must be finite");
+        for step in [f64::INFINITY, 0.0, -1.0] {
+            let err = pocket(
+                &rect_region(),
+                &PocketSpec {
+                    step,
+                    ..PocketSpec::default()
+                },
+            )
+            .unwrap_err();
+            assert_eq!(err, PocketError::StepNotPositive);
+            assert_eq!(
+                err.to_string(),
+                "pocket: the step must be positive and finite"
+            );
+        }
     }
 
     #[test]
     fn a_tool_the_operation_cannot_cut_with_is_refused() {
         // Upstream's `Tool::validate` ran here in Carvepath, and its messages are the crate's
         // contract, prefixed with the operation's name. The checks are negated comparisons, so a
-        // NaN is refused too. (The 0.05–0.95 step-over fraction is a tool-kind check the feature
-        // crate's tool makes, P2.1; here the step-over is a width.)
+        // NaN is refused too, and each carries `is_finite`, so an infinity is refused too (the
+        // re-review's probe: `> 0.0` alone let an infinite diameter or pass depth through, and
+        // `profile()` returned `Ok` with no passes and `pocket()` said "the tool is too large").
+        // (The 0.05–0.95 step-over fraction is a tool-kind check the feature crate's tool makes,
+        // P2.1; here the step-over is a width.)
         let cases: Vec<(ToolSpec, &str)> = vec![
             (
                 ToolSpec {
                     diameter: 0.0,
+                    ..ToolSpec::default()
+                },
+                "pocket: tool diameter must be positive",
+            ),
+            (
+                ToolSpec {
+                    diameter: f64::INFINITY,
                     ..ToolSpec::default()
                 },
                 "pocket: tool diameter must be positive",
@@ -1319,7 +1342,28 @@ mod tests {
             ),
             (
                 ToolSpec {
+                    feed: f64::INFINITY,
+                    ..ToolSpec::default()
+                },
+                "pocket: feeds must be positive",
+            ),
+            (
+                ToolSpec {
+                    plunge_feed: f64::INFINITY,
+                    ..ToolSpec::default()
+                },
+                "pocket: feeds must be positive",
+            ),
+            (
+                ToolSpec {
                     pass_depth: 0.0,
+                    ..ToolSpec::default()
+                },
+                "pocket: pass depth must be positive",
+            ),
+            (
+                ToolSpec {
+                    pass_depth: f64::INFINITY,
                     ..ToolSpec::default()
                 },
                 "pocket: pass depth must be positive",

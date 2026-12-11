@@ -97,20 +97,28 @@ impl ToolSpec {
     /// nose), and its 0.05–0.95 step-over fraction is a kind check the feature crate's tool
     /// makes (P2.1), whose step-over is a fraction of the diameter and, for a tapered ball nose,
     /// off its tip. This spec carries the step-over as a width, so the check is that the width
-    /// is positive, finite and no more than the diameter. `what` names the operation, for the
-    /// message's prefix, as upstream's does (`format!("{what}: {m}")`).
+    /// is positive, finite and no more than the diameter. Every check also refuses an infinity:
+    /// `> 0.0` alone lets one through, and an infinite quantity gave silent or untrue results
+    /// (the re-review's probe: an infinite diameter or pass depth made `profile()` return `Ok`
+    /// with no passes and `pocket()` say "the tool is too large"); upstream's messages read the
+    /// same for an infinity. `what` names the operation, for the message's prefix, as upstream's
+    /// does (`format!("{what}: {m}")`).
     // The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
     // would not), as in solidcore-kernel's sheet.rs.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn validate(&self, what: &'static str) -> Result<(), ToolError> {
         let bad = |check| ToolError { what, check };
-        if !(self.diameter > 0.0) {
+        if !(self.diameter > 0.0 && self.diameter.is_finite()) {
             return Err(bad(ToolCheck::DiameterNotPositive));
         }
-        if !(self.feed > 0.0 && self.plunge_feed > 0.0) {
+        if !(self.feed > 0.0
+            && self.feed.is_finite()
+            && self.plunge_feed > 0.0
+            && self.plunge_feed.is_finite())
+        {
             return Err(bad(ToolCheck::FeedsNotPositive));
         }
-        if !(self.pass_depth > 0.0) {
+        if !(self.pass_depth > 0.0 && self.pass_depth.is_finite()) {
             return Err(bad(ToolCheck::PassDepthNotPositive));
         }
         if !(self.stepover_width > 0.0
@@ -478,8 +486,8 @@ mod tests {
     fn a_non_finite_distance_gives_no_loops() {
         // Upstream passed `d` to cavalier unchecked: its spatial index panicked on the debug
         // assertions in a dev build and returned nothing in a release one. `inset` refuses a
-        // non-finite distance itself; the operations refuse the non-finite allowances and steps
-        // that feed it.
+        // non-finite distance itself; the operations refuse the non-finite allowances and the
+        // steps that are not positive and finite, which feed it.
         let s = square(0.0, 0.0, 10.0, 10.0);
         for d in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert!(inset(&s, &[], d, 0.15).is_empty(), "d = {d}");
