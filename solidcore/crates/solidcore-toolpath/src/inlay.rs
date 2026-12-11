@@ -236,4 +236,48 @@ mod tests {
         };
         assert!(inlay(&ob_regions(), &ip, &VCarveSpec::default()).is_err());
     }
+
+    #[test]
+    fn inlay_refuses_depths_that_do_not_fit() {
+        // Not ported from upstream: Carvepath had no tests for this refusal beyond
+        // the ported one. Pins its message, and the NaN case the negated
+        // comparison adds (every comparison against a NaN is false, so the plain
+        // `a && b && …` form would have let it through).
+        let msg =
+            "inlay: need pocket depth > start depth ≥ 0, a positive male depth and a margin ≥ 0";
+        let bad = |ip: InlaySpec| {
+            assert_eq!(
+                inlay(&ob_regions(), &ip, &VCarveSpec::default())
+                    .unwrap_err()
+                    .to_string(),
+                msg
+            );
+        };
+        bad(InlaySpec {
+            pocket_depth: 0.0,
+            ..InlaySpec::default()
+        });
+        bad(InlaySpec {
+            start_depth: -0.1,
+            ..InlaySpec::default()
+        });
+        // The start depth must be strictly less than the pocket depth; equal is refused.
+        bad(InlaySpec {
+            pocket_depth: 5.0,
+            start_depth: 5.0,
+            ..InlaySpec::default()
+        });
+        bad(InlaySpec {
+            male_depth: 0.0,
+            ..InlaySpec::default()
+        });
+        bad(InlaySpec {
+            margin: -1.0,
+            ..InlaySpec::default()
+        });
+        bad(InlaySpec {
+            pocket_depth: f64::NAN,
+            ..InlaySpec::default()
+        });
+    }
 }

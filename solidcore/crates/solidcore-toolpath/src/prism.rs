@@ -190,4 +190,52 @@ mod tests {
         .unwrap();
         assert!((op1.deepest() - 1.0).abs() < 1e-9);
     }
+
+    #[test]
+    fn prism_refuses_a_height_that_does_not_fit() {
+        // Not ported from upstream: Carvepath had no tests for these refusals. Pins
+        // the negative height's message and the finiteness the crate adds (upstream
+        // passed an infinity on to the chamfer's offset, which panicked on a debug
+        // assertion, and let a NaN height fall through to the automatic depth).
+        let regions = vec![Region {
+            outer: rect(0.0, 0.0, 20.0, 4.0),
+            holes: vec![],
+        }];
+        let bad = |p: PrismSpec, want: &str| {
+            assert_eq!(prism(&regions, &p).unwrap_err().to_string(), want);
+        };
+        bad(
+            PrismSpec {
+                height: -1.0,
+                ..PrismSpec::default()
+            },
+            "prism: height must not be negative",
+        );
+        bad(
+            PrismSpec {
+                height: f64::NAN,
+                ..PrismSpec::default()
+            },
+            "prism: the height must be finite",
+        );
+        bad(
+            PrismSpec {
+                height: f64::INFINITY,
+                ..PrismSpec::default()
+            },
+            "prism: the height must be finite",
+        );
+        // The tool is validated first, with its own prefix.
+        bad(
+            PrismSpec {
+                tool: VBitSpec {
+                    angle_deg: 0.5,
+                    ..VBitSpec::default()
+                },
+                height: -1.0,
+                ..PrismSpec::default()
+            },
+            "prism: V-bit angle must be between 1 and 179 degrees",
+        );
+    }
 }

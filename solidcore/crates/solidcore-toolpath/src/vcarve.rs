@@ -781,4 +781,161 @@ mod tests {
             assert!(!inner, "V-bit pass inside the pocketed floor at {q:?}");
         }
     }
+
+    #[test]
+    fn vcarve_spec_refuses_bad_parameters_with_upstreams_messages() {
+        // Not ported from upstream: Carvepath had no tests for its `validate`. Pins
+        // the typed refusals and their messages, and the NaN and infinity refusals
+        // the negated comparisons add (upstream let an infinity through to the
+        // offset, which panicked in a debug build and gave nothing in a release
+        // one; a NaN fails every comparison and sailed through).
+        let bad = |p: VCarveSpec, want: &str| {
+            let e = p.validate().expect_err("refused");
+            assert_eq!(e.to_string(), want);
+        };
+        bad(
+            VCarveSpec {
+                bit_angle_deg: 0.5,
+                ..VCarveSpec::default()
+            },
+            "bit angle must be between 1 and 179 degrees",
+        );
+        bad(
+            VCarveSpec {
+                bit_angle_deg: 180.0,
+                ..VCarveSpec::default()
+            },
+            "bit angle must be between 1 and 179 degrees",
+        );
+        bad(
+            VCarveSpec {
+                bit_angle_deg: f64::NAN,
+                ..VCarveSpec::default()
+            },
+            "bit angle must be between 1 and 179 degrees",
+        );
+        bad(
+            VCarveSpec {
+                max_depth: 0.0,
+                ..VCarveSpec::default()
+            },
+            "max_depth and step must be positive",
+        );
+        bad(
+            VCarveSpec {
+                max_depth: f64::NAN,
+                ..VCarveSpec::default()
+            },
+            "max_depth and step must be positive",
+        );
+        bad(
+            VCarveSpec {
+                max_depth: f64::INFINITY,
+                ..VCarveSpec::default()
+            },
+            "max_depth and step must be positive",
+        );
+        bad(
+            VCarveSpec {
+                step: 0.0,
+                ..VCarveSpec::default()
+            },
+            "max_depth and step must be positive",
+        );
+        bad(
+            VCarveSpec {
+                flat_tool_diameter: -1.0,
+                ..VCarveSpec::default()
+            },
+            "flat_tool_diameter and stepdown must not be negative",
+        );
+        bad(
+            VCarveSpec {
+                stepdown: -0.1,
+                ..VCarveSpec::default()
+            },
+            "flat_tool_diameter and stepdown must not be negative",
+        );
+        bad(
+            VCarveSpec {
+                ramp_angle_deg: -1.0,
+                ..VCarveSpec::default()
+            },
+            "ramp_angle_deg must be between 0 (plunge) and 45 degrees",
+        );
+        bad(
+            VCarveSpec {
+                ramp_angle_deg: 45.5,
+                ..VCarveSpec::default()
+            },
+            "ramp_angle_deg must be between 0 (plunge) and 45 degrees",
+        );
+        bad(
+            VCarveSpec {
+                flat_tool_diameter: 1.0,
+                stepover: 0.04,
+                ..VCarveSpec::default()
+            },
+            "stepover must be between 0.05 and 0.95 of the flat tool's diameter",
+        );
+        bad(
+            VCarveSpec {
+                flat_tool_diameter: 1.0,
+                stepover: 0.96,
+                ..VCarveSpec::default()
+            },
+            "stepover must be between 0.05 and 0.95 of the flat tool's diameter",
+        );
+        // The step-over fraction is checked only with a flat tool set (upstream's
+        // condition). The bit angle's range is half-open — 179 itself is refused,
+        // as upstream's was (the same `(1.0..179.0).contains(...)`), though the
+        // message says "between 1 and 179": parity first, the quirk is upstream's.
+        // The ramp and step-over ranges are inclusive.
+        VCarveSpec {
+            flat_tool_diameter: 0.0,
+            stepover: 0.99,
+            ..VCarveSpec::default()
+        }
+        .validate()
+        .unwrap();
+        VCarveSpec {
+            bit_angle_deg: 1.0,
+            ..VCarveSpec::default()
+        }
+        .validate()
+        .unwrap();
+        bad(
+            VCarveSpec {
+                bit_angle_deg: 179.0,
+                ..VCarveSpec::default()
+            },
+            "bit angle must be between 1 and 179 degrees",
+        );
+        VCarveSpec {
+            ramp_angle_deg: 0.0,
+            ..VCarveSpec::default()
+        }
+        .validate()
+        .unwrap();
+        VCarveSpec {
+            ramp_angle_deg: 45.0,
+            ..VCarveSpec::default()
+        }
+        .validate()
+        .unwrap();
+        VCarveSpec {
+            flat_tool_diameter: 1.0,
+            stepover: 0.05,
+            ..VCarveSpec::default()
+        }
+        .validate()
+        .unwrap();
+        VCarveSpec {
+            flat_tool_diameter: 1.0,
+            stepover: 0.95,
+            ..VCarveSpec::default()
+        }
+        .validate()
+        .unwrap();
+    }
 }

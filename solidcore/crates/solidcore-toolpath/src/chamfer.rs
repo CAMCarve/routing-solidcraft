@@ -328,4 +328,65 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn vbit_and_chamfer_refusals_carry_their_messages() {
+        // Not ported from upstream: Carvepath had no tests for these refusals. Pins
+        // the tool's messages with the operation's prefix, the operation's own two,
+        // and the tip diameter's finiteness the crate adds (upstream passed an
+        // infinity on to the pass depths, which hung, and to the offset, which
+        // panicked on a debug assertion).
+        let e = VBitSpec {
+            angle_deg: 180.0,
+            ..VBitSpec::default()
+        }
+        .validate("chamfer")
+        .expect_err("refused");
+        assert_eq!(
+            e.to_string(),
+            "chamfer: V-bit angle must be between 1 and 179 degrees"
+        );
+        let e = VBitSpec {
+            pass_depth: 0.0,
+            ..VBitSpec::default()
+        }
+        .validate("prism")
+        .expect_err("refused");
+        assert_eq!(e.to_string(), "prism: pass depth must be positive");
+        let e = VBitSpec {
+            tip_diameter: f64::INFINITY,
+            ..VBitSpec::default()
+        }
+        .validate("chamfer")
+        .expect_err("refused");
+        assert_eq!(
+            e.to_string(),
+            "chamfer: the V-bit's flat tip diameter must be finite"
+        );
+        let e = chamfer(
+            &rect_region(),
+            &ChamferSpec {
+                side: Side::On,
+                ..ChamferSpec::default()
+            },
+        )
+        .expect_err("refused");
+        assert_eq!(e.to_string(), "chamfer: side must be outside or inside");
+        let e = chamfer(
+            &rect_region(),
+            &ChamferSpec {
+                tool: VBitSpec {
+                    tip_diameter: 2.0,
+                    ..VBitSpec::default()
+                },
+                width: 1.0,
+                ..ChamferSpec::default()
+            },
+        )
+        .expect_err("refused");
+        assert_eq!(
+            e.to_string(),
+            "chamfer: width must be more than the V-bit's flat tip radius"
+        );
+    }
 }
