@@ -2,15 +2,18 @@
 //! toolpath operation works on, whether it came from a sketch profile or a picked curve.
 //!
 //! Upstream: `CAMCarve/carvepath` `crates/engine/src/lib.rs` (`flatten`, `Path`, `sketch_paths`,
-//! `build_loop`, `simplify`).
+//! `build_loop`, `simplify`) and `crates/engine/src/ops.rs` (`simplify_indices`,
+//! `dist_to_segment`).
 //!
-//! | Rust            | Upstream       |
-//! |-----------------|----------------|
-//! | [`flatten`]     | `flatten`      |
-//! | [`Path`]        | `Path`         |
-//! | [`chain_paths`] | `sketch_paths` |
-//! | [`chain_loop`]  | `build_loop`   |
-//! | [`simplify`]    | `simplify`     |
+//! | Rust                 | Upstream             |
+//! |----------------------|----------------------|
+//! | [`flatten`]          | `flatten`            |
+//! | [`Path`]             | `Path`               |
+//! | [`chain_paths`]      | `sketch_paths`       |
+//! | [`chain_loop`]       | `build_loop`         |
+//! | [`simplify`]         | `simplify`           |
+//! | [`simplify_indices`] | `simplify_indices`   |
+//! | [`dist_to_segment`]  | `dist_to_segment`    |
 //!
 //! Deviations: upstream's plugin `Curve` JSON is gone — the segments are `cad-values`' `Seg2`,
 //! which carries a circle as a full-turn arc and a conic by its weight (upstream by the shape
@@ -33,8 +36,9 @@
 //! `simplify` indexed its points and its keep flags directly (`pts[a]`, `keep[0]`); here the
 //! indices go through `.get()` — the walk never reaches outside the points, and one out of range
 //! would skip its split rather than panic — and its squared distances are products rather than
-//! `powi(2)`, the same bits. The chain tolerance, the sampling formulas and the chaining
-//! algorithm are upstream's otherwise.
+//! `powi(2)`, the same bits. Upstream's `simplify_indices` indexes the same way (`pts[a]`,
+//! `keep[0]`, `keep[i]` in its filter); here it goes through `.get()` and a zip as well. The
+//! chain tolerance, the sampling formulas and the chaining algorithm are upstream's otherwise.
 
 use std::collections::HashMap;
 
@@ -391,12 +395,78 @@ pub fn simplify(pts: &[Vec3], tol: f64) -> Vec<Vec3> {
         .collect()
 }
 
+/// The indices of `pts` a line needs to stay within `tol` of every point (upstream's
+/// `simplify_indices`, Douglas–Peucker in 3D on an explicit stack, as [`simplify`] is): the
+/// first and last always, in order. A point exactly `tol` off stays dropped, and of equal worst
+/// deviations the first wins (upstream's strict `>`), as here. Fewer than three points come back
+/// as they are.
+pub fn simplify_indices(pts: &[Vec3], tol: f64) -> Vec<usize> {
+    let n = pts.len();
+    if n <= 2 {
+        return (0..n).collect();
+    }
+    let mut keep = vec![false; n];
+    if let Some(first) = keep.get_mut(0) {
+        *first = true;
+    }
+    if let Some(last) = keep.get_mut(n - 1) {
+        *last = true;
+    }
+    // A stack, not recursion: a pass can have hundreds of thousands of points.
+    let mut stack = vec![(0usize, n - 1)];
+    while let Some((a, b)) = stack.pop() {
+        if b <= a + 1 {
+            continue;
+        }
+        let (Some(&pa), Some(&pb)) = (pts.get(a), pts.get(b)) else {
+            continue;
+        };
+        let (mut far, mut worst) = (a, -1.0f64);
+        for (i, p) in pts.iter().enumerate().take(b).skip(a + 1) {
+            let d = dist_to_segment(*p, pa, pb);
+            if d > worst {
+                (far, worst) = (i, d);
+            }
+        }
+        if worst > tol {
+            if let Some(k) = keep.get_mut(far) {
+                *k = true;
+            }
+            stack.push((a, far));
+            stack.push((far, b));
+        }
+    }
+    (0..n)
+        .zip(&keep)
+        .filter(|(_, k)| **k)
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// The distance from `p` to the segment `a`–`b`, in 3D (upstream's `dist_to_segment`): the
+/// perpendicular's foot when it falls between the ends, and the nearer end's otherwise.
+pub fn dist_to_segment(p: Vec3, a: Vec3, b: Vec3) -> f64 {
+    let (dx, dy, dz) = (b.x - a.x, b.y - a.y, b.z - a.z);
+    let (ax, ay, az) = (p.x - a.x, p.y - a.y, p.z - a.z);
+    let len2 = dx * dx + dy * dy + dz * dz;
+    let t = if len2 > 0.0 {
+        ((ax * dx + ay * dy + az * dz) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let (ex, ey, ez) = (ax - dx * t, ay - dy * t, az - dz * t);
+    (ex * ex + ey * ey + ez * ez).sqrt()
+}
+
 #[cfg(test)]
 mod tests {
     use cad_geom::det;
     use cad_values::{Seg2, Vec2, Vec3};
 
-    use super::{chain_loop, chain_paths, flatten, simplify, ChainError, Path, MAX_CHORDS};
+    use super::{
+        chain_loop, chain_paths, dist_to_segment, flatten, simplify, simplify_indices, ChainError,
+        Path, MAX_CHORDS,
+    };
 
     fn p(x: f64, y: f64) -> Vec2 {
         Vec2::new(x, y)
@@ -661,18 +731,6 @@ mod tests {
         Vec3::new(x, y, z)
     }
 
-    fn dist_to_segment(p: Vec3, a: Vec3, b: Vec3) -> f64 {
-        let (dx, dy, dz) = (b.x - a.x, b.y - a.y, b.z - a.z);
-        let l2 = dx * dx + dy * dy + dz * dz;
-        let t = if l2 == 0.0 {
-            0.0
-        } else {
-            (((p.x - a.x) * dx + (p.y - a.y) * dy + (p.z - a.z) * dz) / l2).clamp(0.0, 1.0)
-        };
-        let (ex, ey, ez) = (p.x - a.x - t * dx, p.y - a.y - t * dy, p.z - a.z - t * dz);
-        (ex * ex + ey * ey + ez * ez).sqrt()
-    }
-
     #[test]
     fn simplify_drops_the_points_a_chord_covers() {
         // Hand-checked: on a straight line the middles are within the tolerance of the
@@ -772,5 +830,50 @@ mod tests {
             i += 1;
         }
         assert_eq!(i, arc.len(), "every point is bracketed by a kept chord");
+    }
+
+    #[test]
+    fn simplifying_keeps_every_point_within_the_tolerance() {
+        // Ported from Carvepath's `simplifying_keeps_every_point_within_the_tolerance`
+        // (crates/engine/tests/ops.rs). Upstream's case was a relief job's passes — arcs
+        // sampled at 0.15 mm; the relief is P1.6's — so the runs here are arcs sampled at
+        // 0.15 mm the same way, plus a straight run. The same assertions: the ends kept, the
+        // middles thinned well, and every point within the tolerance of the kept line through
+        // the points between two kept ones.
+        let tol = 0.02;
+        let arc = |c: (f64, f64), r: f64, from_deg: f64, to_deg: f64, steps: usize, z: f64| {
+            (0..=steps)
+                .map(|i| {
+                    let a = (from_deg + (to_deg - from_deg) * i as f64 / steps as f64).to_radians();
+                    v3(c.0 + r * det::cos(a), c.1 + r * det::sin(a), z)
+                })
+                .collect::<Vec<Vec3>>()
+        };
+        let runs: Vec<Vec<Vec3>> = vec![
+            // A 50 mm radius half turn at 0.15 mm a chord (1048 points).
+            arc((0.0, 0.0), 50.0, 0.0, 180.0, 1047, -1.0),
+            // A 10 mm radius quarter turn at 0.15 mm a chord (105 points).
+            arc((20.0, 20.0), 10.0, 0.0, 90.0, 104, -2.0),
+            // A straight run at 0.1 mm a chord, which thins to its two ends.
+            (0..=100)
+                .map(|i| v3(f64::from(i) * 0.1, 30.0, -1.0))
+                .collect(),
+        ];
+        for pts in &runs {
+            let keep = simplify_indices(pts, tol);
+            assert_eq!(keep.first(), Some(&0));
+            assert_eq!(keep.last(), Some(&(pts.len() - 1)));
+            assert!(
+                keep.len() < pts.len() / 3 || pts.len() < 10,
+                "arcs sampled at 0.15 mm thin well: {} of {}",
+                keep.len(),
+                pts.len()
+            );
+            for w in keep.windows(2) {
+                for p in &pts[w[0]..=w[1]] {
+                    assert!(dist_to_segment(*p, pts[w[0]], pts[w[1]]) <= tol + 1e-12);
+                }
+            }
+        }
     }
 }
