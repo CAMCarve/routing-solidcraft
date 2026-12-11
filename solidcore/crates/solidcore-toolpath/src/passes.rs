@@ -11,7 +11,11 @@
 //!
 //! Deviations: upstream's `[f64; 3]` points are [`Vec3`]s and its `[f64; 2]` offsets [`Vec2`]s.
 //! The formulas, the 1e-9 "same spot" test over all three coordinates, the lift height and the
-//! tick geometry are upstream's.
+//! tick geometry are upstream's. Upstream's only caller (`drawing`, not ported) fed the spacing
+//! from its own point budget, a positive finite value; here [`with_direction_ticks`] is public
+//! API, so a positive finite spacing is required — a zero or negative one would never advance the
+//! tick position and would spend the whole budget piling ticks at the start (the review's finding
+//! 2).
 
 use cad_values::{Vec2, Vec3};
 
@@ -43,12 +47,22 @@ pub fn joined_by_travel(passes: &[Vec<Vec3>], safe_z: f64) -> Vec<Vec3> {
 /// path: tip, one wing, back to the tip, the other wing, back to the tip, so the pass still draws
 /// as one line. Wings lie in the cut plane (XY), `size` mm long, at the tip's depth. Rapids and
 /// plunges get none. At most `budget` ticks are added; it is lowered by the number used.
+///
+/// `spacing` must be positive and finite: a zero or negative one would never advance the tick
+/// position, and the whole budget would be spent piling ticks at the start point (the review's
+/// finding 2). Anything else gives the pass's own points, the budget untouched.
 pub fn with_direction_ticks(pass: &Pass, spacing: f64, size: f64, budget: &mut usize) -> Vec<Vec3> {
     let mut out: Vec<Vec3> = Vec::with_capacity(pass.moves.len());
     let Some(first) = pass.moves.first() else {
         return out;
     };
     out.push(first.to);
+    if !(spacing > 0.0 && spacing.is_finite()) {
+        for m in pass.moves.iter().skip(1) {
+            out.push(m.to);
+        }
+        return out;
+    }
     // The first tick sits half a spacing in, so short closed loops still get one.
     let mut next = spacing / 2.0;
     let mut travelled = 0.0;
@@ -202,5 +216,40 @@ mod tests {
             with_direction_ticks(&plunge, 20.0, 2.0, &mut budget).len(),
             3
         );
+    }
+
+    #[test]
+    fn a_bad_spacing_draws_no_ticks_and_spends_no_budget() {
+        // The review's finding 2: with a zero or negative spacing the tick position never
+        // advances, so the whole budget is spent piling ticks at the start point (a 100 mm pass
+        // with a budget of 1000 gave 5 002 points and an empty budget). A positive finite spacing
+        // is required; anything else gives the pass's own points, the budget untouched.
+        let pass = Pass {
+            moves: vec![
+                Move {
+                    to: v3(0.0, 0.0, -1.0),
+                    rapid: false,
+                },
+                Move {
+                    to: v3(100.0, 0.0, -1.0),
+                    rapid: false,
+                },
+            ],
+        };
+        for spacing in [0.0, -5.0, f64::NAN, f64::INFINITY] {
+            let mut budget = 1000;
+            let pts = with_direction_ticks(&pass, spacing, 2.0, &mut budget);
+            assert_eq!(
+                pts,
+                vec![v3(0.0, 0.0, -1.0), v3(100.0, 0.0, -1.0)],
+                "spacing {spacing} draws the pass's own points"
+            );
+            assert_eq!(budget, 1000, "spacing {spacing} spends no budget");
+        }
+        // A good spacing still ticks, as the oracle above says.
+        let mut budget = 1000;
+        let pts = with_direction_ticks(&pass, 20.0, 2.0, &mut budget);
+        assert_eq!(pts.len(), 27, "five ticks, as the oracle says");
+        assert_eq!(budget, 995);
     }
 }
