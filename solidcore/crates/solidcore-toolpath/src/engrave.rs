@@ -22,7 +22,9 @@
 //! checked no tool (it never called `validate`), and neither does this: the checks are its own,
 //! whose messages are upstream's (in [`EngraveError`]'s `Display`), and the depth and the cut
 //! width also carry `is_finite` (the review's finding: `+∞` depth cut at z = −∞, an infinite
-//! width filled nothing); the V-bit angle's range is
+//! width filled nothing), and the step must be positive and finite whenever a fill is set (the
+//! review's finding: a step of 0 or NaN turns each fill arc into a chord, cutting past the
+//! outline); the V-bit angle's range is
 //! upstream's half-open `1.0..179.0` (1 degree cuts, 179 does not), kept as the parity quirk it
 //! is. Guards where upstream panicked: a closed path's closing point is pushed only when the
 //! path has one (upstream indexed `pts[0]` and panicked on an empty closed path). The fill's
@@ -88,7 +90,8 @@ impl Default for EngraveSpec {
 }
 
 /// Why [`quick_engrave`] refused its parameters or found nothing to engrave. Each message is
-/// upstream's, verbatim.
+/// upstream's, verbatim, except the one the crate adds: `StepNotPositive` (the review's finding
+/// — a bad step gouged the fill's corners).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EngraveError {
     /// The depth is not positive and finite (the review's finding: `+∞` passed and cut at
@@ -100,6 +103,10 @@ pub enum EngraveError {
     VBitAngleOutOfRange,
     /// The fill step-over is outside the range a fill can use.
     FillStepoverOutOfRange,
+    /// The offset's flattening step is not positive and finite (the review's finding: a step of
+    /// 0 or NaN turns each fill arc into a single chord, cutting past the outline at the
+    /// reflex corners).
+    StepNotPositive,
     /// The tool cuts no width at that depth — zero, negative, or infinite (the review's finding:
     /// an infinite width passed and the fill came out empty).
     NoCutWidth,
@@ -118,6 +125,9 @@ impl std::fmt::Display for EngraveError {
             EngraveError::FillStepoverOutOfRange => f.write_str(
                 "quick engrave: fill step-over must be between 0.05 and 1 of the cut width",
             ),
+            EngraveError::StepNotPositive => {
+                f.write_str("quick engrave: the step must be positive and finite")
+            }
             EngraveError::NoCutWidth => {
                 f.write_str("quick engrave: the tool cuts no width at that depth")
             }
@@ -162,6 +172,12 @@ pub fn quick_engrave(
     }
     if p.fill != Fill::None && !(0.05..=1.0).contains(&p.fill_stepover) {
         return Err(EngraveError::FillStepoverOutOfRange);
+    }
+    // The step check profile and pocket use for their offsets (the review's finding: a step of
+    // 0 or NaN turns each fill arc into a single chord, cutting 0.29 mm past the outline at an
+    // L-shape's reflex corner); it is read only when a fill is set.
+    if p.fill != Fill::None && !(p.step > 0.0 && p.step.is_finite()) {
+        return Err(EngraveError::StepNotPositive);
     }
     let z = -p.depth;
     let mut passes = Vec::new();
@@ -391,6 +407,26 @@ mod tests {
                 "quick engrave: fill step-over must be between 0.05 and 1 of the cut width"
             );
         }
+        // The step feeds the fill's offset (the review's finding: 0 or NaN turned each fill
+        // arc into a chord, cutting past the outline at the reflex corners); it is read only
+        // when a fill is set.
+        for step in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let p = EngraveSpec {
+                fill: Fill::Offset,
+                step,
+                ..EngraveSpec::default()
+            };
+            assert_eq!(
+                quick_engrave(&paths, &[], &p).unwrap_err().to_string(),
+                "quick engrave: the step must be positive and finite"
+            );
+        }
+        let p = EngraveSpec {
+            fill: Fill::None,
+            step: 0.0,
+            ..EngraveSpec::default()
+        };
+        assert!(quick_engrave(&paths, &[], &p).is_ok());
         // A cutter with no diameter cuts no width (the width check only runs inside a fill;
         // upstream had no V-bit check here to stop a negative tip, the width check catches
         // either). An infinite diameter passes `> 0` too, and the inset of ∞ gives no fill (the
