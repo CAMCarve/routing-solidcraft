@@ -40,7 +40,7 @@ use super::offset::{side_loops, Side};
 use super::profile::{orient, Direction};
 use super::ramp::ramp_closed;
 use super::region::Region;
-use super::Toolpath;
+use super::{Pass, Toolpath};
 
 /// The V-bit quantities the chamfer and prism read. Upstream's `Tool` is the feature crate's
 /// parameter type (P2.1), with cutting data per material and machine; the operations read only
@@ -252,7 +252,7 @@ pub fn chamfer(regions: &[Region], p: &ChamferSpec) -> Result<Toolpath, ChamferE
                 let Some(pts) = ramp_closed(&ring, -d, -d, 0.0) else {
                     return Err(ChamferError::RampTooShallow);
                 };
-                passes.push(simplify(&pts, 0.002));
+                passes.push(Pass::cut(simplify(&pts, 0.002)));
             }
         }
     }
@@ -268,7 +268,7 @@ mod tests {
     use cad_geom::ring::Ring;
     use cad_values::Vec2;
 
-    use super::{chamfer, chamfer_depth, ChamferSpec, Side, VBitSpec};
+    use super::{chamfer, chamfer_depth, ChamferSpec, Pass, Side, VBitSpec};
     use crate::region::{distance_to_loops, Region};
 
     /// A rectangle's loop, anticlockwise (upstream's `rect`).
@@ -298,7 +298,7 @@ mod tests {
         assert!((chamfer_depth(&p) - 1.0).abs() < 1e-9);
         let op = chamfer(&rect_region(), &p).unwrap();
         assert_eq!(op.passes.len(), 1);
-        for q in op.passes.iter().flatten() {
+        for q in op.passes.iter().flat_map(Pass::points) {
             assert!((q.z + 1.0).abs() < 1e-9);
             let d = distance_to_loops(Vec2::new(q.x, q.y), &[rect(0.0, 0.0, 40.0, 20.0)]);
             assert!(d < 1e-6, "tip on the edge: {d}");
@@ -315,7 +315,7 @@ mod tests {
         };
         let op2 = chamfer(&rect_region(), &p2).unwrap();
         assert_eq!(op2.passes.len(), 2);
-        for q in &op2.passes[0] {
+        for q in op2.passes[0].points() {
             assert!((q.z + 0.5).abs() < 1e-9);
             let outside = !(q.x > 0.0 && q.x < 40.0 && q.y > 0.0 && q.y < 20.0);
             let d = distance_to_loops(Vec2::new(q.x, q.y), &[rect(0.0, 0.0, 40.0, 20.0)]);
@@ -349,7 +349,7 @@ mod tests {
             (op.deepest() - depth).abs() < 1e-9,
             "60° bit, 1 mm wide: {depth:.4} deep"
         );
-        for q in op.passes.iter().flatten() {
+        for q in op.passes.iter().flat_map(Pass::points) {
             assert!(
                 q.x >= 10.0 - 1e-9
                     && q.x <= 20.0 + 1e-9

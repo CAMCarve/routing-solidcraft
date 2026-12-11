@@ -39,7 +39,7 @@ use super::region::{signed_area, Region};
 use super::tabs::{
     apply_ramped_tabs, apply_tabs, ring_length, tab_centres, tab_intervals, tab_slope, TabShape,
 };
-use super::Toolpath;
+use super::{Pass, Toolpath};
 
 /// Which way round the cut the tool travels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -317,7 +317,7 @@ pub fn profile(regions: &[Region], p: &ProfileSpec) -> Result<Toolpath, ProfileE
                 } else {
                     pts
                 };
-                passes.push(simplify(&pts, 0.002));
+                passes.push(Pass::cut(simplify(&pts, 0.002)));
                 prev = depth;
             }
         }
@@ -336,7 +336,7 @@ pub fn profile(regions: &[Region], p: &ProfileSpec) -> Result<Toolpath, ProfileE
                 } else {
                     with_tabs(pts, perimeter, &intervals)
                 };
-                passes.push(simplify(&pts, 0.002));
+                passes.push(Pass::cut(simplify(&pts, 0.002)));
             }
         }
     }
@@ -375,7 +375,8 @@ mod tests {
     use cad_values::{Vec2, Vec3};
 
     use super::{
-        orient, profile, Direction, ProfileError, ProfileSpec, Side, TabShape, ToolSpec, Toolpath,
+        orient, profile, Direction, Pass, ProfileError, ProfileSpec, Side, TabShape, ToolSpec,
+        Toolpath,
     };
     use crate::region::{distance_to_loops, Region};
 
@@ -413,7 +414,7 @@ mod tests {
 
     /// A toolpath's points, every pass's once each (upstream's `pts`).
     fn pts(op: &Toolpath) -> Vec<Vec3> {
-        op.passes.iter().flatten().copied().collect()
+        op.passes.iter().flat_map(Pass::points).copied().collect()
     }
 
     /// The shoelace area of points in the XY plane (upstream's 3D `signed_area`).
@@ -426,21 +427,22 @@ mod tests {
     }
 
     /// Length of a pass's points that stay at height `z` (upstream's `length_at`).
-    fn length_at(pass: &[Vec3], z: f64) -> f64 {
-        pass.windows(2)
-            .filter(|w| (w[0].z - z).abs() < 1e-9 && (w[1].z - z).abs() < 1e-9)
-            .map(|w| det::hypot(w[1].x - w[0].x, w[1].y - w[0].y))
+    fn length_at(pass: &Pass, z: f64) -> f64 {
+        pass.moves
+            .windows(2)
+            .filter(|w| (w[0].to.z - z).abs() < 1e-9 && (w[1].to.z - z).abs() < 1e-9)
+            .map(|w| det::hypot(w[1].to.x - w[0].to.x, w[1].to.y - w[0].to.y))
             .sum()
     }
 
     /// The stretches of a pass held up over tabs (above `floor`), each as its points (upstream's
     /// `tab_runs`).
-    fn tab_runs(pass: &[Vec3], floor: f64) -> Vec<Vec<Vec3>> {
+    fn tab_runs(pass: &Pass, floor: f64) -> Vec<Vec<Vec3>> {
         let mut runs: Vec<Vec<Vec3>> = Vec::new();
         let mut run: Vec<Vec3> = Vec::new();
-        for q in pass {
-            if q.z > floor + 1e-6 {
-                run.push(*q);
+        for m in &pass.moves {
+            if m.to.z > floor + 1e-6 {
+                run.push(m.to);
             } else if !run.is_empty() {
                 runs.push(std::mem::take(&mut run));
             }
@@ -470,8 +472,8 @@ mod tests {
         op.passes
             .iter()
             .map(|pass| {
-                let deepest = pass.iter().map(|q| -q.z).fold(0.0, f64::max);
-                let right = pass.iter().all(|q| q.x > 50.0);
+                let deepest = pass.points().map(|q| -q.z).fold(0.0, f64::max);
+                let right = pass.points().all(|q| q.x > 50.0);
                 ((deepest * 1000.0).round() / 1000.0, right)
             })
             .collect()
@@ -663,9 +665,9 @@ mod tests {
         let hole_pass = op
             .passes
             .iter()
-            .find(|pass| pass.iter().all(|q| q.x > 10.0 && q.x < 30.0))
+            .find(|pass| pass.points().all(|q| q.x > 10.0 && q.x < 30.0))
             .expect("a pass in the hole");
-        for q in hole_pass {
+        for q in hole_pass.points() {
             let d = distance_to_loops(v2(q.x, q.y), &[rect(15.0, 7.0, 25.0, 13.0)]);
             assert!(
                 q.x > 15.0 && q.x < 25.0 && q.y > 7.0 && q.y < 13.0 && (d - 1.5).abs() < 0.01,
@@ -687,24 +689,25 @@ mod tests {
         };
         let op = profile(&rect_region(), &p).unwrap();
         let last = &op.passes[2];
-        let low: Vec<_> = last.iter().filter(|q| (q.z + 6.0).abs() < 1e-9).collect();
-        let tab: Vec<_> = last.iter().filter(|q| (q.z + 4.0).abs() < 1e-9).collect();
+        let low: Vec<_> = last.points().filter(|q| (q.z + 6.0).abs() < 1e-9).collect();
+        let tab: Vec<_> = last.points().filter(|q| (q.z + 4.0).abs() < 1e-9).collect();
         assert!(
             !low.is_empty() && !tab.is_empty(),
             "final pass dips to -6 and lifts to -4 over tabs"
         );
         // Total lifted length = 4 tabs x (5 mm tab + 3 mm tool).
         let lifted: f64 = last
+            .moves
             .windows(2)
-            .filter(|w| (w[0].z + 4.0).abs() < 1e-9 && (w[1].z + 4.0).abs() < 1e-9)
-            .map(|w| det::hypot(w[1].x - w[0].x, w[1].y - w[0].y))
+            .filter(|w| (w[0].to.z + 4.0).abs() < 1e-9 && (w[1].to.z + 4.0).abs() < 1e-9)
+            .map(|w| det::hypot(w[1].to.x - w[0].to.x, w[1].to.y - w[0].to.y))
             .sum();
         assert!(
             (lifted - 32.0).abs() < 0.05,
             "lifted {lifted:.3} mm, want 32"
         );
         // Earlier passes (above the tab top) are not touched.
-        assert!(op.passes[0].iter().all(|q| (q.z + 2.0).abs() < 1e-9));
+        assert!(op.passes[0].points().all(|q| (q.z + 2.0).abs() < 1e-9));
     }
 
     #[test]
@@ -820,11 +823,12 @@ mod tests {
             profile(&rect_region(), &flat).unwrap(),
             profile(&rect_region(), &ramped).unwrap(),
         );
-        let vertical = |pass: &[Vec3]| {
-            pass.windows(2)
+        let vertical = |pass: &Pass| {
+            pass.moves
+                .windows(2)
                 .filter(|w| {
-                    det::hypot(w[0].x - w[1].x, w[0].y - w[1].y) < 1e-9
-                        && (w[0].z - w[1].z).abs() > 1e-9
+                    det::hypot(w[0].to.x - w[1].to.x, w[0].to.y - w[1].to.y) < 1e-9
+                        && (w[0].to.z - w[1].to.z).abs() > 1e-9
                 })
                 .count()
         };
@@ -847,8 +851,8 @@ mod tests {
         // The ramps go down no faster than the plunge rate (feed 1000, plunge 300 mm/min), and
         // they are there: the steepest move is that steep.
         let mut steepest: f64 = 0.0;
-        for w in r.passes[2].windows(2) {
-            let (a, b) = (w[0], w[1]);
+        for w in r.passes[2].moves.windows(2) {
+            let (a, b) = (&w[0].to, &w[1].to);
             let len = det::hypot(det::hypot(b.x - a.x, b.y - a.y), b.z - a.z);
             if len > 1e-9 {
                 steepest = steepest.max((a.z - b.z) / len * tool.feed);
@@ -863,7 +867,7 @@ mod tests {
             r.passes[..2]
                 .iter()
                 .zip(&f.passes[..2])
-                .all(|(a, b)| a.len() == b.len()),
+                .all(|(a, b)| a.moves.len() == b.moves.len()),
             "passes above the tab top are untouched"
         );
         // The ramps take room: 5 + 3 mm on top plus 2 / 0.31 mm each side, 20.7 mm in all. A
@@ -900,7 +904,7 @@ mod tests {
         assert!(op.warnings.is_empty(), "{:?}", op.warnings);
         for pass in &op.passes[2..] {
             // Below the tab top only between tabs, and the tabs' full height is there on every pass.
-            assert!(pass.iter().all(|q| q.z >= -6.0 - 1e-9 && q.z <= 0.0));
+            assert!(pass.points().all(|q| q.z >= -6.0 - 1e-9 && q.z <= 0.0));
             assert!(
                 length_at(pass, -4.0) > 3.0 * 8.0 - 0.1,
                 "{:.3}",
@@ -909,10 +913,13 @@ mod tests {
         }
         let last = op.passes.last().unwrap();
         assert!(
-            last.windows(2)
-                .all(|w| det::hypot(w[0].x - w[1].x, w[0].y - w[1].y) > 1e-9
-                    || (w[0].z - w[1].z).abs() < 1e-9
-                    || w[0].z > -4.0 - 1e-9),
+            last.moves
+                .windows(2)
+                .all(
+                    |w| det::hypot(w[0].to.x - w[1].to.x, w[0].to.y - w[1].to.y) > 1e-9
+                        || (w[0].to.z - w[1].to.z).abs() < 1e-9
+                        || w[0].to.z > -4.0 - 1e-9
+                ),
             "the final pass only moves straight down on its way in"
         );
     }
@@ -1042,8 +1049,8 @@ mod tests {
         let op = profile(&rect_region(), &p).unwrap();
         assert_eq!(op.passes.len(), 4, "three passes down, then the final pass");
         let edge = vec![rect(0.0, 0.0, 40.0, 20.0)];
-        let off = |pass: &[Vec3]| {
-            pass.iter()
+        let off = |pass: &Pass| {
+            pass.points()
                 .map(|q| distance_to_loops(v2(q.x, q.y), &edge))
                 .fold(0.0_f64, f64::max)
         };
@@ -1060,11 +1067,11 @@ mod tests {
             "the final pass is on the part's size"
         );
         assert!(
-            last.iter().all(|q| (q.z + 6.0).abs() < 1e-9),
+            last.points().all(|q| (q.z + 6.0).abs() < 1e-9),
             "the final pass is all at full depth"
         );
         // Same direction as the rest: climb, outside, clockwise.
-        assert!(area_xy(last) < 0.0);
+        assert!(area_xy(&last.points().copied().collect::<Vec<Vec3>>()) < 0.0);
     }
 
     #[test]
@@ -1082,12 +1089,13 @@ mod tests {
         let op = profile(&rect_region(), &p).unwrap();
         assert_eq!(op.passes.len(), 4);
         // The tabs' centres, from the deepest pass down and from the final pass, lie side by side.
-        let centres = |pass: &[Vec3]| -> Vec<Vec2> {
+        let centres = |pass: &Pass| -> Vec<Vec2> {
             let mut out = Vec::new();
             let mut run: Vec<Vec3> = Vec::new();
-            for q in pass {
+            for m in &pass.moves {
+                let q = m.to;
                 if (q.z + 4.0).abs() < 1e-9 {
-                    run.push(*q);
+                    run.push(q);
                 } else if !run.is_empty() {
                     let (a, b) = (run[0], run[run.len() - 1]);
                     out.push(v2((a.x + b.x) / 2.0, (a.y + b.y) / 2.0));
@@ -1355,8 +1363,8 @@ mod tests {
         let op = profile(&rect_region(), &p).unwrap();
         let slope = det::tan(5f64.to_radians());
         for pass in &op.passes {
-            for w in pass.windows(2) {
-                let (a, b) = (w[0], w[1]);
+            for w in pass.moves.windows(2) {
+                let (a, b) = (&w[0].to, &w[1].to);
                 let h = det::hypot(b.x - a.x, b.y - a.y);
                 assert!(
                     a.z - b.z <= h * slope + 1e-6,
@@ -1365,7 +1373,7 @@ mod tests {
             }
         }
         assert_eq!(
-            op.passes[1][0].z, -2.0,
+            op.passes[1].moves[0].to.z, -2.0,
             "second pass starts where the first left off"
         );
     }
