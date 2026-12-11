@@ -16,10 +16,15 @@
 //! Deviations: upstream's `Tool` is the feature crate's parameter type (P2.1), carrying every
 //! kind (laser, drill, thread mill) and its cutting data; a [`Cutter`] carries only the diameter
 //! and the shape the 3D maths reads. Upstream's end mill, drill and thread mill all fall to the
-//! flat branch of `profile_height`; here they are [`CutterShape::Flat`]. The kind checks are
-//! upstream's, with upstream's messages; the crate adds the finiteness each check lacked (an
-//! infinite corner radius or tip passed `>= 0`), and a V-bit's tip diameter must not be
-//! negative, as [`VBitSpec::validate`](crate::VBitSpec::validate) requires since P1.3.
+//! flat branch of `profile_height`; here they are [`CutterShape::Flat`]. The shape checks are
+//! `Tool::validate`'s, with its messages; the diameter's message is the 3D operations' own
+//! ("tool diameter must be above 0", upstream `relief.rs`'s `finishing` and `roughing`), as a
+//! [`Cutter`] is only theirs. The crate adds what the checks lacked: an infinite diameter or
+//! tapered tip radius is refused (upstream's `> 0` let infinity through; the corner radius needs
+//! nothing more, its `<= radius` refuses infinity already); a V-bit's diameter must be above 0
+//! too (upstream's `validate` exempted V-bits, whose profile then fell back to a 1e-9 mm radius);
+//! and a V-bit's tip diameter must not be negative, as
+//! [`VBitSpec::validate`](crate::VBitSpec::validate) requires since P1.3.
 
 use cad_geom::det;
 
@@ -269,17 +274,24 @@ mod tests {
     #[test]
     fn bad_cutters_are_refused_with_upstreams_messages() {
         // Not ported: Carvepath never tested `Tool::validate`'s shape checks. Each message is
-        // upstream's, prefixed with the operation; the finiteness is the crate's.
+        // upstream's, prefixed with the operation; the finiteness, and the V-bit's diameter, are
+        // the crate's.
         let check = |diameter: f64, shape: CutterShape| {
             Cutter { diameter, shape }
                 .validate("3D roughing")
                 .map_err(|e| e.to_string())
         };
+        let v60 = CutterShape::VBit {
+            angle_deg: 60.0,
+            tip_diameter: 0.0,
+        };
         for d in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-            assert_eq!(
-                check(d, CutterShape::Flat).unwrap_err(),
-                "3D roughing: tool diameter must be above 0"
-            );
+            for shape in [CutterShape::Flat, v60] {
+                assert_eq!(
+                    check(d, shape).unwrap_err(),
+                    "3D roughing: tool diameter must be above 0"
+                );
+            }
         }
         for rc in [-0.1, 3.1, f64::NAN, f64::INFINITY] {
             assert_eq!(

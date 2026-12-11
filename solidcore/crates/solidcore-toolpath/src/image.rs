@@ -180,6 +180,9 @@ pub enum ImageError {
     TooNarrow,
     /// More points than [`MAX_PHOTO_POINTS`] (the crate's own).
     TooManyPoints,
+    /// The resolution is too fine to coarsen to the sample cap: a subnormal number (the crate's
+    /// own: upstream overflowed).
+    ResolutionTooFine,
     /// Nothing to carve: white throughout.
     AllWhite,
 }
@@ -198,6 +201,7 @@ impl std::fmt::Display for ImageError {
             ImageError::SpacingNotPositive => "line spacing must be above 0",
             ImageError::MinDepthOutOfRange => "min_depth must be between 0 and the black depth",
             ImageError::TooNarrow => "the image is narrower than one line spacing",
+            ImageError::ResolutionTooFine => "the resolution is too fine to sample at",
             ImageError::TooManyPoints => {
                 "the image needs too many points at this line spacing: widen the spacing or shrink the image"
             }
@@ -315,7 +319,13 @@ impl ImageRelief {
                 .max(0.02)
         };
         while ((w / res).floor() + 1.0) * ((h / res).floor() + 1.0) > MAX_SAMPLES as f64 {
-            res *= 1.1;
+            // A subnormal resolution doesn't grow when multiplied by 1.1 (5e-324 * 1.1 is
+            // 5e-324): refuse rather than loop for ever.
+            let next = res * 1.1;
+            if next <= res {
+                return Err(ImageError::ResolutionTooFine);
+            }
+            res = next;
         }
         let nx = (w / res).floor() as usize + 1;
         let ny = (h / res).floor() as usize + 1;
@@ -840,7 +850,7 @@ mod tests {
             }),
             "the image is narrower than one line spacing"
         );
-        // A hair-thin spacing on a metre-wide image: 1e9 lines.
+        // A hair-thin spacing on a metre-wide image: the 2:1 image is 500 mm high, so 5e8 lines.
         assert_eq!(
             err(PhotoSpec {
                 line_spacing: 1e-6,
@@ -894,5 +904,9 @@ mod tests {
         // A tiny explicit resolution is coarsened to the sample cap.
         let hm = r.heightmap(&g, 1e-6, 1.0, 0.0, 3.0).unwrap();
         assert!(hm.nx * hm.ny <= crate::heightmap::MAX_SAMPLES);
+        // A subnormal one can't be coarsened (5e-324 * 1.1 is 5e-324): refused, not a hang.
+        for res in [5e-324, 4.0 * 5e-324] {
+            assert_eq!(rel(&r, res, 0.0), ImageError::ResolutionTooFine);
+        }
     }
 }
