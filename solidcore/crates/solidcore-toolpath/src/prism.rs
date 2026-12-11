@@ -238,4 +238,30 @@ mod tests {
             "prism: V-bit angle must be between 1 and 179 degrees",
         );
     }
+
+    #[test]
+    fn prism_refuses_a_bad_step() {
+        // Not ported from upstream: the step refusal is the chamfer's (the review's
+        // finding: a bad step turns each offset arc into a single chord, gouging the
+        // part's corners), and the prism inherits it through `PrismError::Chamfer`,
+        // with the chamfer's own message.
+        let regions = vec![Region {
+            outer: rect(0.0, 0.0, 10.0, 10.0),
+            holes: vec![],
+        }];
+        for step in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let e = prism(
+                &regions,
+                &PrismSpec {
+                    step,
+                    ..PrismSpec::default()
+                },
+            )
+            .unwrap_err();
+            assert_eq!(
+                e.to_string(),
+                "chamfer: the step must be positive and finite"
+            );
+        }
+    }
 }
