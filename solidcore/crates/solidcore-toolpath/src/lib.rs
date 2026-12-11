@@ -21,13 +21,17 @@
 //! V-carve, its depth from the medial axis — [`max_inscribed_radius`] is the one radius the
 //! axis gives), [`chamfer`] with [`chamfer_depth`], [`ChamferSpec`] and [`VBitSpec`], [`prism`]
 //! with [`PrismSpec`], [`inlay`] with [`InlaySpec`] and [`inlay_male_regions`] (the pocket and
-//! the plug), [`joined_by_travel`] (passes to the one line the machine draws), and
+//! the plug), [`joined_by_travel`] (passes to the one line the machine draws),
+//! [`with_direction_ticks`] (direction ticks to draw into a pass), [`fit_arc`] (the longest arc
+//! on a run of points, its G2/G3 way from the turning sense), [`simplify_indices`] with
+//! [`dist_to_segment`] (the indices a chord covers, and the point-to-segment distance), and
 //! [`distance_to_loops`].
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
 mod ob;
 
+mod arcs;
 mod chamfer;
 mod curve;
 mod depth;
@@ -48,8 +52,11 @@ mod thread;
 mod toolpath;
 mod vcarve;
 
+pub use arcs::{fit_arc, ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM};
 pub use chamfer::{chamfer, chamfer_depth, ChamferError, ChamferSpec, VBitError, VBitSpec};
-pub use curve::{chain_loop, chain_paths, flatten, simplify, ChainError, Path};
+pub use curve::{
+    chain_loop, chain_paths, dist_to_segment, flatten, simplify, simplify_indices, ChainError, Path,
+};
 pub use depth::pass_depths;
 pub use drill::{drill, DrillError, DrillSpec};
 pub use engrave::{cut_width, quick_engrave, EngraveError, EngraveSpec, Fill};
@@ -59,7 +66,7 @@ pub use inlay::{
 };
 pub use medial::{max_inscribed_radius, TriangulationError};
 pub use offset::{concentric_loops, inset, side_loops, Side, ToolSpec};
-pub use passes::joined_by_travel;
+pub use passes::{joined_by_travel, with_direction_ticks};
 pub use pocket::{
     link_stays_in, pocket, raster_paths, region_loops_contain, start_nearest, stay_down, Piece,
     PocketError, PocketSpec, PocketStyle,
