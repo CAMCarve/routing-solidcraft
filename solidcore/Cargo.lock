@@ -737,6 +737,7 @@ dependencies = [
  "cad-geom",
  "cad-values",
  "cavalier_contours",
+ "spade",
 ]
 
 [[package]]

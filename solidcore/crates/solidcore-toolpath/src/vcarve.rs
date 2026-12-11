@@ -1,0 +1,784 @@
+//! V-carving: the depth a [`VCarveSpec`]'s bit cuts at every point of a region's medial axis,
+//! with flat-area clearing where the depth cap stops the bit from reaching the edges.
+//!
+//! Upstream: `CAMCarve/carvepath` `crates/engine/src/lib.rs` (`Params`, `Toolpath`, `Stats`,
+//! `validate`, `vcarve_regions`, `order_passes`) — the V-carve maths, minus the sketch input the
+//! plugin's JSON carried.
+//!
+//! | Rust             | Upstream              |
+//! |------------------|-----------------------|
+//! | [`VCarveSpec`]   | `Params`              |
+//! | [`VCarveError`]  | the validate `Error`  |
+//! | [`VCarveResult`] | `Toolpath`            |
+//! | [`VCarveStats`]  | `Stats`               |
+//! | [`vcarve_regions`] | `vcarve_regions`    |
+//!
+//! Deviations: upstream's `[f64; 2]`/`[f64; 3]` points are [`Vec2`]s/`Vec3`s and its loops are
+//! [`Ring`]s. Upstream's v-carve `Toolpath` is not this crate's [`Toolpath`](crate::Toolpath)
+//! (one CAM operation: passes and warnings), so the result is [`VCarveResult`]. Upstream's
+//! `vcarve(sketch, params)`
+//! wrapper validated, chained the sketch's profiles and set `stats.skipped_counters`; the crate
+//! has no sketch type, so the caller composes [`inked_regions`](super::region::inked_regions)
+//! with [`vcarve_regions`] and sets the count itself. Upstream's `Params` also carried the
+//! machine's quantities (safe Z, feeds, rpm), which the G-code stage (P2.3) and the feature
+//! crate's (P2.1) own parameters carry; this spec carries the geometry.
+//!
+//! [`ramp_angle_deg`] is validated here, as upstream's `validate` checks it, but [`vcarve_regions`]
+//! never reads it: the ramp it sets is the G-code stage's ([`ramp_loop`], already public).
+//!
+//! The checks are upstream's negated comparisons: `!(x > 0.0)` refuses NaN too (`x <= 0.0`
+//! would not), and each also refuses an infinity, where upstream let one through to the offset,
+//! which panicked on a debug assertion and gave nothing in a release one (as in
+//! [`ToolSpec::validate`](super::offset::ToolSpec::validate)). Upstream's messages read the same
+//! for an infinity.
+
+use cad_geom::det;
+use cad_geom::ring::Ring;
+use cad_geom::vec_geom::Vec2Geom;
+use cad_values::{Vec2, Vec3};
+
+use super::curve::simplify;
+use super::medial::{chains, medial_axis, prune, TriangulationError};
+use super::offset::{concentric_loops, inset};
+use super::region::{seg_dist, Region};
+
+/// The V-carve operation's parameters: upstream's `Params` without the machine's quantities
+/// (safe Z, feeds, rpm — the feature crate's operation parameters carry those, P2.1). The
+/// defaults are upstream's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VCarveSpec {
+    /// Included angle of the V-bit, degrees (60, 90, …).
+    pub bit_angle_deg: f64,
+    /// Deepest the bit may go, mm (positive). Wider areas are left flat-capped.
+    pub max_depth: f64,
+    /// Boundary sampling step, mm. Smaller = more accurate, slower.
+    pub step: f64,
+    /// Leaf branches shorter than this are pruned as sampling noise, mm.
+    pub spur_len: f64,
+    /// Polyline simplification tolerance, mm.
+    pub simplify_tol: f64,
+    /// Flat end mill diameter for clearing the floor where `max_depth` caps the V-bit, mm.
+    /// 0 = no clearing (the V-bit alone, flat-capped).
+    pub flat_tool_diameter: f64,
+    /// Clearing step-over as a fraction of the flat tool's diameter.
+    pub stepover: f64,
+    /// Clearing depth per layer, mm. 0 = the full depth in one layer.
+    pub stepdown: f64,
+    /// Highest ridge the V-bit may leave on a floor the end mill can't reach (narrower than
+    /// the end mill), mm. Sets the spacing of extra V-bit floor passes. 0 = no extra passes.
+    pub floor_ridge: f64,
+    /// End mill entry: ramp down along each clearing loop at this angle, degrees from
+    /// horizontal. 0 = plunge straight down. Read by the G-code stage's [`ramp_loop`], and
+    /// validated here as upstream's `validate` does.
+    pub ramp_angle_deg: f64,
+}
+
+impl Default for VCarveSpec {
+    /// Upstream's `Params::default()`.
+    fn default() -> Self {
+        VCarveSpec {
+            bit_angle_deg: 60.0,
+            max_depth: 3.0,
+            step: 0.15,
+            spur_len: 0.45,
+            simplify_tol: 0.005,
+            flat_tool_diameter: 0.0,
+            stepover: 0.4,
+            stepdown: 0.0,
+            floor_ridge: 0.1,
+            ramp_angle_deg: 3.0,
+        }
+    }
+}
+
+// The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
+// would not), as in solidcore-kernel's sheet.rs.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+impl VCarveSpec {
+    /// Upstream's `validate`: the parameter limits, in upstream's order and with upstream's
+    /// messages.
+    pub fn validate(&self) -> Result<(), VCarveError> {
+        if !(1.0..179.0).contains(&self.bit_angle_deg) {
+            return Err(VCarveError::BitAngleOutOfRange);
+        }
+        if !(self.max_depth > 0.0
+            && self.max_depth.is_finite()
+            && self.step > 0.0
+            && self.step.is_finite())
+        {
+            return Err(VCarveError::MaxDepthOrStepNotPositive);
+        }
+        if !(self.flat_tool_diameter >= 0.0
+            && self.flat_tool_diameter.is_finite()
+            && self.stepdown >= 0.0
+            && self.stepdown.is_finite())
+        {
+            return Err(VCarveError::FlatToolOrStepdownNegative);
+        }
+        if !(0.0..=45.0).contains(&self.ramp_angle_deg) {
+            return Err(VCarveError::RampAngleOutOfRange);
+        }
+        if self.flat_tool_diameter > 0.0 && !(0.05..=0.95).contains(&self.stepover) {
+            return Err(VCarveError::StepoverOutOfRange);
+        }
+        Ok(())
+    }
+}
+
+/// Why [`vcarve_regions`] refused its parameters: upstream's `validate` messages, verbatim,
+/// plus the triangulation's own refusal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VCarveError {
+    /// The bit angle is not between 1 and 179 degrees.
+    BitAngleOutOfRange,
+    /// `max_depth` or `step` is not positive.
+    MaxDepthOrStepNotPositive,
+    /// `flat_tool_diameter` or `stepdown` is negative.
+    FlatToolOrStepdownNegative,
+    /// The ramp angle is not between 0 (plunge) and 45 degrees.
+    RampAngleOutOfRange,
+    /// The step-over is not between 0.05 and 0.95 of the flat tool's diameter.
+    StepoverOutOfRange,
+    /// A region's boundary refused the triangulation.
+    Triangulation(TriangulationError),
+}
+
+impl std::fmt::Display for VCarveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let m = match self {
+            VCarveError::BitAngleOutOfRange => "bit angle must be between 1 and 179 degrees",
+            VCarveError::MaxDepthOrStepNotPositive => "max_depth and step must be positive",
+            VCarveError::FlatToolOrStepdownNegative => {
+                "flat_tool_diameter and stepdown must not be negative"
+            }
+            VCarveError::RampAngleOutOfRange => {
+                "ramp_angle_deg must be between 0 (plunge) and 45 degrees"
+            }
+            VCarveError::StepoverOutOfRange => {
+                "stepover must be between 0.05 and 0.95 of the flat tool's diameter"
+            }
+            VCarveError::Triangulation(e) => return write!(f, "{e}"),
+        };
+        f.write_str(m)
+    }
+}
+
+impl std::error::Error for VCarveError {}
+
+/// What a V-carve cut, for the feature crate to post and the preview to draw: the V-bit's
+/// passes (ordered to shorten the rapids between them), the flat end mill's clearing loops (cut
+/// before the V-bit), the region boundaries the passes trace, and the stats.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VCarveResult {
+    /// The V-bit's passes, in cutting order, each as its points once each (z ≤ 0).
+    pub passes: Vec<Vec<Vec3>>,
+    /// The flat end mill's passes (closed loops, one per layer), cut before the V-bit.
+    pub clearing: Vec<Vec<Vec3>>,
+    /// The boundary loops actually carved, for previews.
+    pub loops: Vec<Ring<Vec2>>,
+    /// The counts and lengths below.
+    pub stats: VCarveStats,
+}
+
+/// The V-carve's counts and lengths.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct VCarveStats {
+    /// Regions carved.
+    pub regions: usize,
+    /// Profiles nested an odd number of times (the counter of an "O"), left uncut. The caller
+    /// sets this from [`inked_regions`](super::region::inked_regions)'s count, as upstream's
+    /// `vcarve` did.
+    pub skipped_counters: usize,
+    /// V-bit passes.
+    pub passes: usize,
+    /// Points across all V-bit passes.
+    pub points: usize,
+    /// Total V-bit cutting length, mm.
+    pub cut_length_mm: f64,
+    /// Deepest point cut, mm below the top.
+    pub deepest_mm: f64,
+    /// Medial-axis points whose depth was capped at `max_depth`.
+    pub clamped_points: usize,
+    /// Clearing passes.
+    pub clearing_passes: usize,
+    /// Total clearing cutting length, mm.
+    pub clearing_length_mm: f64,
+}
+
+/// The length of one pass: the sum of its segments, as the G-code stage draws them.
+fn path_length(pts: &[Vec3]) -> f64 {
+    pts.windows(2)
+        .map(|w| match w {
+            [a, b] => Vec2::new(a.x, a.y).dist(Vec2::new(b.x, b.y)),
+            _ => 0.0,
+        })
+        .sum()
+}
+
+/// V-carve the given regions: each one's medial axis pruned of sampling spurs, its centreline
+/// cut at the depth the bit's cone gives (capped at `max_depth`), and — when a flat end mill is
+/// set — its floor pocketed by the end mill and traced at the capped depth by the V-bit, with
+/// extra V-bit passes over the floor the end mill can't reach.
+pub fn vcarve_regions(regions: &[Region], p: &VCarveSpec) -> Result<VCarveResult, VCarveError> {
+    p.validate()?;
+    let tan_half = det::tan(p.bit_angle_deg.to_radians() / 2.0);
+    let mut stats = VCarveStats::default();
+    let mut passes = Vec::new();
+    let mut clearing_passes: Vec<Vec<Vec3>> = Vec::new();
+    let mut carved = Vec::new();
+
+    for region in regions {
+        let mut axis = medial_axis(region).map_err(VCarveError::Triangulation)?;
+        prune(&mut axis, p.spur_len);
+
+        // Flat-area clearing: the floor is the region inset by w (where the capped V-bit meets
+        // the walls); the end mill pockets it.
+        let w = p.max_depth * tan_half;
+        let r = p.flat_tool_diameter / 2.0;
+        let mut pocketed = false;
+        if r > 0.0 {
+            let floor = inset(&region.outer, &region.holes, w, p.step);
+            if !floor.is_empty() {
+                let mill_loops = concentric_loops(
+                    &region.outer,
+                    &region.holes,
+                    w,
+                    r,
+                    p.stepover * p.flat_tool_diameter,
+                    p.step,
+                );
+                pocketed = !mill_loops.is_empty();
+                let layers = if p.stepdown > 0.0 {
+                    (p.max_depth / p.stepdown).ceil().max(1.0) as usize
+                } else {
+                    1
+                };
+                for k in 1..=layers {
+                    let z = -p.max_depth * k as f64 / layers as f64;
+                    for l in &mill_loops {
+                        let mut pass: Vec<Vec3> =
+                            l.iter().map(|q| Vec3::new(q.x, q.y, z)).collect();
+                        // The loop closes on its first point, as upstream's pass did.
+                        if let Some(&first) = pass.first() {
+                            pass.push(first);
+                        }
+                        clearing_passes.push(simplify(&pass, p.simplify_tol));
+                    }
+                }
+                // The V-bit traces the floor's edge at full depth: it cuts the walls to the
+                // outline and the floor's corners the end mill can't reach.
+                for l in &floor {
+                    let mut pass: Vec<Vec3> = l
+                        .iter()
+                        .map(|q| Vec3::new(q.x, q.y, -p.max_depth))
+                        .collect();
+                    if let Some(&first) = pass.first() {
+                        pass.push(first);
+                    }
+                    passes.push(simplify(&pass, p.simplify_tol));
+                }
+                // Floor the end mill can't reach lies within r of the floor's edge. Cover it
+                // with V-bit offsets spaced so the ridges between tip passes stay under
+                // floor_ridge; skip what the end mill cleared.
+                if p.floor_ridge > 0.0 {
+                    let spacing = 2.0 * p.floor_ridge * tan_half;
+                    let segs: Vec<(Vec2, Vec2)> = mill_loops
+                        .iter()
+                        .flat_map(|l| l.edges().map(|(a, b)| (*a, *b)))
+                        .collect();
+                    let cleared =
+                        |q: Vec2| segs.iter().any(|(a, b)| seg_dist(q, *a, *b) <= r - 1e-3);
+                    let mut k = 1;
+                    while f64::from(k) * spacing < r {
+                        let band = inset(
+                            &region.outer,
+                            &region.holes,
+                            w + f64::from(k) * spacing,
+                            p.step,
+                        );
+                        if band.is_empty() {
+                            break;
+                        }
+                        for l in &band {
+                            let mut ring: Vec<Vec2> = l.to_vec();
+                            if let Some(&first) = l.first() {
+                                ring.push(first);
+                            }
+                            let mut run: Vec<Vec3> = Vec::new();
+                            for q in ring {
+                                if cleared(q) {
+                                    if run.len() >= 2 {
+                                        passes.push(simplify(&run, p.simplify_tol));
+                                    }
+                                    run.clear();
+                                } else {
+                                    run.push(Vec3::new(q.x, q.y, -p.max_depth));
+                                }
+                            }
+                            if run.len() >= 2 {
+                                passes.push(simplify(&run, p.simplify_tol));
+                            }
+                        }
+                        k += 1;
+                    }
+                }
+            }
+        }
+        // Centreline points inside the pocketed area are redundant: trim them.
+        let trimmed =
+            |n: usize| pocketed && axis.radius.get(n).copied().unwrap_or_default() >= w + r - 1e-9;
+        for ch in chains(&axis) {
+            let mut run: Vec<Vec3> = Vec::new();
+            let mut flush = |run: &mut Vec<Vec3>| {
+                let pts = simplify(run, p.simplify_tol);
+                if pts.len() >= 2 {
+                    passes.push(pts);
+                }
+                run.clear();
+            };
+            for &n in &ch {
+                if trimmed(n) {
+                    flush(&mut run);
+                    continue;
+                }
+                let mut z = axis.radius.get(n).copied().unwrap_or_default() / tan_half;
+                if z > p.max_depth {
+                    z = p.max_depth;
+                    stats.clamped_points += 1;
+                }
+                stats.deepest_mm = stats.deepest_mm.max(z);
+                let pos = axis.pos.get(n).copied().unwrap_or_default();
+                run.push(Vec3::new(pos.x, pos.y, -z));
+            }
+            flush(&mut run);
+        }
+        if pocketed {
+            stats.deepest_mm = stats.deepest_mm.max(p.max_depth);
+        }
+        carved.extend(region.loops().cloned());
+        stats.regions += 1;
+    }
+    let passes = order_passes(passes);
+    stats.passes = passes.len();
+    stats.points = passes.iter().map(Vec::len).sum();
+    stats.cut_length_mm = passes.iter().map(|p| path_length(p)).sum();
+    stats.clearing_passes = clearing_passes.len();
+    stats.clearing_length_mm = clearing_passes.iter().map(|p| path_length(p)).sum();
+    Ok(VCarveResult {
+        passes,
+        clearing: clearing_passes,
+        loops: carved,
+        stats,
+    })
+}
+
+/// Greedy ordering of passes to shorten rapid moves; passes may be reversed.
+pub(crate) fn order_passes(mut passes: Vec<Vec<Vec3>>) -> Vec<Vec<Vec3>> {
+    passes.retain(|p| !p.is_empty());
+    let mut out = Vec::with_capacity(passes.len());
+    let mut at = Vec2::new(0.0, 0.0);
+    while !passes.is_empty() {
+        let (mut best, mut best_d, mut rev) = (0, f64::INFINITY, false);
+        for (i, p) in passes.iter().enumerate() {
+            let (Some(s), Some(e)) = (p.first().copied(), p.last().copied()) else {
+                continue;
+            };
+            let ds = at.dist(Vec2::new(s.x, s.y));
+            let de = at.dist(Vec2::new(e.x, e.y));
+            if ds < best_d {
+                (best, best_d, rev) = (i, ds, false);
+            }
+            if de < best_d {
+                (best, best_d, rev) = (i, de, true);
+            }
+        }
+        let mut p = passes.swap_remove(best);
+        if rev {
+            p.reverse();
+        }
+        if let Some(&e) = p.last() {
+            at = Vec2::new(e.x, e.y);
+        }
+        out.push(p);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use cad_geom::det;
+    use cad_values::{Seg2, Vec2, Vec3};
+
+    use super::{vcarve_regions, VCarveSpec};
+    use crate::ob::{ob_profiles, ob_regions};
+    use crate::region::{inked_regions, seg_dist, Region, SketchProfile};
+
+    fn v2(x: f64, y: f64) -> Vec2 {
+        Vec2::new(x, y)
+    }
+
+    /// Upstream's `rect_sketch`: a 20 x 4 mm rectangle, chained through the same
+    /// `inked_regions` a sketch goes through (its medial axis is known exactly).
+    fn rect_regions() -> Vec<Region> {
+        let line = |a: [f64; 2], b: [f64; 2]| Seg2::Line {
+            a: v2(a[0], a[1]),
+            b: v2(b[0], b[1]),
+        };
+        let prof = SketchProfile {
+            outer: vec![
+                line([0.0, 0.0], [20.0, 0.0]),
+                line([20.0, 0.0], [20.0, 4.0]),
+                line([20.0, 4.0], [0.0, 4.0]),
+                line([0.0, 4.0], [0.0, 0.0]),
+            ],
+            holes: vec![],
+        };
+        inked_regions(&[prof], 0.15).unwrap().0
+    }
+
+    /// The distance from `p` to the nearest segment of any pass (upstream's `near_pass`).
+    fn near_pass(p: Vec2, passes: &[Vec<Vec3>]) -> f64 {
+        passes
+            .iter()
+            .flat_map(|ps| ps.windows(2))
+            .map(|w| seg_dist(p, v2(w[0].x, w[0].y), v2(w[1].x, w[1].y)))
+            .fold(f64::MAX, f64::min)
+    }
+
+    #[test]
+    fn rectangle_centreline_depth_is_exact() {
+        // Ported from Carvepath's `rectangle_centreline_depth_is_exact`.
+        // 90° bit: depth = distance to edge. Centre line y = 2 sits 2 mm from the long edges.
+        let p = VCarveSpec {
+            bit_angle_deg: 90.0,
+            max_depth: 10.0,
+            ..VCarveSpec::default()
+        };
+        let tp = vcarve_regions(&rect_regions(), &p).unwrap();
+        let deepest = tp.stats.deepest_mm;
+        assert!((deepest - 2.0).abs() < 0.02, "deepest {deepest}");
+        // The centre line runs along y = 2 at depth 2 from x = 2 to x = 18
+        // (simplification leaves it as one straight segment).
+        let centre = tp
+            .passes
+            .iter()
+            .flat_map(|p| p.windows(2))
+            .find(|w| (w[0].x - w[1].x).abs() > 10.0)
+            .expect("a long centre segment");
+        for q in centre {
+            assert!((q.y - 2.0).abs() < 0.02, "off centre: {q:?}");
+            assert!((q.z + 2.0).abs() < 0.02, "wrong depth: {q:?}");
+        }
+        let (xa, xb) = (centre[0].x.min(centre[1].x), centre[0].x.max(centre[1].x));
+        assert!(
+            (xa - 2.0).abs() < 0.05 && (xb - 18.0).abs() < 0.05,
+            "centre spans {xa}..{xb}"
+        );
+        // The four corner branches reach (nearly) to the corners, at ~zero depth.
+        for c in [[0.0, 0.0], [20.0, 0.0], [20.0, 4.0], [0.0, 4.0]] {
+            let near = tp
+                .passes
+                .iter()
+                .flatten()
+                .map(|q| {
+                    (
+                        (det::powi(q.x - c[0], 2) + det::powi(q.y - c[1], 2)).sqrt(),
+                        q.z,
+                    )
+                })
+                .fold((f64::MAX, 0.0), |a, b| if b.0 < a.0 { b } else { a });
+            assert!(near.0 < 0.3, "corner {c:?} not reached: {near:?}");
+            assert!(near.1 > -0.3);
+        }
+    }
+
+    #[test]
+    fn ob_lettering_carves_two_regions_and_skips_counters() {
+        // Ported from Carvepath's `ob_lettering_carves_two_regions_and_skips_counters`.
+        // Upstream's `vcarve` set `skipped_counters` itself; here the caller counts from
+        // `inked_regions`, so the test checks the count there.
+        let (regions, skipped) = inked_regions(&ob_profiles(), 0.15).unwrap();
+        let tp = vcarve_regions(&regions, &VCarveSpec::default()).unwrap();
+        assert_eq!(tp.stats.regions, 2, "O and b");
+        assert_eq!(skipped, 2, "the holes of O and b");
+        assert!(tp.stats.passes > 0);
+    }
+
+    #[test]
+    fn ob_groove_never_cuts_past_the_letter_edges() {
+        // Ported from Carvepath's `ob_groove_never_cuts_past_the_letter_edges`.
+        // For every toolpath point the cone footprint (depth * tan(θ/2)) must not
+        // exceed the distance to the nearest edge, i.e. the cut stays in the letter.
+        let p = VCarveSpec::default();
+        let tp = vcarve_regions(&ob_regions(), &p).unwrap();
+        let tan_half = det::tan(p.bit_angle_deg.to_radians() / 2.0);
+        let segs: Vec<(Vec2, Vec2)> = tp
+            .loops
+            .iter()
+            .flat_map(|l| l.edges().map(|(a, b)| (*a, *b)))
+            .collect();
+        let mut worst = 0.0f64;
+        for pass in &tp.passes {
+            for q in pass {
+                let edge = segs
+                    .iter()
+                    .map(|(a, b)| seg_dist(v2(q.x, q.y), *a, *b))
+                    .fold(f64::MAX, f64::min);
+                let footprint = -q.z * tan_half;
+                worst = worst.max(footprint - edge);
+            }
+        }
+        // Allow simplification tolerance plus sampling error.
+        assert!(worst < 0.03, "groove overshoots an edge by {worst:.4} mm");
+    }
+
+    #[test]
+    fn ob_depth_matches_stroke_width() {
+        // Ported from Carvepath's `ob_depth_matches_stroke_width`.
+        // The O's side stroke is 21.22 - 18.45 = 2.77 mm wide, so a 60° bit at its
+        // centre goes (2.77/2)/tan(30°) = 2.40 mm deep. The deepest spot overall is
+        // where the b's stem meets its bowl (about 3.1 mm across: ~2.7 mm deep).
+        let tp = vcarve_regions(&ob_regions(), &VCarveSpec::default()).unwrap();
+        let d = tp.stats.deepest_mm;
+        assert!(d > 2.4 && d < 3.0, "deepest {d}");
+        let at_o_side = tp
+            .passes
+            .iter()
+            .flatten()
+            .filter(|q| q.x > 19.0 && q.x < 21.0 && (q.y - 10.09).abs() < 0.3)
+            .map(|q| -q.z)
+            .fold(0.0, f64::max);
+        assert!(
+            (at_o_side - 2.40).abs() < 0.05,
+            "depth at the O's right side {at_o_side}"
+        );
+    }
+
+    #[test]
+    fn max_depth_clamps() {
+        // Ported from Carvepath's `max_depth_clamps`.
+        let p = VCarveSpec {
+            max_depth: 1.0,
+            ..VCarveSpec::default()
+        };
+        let tp = vcarve_regions(&ob_regions(), &p).unwrap();
+        assert!(tp.stats.deepest_mm <= 1.0 + 1e-9);
+        assert!(tp.stats.clamped_points > 0);
+    }
+
+    // ------------------------------------------------------------ clearing ----
+
+    #[test]
+    fn no_flat_tool_means_no_clearing() {
+        // Ported from Carvepath's `no_flat_tool_means_no_clearing`.
+        let p = VCarveSpec {
+            max_depth: 1.0,
+            ..VCarveSpec::default()
+        };
+        let tp = vcarve_regions(&ob_regions(), &p).unwrap();
+        assert!(tp.clearing.is_empty());
+        assert_eq!(tp.stats.clearing_passes, 0);
+    }
+
+    #[test]
+    fn rectangle_floor_is_pocketed_and_walls_traced() {
+        // Ported from Carvepath's `rectangle_floor_is_pocketed_and_walls_traced`.
+        // 20 x 4 rectangle, 90° bit capped at 1 mm: the floor is x 1..19, y 1..3.
+        // A 1 mm end mill (r 0.5) pockets it: first loop inset 1.5 (y 1.5..2.5),
+        // then 1.9 (y 1.9..2.1), then nothing.
+        let p = VCarveSpec {
+            bit_angle_deg: 90.0,
+            max_depth: 1.0,
+            flat_tool_diameter: 1.0,
+            stepover: 0.4,
+            ..VCarveSpec::default()
+        };
+        let tp = vcarve_regions(&rect_regions(), &p).unwrap();
+        assert_eq!(tp.stats.clearing_passes, 2, "{:?}", tp.stats);
+        for pass in &tp.clearing {
+            for q in pass {
+                assert!((q.z + 1.0).abs() < 1e-9, "clearing at depth 1");
+                assert!(
+                    q.x >= 1.5 - 1e-6
+                        && q.x <= 18.5 + 1e-6
+                        && q.y >= 1.5 - 1e-6
+                        && q.y <= 2.5 + 1e-6,
+                    "end mill too close to a wall: {q:?}"
+                );
+            }
+        }
+        // The V-bit traces the floor's edge (the rectangle x 1..19, y 1..3) at depth 1.
+        let edge_pts: Vec<_> = tp
+            .passes
+            .iter()
+            .flatten()
+            .filter(|q| (q.z + 1.0).abs() < 1e-6)
+            .collect();
+        assert!(
+            edge_pts
+                .iter()
+                .any(|q| (q.x - 1.0).abs() < 1e-3 && (q.y - 1.0).abs() < 1e-3),
+            "floor corner traced"
+        );
+        assert!(
+            edge_pts
+                .iter()
+                .any(|q| (q.x - 19.0).abs() < 1e-3 && (q.y - 3.0).abs() < 1e-3),
+            "floor corner traced"
+        );
+        // No V-bit centreline left in the middle of the pocketed floor.
+        assert!(
+            !tp.passes
+                .iter()
+                .flatten()
+                .any(|q| q.x > 3.0 && q.x < 17.0 && (q.y - 2.0).abs() < 0.3),
+            "centreline should be trimmed"
+        );
+        // Every floor point is cleared by the end mill, except small cusps in the
+        // floor's corners (within r·√2 of a corner) that the V-bit's edge pass touches.
+        let r = 0.5;
+        let corners = [[1.0, 1.0], [19.0, 1.0], [19.0, 3.0], [1.0, 3.0]];
+        let mut x = 1.0;
+        while x <= 19.0 {
+            let mut y = 1.0;
+            while y <= 3.0 {
+                let covered = near_pass(v2(x, y), &tp.clearing) <= r + 1e-6;
+                let cusp = corners.iter().any(|c| {
+                    (det::powi(x - c[0], 2) + det::powi(y - c[1], 2)).sqrt()
+                        <= r * 2f64.sqrt() + 1e-6
+                });
+                assert!(covered || cusp, "floor point ({x:.2}, {y:.2}) left uncut");
+                y += 0.1;
+            }
+            x += 0.1;
+        }
+    }
+
+    #[test]
+    fn ob_clearing_stays_off_the_walls() {
+        // Ported from Carvepath's `ob_clearing_stays_off_the_walls`.
+        // 60° bit capped at 1 mm: walls meet the floor w = tan(30°) = 0.577 mm in from
+        // the outline; a 1 mm end mill's centre must stay at least w + r from it.
+        let p = VCarveSpec {
+            max_depth: 1.0,
+            flat_tool_diameter: 1.0,
+            ..VCarveSpec::default()
+        };
+        let tp = vcarve_regions(&ob_regions(), &p).unwrap();
+        assert!(
+            tp.stats.clearing_passes > 0,
+            "the O and b strokes are wide enough to pocket"
+        );
+        let w = det::tan(30f64.to_radians());
+        let segs: Vec<(Vec2, Vec2)> = tp
+            .loops
+            .iter()
+            .flat_map(|l| l.edges().map(|(a, b)| (*a, *b)))
+            .collect();
+        let mut closest = f64::MAX;
+        for q in tp.clearing.iter().flatten() {
+            let d = segs
+                .iter()
+                .map(|(a, b)| seg_dist(v2(q.x, q.y), *a, *b))
+                .fold(f64::MAX, f64::min);
+            closest = closest.min(d);
+        }
+        assert!(
+            closest >= w + 0.5 - 0.01,
+            "end mill centre {closest:.4} mm from an edge (needs ≥ {:.4})",
+            w + 0.5
+        );
+        // The V-bit still never cuts past an edge.
+        let tan_half = w;
+        for q in tp.passes.iter().flatten() {
+            let d = segs
+                .iter()
+                .map(|(a, b)| seg_dist(v2(q.x, q.y), *a, *b))
+                .fold(f64::MAX, f64::min);
+            assert!(-q.z * tan_half <= d + 0.03, "V-bit overshoots at {q:?}");
+        }
+    }
+
+    #[test]
+    fn stepdown_makes_layers() {
+        // Ported from Carvepath's `stepdown_makes_layers`.
+        let p = VCarveSpec {
+            max_depth: 1.0,
+            flat_tool_diameter: 1.0,
+            stepdown: 0.4,
+            ..VCarveSpec::default()
+        };
+        let tp = vcarve_regions(&ob_regions(), &p).unwrap();
+        let mut depths: Vec<i64> = tp
+            .clearing
+            .iter()
+            .map(|ps| (ps[0].z * 1000.0).round() as i64)
+            .collect();
+        depths.sort_unstable();
+        depths.dedup();
+        assert_eq!(depths, vec![-1000, -667, -333], "three layers of 1/3 mm");
+    }
+
+    #[test]
+    fn narrow_floor_gets_vbit_floor_passes_with_low_ridges() {
+        // Ported from Carvepath's
+        // `narrow_floor_gets_vbit_floor_passes_with_low_ridges`.
+        // 20 x 4 rectangle, 90° bit capped at 1 mm: floor y 1..3 (2 mm wide).
+        // A 3 mm end mill (r 1.5) can't fit (needs inset 2.5 > half-width 2), so
+        // the V-bit covers the floor. With floor_ridge 0.1 the passes are ≤ 0.2 mm
+        // apart: every floor point is within 0.1 mm of a tip pass at depth 1,
+        // so ridges stay ≤ 0.1 mm (tan 45° = 1).
+        let p = VCarveSpec {
+            bit_angle_deg: 90.0,
+            max_depth: 1.0,
+            flat_tool_diameter: 3.0,
+            floor_ridge: 0.1,
+            ..VCarveSpec::default()
+        };
+        let tp = vcarve_regions(&rect_regions(), &p).unwrap();
+        assert!(tp.clearing.is_empty(), "end mill does not fit");
+        let floor_passes: Vec<Vec<Vec3>> = tp
+            .passes
+            .iter()
+            .map(|ps| {
+                ps.iter()
+                    .copied()
+                    .filter(|q| (q.z + 1.0).abs() < 1e-6)
+                    .collect::<Vec<_>>()
+            })
+            .filter(|ps: &Vec<Vec3>| ps.len() >= 2)
+            .collect();
+        let mut worst = 0.0f64;
+        let mut x = 1.2; // keep clear of the floor's corners (diagonal branches)
+        while x <= 18.8 {
+            let mut y = 1.0;
+            while y <= 3.0 {
+                worst = worst.max(near_pass(v2(x, y), &floor_passes));
+                y += 0.05;
+            }
+            x += 0.1;
+        }
+        assert!(
+            worst <= 0.1 + 0.02,
+            "floor point {worst:.3} mm from the nearest tip pass"
+        );
+    }
+
+    #[test]
+    fn floor_passes_skip_what_the_end_mill_cleared() {
+        // Ported from Carvepath's `floor_passes_skip_what_the_end_mill_cleared`.
+        // With a 1 mm end mill that fits, the extra V-bit floor passes add nothing
+        // inside the pocketed area of the rectangle.
+        let p = VCarveSpec {
+            bit_angle_deg: 90.0,
+            max_depth: 1.0,
+            flat_tool_diameter: 1.0,
+            ..VCarveSpec::default()
+        };
+        let tp = vcarve_regions(&rect_regions(), &p).unwrap();
+        for q in tp.passes.iter().flatten() {
+            let inner = q.x > 1.6 && q.x < 18.4 && q.y > 1.6 && q.y < 2.4;
+            assert!(!inner, "V-bit pass inside the pocketed floor at {q:?}");
+        }
+    }
+}
