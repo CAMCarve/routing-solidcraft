@@ -19,7 +19,9 @@
 //! (the pinned `det::hypot`, the same bits). The holes are the (centre, radius) pairs
 //! [`crate::sketch_circles`] gives. Upstream's `drill` checked no tool (it never called
 //! `validate`), and neither does this: the checks are the depth/peck/dwell and plunge-feed ones,
-//! whose messages are upstream's (in [`DrillError`]'s `Display`). The peck depths come from
+//! whose messages are upstream's (in [`DrillError`]'s `Display`); the depth, peck and dwell also
+//! carry `is_finite` (the review's finding: upstream's negated comparisons refuse NaN but `+∞`
+//! passed and fed to z = −∞, or with a peck drilled nothing). The peck depths come from
 //! [`pass_depths`], which gives nothing for a non-finite depth or a non-positive pass depth, so
 //! such a hole gets its single rapid and no feed — upstream's `pass_depths` had no such guard
 //! (it turned an infinite depth into `usize::MAX` passes and hung).
@@ -77,7 +79,8 @@ impl Default for DrillSpec {
 /// verbatim.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DrillError {
-    /// The depth is not positive, or the peck or the dwell is negative.
+    /// The depth is not positive, or the peck or the dwell is negative — and each is refused
+    /// when it is not finite either (the review's finding).
     DepthPeckDwellInvalid,
     /// The tool's plunge feed is not positive.
     PlungeFeedNotPositive,
@@ -108,7 +111,15 @@ impl std::error::Error for DrillError {}
 // would not), as in solidcore-kernel's sheet.rs.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn drill(circles: &[(Vec2, f64)], p: &DrillSpec) -> Result<Toolpath, DrillError> {
-    if !(p.depth > 0.0) || p.peck < 0.0 || p.dwell_s < 0.0 {
+    // The finiteness checks are the crate's addition (the review's finding: `+∞` passed and
+    // fed to z = −∞, or drilled nothing at all).
+    if !(p.depth > 0.0
+        && p.depth.is_finite()
+        && p.peck >= 0.0
+        && p.peck.is_finite()
+        && p.dwell_s >= 0.0
+        && p.dwell_s.is_finite())
+    {
         return Err(DrillError::DepthPeckDwellInvalid);
     }
     if !(p.tool.plunge_feed > 0.0) {
@@ -313,7 +324,9 @@ mod tests {
 
     #[test]
     fn drilling_refuses_bad_parameters_with_upstreams_messages() {
-        // The refusals Carvepath never tested, its messages verbatim.
+        // The refusals Carvepath never tested, its messages verbatim; the non-finite rows are
+        // the review's finding (`+∞` passed the comparisons and reached the moves, or drilled
+        // nothing).
         let circles = circles_sketch();
         for p in [
             DrillSpec {
@@ -325,11 +338,32 @@ mod tests {
                 ..DrillSpec::default()
             },
             DrillSpec {
+                depth: f64::INFINITY,
+                peck: 0.0,
+                ..DrillSpec::default()
+            },
+            DrillSpec {
+                depth: f64::INFINITY,
+                ..DrillSpec::default()
+            },
+            DrillSpec {
                 peck: -1.0,
                 ..DrillSpec::default()
             },
             DrillSpec {
+                peck: f64::INFINITY,
+                ..DrillSpec::default()
+            },
+            DrillSpec {
                 dwell_s: -0.5,
+                ..DrillSpec::default()
+            },
+            DrillSpec {
+                dwell_s: f64::INFINITY,
+                ..DrillSpec::default()
+            },
+            DrillSpec {
+                dwell_s: f64::NAN,
                 ..DrillSpec::default()
             },
         ] {

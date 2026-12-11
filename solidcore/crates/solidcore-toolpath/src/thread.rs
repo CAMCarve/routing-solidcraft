@@ -15,7 +15,10 @@
 //! P2). Upstream's `[f64; 2]`/`[f64; 3]` points are [`Vec2`]/[`Vec3`]s. Upstream's `thread_mill`
 //! checked no tool (it never called `validate`), and neither does this: the checks are its own,
 //! whose messages are upstream's (in [`ThreadError`]'s `Display`, the too-big one's numbers
-//! included). The helix's sample count is capped ([`MAX_HELIX_SEGS`], where upstream's
+//! included), except the two the crate adds: the pitch, length and tool-diameter checks also
+//! carry `is_finite`, and the thread depth and major diameter are refused when they are not
+//! finite (the review's finding: `+∞` passed and made every move non-finite; 0 still means the
+//! default). The helix's sample count is capped ([`MAX_HELIX_SEGS`], where upstream's
 //! `(turns * 72.0).ceil() as usize` turned an infinite turn count into `usize::MAX` moves). The
 //! radii, the 0.6134 pitch fraction, the 72 samples per turn, the approach moves and the climb
 //! directions are upstream's otherwise; the approach heights use
@@ -82,8 +85,9 @@ impl Default for ThreadSpec {
 }
 
 /// Why [`thread_mill`] refused its parameters or found nothing to thread. Each message is
-/// upstream's, verbatim; [`ThreadError::ToolTooBig`]'s numbers are the tool's and the thread's.
-/// No `Eq`: its too-big variant carries f64s.
+/// upstream's, verbatim, except the one the crate adds: `ThreadDepthOrMajorDiameterNotFinite`;
+/// [`ThreadError::ToolTooBig`]'s numbers are the tool's and the thread's. No `Eq`: its too-big
+/// variant carries f64s.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ThreadError {
     /// The pitch, length, tool diameter or radial passes are not positive.
@@ -99,6 +103,9 @@ pub enum ThreadError {
         /// The thread's major diameter, mm.
         thread_diameter: f64,
     },
+    /// The thread depth or the major diameter is not a finite number (the review's finding:
+    /// `+∞` passed and made every move non-finite; 0 still means the default).
+    ThreadDepthOrMajorDiameterNotFinite,
 }
 
 impl std::fmt::Display for ThreadError {
@@ -119,6 +126,9 @@ impl std::fmt::Display for ThreadError {
                 "thread milling: a {tool_diameter:.2} mm thread mill is too big for a \
                  {thread_diameter:.2} mm thread"
             ),
+            ThreadError::ThreadDepthOrMajorDiameterNotFinite => {
+                f.write_str("thread milling: the thread depth and major diameter must be finite")
+            }
         }
     }
 }
@@ -127,11 +137,25 @@ impl std::error::Error for ThreadError {}
 
 /// Mill a thread in every circle: one helical pass per radial pass, climbing.
 pub fn thread_mill(circles: &[(Vec2, f64)], p: &ThreadSpec) -> Result<Toolpath, ThreadError> {
-    if !(p.pitch > 0.0 && p.length > 0.0 && p.tool.diameter > 0.0 && p.radial_passes >= 1) {
+    // The finiteness checks are the crate's addition (the review's finding: `+∞` passed and
+    // made every move non-finite).
+    if !(p.pitch > 0.0
+        && p.pitch.is_finite()
+        && p.length > 0.0
+        && p.length.is_finite()
+        && p.tool.diameter > 0.0
+        && p.tool.diameter.is_finite()
+        && p.radial_passes >= 1)
+    {
         return Err(ThreadError::BadParams);
     }
     if !(p.tool.feed > 0.0 && p.tool.plunge_feed > 0.0) {
         return Err(ThreadError::FeedsNotPositive);
+    }
+    // 0 still means the default (0.6134 × pitch; the circle's radius), and a finite negative
+    // falls to the default as upstream's did.
+    if !(p.thread_depth.is_finite() && p.major_diameter.is_finite()) {
+        return Err(ThreadError::ThreadDepthOrMajorDiameterNotFinite);
     }
     let r_tool = p.tool.radius();
     let depth = if p.thread_depth > 0.0 {
@@ -404,7 +428,8 @@ mod tests {
 
     #[test]
     fn thread_milling_refuses_bad_parameters_with_upstreams_messages() {
-        // The refusals Carvepath never tested, its messages verbatim.
+        // The refusals Carvepath never tested, its messages verbatim; the non-finite rows are
+        // the review's finding (`+∞` passed and made every move non-finite).
         let circles = [(Vec2::ZERO, 3.0)];
         for p in [
             ThreadSpec {
@@ -412,12 +437,27 @@ mod tests {
                 ..ThreadSpec::default()
             },
             ThreadSpec {
+                pitch: f64::INFINITY,
+                ..ThreadSpec::default()
+            },
+            ThreadSpec {
                 length: -1.0,
+                ..ThreadSpec::default()
+            },
+            ThreadSpec {
+                length: f64::INFINITY,
                 ..ThreadSpec::default()
             },
             ThreadSpec {
                 tool: ToolSpec {
                     diameter: 0.0,
+                    ..ToolSpec::default()
+                },
+                ..ThreadSpec::default()
+            },
+            ThreadSpec {
+                tool: ToolSpec {
+                    diameter: f64::INFINITY,
                     ..ToolSpec::default()
                 },
                 ..ThreadSpec::default()
@@ -430,6 +470,24 @@ mod tests {
             assert_eq!(
                 thread_mill(&circles, &p).unwrap_err().to_string(),
                 "thread milling: pitch, length, tool diameter and radial passes must be positive"
+            );
+        }
+        for bad in [f64::INFINITY, f64::NAN] {
+            let p = ThreadSpec {
+                thread_depth: bad,
+                ..ThreadSpec::default()
+            };
+            assert_eq!(
+                thread_mill(&circles, &p).unwrap_err().to_string(),
+                "thread milling: the thread depth and major diameter must be finite"
+            );
+            let p = ThreadSpec {
+                major_diameter: bad,
+                ..ThreadSpec::default()
+            };
+            assert_eq!(
+                thread_mill(&circles, &p).unwrap_err().to_string(),
+                "thread milling: the thread depth and major diameter must be finite"
             );
         }
         let p = ThreadSpec {
