@@ -34,10 +34,13 @@
 //! (`MAX_RASTER_LINES`), an area thinner than the scanlines' 1 nm edge margin clamps to its top
 //! edge instead of `f64::clamp` panicking on the inverted range, a link's check points are capped
 //! (`MAX_LINK_STEPS`, where upstream's `(len / 0.25).ceil() as usize` turned an infinite length
-//! into `usize::MAX` steps), and a piece whose own ramp refuses (an angle too shallow for the
-//! point cap) is skipped and ends the pass (upstream's ramps could not refuse; a pocket whose
-//! every ramp refused then reads as the tool not fitting, where upstream's could not). The
-//! scanline crossing, the greedy zig-zag, the even-odd containment with its 1 µm on-loop band,
+//! into `usize::MAX` steps). A piece whose own ramp refuses (an angle too shallow for the point
+//! cap) makes [`stay_down`] return `None` and [`pocket`] an error ([`PocketError::RampTooShallow`]),
+//! where upstream's ramps could not refuse: skipping the piece would leave the final pass cutting
+//! full depth beside a slot that was never cut. Upstream's `p.tool.validate(..)` runs as
+//! [`ToolSpec::validate`] (its tool-kind checks stay with the feature crate's tool, P2.1); a
+//! non-finite allowance or step is refused, where upstream passed them to the offset unchecked.
+//! The scanline crossing, the greedy zig-zag, the even-odd containment with its 1 µm on-loop band,
 //! the 0.25 mm link checks, the wall laps and the tolerances are upstream's otherwise.
 
 use cad_geom::det;
@@ -47,7 +50,7 @@ use cad_values::{Vec2, Vec3};
 
 use super::curve::simplify;
 use super::depth::pass_depths;
-use super::offset::{concentric_loops, inset, ToolSpec};
+use super::offset::{concentric_loops, inset, ToolError, ToolSpec};
 use super::profile::{orient, Direction};
 use super::ramp::{ramp_closed, ramp_open};
 use super::region::{seg_dist, signed_area, Region};
@@ -63,7 +66,8 @@ pub enum PocketStyle {
 }
 
 /// Why [`pocket`] refused its parameters, or found nothing to cut. Each variant's message is
-/// upstream's, verbatim.
+/// upstream's, verbatim, except the refusals Carvepath had none of: its ramps could not refuse,
+/// it checked no allowance or step, and its tool check ran on the feature crate's tool type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PocketError {
     /// The cut depth is not positive.
@@ -72,21 +76,40 @@ pub enum PocketError {
     FinalPassNegative,
     /// The final pass is not less than the tool's radius.
     FinalPassTooWide,
+    /// A ramp was too shallow for the point cap: it would lap without end. Skipping the piece
+    /// would leave the final pass cutting full depth beside a slot that was never cut.
+    RampTooShallow,
+    /// The allowance is not a finite number.
+    AllowanceNotFinite,
+    /// The offset's flattening step is not a finite number.
+    StepNotFinite,
     /// The tool does not fit in any of the selected areas.
     ToolTooLarge,
+    /// The tool failed [`ToolSpec::validate`]; the message is the tool's own, already prefixed
+    /// with the operation's name.
+    Tool(ToolError),
 }
 
 impl std::fmt::Display for PocketError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let m = match self {
-            PocketError::DepthNotPositive => "pocket: depth must be positive",
-            PocketError::FinalPassNegative => "pocket: the final pass can't be negative",
-            PocketError::FinalPassTooWide => {
-                "pocket: the final pass must be less than the tool's radius"
+        match self {
+            PocketError::DepthNotPositive => f.write_str("pocket: depth must be positive"),
+            PocketError::FinalPassNegative => {
+                f.write_str("pocket: the final pass can't be negative")
             }
-            PocketError::ToolTooLarge => "pocket: the tool is too large for every selected area",
-        };
-        f.write_str(m)
+            PocketError::FinalPassTooWide => {
+                f.write_str("pocket: the final pass must be less than the tool's radius")
+            }
+            PocketError::RampTooShallow => {
+                f.write_str("pocket: the ramp angle is too shallow to reach depth")
+            }
+            PocketError::AllowanceNotFinite => f.write_str("pocket: the allowance must be finite"),
+            PocketError::StepNotFinite => f.write_str("pocket: the step must be finite"),
+            PocketError::ToolTooLarge => {
+                f.write_str("pocket: the tool is too large for every selected area")
+            }
+            PocketError::Tool(e) => write!(f, "{e}"),
+        }
     }
 }
 
@@ -140,7 +163,9 @@ impl Default for PocketSpec {
 // would not), as in solidcore-kernel's sheet.rs.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn pocket(regions: &[Region], p: &PocketSpec) -> Result<Toolpath, PocketError> {
-    // Upstream's `p.tool.validate("pocket")` is the feature crate's tool check (P2.1).
+    // Upstream called `p.tool.validate("pocket")` first, and so does this; the tool-kind
+    // checks stay with the feature crate's tool (P2.1).
+    p.tool.validate("pocket").map_err(PocketError::Tool)?;
     if !(p.depth > 0.0) {
         return Err(PocketError::DepthNotPositive);
     }
@@ -149,6 +174,15 @@ pub fn pocket(regions: &[Region], p: &PocketSpec) -> Result<Toolpath, PocketErro
     }
     if p.final_pass > 0.0 && p.final_pass >= p.tool.radius() {
         return Err(PocketError::FinalPassTooWide);
+    }
+    // The two checks upstream had none of: the allowance and the step feed the offset, and a
+    // non-finite one has no offset (`inset` gives no loops for a non-finite distance, where
+    // cavalier's index panicked in a dev build and cut nothing in a release one).
+    if !p.allowance.is_finite() {
+        return Err(PocketError::AllowanceNotFinite);
+    }
+    if !p.step.is_finite() {
+        return Err(PocketError::StepNotFinite);
     }
     let r = p.tool.radius();
     // With a final pass the clearing stops that much short of the walls.
@@ -188,14 +222,19 @@ pub fn pocket(regions: &[Region], p: &PocketSpec) -> Result<Toolpath, PocketErro
         }
         let mut prev = 0.0;
         for &depth in &depths {
-            passes.extend(stay_down(
+            // A piece whose ramp refuses (an angle too shallow for the point cap) is an error:
+            // skipping it would cut the next depths and the final pass beside a slot that was
+            // never ramped.
+            let cut = stay_down(
                 &pieces,
                 -depth,
                 -prev,
                 p.ramp_angle_deg,
                 &edge,
                 1.5 * spacing,
-            ));
+            )
+            .ok_or(PocketError::RampTooShallow)?;
+            passes.extend(cut);
             prev = depth;
         }
         if p.final_pass > 0.0 {
@@ -211,14 +250,11 @@ pub fn pocket(regions: &[Region], p: &PocketSpec) -> Result<Toolpath, PocketErro
             if let (Some(from), Some(Piece::Closed(first))) = (from, laps.first_mut()) {
                 *first = start_nearest(first, from);
             }
-            passes.extend(stay_down(
-                &laps,
-                -p.depth,
-                -p.depth,
-                0.0,
-                &walls,
-                1.5 * spacing,
-            ));
+            // The laps' ramps are plunges (angle 0), which cannot refuse; the error is for
+            // uniformity.
+            let cut = stay_down(&laps, -p.depth, -p.depth, 0.0, &walls, 1.5 * spacing)
+                .ok_or(PocketError::RampTooShallow)?;
+            passes.extend(cut);
         }
     }
     if passes.is_empty() {
@@ -384,7 +420,9 @@ pub fn raster_paths(loops: &[Ring<Vec2>], angle_deg: f64, spacing: f64) -> Vec<V
 /// piece starts a new pass with its own ramp. A loop is entered at its point nearest the tool; a
 /// run from its nearer end. Each pass comes back simplified at 0.002 mm, as upstream's
 /// `stay_down` did before feeding the points to `Pass::cut` (which marks every point a feed
-/// move); a piece whose own ramp refuses is skipped and ends the pass.
+/// move). `None` when a piece's own ramp refuses (an angle too shallow for the point cap): the
+/// caller treats that as an error, where upstream's ramps could not refuse — a piece skipped here
+/// would leave the later depths and the final pass cutting beside a slot that was never ramped.
 pub fn stay_down(
     pieces: &[Piece],
     z: f64,
@@ -392,7 +430,7 @@ pub fn stay_down(
     ramp_deg: f64,
     area: &[Ring<Vec2>],
     max_link: f64,
-) -> Vec<Vec<Vec3>> {
+) -> Option<Vec<Vec<Vec3>>> {
     let mut passes: Vec<Vec<Vec3>> = Vec::new();
     let mut current: Vec<Vec3> = Vec::new();
     for piece in pieces {
@@ -427,14 +465,14 @@ pub fn stay_down(
             passes.push(simplify(&current, 0.002));
         }
         current = match piece {
-            Piece::Closed(ring) => ramp_closed(ring, z, start_z, ramp_deg).unwrap_or_default(),
-            Piece::Open(run) => ramp_open(run, z, start_z, ramp_deg).unwrap_or_default(),
+            Piece::Closed(ring) => ramp_closed(ring, z, start_z, ramp_deg)?,
+            Piece::Open(run) => ramp_open(run, z, start_z, ramp_deg)?,
         };
     }
     if !current.is_empty() {
         passes.push(simplify(&current, 0.002));
     }
-    passes
+    Some(passes)
 }
 
 /// `ring` turned to start at its point nearest `p`: anywhere along it, a new corner if need be.
@@ -917,7 +955,8 @@ mod tests {
             v2(10.0, 4.0),
         ]);
         let area = vec![ring(&[[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0]])];
-        let passes = stay_down(&[a, b], -2.0, 0.0, 0.0, &area, 10.0);
+        let passes = stay_down(&[a, b], -2.0, 0.0, 0.0, &area, 10.0)
+            .expect("a zero angle is a plunge, which never refuses");
         assert_eq!(passes.len(), 1, "the link stays down: one pass");
         assert_eq!(passes[0].first(), Some(&v3(0.0, 0.0, -2.0)));
         assert!(
@@ -946,7 +985,8 @@ mod tests {
             v2(10.0, 4.0),
         ]);
         let area = vec![ring(&[[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0]])];
-        let passes = stay_down(&[a, b], -2.0, 0.0, 0.0, &area, 5.0);
+        let passes = stay_down(&[a, b], -2.0, 0.0, 0.0, &area, 5.0)
+            .expect("a zero angle is a plunge, which never refuses");
         assert_eq!(
             passes.len(),
             2,
@@ -979,7 +1019,8 @@ mod tests {
             ring(&[[0.0, 0.0], [24.0, 0.0], [24.0, 12.0], [0.0, 12.0]]),
             ring(&[[7.0, 2.0], [9.0, 2.0], [9.0, 4.0], [7.0, 4.0]]),
         ];
-        let passes = stay_down(&[a, b], -2.0, 0.0, 0.0, &area, 20.0);
+        let passes = stay_down(&[a, b], -2.0, 0.0, 0.0, &area, 20.0)
+            .expect("a zero angle is a plunge, which never refuses");
         assert_eq!(passes.len(), 2, "the island refuses the link");
         assert_eq!(passes[0].first(), Some(&v3(0.0, 3.0, -2.0)));
         assert_eq!(passes[1].first(), Some(&v3(16.0, 3.0, -2.0)));
@@ -996,7 +1037,8 @@ mod tests {
         let a = Piece::Open(vec![v2(0.0, 0.0), v2(4.0, 0.0)]);
         let b = Piece::Open(vec![v2(8.0, 0.0), v2(8.0, 4.0)]);
         let area = vec![ring(&[[0.0, 0.0], [12.0, 0.0], [12.0, 8.0], [0.0, 8.0]])];
-        let passes = stay_down(&[a, b], -2.0, 0.0, 0.0, &area, 5.0);
+        let passes = stay_down(&[a, b], -2.0, 0.0, 0.0, &area, 5.0)
+            .expect("a zero angle is a plunge, which never refuses");
         assert_eq!(passes.len(), 1, "the link stays down");
         assert_eq!(
             passes[0],
@@ -1009,7 +1051,8 @@ mod tests {
         // (8, 3.9) comes (8, 4), then (8, 0).
         let prev = Piece::Open(vec![v2(0.0, 4.0), v2(8.0, 3.9)]);
         let run = Piece::Open(vec![v2(8.0, 0.0), v2(8.0, 4.0)]);
-        let passes = stay_down(&[prev, run], -2.0, 0.0, 0.0, &area, 5.0);
+        let passes = stay_down(&[prev, run], -2.0, 0.0, 0.0, &area, 5.0)
+            .expect("a zero angle is a plunge, which never refuses");
         assert_eq!(passes.len(), 1);
         assert_eq!(
             passes[0],
@@ -1181,6 +1224,143 @@ mod tests {
             err.to_string(),
             "pocket: the tool is too large for every selected area"
         );
+    }
+
+    #[test]
+    fn a_ramp_too_shallow_to_reach_depth_is_an_error() {
+        // The review's probe: a 50 mm square, the default 3.175 mm tool, a 1e-9° ramp with a
+        // 0.5 mm final pass. Before this the clearing's ramps were refused and dropped, and the
+        // operation returned one 5-point lap at z = -3 beside a slot that was never cut — and
+        // with no final pass it read as the tool not fitting.
+        let region = vec![Region {
+            outer: rect(0.0, 0.0, 50.0, 50.0),
+            holes: vec![],
+        }];
+        let err = pocket(
+            &region,
+            &PocketSpec {
+                ramp_angle_deg: 1e-9,
+                final_pass: 0.5,
+                ..PocketSpec::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err, PocketError::RampTooShallow);
+        assert_eq!(
+            err.to_string(),
+            "pocket: the ramp angle is too shallow to reach depth"
+        );
+        // Without the final pass the same refusal, where the old skip read as the tool not
+        // fitting.
+        let err = pocket(
+            &region,
+            &PocketSpec {
+                ramp_angle_deg: 1e-9,
+                ..PocketSpec::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err, PocketError::RampTooShallow);
+    }
+
+    #[test]
+    fn a_non_finite_allowance_or_step_is_refused() {
+        // Carvepath had no such check: it passed both to the offset, where a non-finite distance
+        // made cavalier's spatial index panic in a dev build and cut nothing in a release one.
+        let err = pocket(
+            &rect_region(),
+            &PocketSpec {
+                allowance: f64::NAN,
+                ..PocketSpec::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err, PocketError::AllowanceNotFinite);
+        assert_eq!(err.to_string(), "pocket: the allowance must be finite");
+        let err = pocket(
+            &rect_region(),
+            &PocketSpec {
+                step: f64::INFINITY,
+                ..PocketSpec::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err, PocketError::StepNotFinite);
+        assert_eq!(err.to_string(), "pocket: the step must be finite");
+    }
+
+    #[test]
+    fn a_tool_the_operation_cannot_cut_with_is_refused() {
+        // Upstream's `Tool::validate` ran here in Carvepath, and its messages are the crate's
+        // contract, prefixed with the operation's name. The checks are negated comparisons, so a
+        // NaN is refused too. (The 0.05–0.95 step-over fraction is a tool-kind check the feature
+        // crate's tool makes, P2.1; here the step-over is a width.)
+        let cases: Vec<(ToolSpec, &str)> = vec![
+            (
+                ToolSpec {
+                    diameter: 0.0,
+                    ..ToolSpec::default()
+                },
+                "pocket: tool diameter must be positive",
+            ),
+            (
+                ToolSpec {
+                    feed: f64::NAN,
+                    ..ToolSpec::default()
+                },
+                "pocket: feeds must be positive",
+            ),
+            (
+                ToolSpec {
+                    plunge_feed: -1.0,
+                    ..ToolSpec::default()
+                },
+                "pocket: feeds must be positive",
+            ),
+            (
+                ToolSpec {
+                    pass_depth: 0.0,
+                    ..ToolSpec::default()
+                },
+                "pocket: pass depth must be positive",
+            ),
+            (
+                ToolSpec {
+                    stepover_width: 0.0,
+                    ..ToolSpec::default()
+                },
+                "pocket: step-over width must be positive, finite and no more than the tool's diameter",
+            ),
+            (
+                ToolSpec {
+                    stepover_width: 10.0,
+                    ..ToolSpec::default()
+                },
+                "pocket: step-over width must be positive, finite and no more than the tool's diameter",
+            ),
+            (
+                ToolSpec {
+                    stepover_width: f64::INFINITY,
+                    ..ToolSpec::default()
+                },
+                "pocket: step-over width must be positive, finite and no more than the tool's diameter",
+            ),
+        ];
+        for (tool, message) in cases {
+            let err = pocket(
+                &rect_region(),
+                &PocketSpec {
+                    tool: tool.clone(),
+                    ..PocketSpec::default()
+                },
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err, PocketError::Tool(_)),
+                "tool {tool:?} is a tool refusal"
+            );
+            assert_eq!(err.to_string(), message, "tool {tool:?}");
+        }
     }
 
     #[test]

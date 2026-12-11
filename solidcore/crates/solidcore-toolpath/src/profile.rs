@@ -18,19 +18,22 @@
 //! [`Ring`]s (`Ring` derefs to the slice, so the tab and ramp functions take them directly;
 //! [`orient`] takes owned points, reversing them in place). [`Direction`], [`Side`] and
 //! [`ProfileSpec`] carry no serde derive until the parameter types do (P2.1): this crate depends
-//! on no serializer. Upstream's `p.tool.validate(..)` is the feature crate's tool check (P2.1);
-//! the maths keeps its own parameter checks, whose messages are upstream's (in
-//! [`ProfileError`]'s `Display`). The result is a [`Toolpath`] — upstream's `Operation` without
-//! the name, tool and dwell time, which are the feature crate's (P2). A ring whose ramp refuses
-//! (an angle too shallow for the point cap) contributes no pass at that depth, where upstream's
-//! ramps could not refuse; [`ramp_closed`] caps instead. The rest — the validation order, the
-//! tab fit counts, the final-pass geometry, the warning strings — is upstream's.
+//! on no serializer. Upstream's `p.tool.validate(..)` runs as [`ToolSpec::validate`] (its
+//! tool-kind checks stay with the feature crate's tool, P2.1); the maths keeps its own
+//! parameter checks, whose messages are upstream's (in [`ProfileError`]'s `Display`), plus two
+//! upstream had none of — a non-finite allowance or step is refused, where upstream passed them
+//! to the offset unchecked. The result is a [`Toolpath`] — upstream's `Operation` without the
+//! name, tool and dwell time, which are the feature crate's (P2). A ring whose ramp refuses (an
+//! angle too shallow for the point cap) is an error ([`ProfileError::RampTooShallow`]), where
+//! upstream's ramps could not refuse: [`ramp_closed`] caps, and a skipped pass would leave the
+//! final pass cutting full depth beside a slot that was never cut. The rest — the validation
+//! order, the tab fit counts, the final-pass geometry, the warning strings — is upstream's.
 
 use cad_values::{Vec2, Vec3};
 
 use super::curve::simplify;
 use super::depth::pass_depths;
-use super::offset::{side_loops, Side, ToolSpec};
+use super::offset::{side_loops, Side, ToolError, ToolSpec};
 use super::ramp::ramp_closed;
 use super::region::{signed_area, Region};
 use super::tabs::{
@@ -62,7 +65,9 @@ pub fn orient(mut ring: Vec<Vec2>, material_inside: bool, dir: Direction) -> Vec
     ring
 }
 
-/// Why [`profile`] refused its parameters. Each variant's message is upstream's, verbatim.
+/// Why [`profile`] refused its parameters. Each variant's message is upstream's, verbatim,
+/// except the refusals Carvepath had none of: its ramps could not refuse, it checked no
+/// allowance or step, and its tool check ran on the feature crate's tool type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProfileError {
     /// The cut depth is not positive.
@@ -78,25 +83,44 @@ pub enum ProfileError {
     FinalPassOnTheLine,
     /// The final pass is not less than the tool's radius.
     FinalPassTooWide,
+    /// A ramp was too shallow for the point cap: it would lap without end. Skipping its passes
+    /// would leave the final pass cutting full depth beside a slot that was never cut.
+    RampTooShallow,
+    /// The allowance is not a finite number.
+    AllowanceNotFinite,
+    /// The offset's flattening step is not a finite number.
+    StepNotFinite,
+    /// The tool failed [`ToolSpec::validate`]; the message is the tool's own, already prefixed
+    /// with the operation's name.
+    Tool(ToolError),
 }
 
 impl std::fmt::Display for ProfileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let m = match self {
-            ProfileError::DepthNotPositive => "profile: depth must be positive",
-            ProfileError::TabSpacingNegative => "profile: the tab spacing can't be negative",
-            ProfileError::TabsDoNotFit => {
-                "profile: tabs need a length and a thickness less than the cut depth"
+        match self {
+            ProfileError::DepthNotPositive => f.write_str("profile: depth must be positive"),
+            ProfileError::TabSpacingNegative => {
+                f.write_str("profile: the tab spacing can't be negative")
             }
-            ProfileError::FinalPassNegative => "profile: the final pass can't be negative",
-            ProfileError::FinalPassOnTheLine => {
-                "profile: a final pass needs Side inside or outside (on the line leaves nothing to take off)"
+            ProfileError::TabsDoNotFit => f.write_str(
+                "profile: tabs need a length and a thickness less than the cut depth",
+            ),
+            ProfileError::FinalPassNegative => {
+                f.write_str("profile: the final pass can't be negative")
             }
+            ProfileError::FinalPassOnTheLine => f.write_str(
+                "profile: a final pass needs Side inside or outside (on the line leaves nothing to take off)",
+            ),
             ProfileError::FinalPassTooWide => {
-                "profile: the final pass must be less than the tool's radius"
+                f.write_str("profile: the final pass must be less than the tool's radius")
             }
-        };
-        f.write_str(m)
+            ProfileError::RampTooShallow => {
+                f.write_str("profile: the ramp angle is too shallow to reach depth")
+            }
+            ProfileError::AllowanceNotFinite => f.write_str("profile: the allowance must be finite"),
+            ProfileError::StepNotFinite => f.write_str("profile: the step must be finite"),
+            ProfileError::Tool(e) => write!(f, "{e}"),
+        }
     }
 }
 
@@ -168,7 +192,9 @@ impl Default for ProfileSpec {
 // would not), as in solidcore-kernel's sheet.rs.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn profile(regions: &[Region], p: &ProfileSpec) -> Result<Toolpath, ProfileError> {
-    // Upstream's `p.tool.validate("profile")` is the feature crate's tool check (P2.1).
+    // Upstream called `p.tool.validate("profile")` first, and so does this; the tool-kind
+    // checks stay with the feature crate's tool (P2.1).
+    p.tool.validate("profile").map_err(ProfileError::Tool)?;
     if !(p.depth > 0.0) {
         return Err(ProfileError::DepthNotPositive);
     }
@@ -192,6 +218,15 @@ pub fn profile(regions: &[Region], p: &ProfileSpec) -> Result<Toolpath, ProfileE
     }
     if last > 0.0 && last >= p.tool.radius() {
         return Err(ProfileError::FinalPassTooWide);
+    }
+    // The two checks upstream had none of: the allowance and the step feed the offset, and a
+    // non-finite one has no offset (`inset` gives no loops for a non-finite distance, where
+    // cavalier's index panicked in a dev build and cut nothing in a release one).
+    if !p.allowance.is_finite() {
+        return Err(ProfileError::AllowanceNotFinite);
+    }
+    if !p.step.is_finite() {
+        return Err(ProfileError::StepNotFinite);
     }
     let r = p.tool.radius();
     let d = if p.side == Side::On {
@@ -266,11 +301,11 @@ pub fn profile(regions: &[Region], p: &ProfileSpec) -> Result<Toolpath, ProfileE
             };
             let mut prev = 0.0;
             for &depth in &depths {
-                // A ring whose ramp refuses (an angle too shallow for the point cap)
-                // contributes no pass at that depth, where upstream's ramps could not refuse;
-                // the next depth ramps from the last depth actually cut.
+                // A ring whose ramp refuses (an angle too shallow for the point cap) is an
+                // error, where upstream's ramps could not refuse: skipping the pass would
+                // leave the final pass cutting full depth beside a slot that was never cut.
                 let Some(pts) = ramp_closed(&ring, -depth, -prev, p.ramp_angle_deg) else {
-                    continue;
+                    return Err(ProfileError::RampTooShallow);
                 };
                 let pts = if !intervals.is_empty() && -depth < tab_top {
                     with_tabs(pts, perimeter, &intervals)
@@ -286,9 +321,10 @@ pub fn profile(regions: &[Region], p: &ProfileSpec) -> Result<Toolpath, ProfileE
                 let ring = orient(ring.to_vec(), material_inside, p.direction);
                 let perimeter = ring_length(&ring);
                 let intervals = tab_intervals(&ring, &tabs, 1e-3, lift);
-                // Down the cleared slot beside the wall, then once round at full depth.
+                // Down the cleared slot beside the wall, then once round at full depth. The
+                // angle is 0 (a plunge), which cannot refuse; the error is for uniformity.
                 let Some(pts) = ramp_closed(&ring, -p.depth, -p.depth, 0.0) else {
-                    continue;
+                    return Err(ProfileError::RampTooShallow);
                 };
                 let pts = if intervals.is_empty() {
                     pts
@@ -1126,6 +1162,143 @@ mod tests {
             }
         )
         .is_ok());
+    }
+
+    #[test]
+    fn a_ramp_too_shallow_to_reach_depth_is_an_error() {
+        // The review's probe: a 50 mm square, the default 3.175 mm tool, a 1e-9° ramp. The ramp
+        // would travel some 3e11 mm to reach a pass's depth, far past the point cap, so
+        // `ramp_closed` refuses it. The operation must error, not skip the depth: before this
+        // the passes down were dropped and the final pass plunged to full depth beside a slot
+        // that was never cut — and with no final pass the operation read as no passes at all.
+        let region = vec![Region {
+            outer: rect(0.0, 0.0, 50.0, 50.0),
+            holes: vec![],
+        }];
+        let err = profile(
+            &region,
+            &ProfileSpec {
+                ramp_angle_deg: 1e-9,
+                final_pass: 0.5,
+                ..ProfileSpec::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err, ProfileError::RampTooShallow);
+        assert_eq!(
+            err.to_string(),
+            "profile: the ramp angle is too shallow to reach depth"
+        );
+        // Without the final pass the same refusal, where the old skip read as no passes at all.
+        let err = profile(
+            &region,
+            &ProfileSpec {
+                ramp_angle_deg: 1e-9,
+                ..ProfileSpec::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err, ProfileError::RampTooShallow);
+    }
+
+    #[test]
+    fn a_non_finite_allowance_or_step_is_refused() {
+        // Carvepath had no such check: it passed both to the offset, where a non-finite distance
+        // made cavalier's spatial index panic in a dev build and cut nothing in a release one.
+        let err = profile(
+            &rect_region(),
+            &ProfileSpec {
+                allowance: f64::NAN,
+                ..ProfileSpec::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err, ProfileError::AllowanceNotFinite);
+        assert_eq!(err.to_string(), "profile: the allowance must be finite");
+        let err = profile(
+            &rect_region(),
+            &ProfileSpec {
+                step: f64::INFINITY,
+                ..ProfileSpec::default()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err, ProfileError::StepNotFinite);
+        assert_eq!(err.to_string(), "profile: the step must be finite");
+    }
+
+    #[test]
+    fn a_tool_the_operation_cannot_cut_with_is_refused() {
+        // Upstream's `Tool::validate` ran here in Carvepath, and its messages are the crate's
+        // contract, prefixed with the operation's name. The checks are negated comparisons, so a
+        // NaN is refused too. (The 0.05–0.95 step-over fraction is a tool-kind check the feature
+        // crate's tool makes, P2.1; here the step-over is a width.)
+        let cases: Vec<(ToolSpec, &str)> = vec![
+            (
+                ToolSpec {
+                    diameter: 0.0,
+                    ..ToolSpec::default()
+                },
+                "profile: tool diameter must be positive",
+            ),
+            (
+                ToolSpec {
+                    feed: f64::NAN,
+                    ..ToolSpec::default()
+                },
+                "profile: feeds must be positive",
+            ),
+            (
+                ToolSpec {
+                    plunge_feed: -1.0,
+                    ..ToolSpec::default()
+                },
+                "profile: feeds must be positive",
+            ),
+            (
+                ToolSpec {
+                    pass_depth: 0.0,
+                    ..ToolSpec::default()
+                },
+                "profile: pass depth must be positive",
+            ),
+            (
+                ToolSpec {
+                    stepover_width: 0.0,
+                    ..ToolSpec::default()
+                },
+                "profile: step-over width must be positive, finite and no more than the tool's diameter",
+            ),
+            (
+                ToolSpec {
+                    stepover_width: 10.0,
+                    ..ToolSpec::default()
+                },
+                "profile: step-over width must be positive, finite and no more than the tool's diameter",
+            ),
+            (
+                ToolSpec {
+                    stepover_width: f64::INFINITY,
+                    ..ToolSpec::default()
+                },
+                "profile: step-over width must be positive, finite and no more than the tool's diameter",
+            ),
+        ];
+        for (tool, message) in cases {
+            let err = profile(
+                &rect_region(),
+                &ProfileSpec {
+                    tool: tool.clone(),
+                    ..ProfileSpec::default()
+                },
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err, ProfileError::Tool(_)),
+                "tool {tool:?} is a tool refusal"
+            );
+            assert_eq!(err.to_string(), message, "tool {tool:?}");
+        }
     }
 
     #[test]

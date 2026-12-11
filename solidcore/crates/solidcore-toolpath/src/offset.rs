@@ -23,11 +23,15 @@
 //! pinned transcendentals (`det`) instead of `f64`'s trigonometry, as the rest of the crate
 //! does. An arc whose step is not positive or not finite, or whose length is not finite, is left
 //! at its two ends, and one whose chord count would pass [`MAX_ARC_POINTS`] samples at the cap,
-//! where upstream divided by the step and allocated without bound. [`inset`], [`Side`] and
-//! [`side_loops`] are upstream's otherwise, [`concentric_loops`] with its 10 000-loop cap.
-//! [`ToolSpec`] carries no tool kind and no cutting data beyond the five quantities the
-//! operations read: the tool types are the feature crate's (P2.1), which computes
-//! `stepover_width` from its own tool.
+//! where upstream divided by the step and allocated without bound. [`inset`] is upstream's with
+//! one addition: a non-finite `d` gives no loops, where upstream passed it to cavalier unchecked
+//! (its spatial index panics on the debug assertions in a dev build, and returns nothing in a
+//! release one). [`Side`] and [`side_loops`] are upstream's, [`concentric_loops`] with its
+//! 10 000-loop cap. [`ToolSpec`] carries no tool kind and no cutting data beyond the five
+//! quantities the operations read: the tool types are the feature crate's (P2.1), which computes
+//! `stepover_width` from its own tool. Upstream's `Tool::validate` runs as [`ToolSpec::validate`]
+//! for those five quantities; the tool-kind checks and the 0.05–0.95 step-over fraction stay
+//! with the feature crate's tool.
 
 use cad_geom::det;
 use cad_geom::ring::Ring;
@@ -87,7 +91,71 @@ impl ToolSpec {
     pub fn radius(&self) -> f64 {
         self.diameter / 2.0
     }
+
+    /// Upstream's `Tool::validate`, for the five quantities this spec carries, minus the
+    /// tool-kind checks: upstream's `Tool` is every kind (laser, V-bit, bull-nose, tapered ball
+    /// nose), and its 0.05–0.95 step-over fraction is a kind check the feature crate's tool
+    /// makes (P2.1), whose step-over is a fraction of the diameter and, for a tapered ball nose,
+    /// off its tip. This spec carries the step-over as a width, so the check is that the width
+    /// is positive, finite and no more than the diameter. `what` names the operation, for the
+    /// message's prefix, as upstream's does (`format!("{what}: {m}")`).
+    // The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
+    // would not), as in solidcore-kernel's sheet.rs.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    pub fn validate(&self, what: &'static str) -> Result<(), ToolError> {
+        let bad = |check| ToolError { what, check };
+        if !(self.diameter > 0.0) {
+            return Err(bad(ToolCheck::DiameterNotPositive));
+        }
+        if !(self.feed > 0.0 && self.plunge_feed > 0.0) {
+            return Err(bad(ToolCheck::FeedsNotPositive));
+        }
+        if !(self.pass_depth > 0.0) {
+            return Err(bad(ToolCheck::PassDepthNotPositive));
+        }
+        if !(self.stepover_width > 0.0
+            && self.stepover_width.is_finite()
+            && self.stepover_width <= self.diameter)
+        {
+            return Err(bad(ToolCheck::StepoverNotWithinDiameter));
+        }
+        Ok(())
+    }
 }
+
+/// Why a [`ToolSpec`] failed [`ToolSpec::validate`]: upstream's `Tool::validate` messages,
+/// prefixed with the operation's name, as upstream's did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToolError {
+    /// The operation's name, the message's prefix.
+    what: &'static str,
+    /// Which check refused.
+    check: ToolCheck,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ToolCheck {
+    DiameterNotPositive,
+    FeedsNotPositive,
+    PassDepthNotPositive,
+    StepoverNotWithinDiameter,
+}
+
+impl std::fmt::Display for ToolError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let m = match self.check {
+            ToolCheck::DiameterNotPositive => "tool diameter must be positive",
+            ToolCheck::FeedsNotPositive => "feeds must be positive",
+            ToolCheck::PassDepthNotPositive => "pass depth must be positive",
+            ToolCheck::StepoverNotWithinDiameter => {
+                "step-over width must be positive, finite and no more than the tool's diameter"
+            }
+        };
+        write!(f, "{}: {m}", self.what)
+    }
+}
+
+impl std::error::Error for ToolError {}
 
 /// The most chord samples one offset arc takes: an arc too long for the step samples at the cap
 /// rather than allocating without bound (as `curve.rs` caps its chord count). A 0.15 mm step
@@ -145,8 +213,13 @@ fn flatten_pline<P: PlineSource<Num = f64>>(p: &P, step: f64) -> Vec<Vec2> {
 
 /// A region as filled loops (outer + holes), offset inward by `d` (negative: outward). Returns
 /// the offset loops (outer boundaries and holes alike), flattened: the shape's anticlockwise
-/// loops first, then its clockwise ones, each at least three points.
+/// loops first, then its clockwise ones, each at least three points. A non-finite `d` gives no
+/// loops: upstream passed it to cavalier unchecked, whose spatial index panics on its debug
+/// assertions in a dev build and returns nothing in a release one.
 pub fn inset(outer: &[Vec2], holes: &[Ring<Vec2>], d: f64, step: f64) -> Vec<Ring<Vec2>> {
+    if !d.is_finite() {
+        return Vec::new();
+    }
     let mut plines = vec![pline(outer, true)];
     plines.extend(holes.iter().map(|h| pline(h, false)));
     let shape = Shape::from_plines(plines);
@@ -398,6 +471,22 @@ mod tests {
         assert!(
             loops[1].0.signed_area() < 0.0 && !loops[1].1,
             "the hole, material outside"
+        );
+    }
+
+    #[test]
+    fn a_non_finite_distance_gives_no_loops() {
+        // Upstream passed `d` to cavalier unchecked: its spatial index panicked on the debug
+        // assertions in a dev build and returned nothing in a release one. `inset` refuses a
+        // non-finite distance itself; the operations refuse the non-finite allowances and steps
+        // that feed it.
+        let s = square(0.0, 0.0, 10.0, 10.0);
+        for d in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(inset(&s, &[], d, 0.15).is_empty(), "d = {d}");
+        }
+        assert!(
+            !inset(&s, &[], 1.0, 0.15).is_empty(),
+            "a finite distance still offsets"
         );
     }
 }
