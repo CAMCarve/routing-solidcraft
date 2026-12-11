@@ -3,7 +3,7 @@
 //! that cut them make.
 //!
 //! Upstream: `CAMCarve/carvepath` `crates/engine/src/lib.rs` (`signed_area`, `point_in_loop`,
-//! `Region`, `seg_dist`).
+//! `Region`, `seg_dist`) and `crates/engine/src/ops.rs` (`distance_to_loops`).
 //!
 //! | Rust                  | Upstream                          |
 //! |-----------------------|-----------------------------------|
@@ -12,13 +12,16 @@
 //! | [`Region::contains`]  | `Region::contains`, `point_in_loop` |
 //! | [`Region::loops`]     | `Region::loops`                   |
 //! | [`Region::edge_distance`] | `Region::edge_distance`, `seg_dist` |
+//! | [`distance_to_loops`] | `distance_to_loops`          |
 //!
 //! Deviations: the loops are [`Ring`]s, so the signed area and the containment test are
 //! `Ring`'s — equivalent shoelace sum and even-odd ray formulas to upstream's, from the one
 //! implementation instead of a second copy (the ray test's crossing expression is arranged
 //! differently from `point_in_loop`'s, so ties exactly on an edge can differ); upstream's
-//! private `point_in_loop` and `seg_dist` have no public counterpart here (`seg_dist` stays
-//! private, feeding [`Region::edge_distance`]). Upstream's `[f64; 2]` points are [`Vec2`]s.
+//! private `point_in_loop` has no counterpart here (`Ring::contains` is the same test);
+//! `seg_dist` is crate-private, as upstream's was, feeding [`Region::edge_distance`] and the
+//! pocket module's area checks. Upstream's `[f64; 2]` points are [`Vec2`]s, and
+//! [`distance_to_loops`] takes its loops as [`Ring`]s, as the crate's other loop parameters do.
 
 use cad_geom::ring::Ring;
 use cad_geom::vec_geom::Vec2Geom;
@@ -65,8 +68,9 @@ impl Region {
 }
 
 /// The distance from `p` to the segment `a`..=`b`, clamped to the segment's ends (upstream's
-/// `seg_dist`).
-fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
+/// `seg_dist`; crate-private here as upstream's was, shared with the pocket module's area
+/// checks).
+pub(crate) fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let l2 = dx * dx + dy * dy;
     let t = if l2 == 0.0 {
@@ -75,6 +79,16 @@ fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
         (((p.x - a.x) * dx + (p.y - a.y) * dy) / l2).clamp(0.0, 1.0)
     };
     p.dist(Vec2::new(a.x + t * dx, a.y + t * dy))
+}
+
+/// The distance from `p` to the nearest segment of any of `loops` (upstream's
+/// `distance_to_loops`, in `ops.rs`). `f64::MAX` for no loops at all, as upstream's fold gives.
+pub fn distance_to_loops(p: Vec2, loops: &[Ring<Vec2>]) -> f64 {
+    loops
+        .iter()
+        .flat_map(|l| l.iter().zip(l.iter().cycle().skip(1)))
+        .map(|(a, b)| seg_dist(p, *a, *b))
+        .fold(f64::MAX, f64::min)
 }
 
 #[cfg(test)]
