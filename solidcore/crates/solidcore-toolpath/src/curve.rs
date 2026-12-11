@@ -1,0 +1,542 @@
+//! Flattening [`Seg2`] segments to polylines and chaining them into paths: the shape every
+//! toolpath operation works on, whether it came from a sketch profile or a picked curve.
+//!
+//! Upstream: `CAMCarve/carvepath` `crates/engine/src/lib.rs` (`flatten`, `Path`, `sketch_paths`,
+//! `build_loop`).
+//!
+//! | Rust            | Upstream       |
+//! |-----------------|----------------|
+//! | [`flatten`]     | `flatten`      |
+//! | [`Path`]        | `Path`         |
+//! | [`chain_paths`] | `sketch_paths` |
+//! | [`chain_loop`]  | `build_loop`   |
+//!
+//! Deviations: upstream's plugin `Curve` JSON is gone — the segments are `cad-values`' `Seg2`,
+//! which carries a circle as a full-turn arc and a conic by its weight (upstream by the shape
+//! ratio `rho`, clamped to keep the weight finite; here the weight is clamped to the range
+//! upstream's clamp gave, and a non-finite weight falls back to an ordinary quadratic).
+//! Upstream's arcs always ran anticlockwise from start to end; a `Seg2` arc's sweep carries the
+//! direction, negative runs clockwise. Upstream's splines and ellipses were "not yet": a
+//! `Seg2` cubic or Bézier flattens through the kernel's one segment evaluator, at its control
+//! polygon's length over the step. Upstream's `Sketch` filtered construction curves and looked
+//! curves up by id: here the caller leaves out the curves it does not want, and [`chain_loop`]
+//! reports a curve by its index. Upstream's `flatten` and `build_loop` returned string errors
+//! and `sketch_paths` could not fail at all: here [`chain_loop`] returns a [`ChainError`] and
+//! [`chain_paths`] is infallible (a `Seg2` always flattens). A non-positive or non-finite step
+//! samples at the fewest points instead of dividing by it and hanging. The chain tolerance,
+//! the sampling formulas and the chaining algorithm are upstream's otherwise.
+
+use std::collections::HashMap;
+
+use cad_geom::det;
+use cad_geom::sketch::seg_point_at;
+use cad_values::{Seg2, Vec2};
+
+use crate::dist;
+
+/// The chain tolerance: segment ends within it join, as upstream's `TOL`.
+const TOL: f64 = 1e-3;
+
+/// Flatten one segment to a polyline (`start`..=`end`, the end included), each chord at most
+/// `step` long. A whole turn takes at least 8 chords (upstream's circle), a partial arc at
+/// least 2, a line at least 1.
+pub fn flatten(seg: &Seg2, step: f64) -> Vec<Vec2> {
+    // The number of chords a length needs at this step; 0 for a step that cannot be used,
+    // which leaves the per-kind floor to sample as sparsely as it can.
+    let span = |len: f64| {
+        if step > 0.0 && step.is_finite() {
+            len / step
+        } else {
+            0.0
+        }
+    };
+    match *seg {
+        Seg2::Line { a, b } => {
+            let n = span(dist(a, b)).ceil().max(1.0) as usize;
+            (0..=n)
+                .map(|i| {
+                    let t = i as f64 / n as f64;
+                    a + (b - a) * t
+                })
+                .collect()
+        }
+        Seg2::Arc {
+            center,
+            radius,
+            start,
+            sweep,
+        } => {
+            let whole = sweep.abs() >= std::f64::consts::TAU;
+            let n = span(radius * sweep.abs())
+                .ceil()
+                .max(if whole { 8.0 } else { 2.0 }) as usize;
+            (0..=n)
+                .map(|i| {
+                    let t = start + sweep * i as f64 / n as f64;
+                    Vec2::new(
+                        center.x + radius * det::cos(t),
+                        center.y + radius * det::sin(t),
+                    )
+                })
+                .collect()
+        }
+        Seg2::Conic { a, apex, b, w } => {
+            // A rational quadratic Bézier; the apex carries weight `w`.
+            let w = if w.is_finite() {
+                w.clamp(1e-6, 1e6)
+            } else {
+                1.0
+            };
+            let n = span(dist(a, apex) + dist(apex, b)).ceil().max(2.0) as usize;
+            (0..=n)
+                .map(|i| {
+                    let t = i as f64 / n as f64;
+                    let (b0, b1, b2) = (
+                        det::powi(1.0 - t, 2),
+                        2.0 * t * (1.0 - t) * w,
+                        det::powi(t, 2),
+                    );
+                    let d = b0 + b1 + b2;
+                    Vec2::new(
+                        (b0 * a.x + b1 * apex.x + b2 * b.x) / d,
+                        (b0 * a.y + b1 * apex.y + b2 * b.y) / d,
+                    )
+                })
+                .collect()
+        }
+        // Not in upstream's plugin format: sampled through the kernel's one segment
+        // evaluator, spaced by the control polygon's length over the step.
+        Seg2::Cubic { p0, p1, p2, p3 } => {
+            let n = span(dist(p0, p1) + dist(p1, p2) + dist(p2, p3))
+                .ceil()
+                .max(2.0) as usize;
+            (0..=n)
+                .map(|i| seg_point_at(seg, i as f64 / n as f64))
+                .collect()
+        }
+        Seg2::Bezier { n: deg, p } => {
+            let poly: f64 = p
+                .iter()
+                .take(usize::from(deg))
+                .zip(p.iter().skip(1))
+                .map(|(a, b)| dist(*a, *b))
+                .sum();
+            let n = span(poly).ceil().max(2.0) as usize;
+            (0..=n)
+                .map(|i| seg_point_at(seg, i as f64 / n as f64))
+                .collect()
+        }
+    }
+}
+
+/// A chain of segments joined end to end, as a polyline. A closed path does not repeat its
+/// first point at the end.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Path {
+    /// The points, in order.
+    pub points: Vec<Vec2>,
+    /// Whether the path closes on itself.
+    pub closed: bool,
+}
+
+/// Why [`chain_loop`] could not follow its curves into a closed loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChainError {
+    /// No curves were given: there is no loop to follow.
+    Empty,
+    /// The curve at index `at` does not meet the chain built so far: its ends are further than
+    /// the chain tolerance from the chain's current end.
+    Gap {
+        /// The index of the curve that did not meet.
+        at: usize,
+    },
+    /// The curves meet end to end but do not close back on the first one.
+    NotClosed,
+}
+
+impl std::fmt::Display for ChainError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ChainError::Empty => write!(f, "the loop has no curves"),
+            ChainError::Gap { at } => write!(f, "curve {at} does not meet the chain"),
+            ChainError::NotClosed => write!(f, "the loop does not close back on its first curve"),
+        }
+    }
+}
+
+impl std::error::Error for ChainError {}
+
+/// All the curves, chained into paths where their ends meet (only where exactly two curve ends
+/// meet; at a junction of three or more, paths stop). A piece that closes on itself (a circle)
+/// is a closed path of its own. The caller leaves out the curves it does not want in the cut
+/// (construction lines, upstream's `construction` flag).
+pub fn chain_paths(curves: &[Seg2], step: f64) -> Vec<Path> {
+    let mut pieces: Vec<Vec<Vec2>> = Vec::new();
+    for c in curves {
+        let piece = flatten(c, step);
+        // A piece too short to follow (flatten always gives at least two points, so this is
+        // upstream's guard kept for a change in `flatten`).
+        if piece.len() >= 2 {
+            pieces.push(piece);
+        }
+    }
+    // The ends of every open piece, to find where exactly two meet.
+    let key = |q: &Vec2| ((q.x / TOL).round() as i64, (q.y / TOL).round() as i64);
+    let mut ends: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    for (i, p) in pieces.iter().enumerate() {
+        if dist(start(p), end(p)) > TOL {
+            ends.entry(key(&start(p))).or_default().push(i);
+            ends.entry(key(&end(p))).or_default().push(i);
+        }
+    }
+    let mut used = vec![false; pieces.len()];
+    let mut out = Vec::new();
+    for i in 0..pieces.len() {
+        let Some(used_i) = used.get_mut(i) else {
+            continue;
+        };
+        if *used_i {
+            continue;
+        }
+        *used_i = true;
+        let Some(mut chain) = pieces.get(i).cloned() else {
+            continue;
+        };
+        if dist(start(&chain), end(&chain)) <= TOL {
+            chain.pop();
+            out.push(Path {
+                points: chain,
+                closed: true,
+            });
+            continue;
+        }
+        // Grow forward, then backward, through ends shared by exactly two pieces.
+        for _dir in 0..2 {
+            loop {
+                let tail = end(&chain);
+                let Some(cands) = ends.get(&key(&tail)) else {
+                    break;
+                };
+                if cands.len() != 2 {
+                    break;
+                }
+                let Some(&j) = cands
+                    .iter()
+                    .find(|&&j| !used.get(j).copied().unwrap_or(true))
+                else {
+                    break;
+                };
+                if let Some(slot) = used.get_mut(j) {
+                    *slot = true;
+                }
+                let Some(mut q) = pieces.get(j).cloned() else {
+                    break;
+                };
+                if dist(start(&q), tail) > dist(end(&q), tail) {
+                    q.reverse();
+                }
+                chain.extend(q.into_iter().skip(1));
+            }
+            chain.reverse();
+        }
+        let closed = chain.len() > 2 && dist(start(&chain), end(&chain)) <= TOL;
+        if closed {
+            chain.pop();
+        }
+        out.push(Path {
+            points: chain,
+            closed,
+        });
+    }
+    out
+}
+
+/// Join the curves end to end into one closed polyline (the first point not repeated). The
+/// curves may be listed in any order and direction; each is placed at whichever of its ends is
+/// nearer the chain's current end.
+pub fn chain_loop(curves: &[Seg2], step: f64) -> Result<Vec<Vec2>, ChainError> {
+    let pieces: Vec<Vec<Vec2>> = curves.iter().map(|c| flatten(c, step)).collect();
+    if pieces.is_empty() {
+        return Err(ChainError::Empty);
+    }
+    if pieces.len() == 1 {
+        // A lone piece is taken as its own loop: its last point repeats its first.
+        let mut p = pieces.first().cloned().unwrap_or_default();
+        p.pop();
+        return Ok(p);
+    }
+    let mut iter = pieces.into_iter();
+    let Some(mut out) = iter.next() else {
+        // Unreachable: `pieces` is non-empty.
+        return Err(ChainError::Empty);
+    };
+    let Some(second) = iter.next() else {
+        // Unreachable: `pieces` holds at least two.
+        return Err(ChainError::Empty);
+    };
+    // Orient the first piece so that its end touches the second piece.
+    if dist(end(&out), start(&second)).min(dist(end(&out), end(&second))) > TOL {
+        out.reverse();
+    }
+    // Join the rest, each at whichever of its ends is nearer, and refuse a gap.
+    let mut rest: Vec<Vec<Vec2>> = Vec::new();
+    rest.push(second);
+    rest.extend(iter);
+    for (k, mut p) in rest.into_iter().enumerate() {
+        let cur = end(&out);
+        if dist(start(&p), cur) > dist(end(&p), cur) {
+            p.reverse();
+        }
+        if dist(start(&p), cur) > TOL {
+            return Err(ChainError::Gap { at: k + 1 });
+        }
+        out.extend(p.into_iter().skip(1));
+    }
+    if dist(start(&out), end(&out)) > TOL {
+        return Err(ChainError::NotClosed);
+    }
+    out.pop();
+    Ok(out)
+}
+
+/// The first point of a run. Runs are built non-empty; an empty one gives the default rather
+/// than a panic, as upstream's `end` did.
+fn start(p: &[Vec2]) -> Vec2 {
+    p.first().copied().unwrap_or_default()
+}
+
+/// The last point of a run, as [`start`] is its first.
+fn end(p: &[Vec2]) -> Vec2 {
+    p.last().copied().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use cad_geom::det;
+    use cad_values::{Seg2, Vec2};
+
+    use super::{chain_loop, chain_paths, flatten, ChainError, Path};
+
+    fn p(x: f64, y: f64) -> Vec2 {
+        Vec2::new(x, y)
+    }
+
+    fn line(a: (f64, f64), b: (f64, f64)) -> Seg2 {
+        Seg2::Line {
+            a: p(a.0, a.1),
+            b: p(b.0, b.1),
+        }
+    }
+
+    fn arc(center: (f64, f64), radius: f64, start: f64, sweep: f64) -> Seg2 {
+        Seg2::Arc {
+            center: p(center.0, center.1),
+            radius,
+            start,
+            sweep,
+        }
+    }
+
+    fn dist(a: &Vec2, b: &Vec2) -> f64 {
+        det::hypot(a.x - b.x, a.y - b.y)
+    }
+
+    #[test]
+    fn curves_chain_into_open_and_closed_paths() {
+        // Ported from Carvepath's `curves_chain_into_open_and_closed_paths` (its sketch JSON
+        // becomes a plain segment list; the construction line is left out, as the caller does).
+        // An open L of two lines plus an arc continuing it; a closed triangle; a circle; and a
+        // junction of three lines that stops chains.
+        let curves = [
+            line((0.0, 0.0), (10.0, 0.0)),
+            line((10.0, 10.0), (10.0, 0.0)),
+            // From (20, 10) anticlockwise to (10, 10) about (15, 10): a half turn.
+            arc((15.0, 10.0), 5.0, 0.0, std::f64::consts::PI),
+            line((30.0, 0.0), (40.0, 0.0)),
+            line((40.0, 0.0), (35.0, 8.0)),
+            line((35.0, 8.0), (30.0, 0.0)),
+            // A circle: a full turn, a closed path of its own.
+            arc((60.0, 5.0), 3.0, 0.0, std::f64::consts::TAU),
+            line((0.0, 30.0), (10.0, 30.0)),
+            line((10.0, 30.0), (20.0, 30.0)),
+            line((10.0, 30.0), (10.0, 40.0)),
+        ];
+        let paths = chain_paths(&curves, 0.2);
+        let closed: Vec<&Path> = paths.iter().filter(|path| path.closed).collect();
+        let open: Vec<&Path> = paths.iter().filter(|path| !path.closed).collect();
+        assert_eq!(closed.len(), 2, "the triangle and the circle");
+        // The L and the arc are one open path from (0, 0) to (20, 10) (or reversed), 10+10+π·5
+        // long; the sampled chords fall a little short of the arc's length.
+        let lpath = open
+            .iter()
+            .find(|path| path.points.iter().any(|q| q.x == 0.0 && q.y == 0.0))
+            .copied()
+            .expect("the L path starts at (0, 0)");
+        let len: f64 = lpath
+            .points
+            .windows(2)
+            .map(|w| det::hypot(w[1].x - w[0].x, w[1].y - w[0].y))
+            .sum();
+        assert!(
+            (len - (20.0 + std::f64::consts::PI * 5.0)).abs() < 0.05,
+            "length {len}"
+        );
+        let ends = [lpath.points[0], *lpath.points.last().unwrap()];
+        assert!(
+            ends.contains(&p(0.0, 0.0))
+                && ends
+                    .iter()
+                    .any(|e| (e.x - 20.0).abs() < 1e-9 && (e.y - 10.0).abs() < 1e-9),
+            "ends {ends:?}"
+        );
+        // The three-lines junction: three separate open paths meet there, and the whole set is
+        // the L path plus those three (the triangle closed, the circle closed).
+        let at_junction = open
+            .iter()
+            .filter(|path| {
+                path.points
+                    .iter()
+                    .any(|q| (q.x - 10.0).abs() < 1e-9 && (q.y - 30.0).abs() < 1e-9)
+            })
+            .count();
+        assert_eq!(at_junction, 3);
+        assert_eq!(open.len(), 4);
+    }
+
+    #[test]
+    fn flatten_samples_a_line_within_the_step() {
+        // Hand-checked: a 10 mm line at step 1 takes 10 chords, 11 points, ends exact.
+        let pts = flatten(&line((0.0, 0.0), (10.0, 0.0)), 1.0);
+        assert_eq!(pts.len(), 11);
+        assert_eq!(pts[0], p(0.0, 0.0));
+        assert_eq!(*pts.last().unwrap(), p(10.0, 0.0));
+        for w in pts.windows(2) {
+            assert!((w[1].x - w[0].x - 1.0).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn flatten_closes_a_circle_and_honours_the_step() {
+        // Hand-checked: a unit circle at step 0.5 takes ceil(2π/0.5) = 13 chords; the last
+        // point repeats the first and every point sits on the circle.
+        let pts = flatten(&arc((0.0, 0.0), 1.0, 0.0, std::f64::consts::TAU), 0.5);
+        assert_eq!(pts.len(), 14);
+        assert!(dist(&pts[0], pts.last().unwrap()) < 1e-12);
+        for q in &pts {
+            let r = (q.x * q.x + q.y * q.y).sqrt();
+            assert!((r - 1.0).abs() < 1e-12, "point {q:?} at r {r}");
+        }
+        for w in pts.windows(2) {
+            let chord = det::hypot(w[1].x - w[0].x, w[1].y - w[0].y);
+            assert!(chord <= 0.5 + 1e-12, "chord {chord}");
+        }
+    }
+
+    #[test]
+    fn flatten_runs_an_arc_the_way_its_sweep_points() {
+        // Hand-checked: the half turn anticlockwise from (1, 0) passes through (0, 1); the
+        // same turn clockwise passes through (0, -1). Upstream's arcs only ran anticlockwise.
+        let ccw = flatten(&arc((0.0, 0.0), 1.0, 0.0, std::f64::consts::PI), 1.0);
+        assert!(ccw
+            .iter()
+            .any(|q| (q.x).abs() < 1e-12 && (q.y - 1.0).abs() < 1e-12));
+        let cw = flatten(&arc((0.0, 0.0), 1.0, 0.0, -std::f64::consts::PI), 1.0);
+        assert!(cw
+            .iter()
+            .any(|q| (q.x).abs() < 1e-12 && (q.y + 1.0).abs() < 1e-12));
+    }
+
+    #[test]
+    fn flatten_a_conic_hits_its_rational_quadratic_midpoint() {
+        // Hand-checked at t = 1/2 with weight 1: the control polygon is 2·sqrt(8) long, so at
+        // step 1 the middle of the 6 chords is exactly t = 1/2, where the weights give
+        // (0.25·a + 0.5·apex + 0.25·b) / 1 = (0, 1).
+        let seg = Seg2::Conic {
+            a: p(-2.0, 0.0),
+            apex: p(0.0, 2.0),
+            b: p(2.0, 0.0),
+            w: 1.0,
+        };
+        let pts = flatten(&seg, 1.0);
+        assert_eq!(pts[0], p(-2.0, 0.0));
+        assert_eq!(*pts.last().unwrap(), p(2.0, 0.0));
+        let mid = *pts.get(pts.len() / 2).unwrap();
+        assert!(
+            (mid.x).abs() < 1e-12 && (mid.y - 1.0).abs() < 1e-12,
+            "midpoint {mid:?}"
+        );
+    }
+
+    #[test]
+    fn flatten_a_cubic_hits_its_control_based_midpoint() {
+        // Hand-checked: a cubic with controls (0,0) (0,10) (10,10) (10,0) passes through
+        // (5, 7.5) at t = 1/2.
+        let seg = Seg2::Cubic {
+            p0: p(0.0, 0.0),
+            p1: p(0.0, 10.0),
+            p2: p(10.0, 10.0),
+            p3: p(10.0, 0.0),
+        };
+        let pts = flatten(&seg, 1.0);
+        assert_eq!(pts[0], p(0.0, 0.0));
+        assert_eq!(*pts.last().unwrap(), p(10.0, 0.0));
+        let mid = *pts.get(pts.len() / 2).unwrap();
+        assert!(
+            (mid.x - 5.0).abs() < 1e-12 && (mid.y - 7.5).abs() < 1e-12,
+            "midpoint {mid:?}"
+        );
+    }
+
+    #[test]
+    fn chain_loop_joins_curves_into_a_closed_polyline() {
+        // Hand-checked: the four sides of a 10x10 square, listed in any order and direction,
+        // chain into the four corners with the first point not repeated.
+        let curves = [
+            line((10.0, 10.0), (0.0, 10.0)),
+            line((0.0, 0.0), (0.0, 10.0)),
+            line((0.0, 0.0), (10.0, 0.0)),
+            line((10.0, 0.0), (10.0, 10.0)),
+        ];
+        let pts = chain_loop(&curves, 20.0).unwrap_or_default();
+        assert_eq!(pts.len(), 4);
+        let mut xs: Vec<f64> = pts.iter().map(|q| q.x.abs()).collect();
+        let mut ys: Vec<f64> = pts.iter().map(|q| q.y.abs()).collect();
+        xs.sort_by(f64::total_cmp);
+        ys.sort_by(f64::total_cmp);
+        assert_eq!(xs, vec![0.0, 0.0, 10.0, 10.0]);
+        assert_eq!(ys, vec![0.0, 0.0, 10.0, 10.0]);
+        // A lone full-turn arc is its own loop: at least 8 points, all on the circle.
+        let one = chain_loop(&[arc((0.0, 0.0), 1.0, 0.0, std::f64::consts::TAU)], 0.5)
+            .unwrap_or_default();
+        assert!(one.len() >= 8);
+        for q in &one {
+            let r = (q.x * q.x + q.y * q.y).sqrt();
+            assert!((r - 1.0).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn chain_loop_refuses_a_gap_and_an_open_end() {
+        // Two lines that do not meet, and three that meet end to end but never close back.
+        let gap = chain_loop(
+            &[
+                line((0.0, 0.0), (10.0, 0.0)),
+                line((20.0, 0.0), (20.0, 10.0)),
+            ],
+            20.0,
+        )
+        .expect_err("a gap stops the chain");
+        assert_eq!(gap, ChainError::Gap { at: 1 });
+        let open = chain_loop(
+            &[
+                line((0.0, 0.0), (10.0, 0.0)),
+                line((10.0, 0.0), (20.0, 0.0)),
+                line((20.0, 0.0), (30.0, 10.0)),
+            ],
+            20.0,
+        )
+        .expect_err("an open chain does not close");
+        assert_eq!(open, ChainError::NotClosed);
+        assert_eq!(chain_loop(&[], 20.0), Err(ChainError::Empty));
+    }
+}

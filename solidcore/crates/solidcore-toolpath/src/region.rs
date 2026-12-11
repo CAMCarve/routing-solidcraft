@@ -1,0 +1,180 @@
+//! Closed 2D loops as filled areas: the signed area a loop encloses, whether a point is inside
+//! it, and how far a point is from a region's boundary — the queries the toolpath operations
+//! that cut them make.
+//!
+//! Upstream: `CAMCarve/carvepath` `crates/engine/src/lib.rs` (`signed_area`, `point_in_loop`,
+//! `Region`, `seg_dist`).
+//!
+//! | Rust                  | Upstream                          |
+//! |-----------------------|-----------------------------------|
+//! | [`signed_area`]       | `signed_area`                     |
+//! | [`Region`]            | `Region`                          |
+//! | [`Region::contains`]  | `Region::contains`, `point_in_loop` |
+//! | [`Region::loops`]     | `Region::loops`                   |
+//! | [`Region::edge_distance`] | `Region::edge_distance`, `seg_dist` |
+//!
+//! Deviations: the loops are [`Ring`]s, so the signed area and the containment test are
+//! `Ring`'s — the same shoelace sum and even-odd ray formulas upstream used, from the one
+//! implementation instead of a second copy; upstream's private `point_in_loop` and `seg_dist`
+//! have no public counterpart here (`seg_dist` stays private, feeding [`Region::edge_distance`]).
+//! Upstream's `[f64; 2]` points are [`Vec2`]s.
+
+use cad_geom::ring::Ring;
+use cad_values::Vec2;
+
+use crate::dist;
+
+/// A closed loop's signed area: positive when its points run anticlockwise. The same
+/// implementation as [`Ring::signed_area`]; an empty loop encloses nothing.
+pub fn signed_area(loop_pts: &[Vec2]) -> f64 {
+    Ring::new(loop_pts.to_vec()).signed_area()
+}
+
+/// A filled area: an outer loop and its holes, each a closed polyline in sketch-plane
+/// millimetres whose first point is not repeated at the end.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Region {
+    /// The outer loop.
+    pub outer: Ring<Vec2>,
+    /// The holes, each a closed loop inside the outer one.
+    pub holes: Vec<Ring<Vec2>>,
+}
+
+impl Region {
+    /// Whether `p` is inside the outer loop and outside every hole (an even-odd ray test).
+    pub fn contains(&self, p: Vec2) -> bool {
+        self.outer.contains(p) && !self.holes.iter().any(|h| h.contains(p))
+    }
+
+    /// The outer loop, then the holes.
+    pub fn loops(&self) -> impl Iterator<Item = &Ring<Vec2>> + Clone {
+        std::iter::once(&self.outer).chain(self.holes.iter())
+    }
+
+    /// The distance from `p` to the nearest boundary segment. `INFINITY` for a region whose
+    /// loops are all empty.
+    pub fn edge_distance(&self, p: Vec2) -> f64 {
+        let mut best = f64::INFINITY;
+        for l in self.loops() {
+            best = l
+                .edges()
+                .fold(best, |best, (a, b)| best.min(seg_dist(p, *a, *b)));
+        }
+        best
+    }
+}
+
+/// The distance from `p` to the segment `a`..=`b`, clamped to the segment's ends (upstream's
+/// `seg_dist`).
+fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 == 0.0 {
+        0.0
+    } else {
+        (((p.x - a.x) * dx + (p.y - a.y) * dy) / l2).clamp(0.0, 1.0)
+    };
+    dist(p, Vec2::new(a.x + t * dx, a.y + t * dy))
+}
+
+#[cfg(test)]
+mod tests {
+    use cad_geom::ring::Ring;
+    use cad_values::Vec2;
+
+    use super::{signed_area, Region};
+
+    fn ring(pts: &[[f64; 2]]) -> Ring<Vec2> {
+        Ring::new(pts.iter().map(|&[x, y]| Vec2::new(x, y)).collect())
+    }
+
+    #[test]
+    fn an_empty_region_contains_nothing() {
+        // Ported from Carvepath's `an_empty_region_contains_nothing`.
+        let empty = Region {
+            outer: Ring::new(vec![]),
+            holes: vec![],
+        };
+        assert!(!empty.contains(Vec2::new(0.0, 0.0)));
+        assert_eq!(empty.edge_distance(Vec2::new(0.0, 0.0)), f64::INFINITY);
+        assert_eq!(signed_area(&[]), 0.0);
+    }
+
+    #[test]
+    fn signed_area_is_the_shoelace_sum_over_edges() {
+        // Hand-checked: the triangle (0,0) (1,0) (0,1) runs anticlockwise and encloses 0.5;
+        // the 2x2 square encloses 4.
+        let tri = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(1.0, 0.0),
+            Vec2::new(0.0, 1.0),
+        ];
+        assert_eq!(signed_area(&tri), 0.5);
+        let mut cw = tri;
+        cw.reverse();
+        assert_eq!(signed_area(&cw), -0.5);
+        let sq = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(2.0, 0.0),
+            Vec2::new(2.0, 2.0),
+            Vec2::new(0.0, 2.0),
+        ];
+        assert_eq!(signed_area(&sq), 4.0);
+    }
+
+    #[test]
+    fn contains_splits_a_square_by_an_even_odd_ray() {
+        // Hand-checked against a ray from the point along +x across the 4x4 square.
+        let sq = ring(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]);
+        let region = Region {
+            outer: sq,
+            holes: vec![],
+        };
+        assert!(region.contains(Vec2::new(2.0, 2.0)));
+        assert!(region.contains(Vec2::new(0.5, 3.5)));
+        assert!(!region.contains(Vec2::new(5.0, 5.0)));
+        assert!(!region.contains(Vec2::new(-1.0, 2.0)));
+        // A two-point "loop" cancels out and contains nothing, as upstream's ray test does.
+        let sliver = Region {
+            outer: ring(&[[0.0, 0.0], [4.0, 0.0]]),
+            holes: vec![],
+        };
+        assert!(!sliver.contains(Vec2::new(2.0, 0.5)));
+    }
+
+    #[test]
+    fn a_hole_excludes_what_is_inside_it() {
+        // The 6x6 square with a 2x2 hole centred in it.
+        let region = Region {
+            outer: ring(&[[0.0, 0.0], [6.0, 0.0], [6.0, 6.0], [0.0, 6.0]]),
+            holes: vec![ring(&[[2.0, 2.0], [4.0, 2.0], [4.0, 4.0], [2.0, 4.0]])],
+        };
+        assert!(region.contains(Vec2::new(1.0, 1.0)));
+        assert!(region.contains(Vec2::new(5.0, 5.0)));
+        assert!(!region.contains(Vec2::new(3.0, 3.0)));
+        assert!(!region.contains(Vec2::new(7.0, 7.0)));
+    }
+
+    #[test]
+    fn edge_distance_measures_to_the_nearest_segment() {
+        // Hand-checked against the 4x4 square: the centre is 2 from every side, a point beyond
+        // the right side is 2 from it, a point below the bottom is 1 from it, a corner point is
+        // on the boundary.
+        let region = Region {
+            outer: ring(&[[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]]),
+            holes: vec![],
+        };
+        assert_eq!(region.edge_distance(Vec2::new(2.0, 2.0)), 2.0);
+        assert_eq!(region.edge_distance(Vec2::new(6.0, 2.0)), 2.0);
+        assert_eq!(region.edge_distance(Vec2::new(2.0, -1.0)), 1.0);
+        assert_eq!(region.edge_distance(Vec2::new(4.0, 4.0)), 0.0);
+        // With a hole, the nearest boundary may be the hole's: the centre of the 2x2 hole is
+        // 1 from its walls, nearer than the outer square's 3.
+        let with_hole = Region {
+            outer: ring(&[[0.0, 0.0], [6.0, 0.0], [6.0, 6.0], [0.0, 6.0]]),
+            holes: vec![ring(&[[2.0, 2.0], [4.0, 2.0], [4.0, 4.0], [2.0, 4.0]])],
+        };
+        assert_eq!(with_hole.edge_distance(Vec2::new(3.0, 3.0)), 1.0);
+        assert_eq!(with_hole.edge_distance(Vec2::new(10.0, 3.0)), 4.0);
+    }
+}
