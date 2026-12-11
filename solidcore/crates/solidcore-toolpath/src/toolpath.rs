@@ -13,8 +13,9 @@
 //! with; those are the feature crate's (P2), which owns the tool library and the machine's post.
 //! A pass is its moves in order, each a point and a flag for rapid or feed
 //! (upstream's `Pass`/`Move`); [`Pass::cut`] is upstream's, every move a cut, and the joining
-//! moves between passes are [`joined_by_travel`]'s, as the G-code writer's are. Upstream's
-//! `Operation::cut_length` (the cut's length, rapids excluded) is P1.7's.
+//! moves between passes are [`joined_by_travel`]'s, as the G-code writer's are.
+//! [`Toolpath::cut_length`] is upstream's `Operation::cut_length` (P1.7): within each pass only,
+//! as upstream's, so the travel between passes the writer adds is not counted.
 
 use cad_values::Vec3;
 
@@ -82,11 +83,54 @@ impl Toolpath {
             .map(|q| -q.z)
             .fold(0.0, f64::max)
     }
+
+    /// The length the tool cuts, mm: every feed move within a pass, rapids excluded (upstream's
+    /// `Operation::cut_length`).
+    pub fn cut_length(&self) -> f64 {
+        self.passes
+            .iter()
+            .flat_map(|p| p.moves.windows(2))
+            .filter_map(|w| match w {
+                [a, b] if !b.rapid => {
+                    let d = b.to - a.to;
+                    Some((d.x * d.x + d.y * d.y + d.z * d.z).sqrt())
+                }
+                _ => None,
+            })
+            .sum()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cut_length_counts_feed_moves_within_passes() {
+        // Not ported: Carvepath never tested `cut_length`. Hand-checked: a 3-4-5 feed move (5),
+        // a rapid of 10 (not counted), a 12 mm plunge (12); the second pass's 1 mm, but not the
+        // travel between the passes: 18 mm.
+        let m = |x: f64, y: f64, z: f64, rapid: bool| Move {
+            to: Vec3::new(x, y, z),
+            rapid,
+        };
+        let tp = Toolpath {
+            passes: vec![
+                Pass {
+                    moves: vec![
+                        m(0.0, 0.0, 0.0, false),
+                        m(3.0, 4.0, 0.0, false),
+                        m(13.0, 4.0, 0.0, true),
+                        m(13.0, 4.0, -12.0, false),
+                    ],
+                },
+                Pass::cut([Vec3::new(50.0, 0.0, -1.0), Vec3::new(51.0, 0.0, -1.0)]),
+            ],
+            ..Toolpath::default()
+        };
+        assert_eq!(tp.cut_length(), 18.0);
+        assert_eq!(Toolpath::default().cut_length(), 0.0);
+    }
 
     #[test]
     fn a_cut_pass_feeds_through_every_point_and_a_rapid_is_flagged() {
