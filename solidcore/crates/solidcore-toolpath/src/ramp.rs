@@ -458,6 +458,10 @@ mod tests {
             ramp_open(&sq, -1.0, 0.0, 1e-9).is_none(),
             "1e-9° back and forth is refused"
         );
+        assert!(
+            ramp_loop(&pass, 0.0, 1e-9).is_none(),
+            "ramp_loop refuses the same ramp"
+        );
         // A shallow angle that fits its cap still ramps, and reaches depth: the refusal is
         // only for the unbounded cases. 30° drops tan(30°) per mm, so this 1 mm ramp ends
         // inside its first lap.
