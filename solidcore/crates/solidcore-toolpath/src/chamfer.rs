@@ -19,10 +19,15 @@
 //! P2). [`VBitSpec`] carries no tool kind — it is the V-bit — and no feeds or step-over: the
 //! chamfer reads none of them (the feature crate's tool validates those, P2.1).
 //! [`VBitSpec::validate`] runs upstream's `Tool::validate` for the quantities the spec carries,
-//! with one refusal Carvepath had none of: a non-finite tip diameter (its message is the crate's;
-//! upstream passed an infinity on to the pass depths, which hung or overflowed, and to the
-//! offset, which panicked on a debug assertion). A negative tip diameter is accepted, as
-//! upstream's was.
+//! with refusals Carvepath had none of: a tip diameter that is negative or non-finite (its
+//! message is the crate's; upstream passed a negative one to the offset, moving the tool centre
+//! into the part, and an infinity on to the pass depths, which hung or overflowed, and to the
+//! offset, which panicked on a debug assertion). A non-positive or non-finite `step` is refused
+//! too (P1.2's form, as in `profile` and `pocket`): it turns each offset arc into a single
+//! chord, so the tool centre runs inside the round it should follow and gouges the part at
+//! every convex corner. A non-finite `width` is refused too: an infinity passed the width
+//! check, and `pass_depths` gives nothing for an infinite depth, so the chamfer returned `Ok`
+//! with no passes, saying nothing.
 //!
 //! The checks are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
 //! would not).
@@ -69,9 +74,9 @@ impl VBitSpec {
     }
 
     /// Upstream's `Tool::validate`, for the quantities a V-bit's spec carries: the angle range
-    /// and the positive pass depth, in upstream's order, plus the tip diameter's finiteness (a
-    /// refusal Carvepath had none of — see the module header). `what` names the operation, for
-    /// the message's prefix, as upstream's does (`format!("{what}: {m}")`).
+    /// and the positive pass depth, in upstream's order, plus the tip diameter's non-negativity
+    /// and finiteness (a refusal Carvepath had none of — see the module header). `what` names
+    /// the operation, for the message's prefix, as upstream's does (`format!("{what}: {m}")`).
     // The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
     // would not), as in solidcore-kernel's sheet.rs.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
@@ -83,8 +88,11 @@ impl VBitSpec {
         if !(self.pass_depth > 0.0 && self.pass_depth.is_finite()) {
             return Err(bad(VBitCheck::PassDepthNotPositive));
         }
-        if !self.tip_diameter.is_finite() {
-            return Err(bad(VBitCheck::TipDiameterNotFinite));
+        // One check for the tip diameter: `>= 0.0` refuses a negative one and NaN, `is_finite`
+        // the infinities (the review's finding: a negative tip put the tool centre inside the
+        // part, and upstream's checks let it through).
+        if !(self.tip_diameter >= 0.0 && self.tip_diameter.is_finite()) {
+            return Err(bad(VBitCheck::TipDiameterNegative));
         }
         Ok(())
     }
@@ -104,7 +112,7 @@ pub struct VBitError {
 enum VBitCheck {
     AngleOutOfRange,
     PassDepthNotPositive,
-    TipDiameterNotFinite,
+    TipDiameterNegative,
 }
 
 impl std::fmt::Display for VBitError {
@@ -112,7 +120,7 @@ impl std::fmt::Display for VBitError {
         let m = match self.check {
             VBitCheck::AngleOutOfRange => "V-bit angle must be between 1 and 179 degrees",
             VBitCheck::PassDepthNotPositive => "pass depth must be positive",
-            VBitCheck::TipDiameterNotFinite => "the V-bit's flat tip diameter must be finite",
+            VBitCheck::TipDiameterNegative => "the V-bit's flat tip diameter must not be negative",
         };
         write!(f, "{}: {m}", self.what)
     }
@@ -156,9 +164,11 @@ pub fn chamfer_depth(p: &ChamferSpec) -> f64 {
 }
 
 /// Why [`chamfer`] refused its parameters or its work. Each variant's message is upstream's,
-/// verbatim, except the ramp's refusal: Carvepath's ramps could not refuse, and at the plunge
-/// angle the chamfer cuts with (`0`, a vertical entry) the cap cannot be reached either; the
-/// variant is here for uniformity, as in [`ProfileError`](super::ProfileError).
+/// verbatim, except the three the crate adds: `WidthNotFinite` and `StepNotPositive` (the
+/// review's findings — a non-finite width silently cut nothing, a bad step gouged the part's
+/// corners), and the ramp's refusal, which Carvepath's ramps could not give (at the plunge angle
+/// the chamfer cuts with, `0`, a vertical entry, the cap cannot be reached either; the variant is
+/// here for uniformity, as in [`ProfileError`](super::ProfileError)).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChamferError {
     /// The side was `On`: a chamfer is cut with the air on one side of the edge.
@@ -166,6 +176,13 @@ pub enum ChamferError {
     /// The width is not more than the V-bit's flat tip radius: the bit could not reach across
     /// the chamfer.
     WidthNotAboveTip,
+    /// The width is not a finite number (the review's finding: an infinite width passed the
+    /// check above, and `pass_depths` gives nothing for an infinite depth, so the chamfer
+    /// returned `Ok` with no passes, saying nothing).
+    WidthNotFinite,
+    /// The offset's flattening step is not positive and finite (the review's finding: a bad
+    /// step turns each offset arc into a single chord, gouging the part's corners).
+    StepNotPositive,
     /// The ramp is too shallow for the point cap: it would lap without end (unreachable at the
     /// plunge angle; see the enum's docs).
     RampTooShallow,
@@ -181,6 +198,10 @@ impl std::fmt::Display for ChamferError {
             ChamferError::WidthNotAboveTip => {
                 f.write_str("chamfer: width must be more than the V-bit's flat tip radius")
             }
+            ChamferError::WidthNotFinite => f.write_str("chamfer: the width must be finite"),
+            ChamferError::StepNotPositive => {
+                f.write_str("chamfer: the step must be positive and finite")
+            }
             ChamferError::RampTooShallow => {
                 f.write_str("chamfer: the ramp angle is too shallow to reach depth")
             }
@@ -194,16 +215,26 @@ impl std::error::Error for ChamferError {}
 /// Chamfer the regions: each edge cut from the top down, the tool centre out from the edge
 /// on the air side at depth `d` by `(depth - d) * tan(θ/2) + tip radius`, so the cone's flank
 /// lies on the chamfer face.
-// The check below is upstream's negated comparison: `!(x > tol)` refuses NaN too (`x <= tol`
-// would not), as in solidcore-kernel's sheet.rs.
+// The negated comparisons below refuse NaN too (`x <= tol` would not), as in solidcore-kernel's
+// sheet.rs; the width's finiteness and the step are the crate's additions (the review's
+// findings), in the form `profile` and `pocket` use for the step.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn chamfer(regions: &[Region], p: &ChamferSpec) -> Result<Toolpath, ChamferError> {
     p.tool.validate("chamfer").map_err(ChamferError::Tool)?;
     if p.side == Side::On {
         return Err(ChamferError::SideOn);
     }
+    if !p.width.is_finite() {
+        return Err(ChamferError::WidthNotFinite);
+    }
     if !(p.width > p.tool.tip_diameter / 2.0) {
         return Err(ChamferError::WidthNotAboveTip);
+    }
+    // The review's probe: a 10 x 10 square, 90° bit, 1 mm tip, 2 mm wide — with step 0, -1, NaN
+    // or infinity the final pass's centre came 0.3536 mm from each corner instead of the 0.5 mm
+    // tip radius, cutting 0.146 mm into the wall at full depth (each offset arc a single chord).
+    if !(p.step > 0.0 && p.step.is_finite()) {
+        return Err(ChamferError::StepNotPositive);
     }
     let t = p.tool.tan_half();
     let depth = chamfer_depth(p);
@@ -333,9 +364,10 @@ mod tests {
     fn vbit_and_chamfer_refusals_carry_their_messages() {
         // Not ported from upstream: Carvepath had no tests for these refusals. Pins
         // the tool's messages with the operation's prefix, the operation's own two,
-        // and the tip diameter's finiteness the crate adds (upstream passed an
-        // infinity on to the pass depths, which hung, and to the offset, which
-        // panicked on a debug assertion).
+        // and the tip diameter's refusal the crate adds (upstream passed a negative
+        // tip to the offset, moving the tool centre inside the part, and an infinity
+        // on to the pass depths, which hung, and to the offset, which panicked on a
+        // debug assertion).
         let e = VBitSpec {
             angle_deg: 180.0,
             ..VBitSpec::default()
@@ -353,16 +385,23 @@ mod tests {
         .validate("prism")
         .expect_err("refused");
         assert_eq!(e.to_string(), "prism: pass depth must be positive");
-        let e = VBitSpec {
-            tip_diameter: f64::INFINITY,
-            ..VBitSpec::default()
+        // One check covers the negative, the NaN and the infinite tip diameters (the
+        // review's finding: a negative tip made the final pass's offset negative, so
+        // `side_loops` moved the tool centre into the part — the review's probe, a
+        // 10 mm square with a 1 mm tip and 1 mm width, left the final pass with a
+        // clearance of -0.5 mm: the centre 0.5 mm inside the edge).
+        for tip in [-1.0, -4.0, f64::NAN, f64::INFINITY] {
+            let e = VBitSpec {
+                tip_diameter: tip,
+                ..VBitSpec::default()
+            }
+            .validate("chamfer")
+            .expect_err("refused");
+            assert_eq!(
+                e.to_string(),
+                "chamfer: the V-bit's flat tip diameter must not be negative"
+            );
         }
-        .validate("chamfer")
-        .expect_err("refused");
-        assert_eq!(
-            e.to_string(),
-            "chamfer: the V-bit's flat tip diameter must be finite"
-        );
         let e = chamfer(
             &rect_region(),
             &ChamferSpec {
@@ -388,5 +427,54 @@ mod tests {
             e.to_string(),
             "chamfer: width must be more than the V-bit's flat tip radius"
         );
+    }
+
+    #[test]
+    fn a_bad_step_or_a_non_finite_width_is_refused() {
+        // Not ported from upstream: Carvepath checked neither. A step of 0, less, NaN or
+        // infinity turns each offset arc into a single chord, so the tool centre runs inside
+        // the round it should follow at a convex corner (the review's probe: a 10 x 10 square,
+        // 90° bit, 1 mm tip, 2 mm width — the final pass's centre came 0.3536 mm from each
+        // corner instead of the 0.5 mm tip radius, cutting 0.146 mm into the wall at full
+        // depth). An infinite width passed `width > tip/2` with the depth infinite, and
+        // `pass_depths` gave nothing for it: `Ok` with no passes, saying nothing.
+        let square = vec![Region {
+            outer: rect(0.0, 0.0, 10.0, 10.0),
+            holes: vec![],
+        }];
+        for step in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let e = chamfer(
+                &square,
+                &ChamferSpec {
+                    tool: VBitSpec {
+                        tip_diameter: 1.0,
+                        ..VBitSpec::default()
+                    },
+                    width: 2.0,
+                    step,
+                    ..ChamferSpec::default()
+                },
+            )
+            .unwrap_err();
+            assert_eq!(
+                e.to_string(),
+                "chamfer: the step must be positive and finite"
+            );
+        }
+        for width in [f64::INFINITY, f64::NAN] {
+            let e = chamfer(
+                &square,
+                &ChamferSpec {
+                    tool: VBitSpec {
+                        tip_diameter: 1.0,
+                        ..VBitSpec::default()
+                    },
+                    width,
+                    ..ChamferSpec::default()
+                },
+            )
+            .unwrap_err();
+            assert_eq!(e.to_string(), "chamfer: the width must be finite");
+        }
     }
 }

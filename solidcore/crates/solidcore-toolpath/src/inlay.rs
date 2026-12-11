@@ -20,12 +20,18 @@
 //! the operations, ramps the clearing and shifts the plug along X with [`inlay_plug_shift`] when
 //! one toolpath cuts both parts. Upstream's `shift_x` moved an `Operation`'s moves; the feature
 //! crate has the results' points to shift itself.
+//!
+//! Guards upstream had none of (the review's findings): an empty selection returns two empty
+//! results instead of triangulating a margin box around no shapes — whose inverted bbox
+//! overflowed the triangulation to `TooLarge`; non-finite depths or margin are refused by
+//! `DepthsInvalid` instead of surfacing as another field's message; and `inlay_plug_shift` of no
+//! shapes is 0 instead of -∞.
 
 use cad_geom::ring::Ring;
 use cad_values::Vec2;
 
 use super::region::Region;
-use super::vcarve::{vcarve_regions, VCarveError, VCarveResult, VCarveSpec};
+use super::vcarve::{vcarve_regions, VCarveError, VCarveResult, VCarveSpec, VCarveStats};
 
 /// Room between the pocket and the plug when one toolpath cuts both, mm.
 pub const INLAY_PLUG_GAP: f64 = 10.0;
@@ -61,7 +67,9 @@ impl Default for InlaySpec {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InlayError {
     /// The depths or the margin do not fit: pocket depth > start depth ≥ 0, a positive male
-    /// depth and a margin ≥ 0.
+    /// depth and a margin ≥ 0, each finite (the finiteness is the crate's: upstream passed an
+    /// infinite margin or male depth on to the triangulation or to the V-carve's `validate`,
+    /// which named the wrong field).
     DepthsInvalid,
     /// A V-carve of one of the parts refused; the message is the V-carve's own.
     VCarve(VCarveError),
@@ -91,8 +99,13 @@ fn bbox(regions: &[Region]) -> (f64, f64, f64, f64) {
 }
 
 /// How far along +X an inlay that cuts both parts moves its plug, so the plug (and the block of
-/// `margin` round it) clears the pocket by [`INLAY_PLUG_GAP`] instead of cutting over it.
+/// `margin` round it) clears the pocket by [`INLAY_PLUG_GAP`] instead of cutting over it. Of no
+/// shapes it is 0: there is nothing to shift (upstream's bbox of nothing was inverted, and the
+/// sum below would have been -∞).
 pub fn inlay_plug_shift(regions: &[Region], margin: f64) -> f64 {
+    if regions.is_empty() {
+        return 0.0;
+    }
     let (x0, _, x1, _) = bbox(regions);
     (x1 - x0) + margin + INLAY_PLUG_GAP
 }
@@ -101,6 +114,11 @@ pub fn inlay_plug_shift(regions: &[Region], margin: f64) -> f64 {
 /// the shapes' holes (counters) are background too. The mirror is about the shapes' vertical
 /// centre line, so the plug lies where the pocket is.
 pub fn inlay_male_regions(regions: &[Region], margin: f64) -> Vec<Region> {
+    if regions.is_empty() {
+        // No shapes, no plug background (upstream's bbox of nothing was inverted, and the
+        // margin rectangle below would have been garbage).
+        return Vec::new();
+    }
     let (x0, y0, x1, y1) = bbox(regions);
     let cx = (x0 + x1) / 2.0;
     let mirror = |l: &[Vec2]| -> Vec<Vec2> {
@@ -145,12 +163,28 @@ pub fn inlay(
     base: &VCarveSpec,
 ) -> Result<(VCarveResult, VCarveResult), InlayError> {
     if !(ip.pocket_depth > 0.0
+        && ip.pocket_depth.is_finite()
         && ip.start_depth >= 0.0
+        && ip.start_depth.is_finite()
         && ip.start_depth < ip.pocket_depth
         && ip.male_depth > 0.0
-        && ip.margin >= 0.0)
+        && ip.male_depth.is_finite()
+        && ip.margin >= 0.0
+        && ip.margin.is_finite())
     {
         return Err(InlayError::DepthsInvalid);
+    }
+    if regions.is_empty() {
+        // Nothing to carve: two empty results. Upstream triangulated a margin box around no
+        // shapes, whose inverted bbox overflowed to `Triangulation(TooLarge)` (the review's
+        // finding); the parameter check above runs first, so bad depths are still refused.
+        let empty = || VCarveResult {
+            passes: Vec::new(),
+            clearing: Vec::new(),
+            loops: Vec::new(),
+            stats: VCarveStats::default(),
+        };
+        return Ok((empty(), empty()));
     }
     let fp = VCarveSpec {
         max_depth: ip.pocket_depth,
@@ -176,9 +210,9 @@ pub fn inlay(
 
 #[cfg(test)]
 mod tests {
-    use super::{inlay, inlay_male_regions, InlaySpec};
+    use super::{inlay, inlay_male_regions, inlay_plug_shift, InlaySpec};
     use crate::ob::ob_regions;
-    use crate::vcarve::VCarveSpec;
+    use crate::vcarve::{VCarveSpec, VCarveStats};
 
     #[test]
     fn inlay_female_and_mirrored_male() {
@@ -240,9 +274,11 @@ mod tests {
     #[test]
     fn inlay_refuses_depths_that_do_not_fit() {
         // Not ported from upstream: Carvepath had no tests for this refusal beyond
-        // the ported one. Pins its message, and the NaN case the negated
-        // comparison adds (every comparison against a NaN is false, so the plain
-        // `a && b && …` form would have let it through).
+        // the ported one. Pins its message, and the NaN and infinity cases the crate's
+        // finiteness adds (every comparison against a NaN is false, so the plain
+        // `a && b && …` form would have let it through; upstream passed an infinite
+        // margin or male depth on to the triangulation or to the V-carve's `validate`,
+        // which named the wrong field — the review's findings).
         let msg =
             "inlay: need pocket depth > start depth ≥ 0, a positive male depth and a margin ≥ 0";
         let bad = |ip: InlaySpec| {
@@ -279,5 +315,36 @@ mod tests {
             pocket_depth: f64::NAN,
             ..InlaySpec::default()
         });
+        bad(InlaySpec {
+            start_depth: f64::INFINITY,
+            ..InlaySpec::default()
+        });
+        bad(InlaySpec {
+            male_depth: f64::INFINITY,
+            ..InlaySpec::default()
+        });
+        bad(InlaySpec {
+            margin: f64::INFINITY,
+            ..InlaySpec::default()
+        });
+        bad(InlaySpec {
+            margin: f64::NAN,
+            ..InlaySpec::default()
+        });
+    }
+
+    #[test]
+    fn an_empty_selection_gives_two_empty_results() {
+        // Not ported from upstream: Carvepath triangulated a margin box around no shapes,
+        // whose inverted bbox overflowed to `Triangulation(TooLarge)` (the review's
+        // finding). An empty selection now gives two empty results; the plug shift of no
+        // shapes is 0 instead of -∞, and the male regions of no shapes are none.
+        let (female, male) = inlay(&[], &InlaySpec::default(), &VCarveSpec::default()).unwrap();
+        assert!(female.passes.is_empty() && female.clearing.is_empty() && female.loops.is_empty());
+        assert_eq!(female.stats, VCarveStats::default());
+        assert!(male.passes.is_empty() && male.clearing.is_empty() && male.loops.is_empty());
+        assert_eq!(male.stats, VCarveStats::default());
+        assert_eq!(inlay_plug_shift(&[], 5.0), 0.0);
+        assert!(inlay_male_regions(&[], 5.0).is_empty());
     }
 }

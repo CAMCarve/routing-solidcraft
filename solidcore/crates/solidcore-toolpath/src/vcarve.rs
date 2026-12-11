@@ -121,12 +121,21 @@ impl VCarveSpec {
         if self.flat_tool_diameter > 0.0 && !(0.05..=0.95).contains(&self.stepover) {
             return Err(VCarveError::StepoverOutOfRange);
         }
+        // The crate's own: upstream never checked `simplify_tol`. A non-finite or negative
+        // tolerance leaves `simplify` keeping only each pass's two endpoints, so a curved
+        // centre line becomes one straight cut across whatever lies between its ends (the
+        // review's probe: a half annulus, radii 8 to 10, whose centre line cut across the
+        // letter's counter, up to 1.72 mm deep). Zero and a large finite tolerance are what
+        // they say, so both stay allowed.
+        if !(self.simplify_tol >= 0.0 && self.simplify_tol.is_finite()) {
+            return Err(VCarveError::SimplifyTolInvalid);
+        }
         Ok(())
     }
 }
 
 /// Why [`vcarve_regions`] refused its parameters: upstream's `validate` messages, verbatim,
-/// plus the triangulation's own refusal.
+/// plus the refusals the crate adds — the triangulation's own, and `simplify_tol`'s.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VCarveError {
     /// The bit angle is not between 1 and 179 degrees.
@@ -139,6 +148,8 @@ pub enum VCarveError {
     RampAngleOutOfRange,
     /// The step-over is not between 0.05 and 0.95 of the flat tool's diameter.
     StepoverOutOfRange,
+    /// `simplify_tol` is negative or not finite (the crate's own: upstream never checked it).
+    SimplifyTolInvalid,
     /// A region's boundary refused the triangulation.
     Triangulation(TriangulationError),
 }
@@ -157,6 +168,7 @@ impl std::fmt::Display for VCarveError {
             VCarveError::StepoverOutOfRange => {
                 "stepover must be between 0.05 and 0.95 of the flat tool's diameter"
             }
+            VCarveError::SimplifyTolInvalid => "simplify_tol must be non-negative and finite",
             VCarveError::Triangulation(e) => return write!(f, "{e}"),
         };
         f.write_str(m)
@@ -409,7 +421,7 @@ mod tests {
     use cad_geom::det;
     use cad_values::{Seg2, Vec2, Vec3};
 
-    use super::{vcarve_regions, VCarveSpec};
+    use super::{vcarve_regions, VCarveError, VCarveSpec};
     use crate::ob::{ob_profiles, ob_regions};
     use crate::region::{inked_regions, seg_dist, Region, SketchProfile};
 
@@ -933,6 +945,43 @@ mod tests {
         VCarveSpec {
             flat_tool_diameter: 1.0,
             stepover: 0.95,
+            ..VCarveSpec::default()
+        }
+        .validate()
+        .unwrap();
+    }
+
+    #[test]
+    fn a_non_finite_simplify_tol_is_refused() {
+        // Not ported from upstream: Carvepath never checked `simplify_tol` (it had no
+        // tests for its `validate` at all). The message is the crate's own. A
+        // non-finite or negative tolerance leaves `simplify` keeping only each pass's
+        // two endpoints, so a curved centre line becomes one straight cut across
+        // whatever lies between its ends — the review's probe: a half annulus, radii 8
+        // to 10, whose centre line cut across the letter's counter, up to 1.72 mm deep.
+        // Zero keeps the passes whole and a large finite tolerance simplifies hard, so
+        // both stay allowed.
+        for tol in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.005] {
+            let e = VCarveSpec {
+                simplify_tol: tol,
+                ..VCarveSpec::default()
+            }
+            .validate()
+            .expect_err("refused");
+            assert_eq!(e, VCarveError::SimplifyTolInvalid);
+            assert_eq!(
+                e.to_string(),
+                "simplify_tol must be non-negative and finite"
+            );
+        }
+        VCarveSpec {
+            simplify_tol: 0.0,
+            ..VCarveSpec::default()
+        }
+        .validate()
+        .unwrap();
+        VCarveSpec {
+            simplify_tol: 5.0,
             ..VCarveSpec::default()
         }
         .validate()
