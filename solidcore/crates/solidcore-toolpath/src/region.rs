@@ -15,6 +15,7 @@
 //! | [`distance_to_loops`] | `distance_to_loops`          |
 //! | [`SketchProfile`]     | `Profile` (its curve ids are [`Seg2`]s here) |
 //! | [`inked_regions`]     | `sketch_regions`                  |
+//! | [`sketch_circles`]    | `sketch_circles`                  |
 //!
 //! Deviations: the loops are [`Ring`]s, so the signed area and the containment test are
 //! `Ring`'s — equivalent shoelace sum and even-odd ray formulas to upstream's, from the one
@@ -158,12 +159,32 @@ pub fn inked_regions(
     Ok((regions, skipped))
 }
 
+/// The circles of a sketch, as (centre, radius) pairs: its full-turn arcs. Upstream's
+/// `sketch_circles` scanned the sketch's curve list for non-construction circles; the seam here
+/// is the flat [`Seg2`] list the feature crate (P2.1) hands over, construction curves already
+/// left out. A full-turn arc — `sweep.abs() >= TAU`, the crate's own whole-circle convention
+/// ([`crate::curve::flatten`] treats it as a whole circle) — is a circle, however it is turned;
+/// a partial arc, a line or any other segment is not.
+pub fn sketch_circles(segs: &[Seg2]) -> Vec<(Vec2, f64)> {
+    segs.iter()
+        .filter_map(|s| match s {
+            Seg2::Arc {
+                center,
+                radius,
+                sweep,
+                ..
+            } if sweep.abs() >= std::f64::consts::TAU => Some((*center, *radius)),
+            _ => None,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use cad_geom::ring::Ring;
-    use cad_values::Vec2;
+    use cad_values::{Seg2, Vec2};
 
-    use super::{signed_area, Region};
+    use super::{signed_area, sketch_circles, Region};
 
     fn ring(pts: &[[f64; 2]]) -> Ring<Vec2> {
         Ring::new(pts.iter().map(|&[x, y]| Vec2::new(x, y)).collect())
@@ -257,5 +278,40 @@ mod tests {
         };
         assert_eq!(with_hole.edge_distance(Vec2::new(3.0, 3.0)), 1.0);
         assert_eq!(with_hole.edge_distance(Vec2::new(10.0, 3.0)), 4.0);
+    }
+
+    #[test]
+    fn sketch_circles_takes_full_turn_arcs_and_nothing_else() {
+        // The seam's own semantics (upstream scanned its sketch's curve list for circles): a
+        // circle here is a full-turn arc in the flat segment list, however it is turned; a
+        // partial arc and a line are not.
+        let segs = [
+            Seg2::Arc {
+                center: Vec2::new(10.0, 10.0),
+                radius: 2.5,
+                start: 0.0,
+                sweep: std::f64::consts::TAU,
+            },
+            Seg2::Arc {
+                center: Vec2::new(30.0, 10.0),
+                radius: 1.5,
+                start: 0.0,
+                sweep: -std::f64::consts::TAU,
+            },
+            Seg2::Arc {
+                center: Vec2::new(20.0, 25.0),
+                radius: 4.0,
+                start: 0.0,
+                sweep: std::f64::consts::TAU / 2.0,
+            },
+            Seg2::Line {
+                a: Vec2::ZERO,
+                b: Vec2::new(5.0, 0.0),
+            },
+        ];
+        assert_eq!(
+            sketch_circles(&segs),
+            vec![(Vec2::new(10.0, 10.0), 2.5), (Vec2::new(30.0, 10.0), 1.5)]
+        );
     }
 }

@@ -1,0 +1,423 @@
+//! Quick engrave: the tool follows every sketch line at a fixed depth (one pass, plunging in,
+//! as engraving machines do); closed shapes can be filled — with concentric loops following the
+//! outline, or with back-and-forth raster lines.
+//!
+//! Upstream: `CAMCarve/carvepath` `crates/engine/src/ops.rs` (`Fill`, `EngraveParams`,
+//! `quick_engrave`, `cut_width`).
+//!
+//! | Rust              | Upstream         |
+//! |-------------------|------------------|
+//! | [`Fill`]          | `Fill`           |
+//! | [`EngraveSpec`]   | `EngraveParams`  |
+//! | [`cut_width`]     | `cut_width`      |
+//! | [`quick_engrave`] | `quick_engrave`  |
+//! | [`EngraveError`]  | the `Error`      |
+//!
+//! Deviations: the result is this crate's [`Toolpath`](crate::Toolpath) (passes, dwell,
+//! warnings); upstream's `Operation` also carries the name and the tool (the feature crate's,
+//! P2). Upstream's `Tool` is one type; here the cutting data is [`ToolSpec`] and the V-bit's
+//! quantities are an optional [`VBitSpec`] (`Some` is a V-bit, as upstream's `ToolKind::VBit`
+//! branch), so [`cut_width`] takes both. Upstream's `[f64; 2]`/`[f64; 3]` points are
+//! [`Vec2`]/[`Vec3`]s, its regions are this crate's [`Region`]s. Upstream's `quick_engrave`
+//! checked no tool (it never called `validate`), and neither does this: the checks are its own,
+//! whose messages are upstream's (in [`EngraveError`]'s `Display`); the V-bit angle's range is
+//! upstream's half-open `1.0..179.0` (1 degree cuts, 179 does not), kept as the parity quirk it
+//! is. Guards where upstream panicked: a closed path's closing point is pushed only when the
+//! path has one (upstream indexed `pts[0]` and panicked on an empty closed path). The fill's
+//! loops and lines, the 0.002 mm simplification and the tolerances are upstream's otherwise.
+
+use cad_values::Vec3;
+
+use super::chamfer::VBitSpec;
+use super::curve::{simplify, Path};
+use super::offset::{concentric_loops, inset, ToolSpec};
+use super::pocket::raster_paths;
+use super::region::Region;
+use super::{Pass, Toolpath};
+
+/// How a closed shape is filled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Fill {
+    /// Along the lines only.
+    #[default]
+    None,
+    /// Closed shapes filled with loops following the outline.
+    Offset,
+    /// Closed shapes filled with back-and-forth lines.
+    Raster,
+}
+
+/// The engraving operation's parameters: upstream's `EngraveParams` with the V-bit spec split
+/// out of the tool (`None`: an end mill or other cutter). The defaults are upstream's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EngraveSpec {
+    /// The cutting data (or an end mill).
+    pub tool: ToolSpec,
+    /// The V-bit's quantities, when the tool is a V-bit (upstream's `ToolKind::VBit`).
+    pub v: Option<VBitSpec>,
+    /// Depth below the stock's top, mm.
+    pub depth: f64,
+    /// How closed shapes are filled.
+    pub fill: Fill,
+    /// Fill line spacing as a fraction of the cut's width at depth.
+    pub fill_stepover: f64,
+    /// Raster lines' angle, degrees.
+    pub raster_angle_deg: f64,
+    /// The offset's flattening step, mm.
+    pub step: f64,
+}
+
+impl Default for EngraveSpec {
+    fn default() -> Self {
+        EngraveSpec {
+            tool: ToolSpec::default(),
+            v: Some(VBitSpec {
+                angle_deg: 30.0,
+                tip_diameter: 0.2,
+                pass_depth: 1.0,
+            }),
+            depth: 0.3,
+            fill: Fill::None,
+            fill_stepover: 0.5,
+            raster_angle_deg: 0.0,
+            step: 0.15,
+        }
+    }
+}
+
+/// Why [`quick_engrave`] refused its parameters or found nothing to engrave. Each message is
+/// upstream's, verbatim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EngraveError {
+    /// The depth is not positive.
+    DepthNotPositive,
+    /// The feeds are not positive.
+    FeedsNotPositive,
+    /// The V-bit's angle is outside the range it cuts with.
+    VBitAngleOutOfRange,
+    /// The fill step-over is outside the range a fill can use.
+    FillStepoverOutOfRange,
+    /// The tool cuts no width at that depth.
+    NoCutWidth,
+    /// The sketch has no lines to engrave.
+    NoLines,
+}
+
+impl std::fmt::Display for EngraveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EngraveError::DepthNotPositive => f.write_str("quick engrave: depth must be positive"),
+            EngraveError::FeedsNotPositive => f.write_str("quick engrave: feeds must be positive"),
+            EngraveError::VBitAngleOutOfRange => {
+                f.write_str("quick engrave: V-bit angle must be between 1 and 179 degrees")
+            }
+            EngraveError::FillStepoverOutOfRange => f.write_str(
+                "quick engrave: fill step-over must be between 0.05 and 1 of the cut width",
+            ),
+            EngraveError::NoCutWidth => {
+                f.write_str("quick engrave: the tool cuts no width at that depth")
+            }
+            EngraveError::NoLines => {
+                f.write_str("quick engrave: the sketch has no lines to engrave")
+            }
+        }
+    }
+}
+
+impl std::error::Error for EngraveError {}
+
+/// Width of the cut a tool makes at a depth (upstream's `cut_width`): a V-bit opens from its
+/// tip at its angle, any other cutter keeps its diameter.
+pub fn cut_width(tool: &ToolSpec, v: Option<&VBitSpec>, depth: f64) -> f64 {
+    match v {
+        Some(v) => v.tip_diameter + 2.0 * depth * v.tan_half(),
+        None => tool.diameter,
+    }
+}
+
+/// Quick engrave: follow every sketch line at a fixed depth, filling the closed shapes as asked.
+// The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
+// would not), as in solidcore-kernel's sheet.rs.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+pub fn quick_engrave(
+    paths: &[Path],
+    regions: &[Region],
+    p: &EngraveSpec,
+) -> Result<Toolpath, EngraveError> {
+    if !(p.depth > 0.0) {
+        return Err(EngraveError::DepthNotPositive);
+    }
+    if !(p.tool.feed > 0.0 && p.tool.plunge_feed > 0.0) {
+        return Err(EngraveError::FeedsNotPositive);
+    }
+    if let Some(v) = &p.v {
+        if !(1.0..179.0).contains(&v.angle_deg) {
+            return Err(EngraveError::VBitAngleOutOfRange);
+        }
+    }
+    if p.fill != Fill::None && !(0.05..=1.0).contains(&p.fill_stepover) {
+        return Err(EngraveError::FillStepoverOutOfRange);
+    }
+    let z = -p.depth;
+    let mut passes = Vec::new();
+    for path in paths {
+        let mut pts: Vec<Vec3> = path.points.iter().map(|q| Vec3::new(q.x, q.y, z)).collect();
+        if path.closed {
+            // Upstream indexed `pts[0]` and panicked on an empty closed path; skip the closing
+            // point there (the path below is skipped anyway).
+            if let Some(&first) = pts.first() {
+                pts.push(first);
+            }
+        }
+        if pts.len() >= 2 {
+            passes.push(Pass::cut(simplify(&pts, 0.002)));
+        }
+    }
+    if p.fill != Fill::None {
+        let w = cut_width(&p.tool, p.v.as_ref(), p.depth);
+        if !(w > 0.0) {
+            return Err(EngraveError::NoCutWidth);
+        }
+        let spacing = w * p.fill_stepover;
+        for region in regions {
+            match p.fill {
+                Fill::Offset => {
+                    for ring in concentric_loops(
+                        &region.outer,
+                        &region.holes,
+                        0.0,
+                        w / 2.0,
+                        spacing,
+                        p.step,
+                    ) {
+                        let mut pts: Vec<Vec3> =
+                            ring.iter().map(|q| Vec3::new(q.x, q.y, z)).collect();
+                        if let Some(&first) = pts.first() {
+                            pts.push(first);
+                        }
+                        passes.push(Pass::cut(simplify(&pts, 0.002)));
+                    }
+                }
+                Fill::Raster => {
+                    let edge = inset(&region.outer, &region.holes, w / 2.0, p.step);
+                    for path in raster_paths(&edge, p.raster_angle_deg, spacing) {
+                        passes.push(Pass::cut(path.iter().map(|q| Vec3::new(q.x, q.y, z))));
+                    }
+                }
+                Fill::None => {}
+            }
+        }
+    }
+    if passes.is_empty() {
+        return Err(EngraveError::NoLines);
+    }
+    Ok(Toolpath {
+        passes,
+        dwell_s: 0.0,
+        warnings: Vec::new(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use cad_geom::det;
+    use cad_geom::ring::Ring;
+    use cad_values::Vec2;
+
+    use super::{cut_width, quick_engrave, EngraveSpec, Fill};
+    use crate::chamfer::VBitSpec;
+    use crate::curve::Path;
+    use crate::offset::ToolSpec;
+    use crate::region::{seg_dist, Region};
+
+    fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Ring<Vec2> {
+        Ring::new(vec![
+            Vec2::new(x0, y0),
+            Vec2::new(x1, y0),
+            Vec2::new(x1, y1),
+            Vec2::new(x0, y1),
+        ])
+    }
+
+    #[test]
+    fn quick_engrave_follows_lines_at_depth() {
+        // Ported from Carvepath's `quick_engrave_follows_lines_at_depth`.
+        let paths = vec![
+            Path {
+                points: vec![Vec2::ZERO, Vec2::new(10.0, 0.0), Vec2::new(10.0, 5.0)],
+                closed: false,
+            },
+            Path {
+                points: rect(20.0, 0.0, 30.0, 6.0).to_vec(),
+                closed: true,
+            },
+        ];
+        let p = EngraveSpec {
+            depth: 0.4,
+            ..EngraveSpec::default()
+        };
+        let op = quick_engrave(&paths, &[], &p).unwrap();
+        assert_eq!(op.passes.len(), 2);
+        assert!(op
+            .passes
+            .iter()
+            .flat_map(|ps| ps.moves.iter())
+            .all(|m| (m.to.z + 0.4).abs() < 1e-12));
+        // The closed one returns to its start.
+        let closed = &op.passes[1].moves;
+        assert_eq!(closed.first().unwrap().to, closed.last().unwrap().to);
+    }
+
+    #[test]
+    fn quick_engrave_fill_covers_the_shape() {
+        // Ported from Carvepath's `quick_engrave_fill_covers_the_shape`.
+        // 90° V-bit 0.5 deep: 1 mm wide cut; fill lines half a width apart.
+        for fill in [Fill::Offset, Fill::Raster] {
+            let p = EngraveSpec {
+                v: Some(VBitSpec {
+                    angle_deg: 90.0,
+                    tip_diameter: 0.0,
+                    pass_depth: 3.0,
+                }),
+                depth: 0.5,
+                fill,
+                fill_stepover: 0.5,
+                ..EngraveSpec::default()
+            };
+            assert!((cut_width(&p.tool, p.v.as_ref(), 0.5) - 1.0).abs() < 1e-12);
+            let regions = vec![Region {
+                outer: rect(0.0, 0.0, 12.0, 6.0),
+                holes: vec![],
+            }];
+            let paths = vec![Path {
+                points: rect(0.0, 0.0, 12.0, 6.0).to_vec(),
+                closed: true,
+            }];
+            let op = quick_engrave(&paths, &regions, &p).unwrap();
+            let mut x = 0.05;
+            while x < 12.0 {
+                let mut y = 0.05;
+                while y < 6.0 {
+                    let near = op
+                        .passes
+                        .iter()
+                        .flat_map(|ps| ps.moves.windows(2))
+                        .map(|w| {
+                            seg_dist(
+                                Vec2::new(x, y),
+                                Vec2::new(w[0].to.x, w[0].to.y),
+                                Vec2::new(w[1].to.x, w[1].to.y),
+                            )
+                        })
+                        .fold(f64::MAX, f64::min);
+                    // Inside corners stay rounded by the cut's half width.
+                    let corner = [[0.0, 0.0], [12.0, 0.0], [12.0, 6.0], [0.0, 6.0]]
+                        .iter()
+                        .any(|c: &[f64; 2]| det::hypot(x - c[0], y - c[1]) < 0.75);
+                    assert!(
+                        near <= 0.5 + 1e-6 || corner,
+                        "{fill:?}: ({x:.2}, {y:.2}) not engraved ({near:.3})"
+                    );
+                    y += 0.1;
+                }
+                x += 0.1;
+            }
+        }
+    }
+
+    #[test]
+    fn quick_engrave_refuses_bad_parameters_with_upstreams_messages() {
+        // The refusals Carvepath never tested, its messages verbatim.
+        let paths = vec![Path {
+            points: vec![Vec2::ZERO, Vec2::new(5.0, 0.0)],
+            closed: false,
+        }];
+        for depth in [0.0, -1.0, f64::NAN] {
+            let p = EngraveSpec {
+                depth,
+                ..EngraveSpec::default()
+            };
+            assert_eq!(
+                quick_engrave(&paths, &[], &p).unwrap_err().to_string(),
+                "quick engrave: depth must be positive"
+            );
+        }
+        let p = EngraveSpec {
+            tool: ToolSpec {
+                feed: 0.0,
+                ..ToolSpec::default()
+            },
+            ..EngraveSpec::default()
+        };
+        assert_eq!(
+            quick_engrave(&paths, &[], &p).unwrap_err().to_string(),
+            "quick engrave: feeds must be positive"
+        );
+        for angle in [0.5, 179.0, f64::NAN] {
+            let p = EngraveSpec {
+                v: Some(VBitSpec {
+                    angle_deg: angle,
+                    ..VBitSpec::default()
+                }),
+                ..EngraveSpec::default()
+            };
+            assert_eq!(
+                quick_engrave(&paths, &[], &p).unwrap_err().to_string(),
+                "quick engrave: V-bit angle must be between 1 and 179 degrees"
+            );
+        }
+        // The half-open range: 1 degree cuts, 179 does not (upstream's quirk).
+        let p = EngraveSpec {
+            v: Some(VBitSpec {
+                angle_deg: 1.0,
+                ..VBitSpec::default()
+            }),
+            ..EngraveSpec::default()
+        };
+        assert!(quick_engrave(&paths, &[], &p).is_ok());
+        for stepover in [0.04, 1.5] {
+            let p = EngraveSpec {
+                fill: Fill::Offset,
+                fill_stepover: stepover,
+                ..EngraveSpec::default()
+            };
+            assert_eq!(
+                quick_engrave(&paths, &[], &p).unwrap_err().to_string(),
+                "quick engrave: fill step-over must be between 0.05 and 1 of the cut width"
+            );
+        }
+        // A cutter with no diameter cuts no width (the width check only runs inside a fill;
+        // upstream had no V-bit check here to stop a negative tip, the width check catches
+        // either).
+        let p = EngraveSpec {
+            v: None,
+            tool: ToolSpec {
+                diameter: 0.0,
+                ..ToolSpec::default()
+            },
+            fill: Fill::Offset,
+            ..EngraveSpec::default()
+        };
+        assert_eq!(
+            quick_engrave(&paths, &[], &p).unwrap_err().to_string(),
+            "quick engrave: the tool cuts no width at that depth"
+        );
+        assert_eq!(
+            quick_engrave(&[], &[], &EngraveSpec::default())
+                .unwrap_err()
+                .to_string(),
+            "quick engrave: the sketch has no lines to engrave"
+        );
+        // An empty closed path is skipped, not a panic (upstream indexed `pts[0]`).
+        let empty = vec![Path {
+            points: vec![],
+            closed: true,
+        }];
+        assert_eq!(
+            quick_engrave(&empty, &[], &EngraveSpec::default())
+                .unwrap_err()
+                .to_string(),
+            "quick engrave: the sketch has no lines to engrave"
+        );
+    }
+}
