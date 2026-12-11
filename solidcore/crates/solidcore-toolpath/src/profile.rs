@@ -1,22 +1,42 @@
 //! Which way round a profile the tool travels: climb or conventional, and the loop orientation
-//! each cutting direction wants.
+//! each cutting direction wants — and the profile operation itself.
 //!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/ops.rs` (`Direction`, `orient`).
+//! Upstream: `CAMCarve/carvepath` `crates/engine/src/ops.rs` (`Direction`, `orient`, `Side`,
+//! `side_loops`, `profile`, `ProfileParams`).
 //!
-//! | Rust        | Upstream     |
-//! |-------------|--------------|
-//! | [`Direction`] | `Direction` |
-//! | [`orient`]    | `orient`     |
+//! | Rust          | Upstream                          |
+//! |---------------|-----------------------------------|
+//! | [`Direction`] | `Direction`                       |
+//! | [`orient`]    | `orient`                          |
+//! | [`Side`]      | `Side` (offset module)            |
+//! | [`side_loops`]| `side_loops` (offset module)      |
+//! | [`ProfileSpec`]| `ProfileParams`                  |
+//! | [`profile`]   | `profile`                         |
+//! | [`ProfileError`] | `Error` (the messages are upstream's) |
 //!
-//! Deviations: upstream's `[f64; 2]` points are [`Vec2`]s, and [`Direction`] carries no serde
-//! derive until the parameter types do (P2.1): this crate depends on no serializer. The rest —
-//! the signed-area test, the material-side rule and the reversal — is upstream's. The offset half
-//! of the profile (`Side`, `side_loops`, `profile`) is ported with the offset decision (routing
-//! issue #4).
+//! Deviations: upstream's `[f64; 2]`/`[f64; 3]` points are [`Vec2`]/[`Vec3`]s, and its loops are
+//! [`Ring`]s (`Ring` derefs to the slice, so the tab and ramp functions take them directly;
+//! [`orient`] takes owned points, reversing them in place). [`Direction`], [`Side`] and
+//! [`ProfileSpec`] carry no serde derive until the parameter types do (P2.1): this crate depends
+//! on no serializer. Upstream's `p.tool.validate(..)` is the feature crate's tool check (P2.1);
+//! the maths keeps its own parameter checks, whose messages are upstream's (in
+//! [`ProfileError`]'s `Display`). The result is a [`Toolpath`] — upstream's `Operation` without
+//! the name, tool and dwell time, which are the feature crate's (P2). A ring whose ramp refuses
+//! (an angle too shallow for the point cap) contributes no pass at that depth, where upstream's
+//! ramps could not refuse; [`ramp_closed`] caps instead. The rest — the validation order, the
+//! tab fit counts, the final-pass geometry, the warning strings — is upstream's.
 
-use cad_values::Vec2;
+use cad_values::{Vec2, Vec3};
 
-use super::region::signed_area;
+use super::curve::simplify;
+use super::depth::pass_depths;
+use super::offset::{side_loops, Side, ToolSpec};
+use super::ramp::ramp_closed;
+use super::region::{signed_area, Region};
+use super::tabs::{
+    apply_ramped_tabs, apply_tabs, ring_length, tab_centres, tab_intervals, tab_slope, TabShape,
+};
+use super::Toolpath;
 
 /// Which way round the cut the tool travels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,10 +62,401 @@ pub fn orient(mut ring: Vec<Vec2>, material_inside: bool, dir: Direction) -> Vec
     ring
 }
 
+/// Why [`profile`] refused its parameters. Each variant's message is upstream's, verbatim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProfileError {
+    /// The cut depth is not positive.
+    DepthNotPositive,
+    /// The tab spacing is negative.
+    TabSpacingNegative,
+    /// Tabs were asked for, but their length or thickness does not fit under the cut depth.
+    TabsDoNotFit,
+    /// The final pass is negative.
+    FinalPassNegative,
+    /// A final pass was asked for with the tool centre on the line, where there is nothing to
+    /// take off.
+    FinalPassOnTheLine,
+    /// The final pass is not less than the tool's radius.
+    FinalPassTooWide,
+}
+
+impl std::fmt::Display for ProfileError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let m = match self {
+            ProfileError::DepthNotPositive => "profile: depth must be positive",
+            ProfileError::TabSpacingNegative => "profile: the tab spacing can't be negative",
+            ProfileError::TabsDoNotFit => {
+                "profile: tabs need a length and a thickness less than the cut depth"
+            }
+            ProfileError::FinalPassNegative => "profile: the final pass can't be negative",
+            ProfileError::FinalPassOnTheLine => {
+                "profile: a final pass needs Side inside or outside (on the line leaves nothing to take off)"
+            }
+            ProfileError::FinalPassTooWide => {
+                "profile: the final pass must be less than the tool's radius"
+            }
+        };
+        f.write_str(m)
+    }
+}
+
+impl std::error::Error for ProfileError {}
+
+/// The profile operation's parameters: upstream's `ProfileParams` with the tool's own type for
+/// the [`ToolSpec`] the maths reads (the feature crate's tool computes those five, P2.1). The
+/// defaults are upstream's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProfileSpec {
+    /// The tool the cut reads off.
+    pub tool: ToolSpec,
+    /// Cut depth, mm (to the bottom of the material for a cut-out).
+    pub depth: f64,
+    /// Which side of the region the cut is on.
+    pub side: Side,
+    /// Climb or conventional.
+    pub direction: Direction,
+    /// Material left on the part, mm (negative cuts into it).
+    pub allowance: f64,
+    /// Ramp-in angle along the path, degrees (0: plunge).
+    pub ramp_angle_deg: f64,
+    /// Holding tabs per closed loop (0: none), when `tab_spacing` is 0.
+    pub tabs: usize,
+    /// One tab every this far along each loop, mm (0: `tabs` per loop instead).
+    pub tab_spacing: f64,
+    /// Flat or ramped tabs.
+    pub tab_shape: TabShape,
+    /// Move each tab, where there is room, onto a straight stretch of the cut, off corners and
+    /// curves, where it is easier to clean up.
+    pub tab_avoid_corners: bool,
+    /// Tab length along the cut (the material left), mm.
+    pub tab_length: f64,
+    /// Tab thickness (height left above the bottom of the cut), mm.
+    pub tab_thickness: f64,
+    /// Material left on the wall by the passes down, then cut away by one last pass at full
+    /// depth, mm (0: none). Inside and outside only.
+    pub final_pass: f64,
+    /// The offset's flattening step, mm.
+    pub step: f64,
+}
+
+impl Default for ProfileSpec {
+    /// Upstream's `ProfileParams::default()`.
+    fn default() -> Self {
+        ProfileSpec {
+            tool: ToolSpec::default(),
+            depth: 6.0,
+            side: Side::Outside,
+            direction: Direction::Climb,
+            allowance: 0.0,
+            ramp_angle_deg: 3.0,
+            tabs: 0,
+            tab_spacing: 0.0,
+            tab_shape: TabShape::Flat,
+            tab_avoid_corners: false,
+            tab_length: 6.0,
+            tab_thickness: 1.5,
+            final_pass: 0.0,
+            step: 0.15,
+        }
+    }
+}
+
+/// Profile the regions: each outline cut to full depth before the next, depth by depth, with
+/// tabs holding the part where asked and an optional final pass taking off the last skin. The
+/// result is the passes' points and the warnings about tabs that did not fit.
+// The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
+// would not), as in solidcore-kernel's sheet.rs.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+pub fn profile(regions: &[Region], p: &ProfileSpec) -> Result<Toolpath, ProfileError> {
+    // Upstream's `p.tool.validate("profile")` is the feature crate's tool check (P2.1).
+    if !(p.depth > 0.0) {
+        return Err(ProfileError::DepthNotPositive);
+    }
+    if !(p.tab_spacing >= 0.0) {
+        return Err(ProfileError::TabSpacingNegative);
+    }
+    let tabs_on = p.tabs > 0 || p.tab_spacing > 0.0;
+    if tabs_on && !(p.tab_thickness > 0.0 && p.tab_thickness < p.depth && p.tab_length > 0.0) {
+        return Err(ProfileError::TabsDoNotFit);
+    }
+    if !(p.final_pass >= 0.0) {
+        return Err(ProfileError::FinalPassNegative);
+    }
+    let last = if p.side == Side::On {
+        0.0
+    } else {
+        p.final_pass
+    };
+    if p.side == Side::On && p.final_pass > 0.0 {
+        return Err(ProfileError::FinalPassOnTheLine);
+    }
+    if last > 0.0 && last >= p.tool.radius() {
+        return Err(ProfileError::FinalPassTooWide);
+    }
+    let r = p.tool.radius();
+    let d = if p.side == Side::On {
+        0.0
+    } else {
+        r + p.allowance
+    };
+    let depths = pass_depths(p.depth, p.tool.pass_depth);
+    let tab_top = -(p.depth - p.tab_thickness);
+    // Tabs evenly spaced; the lifted stretch is the tab plus the tool's width, and a ramped
+    // tab's ramps either side.
+    let lift = p.tab_length + p.tool.diameter;
+    let slope = tab_slope(p.tool.plunge_feed, p.tool.feed);
+    let span = lift
+        + if p.tab_shape == TabShape::Ramped {
+            2.0 * p.tab_thickness / slope
+        } else {
+            0.0
+        };
+    let wanted = |perimeter: f64| -> usize {
+        if p.tab_spacing > 0.0 {
+            ((perimeter / p.tab_spacing).round() as usize).max(1)
+        } else {
+            p.tabs
+        }
+    };
+    // As many as fit with some cut between them: a loop too short for all of them gets fewer.
+    let fit = |perimeter: f64| -> usize {
+        wanted(perimeter).min(((perimeter / span).ceil() as usize).saturating_sub(1))
+    };
+    let even_tabs = |ring: &[Vec2]| -> Vec<Vec2> {
+        tab_centres(ring, fit(ring_length(ring)), span, p.tab_avoid_corners)
+    };
+    let with_tabs = |pts: Vec<Vec3>, perimeter: f64, intervals: &[(f64, f64)]| match p.tab_shape {
+        TabShape::Flat => apply_tabs(&pts, perimeter, intervals, tab_top),
+        TabShape::Ramped => apply_ramped_tabs(&pts, perimeter, intervals, tab_top, slope),
+    };
+    // Loops with fewer tabs than asked (and the fewest any got), and loops with none.
+    let (mut fewer, mut fewest, mut bare) = (0, usize::MAX, 0);
+    // Each outline is cut to full depth before the next. With a final pass, the passes down
+    // follow an outline `last` further from the part, and the final pass the outline itself,
+    // once at full depth. Tabs are placed on the final outline, and the passes down lift
+    // beside them.
+    let mut passes = Vec::new();
+    for region in regions {
+        let finals = side_loops(region, p.side, d, p.step);
+        let tabs: Vec<Vec2> = finals
+            .iter()
+            .flat_map(|(ring, _)| even_tabs(ring))
+            .collect();
+        for (ring, _) in &finals {
+            let perimeter = ring_length(ring);
+            match (wanted(perimeter), fit(perimeter)) {
+                (w, 0) if w > 0 => bare += 1,
+                (w, n) if n < w => (fewer, fewest) = (fewer + 1, fewest.min(n)),
+                _ => {}
+            }
+        }
+        let rough = if last > 0.0 {
+            side_loops(region, p.side, d + last, p.step)
+        } else {
+            finals.clone()
+        };
+        let near = last + p.step + 1e-3;
+        for (ring, material_inside) in rough {
+            let ring = orient(ring.to_vec(), material_inside, p.direction);
+            let perimeter = ring_length(&ring);
+            let intervals = if last > 0.0 {
+                tab_intervals(&ring, &tabs, near, lift)
+            } else {
+                tab_intervals(&ring, &even_tabs(&ring), 1e-6, lift)
+            };
+            let mut prev = 0.0;
+            for &depth in &depths {
+                // A ring whose ramp refuses (an angle too shallow for the point cap)
+                // contributes no pass at that depth, where upstream's ramps could not refuse;
+                // the next depth ramps from the last depth actually cut.
+                let Some(pts) = ramp_closed(&ring, -depth, -prev, p.ramp_angle_deg) else {
+                    continue;
+                };
+                let pts = if !intervals.is_empty() && -depth < tab_top {
+                    with_tabs(pts, perimeter, &intervals)
+                } else {
+                    pts
+                };
+                passes.push(simplify(&pts, 0.002));
+                prev = depth;
+            }
+        }
+        if last > 0.0 {
+            for (ring, material_inside) in finals {
+                let ring = orient(ring.to_vec(), material_inside, p.direction);
+                let perimeter = ring_length(&ring);
+                let intervals = tab_intervals(&ring, &tabs, 1e-3, lift);
+                // Down the cleared slot beside the wall, then once round at full depth.
+                let Some(pts) = ramp_closed(&ring, -p.depth, -p.depth, 0.0) else {
+                    continue;
+                };
+                let pts = if intervals.is_empty() {
+                    pts
+                } else {
+                    with_tabs(pts, perimeter, &intervals)
+                };
+                passes.push(simplify(&pts, 0.002));
+            }
+        }
+    }
+    let mut warnings = Vec::new();
+    // No brackets: G-code comments can't hold them.
+    let shapes = |n: usize| {
+        if n == 1 {
+            "1 shape is".to_string()
+        } else {
+            format!("{n} shapes are")
+        }
+    };
+    if bare > 0 {
+        warnings.push(format!(
+            "{} too short for a tab and will cut free: each tab takes {span:.1} mm of the cut",
+            shapes(bare)
+        ));
+    }
+    if fewer > 0 {
+        let had = if fewer == 1 {
+            "1 shape has".to_string()
+        } else {
+            format!("{fewer} shapes have")
+        };
+        warnings.push(format!(
+            "{had} room for fewer tabs than asked, as few as {fewest}"
+        ));
+    }
+    Ok(Toolpath { passes, warnings })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{orient, Direction};
-    use cad_values::Vec2;
+    use cad_geom::det;
+    use cad_geom::ring::Ring;
+    use cad_values::{Vec2, Vec3};
+
+    use super::{
+        orient, profile, Direction, ProfileError, ProfileSpec, Side, TabShape, ToolSpec, Toolpath,
+    };
+    use crate::region::{distance_to_loops, Region};
+
+    fn v2(x: f64, y: f64) -> Vec2 {
+        Vec2::new(x, y)
+    }
+
+    /// A rectangle's loop, anticlockwise (upstream's `rect`).
+    fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Ring<Vec2> {
+        Ring::new(vec![v2(x0, y0), v2(x1, y0), v2(x1, y1), v2(x0, y1)])
+    }
+    fn rect_region() -> Vec<Region> {
+        vec![Region {
+            outer: rect(0.0, 0.0, 40.0, 20.0),
+            holes: vec![],
+        }]
+    }
+    /// A 40 x 20 plate with a 10 x 6 hole in it (upstream's `plate_with_hole`).
+    fn plate_with_hole() -> Vec<Region> {
+        vec![Region {
+            outer: rect(0.0, 0.0, 40.0, 20.0),
+            holes: vec![rect(15.0, 7.0, 25.0, 13.0)],
+        }]
+    }
+    /// An end mill of diameter `d` (upstream's `end_mill`): 2 mm a pass, the rest upstream's
+    /// default — its step-over, the default's 0.4 of its own diameter, is `d`'s.
+    fn end_mill(d: f64) -> ToolSpec {
+        ToolSpec {
+            diameter: d,
+            pass_depth: 2.0,
+            stepover_width: 0.4 * d,
+            ..ToolSpec::default()
+        }
+    }
+
+    /// A toolpath's points, every pass's once each (upstream's `pts`).
+    fn pts(op: &Toolpath) -> Vec<Vec3> {
+        op.passes.iter().flatten().copied().collect()
+    }
+
+    /// The shoelace area of points in the XY plane (upstream's 3D `signed_area`).
+    fn area_xy(l: &[Vec3]) -> f64 {
+        let n = l.len();
+        (0..n)
+            .map(|i| l[i].x * l[(i + 1) % n].y - l[(i + 1) % n].x * l[i].y)
+            .sum::<f64>()
+            / 2.0
+    }
+
+    /// Length of a pass's points that stay at height `z` (upstream's `length_at`).
+    fn length_at(pass: &[Vec3], z: f64) -> f64 {
+        pass.windows(2)
+            .filter(|w| (w[0].z - z).abs() < 1e-9 && (w[1].z - z).abs() < 1e-9)
+            .map(|w| det::hypot(w[1].x - w[0].x, w[1].y - w[0].y))
+            .sum()
+    }
+
+    /// The stretches of a pass held up over tabs (above `floor`), each as its points (upstream's
+    /// `tab_runs`).
+    fn tab_runs(pass: &[Vec3], floor: f64) -> Vec<Vec<Vec3>> {
+        let mut runs: Vec<Vec<Vec3>> = Vec::new();
+        let mut run: Vec<Vec3> = Vec::new();
+        for q in pass {
+            if q.z > floor + 1e-6 {
+                run.push(*q);
+            } else if !run.is_empty() {
+                runs.push(std::mem::take(&mut run));
+            }
+        }
+        if !run.is_empty() {
+            runs.push(run);
+        }
+        runs
+    }
+
+    /// Two 30x30 squares, 40 mm apart (upstream's `two_squares`).
+    fn two_squares() -> Vec<Region> {
+        vec![
+            Region {
+                outer: rect(0.0, 0.0, 30.0, 30.0),
+                holes: vec![],
+            },
+            Region {
+                outer: rect(70.0, 0.0, 100.0, 30.0),
+                holes: vec![],
+            },
+        ]
+    }
+
+    /// Each pass's depth and which square it is in (upstream's `levels_and_shapes`).
+    fn levels_and_shapes(op: &Toolpath) -> Vec<(f64, bool)> {
+        op.passes
+            .iter()
+            .map(|pass| {
+                let deepest = pass.iter().map(|q| -q.z).fold(0.0, f64::max);
+                let right = pass.iter().all(|q| q.x > 50.0);
+                ((deepest * 1000.0).round() / 1000.0, right)
+            })
+            .collect()
+    }
+
+    /// Upstream's `assert_shape_by_shape`: the left square is finished, every depth, before the
+    /// right one starts, and each square goes down depth by depth.
+    fn assert_shape_by_shape(op: &Toolpath, levels: &[f64]) {
+        let seen = levels_and_shapes(op);
+        let first_right = seen.iter().position(|(_, r)| *r).unwrap();
+        assert!(seen[first_right..].iter().all(|(_, r)| *r), "{seen:?}");
+        for side in [false, true] {
+            let depths: Vec<f64> = seen
+                .iter()
+                .filter(|(_, r)| *r == side)
+                .map(|(d, _)| *d)
+                .collect();
+            assert!(depths.windows(2).all(|w| w[0] <= w[1]), "{seen:?}");
+            for &level in levels {
+                assert!(
+                    depths.iter().any(|d| (d - level).abs() < 1e-6),
+                    "level {level}: {seen:?}"
+                );
+            }
+        }
+    }
 
     /// A 4x4 square running anticlockwise: signed area +16.
     fn ccw_square() -> Vec<Vec2> {
@@ -130,5 +541,629 @@ mod tests {
             orient(sliver, true, Direction::Conventional),
             vec![Vec2::new(4.0, 0.0), Vec2::new(0.0, 0.0)]
         );
+    }
+
+    // The tests below are upstream's `profile_*` and shape-order tests (crates/engine/tests/
+    // ops.rs), ported with their numbers: the points, the counts and the warning strings are
+    // upstream's, and the ported offsets (the same `cavalier_contours` version), tabs, ramps and
+    // simplify must reproduce them.
+
+    #[test]
+    fn profile_outside_keeps_the_tool_radius_off_the_part() {
+        let p = ProfileSpec {
+            tool: end_mill(3.0),
+            depth: 6.0,
+            ramp_angle_deg: 0.0,
+            ..ProfileSpec::default()
+        };
+        let op = profile(&rect_region(), &p).unwrap();
+        assert_eq!(op.passes.len(), 3, "6 mm in 2 mm passes");
+        let loops = vec![rect(0.0, 0.0, 40.0, 20.0)];
+        for q in pts(&op) {
+            let inside = q.x > 0.0 && q.x < 40.0 && q.y > 0.0 && q.y < 20.0;
+            assert!(!inside, "tool centre inside the part at {q:?}");
+            let d = distance_to_loops(v2(q.x, q.y), &loops);
+            assert!(
+                (d - 1.5).abs() < 0.01,
+                "tool centre {d:.4} mm from the edge, want 1.5"
+            );
+        }
+        assert!((op.deepest() - 6.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn profile_climb_and_conventional_run_opposite_ways() {
+        let base = ProfileSpec {
+            tool: end_mill(3.0),
+            depth: 2.0,
+            ramp_angle_deg: 0.0,
+            ..ProfileSpec::default()
+        };
+        let climb = profile(&rect_region(), &base).unwrap();
+        let conv = profile(
+            &rect_region(),
+            &ProfileSpec {
+                direction: Direction::Conventional,
+                ..base.clone()
+            },
+        )
+        .unwrap();
+        // Outside cut, CW spindle: climb keeps the part on the right, so the tool runs clockwise.
+        assert!(area_xy(&pts(&climb)) < 0.0, "climb outside = clockwise");
+        assert!(
+            area_xy(&pts(&conv)) > 0.0,
+            "conventional outside = counter-clockwise"
+        );
+        // Inside cut: climb runs counter-clockwise.
+        let inside = profile(
+            &rect_region(),
+            &ProfileSpec {
+                side: Side::Inside,
+                ..base
+            },
+        )
+        .unwrap();
+        assert!(
+            area_xy(&pts(&inside)) > 0.0,
+            "climb inside = counter-clockwise"
+        );
+    }
+
+    #[test]
+    fn profile_outside_of_a_plate_with_a_hole_cuts_into_the_hole() {
+        let p = ProfileSpec {
+            tool: end_mill(3.0),
+            depth: 2.0,
+            ramp_angle_deg: 0.0,
+            ..ProfileSpec::default()
+        };
+        let op = profile(&plate_with_hole(), &p).unwrap();
+        assert_eq!(op.passes.len(), 2, "around the outside and around the hole");
+        let hole_pass = op
+            .passes
+            .iter()
+            .find(|pass| pass.iter().all(|q| q.x > 10.0 && q.x < 30.0))
+            .expect("a pass in the hole");
+        for q in hole_pass {
+            let d = distance_to_loops(v2(q.x, q.y), &[rect(15.0, 7.0, 25.0, 13.0)]);
+            assert!(
+                q.x > 15.0 && q.x < 25.0 && q.y > 7.0 && q.y < 13.0 && (d - 1.5).abs() < 0.01,
+                "{q:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn profile_tabs_hold_the_part() {
+        let p = ProfileSpec {
+            tool: end_mill(3.0),
+            depth: 6.0,
+            tabs: 4,
+            tab_length: 5.0,
+            tab_thickness: 2.0,
+            ramp_angle_deg: 0.0,
+            ..ProfileSpec::default()
+        };
+        let op = profile(&rect_region(), &p).unwrap();
+        let last = &op.passes[2];
+        let low: Vec<_> = last.iter().filter(|q| (q.z + 6.0).abs() < 1e-9).collect();
+        let tab: Vec<_> = last.iter().filter(|q| (q.z + 4.0).abs() < 1e-9).collect();
+        assert!(
+            !low.is_empty() && !tab.is_empty(),
+            "final pass dips to -6 and lifts to -4 over tabs"
+        );
+        // Total lifted length = 4 tabs x (5 mm tab + 3 mm tool).
+        let lifted: f64 = last
+            .windows(2)
+            .filter(|w| (w[0].z + 4.0).abs() < 1e-9 && (w[1].z + 4.0).abs() < 1e-9)
+            .map(|w| det::hypot(w[1].x - w[0].x, w[1].y - w[0].y))
+            .sum();
+        assert!(
+            (lifted - 32.0).abs() < 0.05,
+            "lifted {lifted:.3} mm, want 32"
+        );
+        // Earlier passes (above the tab top) are not touched.
+        assert!(op.passes[0].iter().all(|q| (q.z + 2.0).abs() < 1e-9));
+    }
+
+    #[test]
+    fn profile_shapes_too_short_for_their_tabs_get_as_many_as_fit_and_a_warning() {
+        // Outside a 3 mm tool, each tab lifts the cut 12 + 3 = 15 mm. The 40 x 20 plate's cut is
+        // 129.4 mm round (room for 8), the 10 x 10 square's 49.4 (room for 3), the 1 x 1 square's
+        // 13.4 (none).
+        let regions = vec![
+            Region {
+                outer: rect(0.0, 0.0, 40.0, 20.0),
+                holes: vec![],
+            },
+            Region {
+                outer: rect(60.0, 0.0, 70.0, 10.0),
+                holes: vec![],
+            },
+            Region {
+                outer: rect(80.0, 0.0, 81.0, 1.0),
+                holes: vec![],
+            },
+        ];
+        let p = ProfileSpec {
+            tool: end_mill(3.0),
+            depth: 6.0,
+            tabs: 4,
+            tab_length: 12.0,
+            tab_thickness: 2.0,
+            ramp_angle_deg: 0.0,
+            ..ProfileSpec::default()
+        };
+        let op = profile(&regions, &p).unwrap();
+        let lifted = |i: usize| length_at(&op.passes[i], -4.0);
+        assert!(
+            (lifted(2) - 4.0 * 15.0).abs() < 0.05,
+            "the plate keeps its 4: {:.2}",
+            lifted(2)
+        );
+        assert!(
+            (lifted(5) - 3.0 * 15.0).abs() < 0.05,
+            "the square gets 3: {:.2}",
+            lifted(5)
+        );
+        assert!(lifted(8) < 1e-9, "the small square gets none");
+        assert_eq!(op.warnings.len(), 2, "{:?}", op.warnings);
+        assert_eq!(
+            op.warnings[0],
+            "1 shape is too short for a tab and will cut free: each tab takes 15.0 mm of the cut"
+        );
+        assert_eq!(
+            op.warnings[1],
+            "1 shape has room for fewer tabs than asked, as few as 3"
+        );
+        // (Upstream also asserts the G-code writer names these warnings after the operation;
+        // that is the feature crate's, P2.)
+        // Shapes with room for all their tabs give no warning.
+        let p = ProfileSpec { tabs: 3, ..p };
+        assert!(profile(&regions[..2], &p).unwrap().warnings.is_empty());
+    }
+
+    #[test]
+    fn profile_tabs_by_spacing_follow_each_shapes_size() {
+        // The plate's cut is 129.4 mm round: a tab every 30 mm gives 4 (129.4 / 30 = 4.3).
+        let tabs = |spacing: f64| {
+            let p = ProfileSpec {
+                tool: end_mill(3.0),
+                depth: 6.0,
+                tab_spacing: spacing,
+                tab_length: 5.0,
+                tab_thickness: 2.0,
+                ramp_angle_deg: 0.0,
+                ..ProfileSpec::default()
+            };
+            let op = profile(&rect_region(), &p).unwrap();
+            assert!(op.warnings.is_empty(), "{:?}", op.warnings);
+            length_at(&op.passes[2], -4.0) / 8.0
+        };
+        assert!((tabs(30.0) - 4.0).abs() < 0.01);
+        assert!((tabs(15.0) - 9.0).abs() < 0.01);
+        // However far apart, every shape gets one.
+        assert!((tabs(1000.0) - 1.0).abs() < 0.01);
+        // The count is ignored when spaced.
+        let p = ProfileSpec {
+            tool: end_mill(3.0),
+            tabs: 7,
+            tab_spacing: 30.0,
+            tab_length: 5.0,
+            tab_thickness: 2.0,
+            ramp_angle_deg: 0.0,
+            ..ProfileSpec::default()
+        };
+        assert!(
+            (length_at(&profile(&rect_region(), &p).unwrap().passes[2], -4.0) - 32.0).abs() < 0.05
+        );
+    }
+
+    #[test]
+    fn profile_ramped_tabs_ride_over_without_stopping() {
+        let tool = end_mill(3.0);
+        let flat = ProfileSpec {
+            tool: tool.clone(),
+            depth: 6.0,
+            tabs: 4,
+            tab_length: 5.0,
+            tab_thickness: 2.0,
+            ramp_angle_deg: 0.0,
+            ..ProfileSpec::default()
+        };
+        let ramped = ProfileSpec {
+            tab_shape: TabShape::Ramped,
+            ..flat.clone()
+        };
+        let (f, r) = (
+            profile(&rect_region(), &flat).unwrap(),
+            profile(&rect_region(), &ramped).unwrap(),
+        );
+        let vertical = |pass: &[Vec3]| {
+            pass.windows(2)
+                .filter(|w| {
+                    det::hypot(w[0].x - w[1].x, w[0].y - w[1].y) < 1e-9
+                        && (w[0].z - w[1].z).abs() > 1e-9
+                })
+                .count()
+        };
+        assert_eq!(
+            vertical(&f.passes[2]),
+            8,
+            "flat tabs: up and down at each of 4 tabs"
+        );
+        assert_eq!(
+            vertical(&r.passes[2]),
+            0,
+            "ramped tabs: no stop to move in Z"
+        );
+        // The tab's full height is as long as a flat tab's.
+        assert!(
+            (length_at(&r.passes[2], -4.0) - 32.0).abs() < 0.05,
+            "{:.3}",
+            length_at(&r.passes[2], -4.0)
+        );
+        // The ramps go down no faster than the plunge rate (feed 1000, plunge 300 mm/min), and
+        // they are there: the steepest move is that steep.
+        let mut steepest: f64 = 0.0;
+        for w in r.passes[2].windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let len = det::hypot(det::hypot(b.x - a.x, b.y - a.y), b.z - a.z);
+            if len > 1e-9 {
+                steepest = steepest.max((a.z - b.z) / len * tool.feed);
+            }
+            assert!(b.z >= -6.0 - 1e-9 && b.z <= -4.0 + 1e-9, "{b:?}");
+        }
+        assert!(
+            (steepest - tool.plunge_feed).abs() < 1.0,
+            "steepest descent {steepest:.1} mm/min"
+        );
+        assert!(
+            r.passes[..2]
+                .iter()
+                .zip(&f.passes[..2])
+                .all(|(a, b)| a.len() == b.len()),
+            "passes above the tab top are untouched"
+        );
+        // The ramps take room: 5 + 3 mm on top plus 2 / 0.31 mm each side, 20.7 mm in all. A
+        // shape with too little room for 4 of those gets fewer.
+        let r = profile(
+            &[Region {
+                outer: rect(0.0, 0.0, 15.0, 15.0),
+                holes: vec![],
+            }],
+            &ramped,
+        )
+        .unwrap();
+        assert!(
+            r.warnings.iter().any(|w| w.contains("as few as 3")),
+            "{:?}",
+            r.warnings
+        );
+    }
+
+    #[test]
+    fn profile_ramped_tabs_with_a_ramped_entry_and_a_final_pass() {
+        let p = ProfileSpec {
+            tool: end_mill(3.0),
+            depth: 6.0,
+            tabs: 3,
+            tab_shape: TabShape::Ramped,
+            tab_length: 5.0,
+            tab_thickness: 2.0,
+            ramp_angle_deg: 3.0,
+            final_pass: 0.3,
+            ..ProfileSpec::default()
+        };
+        let op = profile(&rect_region(), &p).unwrap();
+        assert!(op.warnings.is_empty(), "{:?}", op.warnings);
+        for pass in &op.passes[2..] {
+            // Below the tab top only between tabs, and the tabs' full height is there on every pass.
+            assert!(pass.iter().all(|q| q.z >= -6.0 - 1e-9 && q.z <= 0.0));
+            assert!(
+                length_at(pass, -4.0) > 3.0 * 8.0 - 0.1,
+                "{:.3}",
+                length_at(pass, -4.0)
+            );
+        }
+        let last = op.passes.last().unwrap();
+        assert!(
+            last.windows(2)
+                .all(|w| det::hypot(w[0].x - w[1].x, w[0].y - w[1].y) > 1e-9
+                    || (w[0].z - w[1].z).abs() < 1e-9
+                    || w[0].z > -4.0 - 1e-9),
+            "the final pass only moves straight down on its way in"
+        );
+    }
+
+    #[test]
+    fn profile_tabs_keep_off_corners_when_asked() {
+        // Outside the 40 x 20 plate with a 3 mm tool, the cut runs straight 1.5 mm out from each
+        // side and round an arc at each corner. Five tabs, evenly spaced, land two on the arcs.
+        let on_a_side = |q: Vec3| {
+            let near = |a: f64, b: f64| (a - b).abs() < 1e-3;
+            ((near(q.x, -1.5) || near(q.x, 41.5)) && (-1e-3..=20.001).contains(&q.y))
+                || ((near(q.y, -1.5) || near(q.y, 21.5)) && (-1e-3..=40.001).contains(&q.x))
+        };
+        for shape in [TabShape::Flat, TabShape::Ramped] {
+            let p = ProfileSpec {
+                tool: end_mill(3.0),
+                depth: 6.0,
+                tabs: 5,
+                tab_length: 3.0,
+                tab_thickness: 1.0,
+                tab_shape: shape,
+                ramp_angle_deg: 0.0,
+                ..ProfileSpec::default()
+            };
+            let last = |avoid: bool| {
+                profile(
+                    &rect_region(),
+                    &ProfileSpec {
+                        tab_avoid_corners: avoid,
+                        ..p.clone()
+                    },
+                )
+                .unwrap()
+                .passes
+                .last()
+                .unwrap()
+                .clone()
+            };
+            let (before, after) = (tab_runs(&last(false), -6.0), tab_runs(&last(true), -6.0));
+            assert_eq!(before.len(), 5, "{shape:?}");
+            assert_eq!(after.len(), 5, "{shape:?}: every tab is kept");
+            assert!(
+                before.iter().any(|r| !r.iter().all(|&q| on_a_side(q))),
+                "{shape:?}: evenly spaced, some tab is on a corner"
+            );
+            for r in &after {
+                assert!(
+                    r.iter().all(|&q| on_a_side(q)),
+                    "{shape:?}: a tab (ramps and all) is on a corner: {r:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn profile_tabs_stay_put_where_there_is_no_straight_stretch() {
+        // A circle is curved all round: its tabs stay evenly spaced.
+        let circle: Vec<Vec2> = (0..360)
+            .map(|k| {
+                let a = f64::from(k).to_radians();
+                v2(25.0 * det::cos(a), 25.0 * det::sin(a))
+            })
+            .collect();
+        let p = ProfileSpec {
+            tool: end_mill(3.0),
+            depth: 6.0,
+            tabs: 4,
+            tab_length: 5.0,
+            tab_thickness: 2.0,
+            ramp_angle_deg: 0.0,
+            ..ProfileSpec::default()
+        };
+        let region = vec![Region {
+            outer: Ring::new(circle),
+            holes: vec![],
+        }];
+        let a = profile(&region, &p).unwrap();
+        let b = profile(
+            &region,
+            &ProfileSpec {
+                tab_avoid_corners: true,
+                ..p
+            },
+        )
+        .unwrap();
+        assert_eq!(pts(&a), pts(&b));
+    }
+
+    #[test]
+    fn profile_tabs_off_corners_on_a_big_sheet_part() {
+        // A 1200 x 600 mm part with tabs every 150 mm: placing them stays quick, and they all fit.
+        let regions = vec![Region {
+            outer: rect(0.0, 0.0, 1200.0, 600.0),
+            holes: vec![],
+        }];
+        let p = ProfileSpec {
+            tool: end_mill(6.35),
+            depth: 18.0,
+            tab_spacing: 150.0,
+            tab_avoid_corners: true,
+            tab_shape: TabShape::Ramped,
+            tab_length: 8.0,
+            tab_thickness: 3.0,
+            ramp_angle_deg: 0.0,
+            ..ProfileSpec::default()
+        };
+        let started = std::time::Instant::now();
+        let op = profile(&regions, &p).unwrap();
+        assert!(
+            started.elapsed().as_secs_f64() < 2.0,
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(op.warnings.is_empty(), "{:?}", op.warnings);
+        assert_eq!(tab_runs(op.passes.last().unwrap(), -18.0).len(), 24);
+    }
+
+    #[test]
+    fn profile_final_pass_leaves_a_skin_then_takes_it_off_at_full_depth() {
+        let p = ProfileSpec {
+            tool: end_mill(3.0),
+            depth: 6.0,
+            ramp_angle_deg: 0.0,
+            final_pass: 0.25,
+            ..ProfileSpec::default()
+        };
+        let op = profile(&rect_region(), &p).unwrap();
+        assert_eq!(op.passes.len(), 4, "three passes down, then the final pass");
+        let edge = vec![rect(0.0, 0.0, 40.0, 20.0)];
+        let off = |pass: &[Vec3]| {
+            pass.iter()
+                .map(|q| distance_to_loops(v2(q.x, q.y), &edge))
+                .fold(0.0_f64, f64::max)
+        };
+        for pass in &op.passes[..3] {
+            assert!(
+                (off(pass) - 1.75).abs() < 0.01,
+                "a pass down leaves 0.25 mm: {:.4}",
+                off(pass)
+            );
+        }
+        let last = &op.passes[3];
+        assert!(
+            (off(last) - 1.5).abs() < 0.01,
+            "the final pass is on the part's size"
+        );
+        assert!(
+            last.iter().all(|q| (q.z + 6.0).abs() < 1e-9),
+            "the final pass is all at full depth"
+        );
+        // Same direction as the rest: climb, outside, clockwise.
+        assert!(area_xy(last) < 0.0);
+    }
+
+    #[test]
+    fn profile_final_pass_keeps_the_tabs_in_line() {
+        let p = ProfileSpec {
+            tool: end_mill(3.0),
+            depth: 6.0,
+            tabs: 4,
+            tab_length: 5.0,
+            tab_thickness: 2.0,
+            ramp_angle_deg: 0.0,
+            final_pass: 0.3,
+            ..ProfileSpec::default()
+        };
+        let op = profile(&rect_region(), &p).unwrap();
+        assert_eq!(op.passes.len(), 4);
+        // The tabs' centres, from the deepest pass down and from the final pass, lie side by side.
+        let centres = |pass: &[Vec3]| -> Vec<Vec2> {
+            let mut out = Vec::new();
+            let mut run: Vec<Vec3> = Vec::new();
+            for q in pass {
+                if (q.z + 4.0).abs() < 1e-9 {
+                    run.push(*q);
+                } else if !run.is_empty() {
+                    let (a, b) = (run[0], run[run.len() - 1]);
+                    out.push(v2((a.x + b.x) / 2.0, (a.y + b.y) / 2.0));
+                    run.clear();
+                }
+            }
+            out
+        };
+        let (down, fin) = (centres(&op.passes[2]), centres(&op.passes[3]));
+        assert_eq!(down.len(), 4, "{down:?}");
+        assert_eq!(fin.len(), 4, "{fin:?}");
+        for c in &fin {
+            let near = down
+                .iter()
+                .map(|d| det::hypot(d.x - c.x, d.y - c.y))
+                .fold(f64::MAX, f64::min);
+            assert!(
+                near < 0.5,
+                "a final-pass tab at {c:?} has no tab beside it in the passes down"
+            );
+        }
+    }
+
+    #[test]
+    fn profile_final_pass_needs_a_side_and_less_than_the_radius() {
+        let base = ProfileSpec {
+            tool: end_mill(3.0),
+            depth: 2.0,
+            final_pass: 0.25,
+            ..ProfileSpec::default()
+        };
+        // The messages are the crate's contract: upstream's, verbatim (the Display of each).
+        let on_the_line = profile(
+            &rect_region(),
+            &ProfileSpec {
+                side: Side::On,
+                ..base.clone()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(on_the_line, ProfileError::FinalPassOnTheLine);
+        assert_eq!(
+            on_the_line.to_string(),
+            "profile: a final pass needs Side inside or outside (on the line leaves nothing to take off)"
+        );
+        let too_wide = profile(
+            &rect_region(),
+            &ProfileSpec {
+                final_pass: 1.5,
+                ..base.clone()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(too_wide, ProfileError::FinalPassTooWide);
+        assert_eq!(
+            too_wide.to_string(),
+            "profile: the final pass must be less than the tool's radius"
+        );
+        let negative = profile(
+            &rect_region(),
+            &ProfileSpec {
+                final_pass: -0.1,
+                ..base.clone()
+            },
+        )
+        .unwrap_err();
+        assert_eq!(negative, ProfileError::FinalPassNegative);
+        assert_eq!(
+            negative.to_string(),
+            "profile: the final pass can't be negative"
+        );
+        assert!(profile(
+            &rect_region(),
+            &ProfileSpec {
+                side: Side::Inside,
+                ..base
+            }
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn profile_ramps_in_at_the_angle() {
+        let p = ProfileSpec {
+            tool: end_mill(3.0),
+            depth: 4.0,
+            ramp_angle_deg: 5.0,
+            ..ProfileSpec::default()
+        };
+        let op = profile(&rect_region(), &p).unwrap();
+        let slope = det::tan(5f64.to_radians());
+        for pass in &op.passes {
+            for w in pass.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                let h = det::hypot(b.x - a.x, b.y - a.y);
+                assert!(
+                    a.z - b.z <= h * slope + 1e-6,
+                    "descends too steeply {a:?} -> {b:?}"
+                );
+            }
+        }
+        assert_eq!(
+            op.passes[1][0].z, -2.0,
+            "second pass starts where the first left off"
+        );
+    }
+
+    #[test]
+    fn a_profile_of_several_shapes_finishes_each_before_the_next() {
+        let p = ProfileSpec {
+            tool: end_mill(6.0),
+            depth: 6.0,
+            ramp_angle_deg: 0.0,
+            ..ProfileSpec::default()
+        };
+        let op = profile(&two_squares(), &p).unwrap();
+        assert_eq!(op.passes.len(), 6, "two shapes, three depths");
+        assert_shape_by_shape(&op, &[2.0, 4.0, 6.0]);
     }
 }

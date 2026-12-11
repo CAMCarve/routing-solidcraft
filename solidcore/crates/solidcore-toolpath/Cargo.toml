@@ -12,10 +12,14 @@ categories = ["mathematics"]
 # Layers §3: a kernel-neutral crate depends on no kernel and no geometry crate above it. Its
 # functions take `cad-values` points and plain numbers and return points and numbers. It names
 # `cad-geom` for the pinned transcendentals (`det`), the closed ring its regions hold, and the
-# one segment evaluator its flattening samples Béziers with.
+# one segment evaluator its flattening samples Béziers with. `cavalier_contours` is the one
+# third-party name (routing#4): the 2D polyline offset behind `inset`, the version Carvepath and
+# SolidCraft's `crates/io` use. Every offset call goes through `inset`, so the dependency can be
+# replaced behind that one signature if SolidCraft's maintainers ever refuse it.
 [dependencies]
 cad-values = { version = "0.1.0", path = "../cad-values" }
 cad-geom = { version = "0.1.0", path = "../cad-geom" }
+cavalier_contours = { workspace = true }
 
 [lints]
 workspace = true
