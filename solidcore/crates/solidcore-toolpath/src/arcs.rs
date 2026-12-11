@@ -23,7 +23,10 @@
 //!
 //! The tolerance, the minimum steps and the maximum radius are the constants here, as upstream's
 //! writer and laser pass them; they are not parameters from a design. The writer (P2.3) is what
-//! turns a fit into G2/G3 words.
+//! turns a fit into G2/G3 words. Upstream's callers only ever passed those constants, so upstream
+//! never fed [`fit_arc`] a hostile one; here they are public API, so a non-negative finite `tol`
+//! is required (a NaN or infinite tolerance refuses nothing and would make any one-way run an
+//! arc — the review's finding 1). `max_r` and `min_steps` are left as upstream's.
 
 use cad_geom::det;
 use cad_values::{Vec2, Vec3};
@@ -45,12 +48,20 @@ pub const ARC_MAX_RADIUS_MM: f64 = 2000.0;
 /// each chord between neighbours bows less than `tol` from the arc, so the arc is the path the
 /// points trace. A run must have at least `min_steps` steps, sweep less than a full turn and
 /// have a radius of at most `max_r`; straight runs and anything else give `None`.
+///
+/// `tol` must be non-negative and finite: a NaN or infinite one refuses nothing below, so any
+/// one-way run would become an arc however far its points stray from the circle. Anything else
+/// gives `None`. `max_r` is not guarded: a NaN one already gives `None` through the comparison,
+/// and an infinite one only lifts the radius cap.
 pub fn fit_arc(
     pts: &[Vec3],
     tol: f64,
     min_steps: usize,
     max_r: f64,
 ) -> Option<(usize, Vec2, bool)> {
+    if !(tol >= 0.0 && tol.is_finite()) {
+        return None;
+    }
     let p0 = *pts.first()?;
     let mut best = None;
     let mut e = min_steps;
@@ -268,5 +279,27 @@ mod tests {
         // A full circle is split: no single arc sweeps a whole turn.
         let full = arc_points(Vec2::ZERO, 5.0, 0.0, 360.0, 72, -1.0);
         assert!(fit(&full).unwrap().0 < 72);
+    }
+
+    #[test]
+    fn a_bad_tolerance_refuses_every_run() {
+        // The review's finding 1: with a NaN or infinite `tol`, the distance and sagitta checks
+        // (`x > tol`) refuse nothing, and any one-way run that turns steadily through its first,
+        // middle and last points becomes an arc however far its other points stray from the
+        // circle — an octagon's corners among them. The guard refuses before the walk; the
+        // "not arcs" cases still give `None`, and so does a run the real tolerance fits.
+        let line: Vec<Vec3> = (0..10)
+            .map(|i| Vec3::new(f64::from(i), 0.0, -1.0))
+            .collect();
+        let octagon = arc_points(Vec2::ZERO, 20.0, 0.0, 270.0, 6, -1.0);
+        let quarter = arc_points(Vec2::new(10.0, 5.0), 3.175, 0.0, 90.0, 24, -2.0);
+        for bad in [f64::NAN, f64::INFINITY, -1.0] {
+            let fit = |p: &[Vec3]| fit_arc(p, bad, ARC_MIN_STEPS, ARC_MAX_RADIUS_MM);
+            assert!(fit(&line).is_none(), "a straight run at tol {bad}");
+            assert!(fit(&octagon).is_none(), "an octagon at tol {bad}");
+            assert!(fit(&quarter).is_none(), "a quarter turn at tol {bad}");
+        }
+        // The same quarter turn fits with the real tolerance.
+        assert!(fit_arc(&quarter, ARC_TOLERANCE_MM, ARC_MIN_STEPS, ARC_MAX_RADIUS_MM).is_some());
     }
 }
