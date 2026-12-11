@@ -656,8 +656,17 @@ pub fn from_metadata(meta: &Value, root: Option<&std::path::Path>) -> Result<Vec
 /// the plain data of a failure (its kinds, codes and classes) that a kernel interface names and
 /// `cad-refusals` folds into (RFC 0024 §14.2). They hold no body, topology, record or kernel error,
 /// so they are not solidcore dependencies for the seam, adapter or coupling rules.
-pub const NEUTRAL_CRATES: &[&str] =
-    &["cad-values", "cad-mesh", "cad-geom", "cad-refusals", "solidcore-failure", "solidcore-numerics", "solidcore-geom", "solidcore-nurbs", "solidcore-toolpath"];
+pub const NEUTRAL_CRATES: &[&str] = &[
+    "cad-values",
+    "cad-mesh",
+    "cad-geom",
+    "cad-refusals",
+    "solidcore-failure",
+    "solidcore-numerics",
+    "solidcore-geom",
+    "solidcore-nurbs",
+    "solidcore-toolpath",
+];
 
 /// The allowlist of today's direct uses of solidcore's inner crates.
 pub const SEAM_LIST: &str = "xtask/solidcore-seam.txt";
