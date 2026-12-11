@@ -14,10 +14,11 @@
 //! | [`Region::edge_distance`] | `Region::edge_distance`, `seg_dist` |
 //!
 //! Deviations: the loops are [`Ring`]s, so the signed area and the containment test are
-//! `Ring`'s — the same shoelace sum and even-odd ray formulas upstream used, from the one
-//! implementation instead of a second copy; upstream's private `point_in_loop` and `seg_dist`
-//! have no public counterpart here (`seg_dist` stays private, feeding [`Region::edge_distance`]).
-//! Upstream's `[f64; 2]` points are [`Vec2`]s.
+//! `Ring`'s — equivalent shoelace sum and even-odd ray formulas to upstream's, from the one
+//! implementation instead of a second copy (the ray test's crossing expression is arranged
+//! differently from `point_in_loop`'s, so ties exactly on an edge can differ); upstream's
+//! private `point_in_loop` and `seg_dist` have no public counterpart here (`seg_dist` stays
+//! private, feeding [`Region::edge_distance`]). Upstream's `[f64; 2]` points are [`Vec2`]s.
 
 use cad_geom::ring::Ring;
 use cad_geom::vec_geom::Vec2Geom;
