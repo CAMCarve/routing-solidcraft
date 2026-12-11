@@ -30,7 +30,8 @@
 //! its border and its compensation for the cutter), [`roughing`] and [`finishing`] (3D roughing
 //! and finishing on a height map, [`contours`] and [`level_regions`] its levels), [`ImageRelief`]
 //! with [`Gray`] and [`ImagePlace`] (an image as a relief), and [`photo_vcarve`] with
-//! [`PhotoSpec`] (Photo V-carve).
+//! [`PhotoSpec`] (Photo V-carve); and [`estimate`] with [`Estimate`], [`DwellWord`] and
+//! [`duration_text`] (how long a G-code program runs), with [`Toolpath::cut_length`].
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
@@ -43,6 +44,7 @@ mod cutter;
 mod depth;
 mod drill;
 mod engrave;
+mod estimate;
 mod flute;
 mod heightmap;
 mod image;
@@ -70,6 +72,7 @@ pub use cutter::{Cutter, CutterError, CutterShape};
 pub use depth::pass_depths;
 pub use drill::{drill, DrillError, DrillSpec};
 pub use engrave::{cut_width, quick_engrave, EngraveError, EngraveSpec, Fill};
+pub use estimate::{duration_text, estimate, DwellWord, Estimate, EstimateError, RAPID};
 pub use flute::{flute, FluteError, FluteRamp, FluteSpec};
 pub use heightmap::{GridSpec, Heightmap, MapError, ReliefError, ReliefSource, MAX_SAMPLES};
 pub use image::{
