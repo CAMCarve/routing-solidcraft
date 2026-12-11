@@ -13,6 +13,8 @@
 //! | [`Region::loops`]     | `Region::loops`                   |
 //! | [`Region::edge_distance`] | `Region::edge_distance`, `seg_dist` |
 //! | [`distance_to_loops`] | `distance_to_loops`          |
+//! | [`SketchProfile`]     | `Profile` (its curve ids are [`Seg2`]s here) |
+//! | [`inked_regions`]     | `sketch_regions`                  |
 //!
 //! Deviations: the loops are [`Ring`]s, so the signed area and the containment test are
 //! `Ring`'s — equivalent shoelace sum and even-odd ray formulas to upstream's, from the one
@@ -22,10 +24,16 @@
 //! `seg_dist` is crate-private, as upstream's was, feeding [`Region::edge_distance`] and the
 //! pocket module's area checks. Upstream's `[f64; 2]` points are [`Vec2`]s, and
 //! [`distance_to_loops`] takes its loops as [`Ring`]s, as the crate's other loop parameters do.
+//! [`inked_regions`] takes the profiles' curves as [`Seg2`]s the feature crate has converted
+//! (upstream's plugin carried them as JSON the engine flattened itself) and chains them with
+//! [`chain_loop`]; upstream indexed the outer loops directly, here they are iterated, so an
+//! out-of-range index is not a panic but a loop that simply is not there.
 
 use cad_geom::ring::Ring;
 use cad_geom::vec_geom::Vec2Geom;
-use cad_values::Vec2;
+use cad_values::{Seg2, Vec2};
+
+use super::curve::{chain_loop, ChainError};
 
 /// A closed loop's signed area: positive when its points run anticlockwise. The same
 /// implementation as [`Ring::signed_area`]; an empty loop encloses nothing.
@@ -89,6 +97,65 @@ pub fn distance_to_loops(p: Vec2, loops: &[Ring<Vec2>]) -> f64 {
         .flat_map(|l| l.iter().zip(l.iter().cycle().skip(1)))
         .map(|(a, b)| seg_dist(p, *a, *b))
         .fold(f64::MAX, f64::min)
+}
+
+/// One profile of a sketch: its outer loop's curves, then each hole's curves, each a chain
+/// joined end to end. The feature crate hands over the sketch's curves as [`Seg2`]s; upstream's
+/// plugin carried them as JSON (with an `index` and curve ids) that the engine looked up and
+/// flattened itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SketchProfile {
+    /// The outer loop's curves, in order.
+    pub outer: Vec<Seg2>,
+    /// Each hole's curves, in order.
+    pub holes: Vec<Vec<Seg2>>,
+}
+
+/// The inked regions of a sketch's profiles: each profile with its holes, leaving out profiles
+/// nested an odd number of times (the counter of an "O"). Also returns how many were left out.
+///
+/// Upstream: `CAMCarve/carvepath` `crates/engine/src/lib.rs` (`sketch_regions`).
+pub fn inked_regions(
+    profiles: &[SketchProfile],
+    step: f64,
+) -> Result<(Vec<Region>, usize), ChainError> {
+    let outers: Vec<Ring<Vec2>> = profiles
+        .iter()
+        .map(|p| chain_loop(&p.outer, step).map(Ring::new))
+        .collect::<Result<_, _>>()?;
+    let mut regions = Vec::new();
+    let mut skipped = 0;
+    for (i, (outer, prof)) in outers.iter().zip(profiles.iter()).enumerate() {
+        // Nesting depth: how many other outer loops contain this one. The probe is a point of
+        // this profile's outer loop; a chained loop is never empty (`chain_loop` refuses open
+        // and empty curves), so the probe is always there — an empty loop would have no probe,
+        // be contained in nothing, and cut nothing.
+        let probe = outer.first().copied();
+        let probe_in = |j: usize, oj: &Ring<Vec2>| {
+            j != i
+                && probe.is_some_and(|p| oj.contains(p))
+                && !oj.iter().all(|q| outer.contains(*q))
+        };
+        let nesting = outers
+            .iter()
+            .enumerate()
+            .filter(|&(j, oj)| probe_in(j, oj))
+            .count();
+        if nesting % 2 == 1 {
+            skipped += 1;
+            continue;
+        }
+        let holes = prof
+            .holes
+            .iter()
+            .map(|h| chain_loop(h, step).map(Ring::new))
+            .collect::<Result<Vec<_>, _>>()?;
+        regions.push(Region {
+            outer: outer.clone(),
+            holes,
+        });
+    }
+    Ok((regions, skipped))
 }
 
 #[cfg(test)]
