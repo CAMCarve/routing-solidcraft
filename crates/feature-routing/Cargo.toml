@@ -1,0 +1,21 @@
+[package]
+# Include the ignored inputs staged by scripts/package-inputs.py before cargo package/publish.
+include = ["**"]
+name = "solidcraft-feature-routing"
+description = "SolidCraft CNC routing: the job model — setups, tools, operation parameters and cutting order"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# det: the transcendental functions, the same bits on every platform (#13866): a V-bit's flank.
+cad-geom = { workspace = true }
+# Points in and out of the setup's datum maths, the workspace's plain CAD values.
+cad-values = { workspace = true }
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
