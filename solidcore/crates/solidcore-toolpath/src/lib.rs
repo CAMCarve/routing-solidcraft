@@ -24,8 +24,13 @@
 //! the plug), [`joined_by_travel`] (passes to the one line the machine draws),
 //! [`with_direction_ticks`] (direction ticks to draw into a pass), [`fit_arc`] (the longest arc
 //! on a run of points, its G2/G3 way from the turning sense), [`simplify_indices`] with
-//! [`dist_to_segment`] (the indices a chord covers, and the point-to-segment distance), and
-//! [`distance_to_loops`].
+//! [`dist_to_segment`] (the indices a chord covers, and the point-to-segment distance),
+//! [`distance_to_loops`], and the 3D pieces: [`Cutter`] with [`CutterShape`] (a cutter's exact
+//! profile), [`Heightmap`] with [`ReliefSource`] and [`GridSpec`] (a model sampled from above,
+//! its border and its compensation for the cutter), [`roughing`] and [`finishing`] (3D roughing
+//! and finishing on a height map, [`contours`] and [`level_regions`] its levels), [`ImageRelief`]
+//! with [`Gray`] and [`ImagePlace`] (an image as a relief), and [`photo_vcarve`] with
+//! [`PhotoSpec`] (Photo V-carve).
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
@@ -34,10 +39,13 @@ mod ob;
 mod arcs;
 mod chamfer;
 mod curve;
+mod cutter;
 mod depth;
 mod drill;
 mod engrave;
 mod flute;
+mod heightmap;
+mod image;
 mod inlay;
 mod medial;
 mod offset;
@@ -47,6 +55,7 @@ mod prism;
 mod profile;
 mod ramp;
 mod region;
+mod relief;
 mod tabs;
 mod thread;
 mod toolpath;
@@ -57,10 +66,15 @@ pub use chamfer::{chamfer, chamfer_depth, ChamferError, ChamferSpec, VBitError, 
 pub use curve::{
     chain_loop, chain_paths, dist_to_segment, flatten, simplify, simplify_indices, ChainError, Path,
 };
+pub use cutter::{Cutter, CutterError, CutterShape};
 pub use depth::pass_depths;
 pub use drill::{drill, DrillError, DrillSpec};
 pub use engrave::{cut_width, quick_engrave, EngraveError, EngraveSpec, Fill};
 pub use flute::{flute, FluteError, FluteRamp, FluteSpec};
+pub use heightmap::{GridSpec, Heightmap, MapError, ReliefError, ReliefSource, MAX_SAMPLES};
+pub use image::{
+    photo_vcarve, Gray, ImageError, ImagePlace, ImageRelief, LineDir, PhotoSpec, MAX_PHOTO_POINTS,
+};
 pub use inlay::{
     inlay, inlay_male_regions, inlay_plug_shift, InlayError, InlaySpec, INLAY_PLUG_GAP,
 };
@@ -76,6 +90,9 @@ pub use profile::{orient, profile, Direction, ProfileError, ProfileSpec};
 pub use ramp::{layer_step, ramp_closed, ramp_loop, ramp_open};
 pub use region::{
     distance_to_loops, inked_regions, signed_area, sketch_circles, Region, SketchProfile,
+};
+pub use relief::{
+    contours, finishing, level_regions, roughing, FinishSpec, RasterDir, ReliefOpError, RoughSpec,
 };
 pub use tabs::{
     apply_ramped_tabs, apply_tabs, ring_length, tab_centres, tab_intervals, tab_slope, TabShape,
