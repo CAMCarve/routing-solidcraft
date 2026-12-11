@@ -9,9 +9,9 @@
 //! | [`Pass`]   | `Pass`      |
 //! | [`Move`]   | `Move`      |
 //!
-//! Deviations: upstream's `Operation` also carries the operation's name, the tool it was cut
-//! with and a dwell time; those are the feature crate's (P2), which owns the tool library and
-//! the machine's post. A pass is its moves in order, each a point and a flag for rapid or feed
+//! Deviations: upstream's `Operation` also carries the operation's name and the tool it was cut
+//! with; those are the feature crate's (P2), which owns the tool library and the machine's post.
+//! A pass is its moves in order, each a point and a flag for rapid or feed
 //! (upstream's `Pass`/`Move`); [`Pass::cut`] is upstream's, every move a cut, and the joining
 //! moves between passes are [`joined_by_travel`]'s, as the G-code writer's are. Upstream's
 //! `Operation::cut_length` (the cut's length, rapids excluded) is P1.7's.
