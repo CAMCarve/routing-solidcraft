@@ -1,0 +1,898 @@
+//! Grayscale images as machining input: an image read as a relief (white at the stock top, black
+//! a depth below it) for the 3D operations, and Photo V-carve, raster grooves cut with a V-bit,
+//! deeper (so wider and darker) where the image is dark.
+//!
+//! Upstream: `CAMCarve/carvepath` `crates/engine/src/image.rs` (`Gray::at`, `Gray::shrink_to`,
+//! `Gray::shrink_max`, `ImagePlace`, `ImageRelief`, `LineDir`, `PhotoParams`, `photo_vcarve`).
+//!
+//! | Rust                          | Upstream                                  |
+//! |-------------------------------|-------------------------------------------|
+//! | [`Gray`]                      | `Gray` (without its decoding and keeping) |
+//! | [`ImagePlace`]                | `ImagePlace`                              |
+//! | [`ImageRelief`]               | `ImageRelief`                             |
+//! | [`ImageRelief::heightmap`]    | `ImageRelief::heightmap_detail`           |
+//! | [`LineDir`]                   | `LineDir`                                 |
+//! | [`PhotoSpec`]                 | `PhotoParams`                             |
+//! | [`photo_vcarve`]              | `photo_vcarve`                            |
+//!
+//! Deviations: decoding PNG and JPEG files and keeping images in a design (upstream's `decode`,
+//! `encode`, `decode_kept`, the keep budget) are the app's (P2), so [`Gray`] has no `deep` flag,
+//! which only those read. [`ImagePlace`] has no image name: the caller hands over the pixels,
+//! so upstream's "no image named" check goes with the file lookup. Upstream's two
+//! `ImageRelief::heightmap` entry points are one, with `detail` an argument (1 is upstream's
+//! `heightmap`). [`PhotoSpec`] carries the V-bit's angle, the only tool quantity the maths
+//! reads; upstream set the operation's tool pass depth to the black depth so its writer fed
+//! straight to depth, which the feature crate does from [`PhotoSpec::black_depth`] (P2.3).
+//! Guards the crate adds, each where upstream cut wrongly, hung or produced non-finite moves:
+//! an image whose pixels don't match its size is refused (upstream indexed past the end);
+//! every placement and depth must be finite (an infinite `max_depth` made ±∞ moves, a NaN
+//! `min_depth` passed upstream's range check and made NaN ones, an infinite width sized the
+//! grid from infinities); a top offset can't be negative, as [`ReliefSource`] already requires;
+//! and Photo V-carve refuses more than [`MAX_PHOTO_POINTS`] points (upstream's line count and
+//! samples per line were unbounded, so a hair-thin line spacing or a kilometre-wide image
+//! allocated without end). Upstream's messages for its own checks; the formulas, the sample
+//! step, the white-run lift and the hop height are upstream's otherwise.
+//!
+//! [`ReliefSource`]: crate::ReliefSource
+
+use cad_geom::det;
+use cad_values::Vec3;
+
+use super::curve::simplify;
+use super::heightmap::{Heightmap, MAX_SAMPLES};
+use super::{Move, Pass, Toolpath};
+
+/// A gray image, rows from the top, values 0 (black) to 65535 (white).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Gray {
+    /// Width, pixels.
+    pub w: usize,
+    /// Height, pixels.
+    pub h: usize,
+    /// The pixels, row-major from the top row; `w * h` of them.
+    pub px: Vec<u16>,
+}
+
+impl Gray {
+    /// Whether the image has at least one pixel and as many pixels as its size says.
+    pub fn is_valid(&self) -> bool {
+        self.w >= 1 && self.h >= 1 && self.w.checked_mul(self.h) == Some(self.px.len())
+    }
+
+    fn px_at(&self, i: usize, j: usize) -> f64 {
+        f64::from(self.px.get(j * self.w + i).copied().unwrap_or(0)) / 65535.0
+    }
+
+    /// Value 0..1 at a point in pixel coordinates (x right, y down; pixel centres at whole
+    /// numbers), bilinear, clamped at the edges.
+    pub fn at(&self, x: f64, y: f64) -> f64 {
+        let (wm, hm) = (self.w.saturating_sub(1), self.h.saturating_sub(1));
+        let x = x.clamp(0.0, wm as f64);
+        let y = y.clamp(0.0, hm as f64);
+        let (i, j) = (x.floor() as usize, y.floor() as usize);
+        let (i1, j1) = ((i + 1).min(wm), (j + 1).min(hm));
+        let (tx, ty) = (x - i as f64, y - j as f64);
+        let a = self.px_at(i, j) * (1.0 - tx) + self.px_at(i1, j) * tx;
+        let b = self.px_at(i, j1) * (1.0 - tx) + self.px_at(i1, j1) * tx;
+        a * (1.0 - ty) + b * ty
+    }
+
+    /// Shrunk (box-averaged) so the long side is at most `max` pixels.
+    #[must_use]
+    pub fn shrink_to(&self, max: usize) -> Gray {
+        self.shrink(max, false)
+    }
+
+    /// Shrunk keeping each block's brightest pixel: for reliefs, where a thin ridge must not be
+    /// averaged away (the tool would cut through it).
+    #[must_use]
+    pub fn shrink_max(&self, max: usize) -> Gray {
+        self.shrink(max, true)
+    }
+
+    fn shrink(&self, max: usize, brightest: bool) -> Gray {
+        let long = self.w.max(self.h);
+        if long <= max || !self.is_valid() {
+            return self.clone();
+        }
+        let f = long as f64 / max.max(1) as f64;
+        let (w, h) = (
+            ((self.w as f64 / f).round() as usize).max(1),
+            ((self.h as f64 / f).round() as usize).max(1),
+        );
+        let mut px = Vec::with_capacity(w * h);
+        for j in 0..h {
+            let (y0, y1) = (
+                j * self.h / h,
+                ((j + 1) * self.h / h).max(j * self.h / h + 1),
+            );
+            for i in 0..w {
+                let (x0, x1) = (
+                    i * self.w / w,
+                    ((i + 1) * self.w / w).max(i * self.w / w + 1),
+                );
+                let mut s = 0u64;
+                let mut m = 0u16;
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let v = self.px.get(y * self.w + x).copied().unwrap_or(0);
+                        s += u64::from(v);
+                        m = m.max(v);
+                    }
+                }
+                let n = ((y1 - y0) * (x1 - x0)) as u64;
+                px.push(if brightest {
+                    m
+                } else {
+                    u16::try_from(s / n.max(1)).unwrap_or(u16::MAX)
+                });
+            }
+        }
+        Gray { w, h, px }
+    }
+}
+
+/// Where an image lies on the stock.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImagePlace {
+    /// Width on the stock, mm (the height follows the image's proportions).
+    pub width: f64,
+    /// The lower-left corner's X on the stock, mm.
+    pub x: f64,
+    /// The lower-left corner's Y on the stock, mm.
+    pub y: f64,
+    /// Swap black and white.
+    pub invert: bool,
+}
+
+impl Default for ImagePlace {
+    /// Upstream's `ImagePlace::default()`, without the image name.
+    fn default() -> Self {
+        ImagePlace {
+            width: 100.0,
+            x: 0.0,
+            y: 0.0,
+            invert: false,
+        }
+    }
+}
+
+/// Why an image could not be used. Upstream's messages for its own checks, verbatim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageError {
+    /// The image's pixels don't match its size (the crate's own).
+    BadImage,
+    /// The image's width on the stock is not above 0.
+    WidthNotPositive,
+    /// A placement, depth, resolution or spacing is not finite (the crate's own).
+    NotFinite,
+    /// The relief's depth is not above 0.
+    DepthNotPositive,
+    /// The top offset is negative (as `ReliefSource` requires).
+    TopOffsetNegative,
+    /// Photo V-carve without a V-bit angle in range.
+    NotAVBit,
+    /// The line spacing is not above 0.
+    SpacingNotPositive,
+    /// The white depth is outside 0 to the black depth.
+    MinDepthOutOfRange,
+    /// The image is narrower than one line spacing.
+    TooNarrow,
+    /// More points than [`MAX_PHOTO_POINTS`] (the crate's own).
+    TooManyPoints,
+    /// Nothing to carve: white throughout.
+    AllWhite,
+}
+
+impl std::fmt::Display for ImageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            ImageError::BadImage => "the image has no pixels, or not as many as its size says",
+            ImageError::WidthNotPositive => "image width must be above 0",
+            ImageError::NotFinite => {
+                "the image's placement, depths, resolution and spacing must be finite numbers"
+            }
+            ImageError::DepthNotPositive => "relief depth must be above 0",
+            ImageError::TopOffsetNegative => "top_offset can't be negative",
+            ImageError::NotAVBit => "Photo V-carve needs a V-bit (angle between 0 and 180 degrees)",
+            ImageError::SpacingNotPositive => "line spacing must be above 0",
+            ImageError::MinDepthOutOfRange => "min_depth must be between 0 and the black depth",
+            ImageError::TooNarrow => "the image is narrower than one line spacing",
+            ImageError::TooManyPoints => {
+                "the image needs too many points at this line spacing: widen the spacing or shrink the image"
+            }
+            ImageError::AllWhite => "the image is white throughout: nothing to carve",
+        })
+    }
+}
+
+impl std::error::Error for ImageError {}
+
+impl ImagePlace {
+    /// Upstream's `check` (without the image name), plus a valid image and finite numbers.
+    // The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
+    // would not), as in solidcore-kernel's sheet.rs.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    pub fn check(&self, g: &Gray) -> Result<(), ImageError> {
+        if !g.is_valid() {
+            return Err(ImageError::BadImage);
+        }
+        if !(self.width > 0.0) {
+            return Err(ImageError::WidthNotPositive);
+        }
+        if ![self.width, self.x, self.y, self.height(g)]
+            .iter()
+            .all(|v| v.is_finite())
+        {
+            return Err(ImageError::NotFinite);
+        }
+        Ok(())
+    }
+
+    /// The image's height on the stock, mm.
+    pub fn height(&self, g: &Gray) -> f64 {
+        self.width * g.h as f64 / g.w.max(1) as f64
+    }
+
+    /// mm per pixel.
+    pub fn pixel(&self, g: &Gray) -> f64 {
+        self.width / g.w.max(1) as f64
+    }
+
+    /// Value 0..1 (inverted if asked) at a stock point; `None` outside the image.
+    pub fn value(&self, g: &Gray, x: f64, y: f64) -> Option<f64> {
+        let p = self.pixel(g);
+        let (u, v) = (
+            (x - self.x) / p - 0.5,
+            (self.y + self.height(g) - y) / p - 0.5,
+        );
+        if !(u >= -0.5 && v >= -0.5 && u <= g.w as f64 - 0.5 && v <= g.h as f64 - 0.5) {
+            return None;
+        }
+        let a = g.at(u, v);
+        Some(if self.invert { 1.0 - a } else { a })
+    }
+}
+
+/// A grayscale image as a relief: white at the stock top (less the top offset), black `depth`
+/// below it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImageRelief {
+    /// Where the image lies.
+    pub place: ImagePlace,
+    /// Height from black to white, mm.
+    pub depth: f64,
+}
+
+impl Default for ImageRelief {
+    /// Upstream's `ImageRelief::default()`.
+    fn default() -> Self {
+        ImageRelief {
+            place: ImagePlace::default(),
+            depth: 3.0,
+        }
+    }
+}
+
+impl ImageRelief {
+    /// The relief as a height map, sampled every `resolution` mm (0: from the image's pixels,
+    /// about 600 times `detail` across, no finer than a 24th of the tool over `detail`, and at
+    /// most one sample per pixel). Each sample takes the highest pixel within its cell, so
+    /// ridges thinner than the spacing (a whisker, a hairline) still stop the tool rather than
+    /// falling between samples.
+    // The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
+    // would not), as in solidcore-kernel's sheet.rs.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    pub fn heightmap(
+        &self,
+        g: &Gray,
+        resolution: f64,
+        detail: f64,
+        top_offset: f64,
+        tool_diameter: f64,
+    ) -> Result<Heightmap, ImageError> {
+        self.place.check(g)?;
+        if !(self.depth > 0.0) {
+            return Err(ImageError::DepthNotPositive);
+        }
+        if ![self.depth, resolution, detail, top_offset, tool_diameter]
+            .iter()
+            .all(|v| v.is_finite())
+        {
+            return Err(ImageError::NotFinite);
+        }
+        if top_offset < 0.0 {
+            return Err(ImageError::TopOffsetNegative);
+        }
+        let (w, h) = (self.place.width, self.place.height(g));
+        let mut res = if resolution > 0.0 {
+            resolution
+        } else {
+            let k = if detail > 0.0 { detail } else { 1.0 };
+            (w.max(h) / (600.0 * k))
+                .max(tool_diameter / (24.0 * k))
+                .max(self.place.pixel(g))
+                .max(0.02)
+        };
+        while ((w / res).floor() + 1.0) * ((h / res).floor() + 1.0) > MAX_SAMPLES as f64 {
+            res *= 1.1;
+        }
+        let nx = (w / res).floor() as usize + 1;
+        let ny = (h / res).floor() as usize + 1;
+        let (x0, y0) = (
+            self.place.x + (w - (nx - 1) as f64 * res) / 2.0,
+            self.place.y + (h - (ny - 1) as f64 * res) / 2.0,
+        );
+        let floor = -self.depth - top_offset;
+        let px = self.place.pixel(g);
+        // Pixels whose squares overlap the sample's cell.
+        let reach = (res / (2.0 * px) + 0.5).ceil() as i64;
+        let (gw, gh) = (g.w as i64, g.h as i64);
+        Ok(Heightmap::from_fn(nx, ny, x0, y0, res, |x, y| {
+            let Some(mut v) = self.place.value(g, x, y) else {
+                return floor;
+            };
+            if reach > 0 {
+                let (u, wv) = (
+                    (x - self.place.x) / px - 0.5,
+                    (self.place.y + h - y) / px - 0.5,
+                );
+                let (ci, cj) = (u.round() as i64, wv.round() as i64);
+                for j in (cj - reach).max(0)..=(cj + reach).min(gh - 1) {
+                    for i in (ci - reach).max(0)..=(ci + reach).min(gw - 1) {
+                        let p = g.px_at(i as usize, j as usize);
+                        v = v.max(if self.place.invert { 1.0 - p } else { p });
+                    }
+                }
+            }
+            (v - 1.0) * self.depth - top_offset
+        }))
+    }
+}
+
+/// Which way Photo V-carve's grooves run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LineDir {
+    /// Along X.
+    #[default]
+    X,
+    /// Along Y.
+    Y,
+}
+
+/// Photo V-carve's parameters: upstream's `PhotoParams`, its tool reduced to the V-bit's
+/// angle. The defaults are upstream's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PhotoSpec {
+    /// The V-bit's included angle, degrees.
+    pub angle_deg: f64,
+    /// Where the image lies.
+    pub place: ImagePlace,
+    /// Distance between grooves, mm.
+    pub line_spacing: f64,
+    /// Depth for black, mm (0: grooves just touch at black).
+    pub max_depth: f64,
+    /// Depth for white, mm (0: no cut at white).
+    pub min_depth: f64,
+    /// Which way the grooves run.
+    pub direction: LineDir,
+    /// Lift over white runs at least this long, mm.
+    pub lift_length: f64,
+}
+
+impl Default for PhotoSpec {
+    fn default() -> Self {
+        PhotoSpec {
+            angle_deg: 60.0,
+            place: ImagePlace::default(),
+            line_spacing: 1.0,
+            max_depth: 0.0,
+            min_depth: 0.0,
+            direction: LineDir::X,
+            lift_length: 2.0,
+        }
+    }
+}
+
+impl PhotoSpec {
+    /// The depth for black: as given, or where neighbouring grooves meet.
+    pub fn black_depth(&self) -> f64 {
+        if self.max_depth > 0.0 {
+            self.max_depth
+        } else {
+            self.line_spacing / (2.0 * det::tan(self.angle_deg.to_radians() / 2.0))
+        }
+    }
+}
+
+/// Clearance over the stock for hops between grooves, mm.
+const HOP: f64 = 0.5;
+
+/// The most points Photo V-carve samples (lines times samples per line): 64 Mi, far past any
+/// photo a router carves (a 600 mm photo at 1 mm spacing samples about a million).
+pub const MAX_PHOTO_POINTS: usize = 1 << 26;
+
+/// Photo V-carve: one pass of raster grooves, each as deep as the image is dark there, hopping
+/// at clearance between grooves and over white stretches at least `lift_length` long.
+// The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
+// would not), as in solidcore-kernel's sheet.rs.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+pub fn photo_vcarve(g: &Gray, p: &PhotoSpec) -> Result<Toolpath, ImageError> {
+    p.place.check(g)?;
+    if !(p.angle_deg > 0.0 && p.angle_deg < 180.0) {
+        return Err(ImageError::NotAVBit);
+    }
+    if !(p.line_spacing > 0.0) {
+        return Err(ImageError::SpacingNotPositive);
+    }
+    if ![p.line_spacing, p.max_depth, p.min_depth, p.lift_length]
+        .iter()
+        .all(|v| v.is_finite())
+    {
+        return Err(ImageError::NotFinite);
+    }
+    let deep = p.black_depth();
+    if !deep.is_finite() {
+        return Err(ImageError::NotFinite);
+    }
+    if p.min_depth < 0.0 || p.min_depth > deep {
+        return Err(ImageError::MinDepthOutOfRange);
+    }
+    let (w, h) = (p.place.width, p.place.height(g));
+    let along_y = p.direction == LineDir::Y;
+    let (span_u, span_v) = if along_y { (h, w) } else { (w, h) };
+    let step = (p.place.pixel(g) / 2.0).max(0.02);
+    let lines_f = (span_v / p.line_spacing).floor();
+    if lines_f < 1.0 {
+        return Err(ImageError::TooNarrow);
+    }
+    let nu_f = (span_u / step).ceil() + 1.0;
+    if !(lines_f * nu_f <= MAX_PHOTO_POINTS as f64) {
+        return Err(ImageError::TooManyPoints);
+    }
+    let (lines, nu) = (lines_f as usize, nu_f as usize);
+    let tol = 0.005;
+    let mut moves: Vec<Move> = Vec::new();
+    for k in 0..lines {
+        let v = (k as f64 + 0.5) * p.line_spacing + (span_v - lines as f64 * p.line_spacing) / 2.0;
+        let forward = k % 2 == 0;
+        // Depths along the line.
+        let pts = (0..nu).map(|i| {
+            let i = if forward { i } else { nu - 1 - i };
+            let u = (i as f64 * step).min(span_u);
+            let (x, y) = if along_y {
+                (p.place.x + v, p.place.y + u)
+            } else {
+                (p.place.x + u, p.place.y + v)
+            };
+            let val = p.place.value(g, x, y).unwrap_or(1.0);
+            let dark = 1.0 - val;
+            let d = if dark <= 1e-3 && p.min_depth <= 0.0 {
+                0.0
+            } else {
+                p.min_depth + dark * (deep - p.min_depth)
+            };
+            Vec3::new(x, y, -d)
+        });
+        // Runs that cut, split at white stretches longer than lift_length.
+        let mut runs: Vec<Vec<Vec3>> = Vec::new();
+        let mut cur: Vec<Vec3> = Vec::new();
+        let mut white: Vec<Vec3> = Vec::new();
+        for q in pts {
+            if q.z < -1e-4 {
+                if !white.is_empty() {
+                    let len = white.len() as f64 * step;
+                    if len >= p.lift_length && !cur.is_empty() {
+                        runs.push(std::mem::take(&mut cur));
+                    } else if !cur.is_empty() {
+                        cur.extend(white.iter().copied());
+                    }
+                    white.clear();
+                }
+                cur.push(q);
+            } else {
+                white.push(q);
+            }
+        }
+        if !cur.is_empty() {
+            runs.push(cur);
+        }
+        for run in runs {
+            let run = simplify(&run, tol);
+            let Some(&s) = run.first() else {
+                continue;
+            };
+            // Hop over to the run's start at clearance, then down into it.
+            match moves.last().map(|m| m.to) {
+                None => moves.push(Move {
+                    to: Vec3::new(s.x, s.y, HOP),
+                    rapid: true,
+                }),
+                Some(last) => {
+                    moves.push(Move {
+                        to: Vec3::new(last.x, last.y, HOP),
+                        rapid: true,
+                    });
+                    moves.push(Move {
+                        to: Vec3::new(s.x, s.y, HOP),
+                        rapid: true,
+                    });
+                }
+            }
+            moves.extend(run.into_iter().map(|to| Move { to, rapid: false }));
+        }
+    }
+    if moves.is_empty() {
+        return Err(ImageError::AllWhite);
+    }
+    Ok(Toolpath {
+        passes: vec![Pass { moves }],
+        dwell_s: 0.0,
+        warnings: Vec::new(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::{photo_vcarve, Gray, ImageError, ImagePlace, ImageRelief, LineDir, PhotoSpec};
+
+    #[test]
+    fn shrinking_a_relief_keeps_thin_ridges() {
+        // Ported from Carvepath's test of the same name (tests/image.rs).
+        // A one-pixel white line on black, 2000 pixels wide, shrunk to 1024.
+        let g = Gray {
+            w: 2000,
+            h: 10,
+            px: (0..20000)
+                .map(|k| if k % 2000 == 1001 { 65535 } else { 0 })
+                .collect(),
+        };
+        let max = g.shrink_max(1024);
+        let avg = g.shrink_to(1024);
+        assert_eq!(max.px.iter().copied().max(), Some(65535));
+        assert!(avg.px.iter().copied().max().unwrap() < 65535);
+        // Hand-checked: 2000 x 10 over 1024 is a factor 1.953..., so 1024 x 5.
+        assert_eq!((max.w, max.h, max.px.len()), (1024, 5, 1024 * 5));
+    }
+
+    fn halves() -> Gray {
+        // Left half white, right half black.
+        Gray {
+            w: 200,
+            h: 100,
+            px: (0..20000)
+                .map(|k| if k % 200 < 100 { 65535 } else { 0 })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn image_reliefs_map_white_to_the_top() {
+        // Ported from Carvepath's test of the same name (tests/image.rs): 40 x 20 mm, 3 mm deep.
+        let g = halves();
+        let r = ImageRelief {
+            place: ImagePlace {
+                width: 40.0,
+                x: 10.0,
+                y: 5.0,
+                invert: false,
+            },
+            depth: 3.0,
+        };
+        let hm = r.heightmap(&g, 0.5, 1.0, 0.0, 3.0).unwrap();
+        assert!((hm.sample(15.0, 15.0) - 0.0).abs() < 1e-9);
+        assert!((hm.sample(45.0, 15.0) + 3.0).abs() < 1e-9);
+        assert!((hm.floor + 3.0).abs() < 1e-9);
+        // Inverted: the other way round.
+        let inv = ImageRelief {
+            place: ImagePlace {
+                invert: true,
+                ..r.place.clone()
+            },
+            ..r.clone()
+        };
+        let hi = inv.heightmap(&g, 0.5, 1.0, 0.0, 3.0).unwrap();
+        assert!((hi.sample(15.0, 15.0) + 3.0).abs() < 1e-9 && hi.sample(45.0, 15.0).abs() < 1e-9);
+        // Hand-checked size: 40 x 20 mm at 0.5 mm is 81 x 41 samples.
+        assert_eq!((hm.nx, hm.ny), (81, 41));
+    }
+
+    #[test]
+    fn a_hairline_is_not_lost_between_samples() {
+        // Not ported (upstream's comment, untested): a one-pixel white line on black, 0.1 mm
+        // wide, sampled every 1 mm, still stands at the top at the nearest sample.
+        let g = Gray {
+            w: 400,
+            h: 10,
+            px: (0..4000)
+                .map(|k| if k % 400 == 203 { 65535 } else { 0 })
+                .collect(),
+        };
+        let r = ImageRelief {
+            place: ImagePlace {
+                width: 40.0,
+                ..Default::default()
+            },
+            depth: 2.0,
+        };
+        let hm = r.heightmap(&g, 1.0, 1.0, 0.0, 3.0).unwrap();
+        // The line is at x = 20.35 mm; the nearest sample column is at 20 mm.
+        let row = &hm.z[0..hm.nx];
+        assert_eq!(row.iter().filter(|&&z| z == 0.0).count(), 1, "{row:?}");
+        assert!(row
+            .iter()
+            .filter(|&&z| z != 0.0)
+            .all(|&z| (z + 2.0).abs() < 1e-12));
+    }
+
+    fn ramp() -> Gray {
+        // A ramp from black (left) to white (right).
+        Gray {
+            w: 100,
+            h: 50,
+            px: (0..5000)
+                .map(|k| (f64::from(k % 100) / 99.0 * 65535.0) as u16)
+                .collect(),
+        }
+    }
+
+    fn photo() -> PhotoSpec {
+        PhotoSpec {
+            angle_deg: 90.0,
+            place: ImagePlace {
+                width: 50.0,
+                ..Default::default()
+            },
+            line_spacing: 1.0,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn photo_grooves_follow_darkness() {
+        // Ported from Carvepath's test of the same name (tests/image.rs).
+        let g = ramp();
+        let p = photo();
+        // Black depth: grooves 1 mm apart just meet, 0.5 mm deep with a 90 degree bit.
+        assert!((p.black_depth() - 0.5).abs() < 1e-9);
+        let op = photo_vcarve(&g, &p).unwrap();
+        let cuts: Vec<_> = op.passes[0]
+            .moves
+            .iter()
+            .filter(|m| !m.rapid && m.to.z < 0.0)
+            .map(|m| m.to)
+            .collect();
+        assert!(cuts.iter().all(|q| q.z >= -0.5 - 1e-9));
+        // Deeper on the left (dark) than on the right.
+        let depth_at = |x: f64| {
+            cuts.iter()
+                .filter(|q| (q.x - x).abs() < 1.0)
+                .map(|q| -q.z)
+                .fold(0.0, f64::max)
+        };
+        assert!(
+            depth_at(0.5) > 0.45 && depth_at(48.0) < 0.05,
+            "{} {}",
+            depth_at(0.5),
+            depth_at(48.0)
+        );
+        // 25 lines across 25 mm; rapids stay above the stock.
+        assert!(op.passes[0]
+            .moves
+            .iter()
+            .filter(|m| m.rapid)
+            .all(|m| m.to.z > 0.0));
+        let ys: BTreeSet<i64> = cuts.iter().map(|q| (q.y * 100.0).round() as i64).collect();
+        assert_eq!(ys.len(), 25);
+    }
+
+    #[test]
+    fn photo_grooves_lift_over_long_white_runs() {
+        // Not ported: Carvepath never tested the lift. The halves image along X: black on the
+        // right only, so each groove has one cutting run; along Y the grooves cross the black
+        // half only, so the lines on the white half cut nothing. With white stripes 5 mm wide,
+        // a 2 mm lift splits each line and a 10 mm one does not.
+        let g = halves();
+        let place = ImagePlace {
+            width: 40.0,
+            ..Default::default()
+        };
+        let rapids = |p: &PhotoSpec| {
+            photo_vcarve(&g, p).unwrap().passes[0]
+                .moves
+                .iter()
+                .filter(|m| m.rapid)
+                .count()
+        };
+        let p = PhotoSpec {
+            place: place.clone(),
+            angle_deg: 90.0,
+            ..Default::default()
+        };
+        // 20 lines, one run each: one rapid to the first, two (up, over) for each next.
+        assert_eq!(rapids(&p), 1 + 2 * 19);
+        let along_y = PhotoSpec {
+            direction: LineDir::Y,
+            ..p.clone()
+        };
+        // 40 lines across 40 mm; those on the black right half cut (x 20 to 40: 20 lines).
+        assert_eq!(rapids(&along_y), 1 + 2 * 19);
+        // Stripes: 8 bands 25 pixels (5 mm) wide, black and white in turn.
+        let stripes = Gray {
+            w: 200,
+            h: 20,
+            px: (0..4000)
+                .map(|k| if (k % 200) / 25 % 2 == 0 { 0 } else { 65535 })
+                .collect(),
+        };
+        let lifts = |lift: f64| {
+            photo_vcarve(
+                &stripes,
+                &PhotoSpec {
+                    lift_length: lift,
+                    ..p.clone()
+                },
+            )
+            .unwrap()
+            .passes[0]
+                .moves
+                .iter()
+                .filter(|m| m.rapid)
+                .count()
+        };
+        // 4 lines (4 mm high image), 4 black bands each.
+        assert_eq!(lifts(2.0), 1 + 2 * (4 * 4 - 1));
+        assert_eq!(lifts(10.0), 1 + 2 * 3);
+    }
+
+    #[test]
+    fn hostile_images_and_parameters_are_refused() {
+        // Not ported: Carvepath never tested these refusals. Upstream's messages for its own
+        // checks; the crate's for the image's shape, the finiteness and the point cap.
+        let g = ramp();
+        let err = |p: PhotoSpec| photo_vcarve(&g, &p).unwrap_err();
+        let msg = |p: PhotoSpec| err(p).to_string();
+        assert_eq!(
+            photo_vcarve(
+                &Gray {
+                    w: 10,
+                    h: 10,
+                    px: vec![0; 99]
+                },
+                &photo()
+            ),
+            Err(ImageError::BadImage)
+        );
+        for width in [0.0, f64::NAN] {
+            assert_eq!(
+                msg(PhotoSpec {
+                    place: ImagePlace {
+                        width,
+                        ..Default::default()
+                    },
+                    ..photo()
+                }),
+                "image width must be above 0"
+            );
+        }
+        for angle in [0.0, 180.0, f64::NAN] {
+            assert_eq!(
+                msg(PhotoSpec {
+                    angle_deg: angle,
+                    ..photo()
+                }),
+                "Photo V-carve needs a V-bit (angle between 0 and 180 degrees)"
+            );
+        }
+        for s in [0.0, -1.0, f64::NAN] {
+            assert_eq!(
+                msg(PhotoSpec {
+                    line_spacing: s,
+                    ..photo()
+                }),
+                "line spacing must be above 0"
+            );
+        }
+        assert_eq!(
+            msg(PhotoSpec {
+                min_depth: 0.6,
+                ..photo()
+            }),
+            "min_depth must be between 0 and the black depth"
+        );
+        for p in [
+            PhotoSpec {
+                max_depth: f64::INFINITY,
+                ..photo()
+            },
+            PhotoSpec {
+                min_depth: f64::NAN,
+                ..photo()
+            },
+            PhotoSpec {
+                line_spacing: f64::INFINITY,
+                ..photo()
+            },
+            PhotoSpec {
+                place: ImagePlace {
+                    width: f64::INFINITY,
+                    ..Default::default()
+                },
+                ..photo()
+            },
+            PhotoSpec {
+                place: ImagePlace {
+                    x: f64::NAN,
+                    width: 50.0,
+                    ..Default::default()
+                },
+                ..photo()
+            },
+        ] {
+            assert_eq!(err(p), ImageError::NotFinite);
+        }
+        assert_eq!(
+            msg(PhotoSpec {
+                line_spacing: 30.0,
+                ..photo()
+            }),
+            "the image is narrower than one line spacing"
+        );
+        // A hair-thin spacing on a metre-wide image: 1e9 lines.
+        assert_eq!(
+            err(PhotoSpec {
+                line_spacing: 1e-6,
+                place: ImagePlace {
+                    width: 1000.0,
+                    ..Default::default()
+                },
+                ..photo()
+            }),
+            ImageError::TooManyPoints
+        );
+        let white = Gray {
+            w: 10,
+            h: 10,
+            px: vec![65535; 100],
+        };
+        assert_eq!(
+            photo_vcarve(&white, &photo()).unwrap_err().to_string(),
+            "the image is white throughout: nothing to carve"
+        );
+        // Reliefs.
+        let r = ImageRelief {
+            place: ImagePlace {
+                width: 50.0,
+                ..Default::default()
+            },
+            depth: 3.0,
+        };
+        let rel =
+            |r: &ImageRelief, res: f64, top: f64| r.heightmap(&g, res, 1.0, top, 3.0).unwrap_err();
+        for depth in [0.0, f64::NAN] {
+            assert_eq!(
+                rel(&ImageRelief { depth, ..r.clone() }, 0.0, 0.0).to_string(),
+                "relief depth must be above 0"
+            );
+        }
+        assert_eq!(
+            rel(
+                &ImageRelief {
+                    depth: f64::INFINITY,
+                    ..r.clone()
+                },
+                0.0,
+                0.0
+            ),
+            ImageError::NotFinite
+        );
+        assert_eq!(rel(&r, f64::INFINITY, 0.0), ImageError::NotFinite);
+        assert_eq!(rel(&r, 0.0, f64::NAN), ImageError::NotFinite);
+        assert_eq!(rel(&r, 0.0, -1.0), ImageError::TopOffsetNegative);
+        // A tiny explicit resolution is coarsened to the sample cap.
+        let hm = r.heightmap(&g, 1e-6, 1.0, 0.0, 3.0).unwrap();
+        assert!(hm.nx * hm.ny <= crate::heightmap::MAX_SAMPLES);
+    }
+}
