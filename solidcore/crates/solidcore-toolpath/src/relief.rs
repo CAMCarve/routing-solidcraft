@@ -727,6 +727,44 @@ mod tests {
     }
 
     #[test]
+    fn a_tapered_ball_nose_steps_over_a_fraction_of_its_tip() {
+        // Ported from Carvepath's test of the same name (tests/library.rs; its
+        // `stepover_width` rows are `stepover_base` times the fraction).
+        let tapered = Cutter {
+            diameter: 6.35,
+            shape: CutterShape::TaperedBall {
+                tip_radius: 0.8,
+                angle_deg: 7.2,
+            },
+        };
+        assert!((0.1 * tapered.stepover_base() - 0.16).abs() < 1e-12);
+        assert!((0.1 * ball(6.35).stepover_base() - 0.635).abs() < 1e-12);
+        // Raster lines on a dished surface come 0.16 mm apart, not 0.635.
+        let hm = Heightmap::from_fn(41, 41, -2.0, -2.0, 0.1, |x, y| {
+            -(4.0 - x * x - y * y).max(0.0) * 0.1
+        });
+        let op = finishing(
+            &hm,
+            &FinishSpec {
+                tool: tapered,
+                stepover: 0.1,
+                ..FinishSpec::default()
+            },
+        )
+        .unwrap();
+        let mut ys: Vec<f64> = op
+            .passes
+            .iter()
+            .flat_map(|p| p.moves.iter().filter(|m| !m.rapid).map(|m| m.to.y))
+            .collect();
+        ys.sort_by(f64::total_cmp);
+        ys.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        let gaps: Vec<f64> = ys.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(gaps.len() > 10, "{} lines", ys.len());
+        assert!(gaps.iter().all(|g| *g <= 0.16 + 1e-6), "{gaps:?}");
+    }
+
+    #[test]
     fn roughing_stays_above_allowance_and_reaches_the_floor() {
         // Ported from Carvepath's test of the same name (tests/relief.rs).
         let hm = dome();

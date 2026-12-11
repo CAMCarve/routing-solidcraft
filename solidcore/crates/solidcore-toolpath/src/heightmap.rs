@@ -34,7 +34,10 @@
 //! [`ReliefSource::grid`] refuse values that are not finite (an infinite scale or box passed
 //! `> 0` and sized the grid from infinities); [`Heightmap::with_border`] gives `None` for a
 //! margin that is not finite or a grid whose size overflows (upstream's `ceil() as usize`
-//! turned an infinite margin into `usize::MAX` and overflowed `nx + 2k`); and
+//! turned an infinite margin into `usize::MAX` and overflowed `nx + 2k`);
+//! [`ReliefSource::grid`] refuses a resolution too small to coarsen to [`MAX_SAMPLES`] (a
+//! subnormal one, which `res * 1.1` leaves unchanged, so the loop would never end; upstream's
+//! `inf as usize + 1` overflowed there); and
 //! [`Heightmap::check`] is the shape the operations require of a map built by hand (its fields
 //! are public, as upstream's were). Upstream's `compute_relief` grew the map inline before each
 //! 3D operation; [`Heightmap::bordered_for`] is that margin, so the feature crate (P2) applies
@@ -136,6 +139,9 @@ pub enum ReliefError {
     },
     /// No sample met the model.
     NoHits,
+    /// The resolution is too fine to coarsen to the sample cap: a subnormal number (the crate's
+    /// own: upstream overflowed).
+    ResolutionTooFine,
 }
 
 impl std::fmt::Display for ReliefError {
@@ -152,6 +158,9 @@ impl std::fmt::Display for ReliefError {
                 write!(f, "{got} samples for a {nx}x{ny} grid")
             }
             ReliefError::NoHits => f.write_str("no ray from above met the model"),
+            ReliefError::ResolutionTooFine => {
+                f.write_str("the resolution is too fine to sample at")
+            }
         }
     }
 }
@@ -224,7 +233,13 @@ impl ReliefSource {
             ((w * self.scale / res).floor() + 1.0) * ((h * self.scale / res).floor() + 1.0)
         };
         while count(res) > MAX_SAMPLES as f64 {
-            res *= 1.1;
+            // A subnormal resolution doesn't grow when multiplied by 1.1 (5e-324 * 1.1 is
+            // 5e-324): refuse rather than loop for ever.
+            let next = res * 1.1;
+            if next <= res {
+                return Err(ReliefError::ResolutionTooFine);
+            }
+            res = next;
         }
         let d = res / self.scale;
         let nx = (w / d).floor() as usize + 1;
@@ -768,6 +783,29 @@ mod tests {
         assert_eq!(
             src.grid([0.0, 0.0, 0.0], [0.0, 10.0, 1.0], 3.0),
             Err(ReliefError::NoExtent)
+        );
+        // A subnormal resolution can't be coarsened (5e-324 * 1.1 is 5e-324): refused, not a
+        // hang; a tiny normal one is coarsened to the cap.
+        for resolution in [5e-324, 4.0 * 5e-324] {
+            assert_eq!(
+                ReliefSource {
+                    resolution,
+                    ..Default::default()
+                }
+                .grid(bx.0, bx.1, 3.0),
+                Err(ReliefError::ResolutionTooFine)
+            );
+        }
+        let fine = ReliefSource {
+            resolution: 1e-6,
+            ..Default::default()
+        }
+        .grid(bx.0, bx.1, 3.0)
+        .unwrap();
+        assert!(
+            fine.count() <= MAX_SAMPLES && fine.count() > MAX_SAMPLES / 2,
+            "{}",
+            fine.count()
         );
         let g = src.grid(bx.0, bx.1, 3.0).unwrap();
         assert_eq!(
