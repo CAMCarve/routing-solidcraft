@@ -14,7 +14,7 @@
 //! [`tab_centres`], [`tab_intervals`] and [`apply_tabs`] / [`apply_ramped_tabs`] (holding tabs
 //! on a closed loop), [`Piece`] with [`raster_paths`], [`stay_down`], [`start_nearest`] and
 //! [`link_stays_in`] (clearing a pocket), [`profile`] and [`pocket`] (the two operations, each
-//! returning a [`Toolpath`]), [`vcarve_regions`] with [`VCarveSpec`] and [`VCarveResult`] (the
+//! returning a [`Toolpath`] of [`Pass`]es of [`Move`]s), [`vcarve_regions`] with [`VCarveSpec`] and [`VCarveResult`] (the
 //! V-carve, its depth from the medial axis — [`max_inscribed_radius`] is the one radius the
 //! axis gives), [`chamfer`] with [`chamfer_depth`], [`ChamferSpec`] and [`VBitSpec`], [`prism`]
 //! with [`PrismSpec`], [`inlay`] with [`InlaySpec`] and [`inlay_male_regions`] (the pocket and
@@ -61,5 +61,5 @@ pub use region::{distance_to_loops, inked_regions, signed_area, Region, SketchPr
 pub use tabs::{
     apply_ramped_tabs, apply_tabs, ring_length, tab_centres, tab_intervals, tab_slope, TabShape,
 };
-pub use toolpath::Toolpath;
+pub use toolpath::{Move, Pass, Toolpath};
 pub use vcarve::{vcarve_regions, VCarveError, VCarveResult, VCarveSpec, VCarveStats};
