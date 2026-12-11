@@ -121,12 +121,14 @@ impl VCarveSpec {
         if self.flat_tool_diameter > 0.0 && !(0.05..=0.95).contains(&self.stepover) {
             return Err(VCarveError::StepoverOutOfRange);
         }
-        // The crate's own: upstream never checked `simplify_tol`. A non-finite or negative
-        // tolerance leaves `simplify` keeping only each pass's two endpoints, so a curved
-        // centre line becomes one straight cut across whatever lies between its ends (the
-        // review's probe: a half annulus, radii 8 to 10, whose centre line cut across the
-        // letter's counter, up to 1.72 mm deep). Zero and a large finite tolerance are what
-        // they say, so both stay allowed.
+        // The crate's own: upstream never checked `simplify_tol`. A non-finite tolerance leaves
+        // `simplify` keeping only each pass's two endpoints, so a curved centre line becomes one
+        // straight cut across whatever lies between its ends (the review's probe: a half annulus,
+        // radii 8 to 10, whose centre line cut across the letter's counter, up to 1.72 mm deep).
+        // A negative one keeps every point (`worst > tol` is always true, so even the points a
+        // zero tolerance drops stay), the opposite of a collapse, and meaningless as a request
+        // to simplify, so it is refused too. Zero and a large finite tolerance are what they
+        // say, so both stay allowed.
         if !(self.simplify_tol >= 0.0 && self.simplify_tol.is_finite()) {
             return Err(VCarveError::SimplifyTolInvalid);
         }
