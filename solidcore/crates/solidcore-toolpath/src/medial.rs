@@ -290,3 +290,49 @@ pub fn max_inscribed_radius(region: &Region) -> Result<f64, TriangulationError> 
     let axis = medial_axis(region)?;
     Ok(axis.radius.iter().copied().fold(0.0, f64::max))
 }
+
+#[cfg(test)]
+mod tests {
+    use cad_geom::ring::Ring;
+    use cad_values::Vec2;
+
+    use super::{max_inscribed_radius, TriangulationError};
+    use crate::region::Region;
+
+    #[test]
+    fn the_largest_inscribed_circle_of_a_rectangle_is_its_half_width() {
+        // Hand-checked: the widest circle inside the 20 x 4 rectangle (0,0)-(20,4)
+        // has radius 2, touching both long edges. Upstream measured it only through
+        // the prism operation; this measures it directly.
+        let region = Region {
+            outer: Ring::new(vec![
+                Vec2::new(0.0, 0.0),
+                Vec2::new(20.0, 0.0),
+                Vec2::new(20.0, 4.0),
+                Vec2::new(0.0, 4.0),
+            ]),
+            holes: vec![],
+        };
+        let r = max_inscribed_radius(&region).unwrap();
+        assert!((r - 2.0).abs() < 1e-9, "radius {r}");
+    }
+
+    #[test]
+    fn a_boundary_point_the_triangulation_refuses_is_typed() {
+        // Not ported from upstream: Carvepath passed the triangulation's refusal
+        // through as text. A coordinate must be zero, or at least 2^-142 in absolute
+        // value; 1e-300 is below it, so the insertion is refused.
+        let region = Region {
+            outer: Ring::new(vec![
+                Vec2::new(1e-300, 0.0),
+                Vec2::new(20.0, 0.0),
+                Vec2::new(20.0, 4.0),
+                Vec2::new(0.0, 4.0),
+            ]),
+            holes: vec![],
+        };
+        let e = max_inscribed_radius(&region).expect_err("refused");
+        assert_eq!(e, TriangulationError::TooSmall);
+        assert_eq!(e.to_string(), "triangulation: TooSmall");
+    }
+}
