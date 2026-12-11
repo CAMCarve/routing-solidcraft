@@ -86,7 +86,14 @@ opt-level = 0
 # (the same setting SolidCraft's root workspace carries, for the same reason: hostile input
 # trips one, and the crate's own release builds run without them). solidcore-toolpath's `inset`
 # feeds it region geometry, which is hostile input too, and dev builds — so `cargo test` — run
-# with assertions on. Nothing outside this workspace builds the crate yet, so the goldens
-# profile needs no override; add one if a goldens unit ever depends on it.
+# with assertions on.
 [profile.dev.package.cavalier_contours]
+debug-assertions = false
+
+# solidcore-toolpath's unit tests are the first goldens-profile units to depend on cavalier
+# (`cargo xtask fast` runs the suite under `--cargo-profile goldens`): a dense pocket's offset
+# trips one of the crate's debug-asserted self-checks on valid geometry, so the goldens profile
+# leaves the crate's assertions off too — as dev, the crate's own release builds and SolidCraft's
+# root workspace have them off. The profile's debug assertions stay on for this workspace's code.
+[profile.goldens.package.cavalier_contours]
 debug-assertions = false
