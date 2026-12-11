@@ -23,8 +23,11 @@
 //! reports a curve by its index. Upstream's `flatten` and `build_loop` returned string errors
 //! and `sketch_paths` could not fail at all: here [`chain_loop`] returns a [`ChainError`] and
 //! [`chain_paths`] is infallible (a `Seg2` always flattens). A non-positive or non-finite step
-//! samples at the fewest points instead of dividing by it and hanging. The chain tolerance,
-//! the sampling formulas and the chaining algorithm are upstream's otherwise.
+//! samples at the fewest points instead of dividing by it and hanging, and the chord count is
+//! capped (`MAX_CHORDS`), so a step too small or a length that overflows to infinity gives a
+//! bounded answer instead of an allocation without bound (upstream turned an infinite length into
+//! `usize::MAX` chords and a capacity panic). The chain tolerance, the sampling formulas and the
+//! chaining algorithm are upstream's otherwise.
 
 use std::collections::HashMap;
 
@@ -37,15 +40,24 @@ use crate::dist;
 /// The chain tolerance: segment ends within it join, as upstream's `TOL`.
 const TOL: f64 = 1e-3;
 
+/// The most chords one segment may flatten into: a step too small for the length, or a length
+/// that overflows, samples at the cap rather than allocating without bound. Upstream's
+/// `(len / step).ceil() as usize` turned an infinite length into `usize::MAX` chords and a
+/// capacity panic; a 1e-12 step asked for 1e13 chords on an ordinary segment.
+const MAX_CHORDS: usize = 1 << 16;
+
 /// Flatten one segment to a polyline (`start`..=`end`, the end included), each chord at most
 /// `step` long. A whole turn takes at least 8 chords (upstream's circle), a partial arc at
-/// least 2, a line at least 1.
+/// least 2, a line at least 1. The chord count never passes `MAX_CHORDS`: a step too small,
+/// or a length that is not finite, samples at the cap or at the per-kind floor. A segment whose
+/// length overflows is not a real one: its floor samples are whatever its arithmetic gives.
 pub fn flatten(seg: &Seg2, step: f64) -> Vec<Vec2> {
-    // The number of chords a length needs at this step; 0 for a step that cannot be used,
-    // which leaves the per-kind floor to sample as sparsely as it can.
+    // The number of chords a length needs at this step; 0 for a step or a length that cannot be
+    // used (a non-positive or non-finite step, or a length that overflows to infinity or is
+    // NaN), which leaves the per-kind floor to sample as sparsely as it can.
     let span = |len: f64| {
-        if step > 0.0 && step.is_finite() {
-            len / step
+        if step > 0.0 && step.is_finite() && len.is_finite() {
+            (len / step).min(MAX_CHORDS as f64)
         } else {
             0.0
         }
@@ -315,7 +327,7 @@ mod tests {
     use cad_geom::det;
     use cad_values::{Seg2, Vec2};
 
-    use super::{chain_loop, chain_paths, flatten, ChainError, Path};
+    use super::{chain_loop, chain_paths, flatten, ChainError, Path, MAX_CHORDS};
 
     fn p(x: f64, y: f64) -> Vec2 {
         Vec2::new(x, y)
@@ -484,6 +496,34 @@ mod tests {
         assert!(
             (mid.x - 5.0).abs() < 1e-12 && (mid.y - 7.5).abs() < 1e-12,
             "midpoint {mid:?}"
+        );
+    }
+
+    #[test]
+    fn flatten_bounds_its_chord_count() {
+        // New (the review's hostile inputs; upstream turned these into an allocation without
+        // bound, or into usize::MAX chords and a capacity panic): a step too small caps at
+        // MAX_CHORDS chords, and a length that overflows to infinity samples at the floor.
+        let pts = flatten(&line((0.0, 0.0), (10.0, 0.0)), 1e-12);
+        assert_eq!(
+            pts.len(),
+            MAX_CHORDS + 1,
+            "the chord count caps instead of allocating without bound"
+        );
+        assert_eq!(pts[0], p(0.0, 0.0));
+        assert_eq!(*pts.last().unwrap(), p(10.0, 0.0));
+        // 1e308 - (-1e308) overflows to infinity, so the line's length is not usable: the line
+        // samples as its floor, two points. The points themselves are whatever the segment's
+        // arithmetic gives (inf minus a finite end overflows); the segment is not a real one,
+        // and the answer is bounded and ends.
+        let huge = line((-1e308, 0.0), (1e308, 0.0));
+        let pts = flatten(&huge, 0.1);
+        assert_eq!(pts.len(), 2, "an overflowing length samples at the floor");
+        // chain_paths inherits the bound: the same segments chain without exhausting memory.
+        let paths = chain_paths(&[huge, line((0.0, 0.0), (10.0, 0.0))], 1e-12);
+        assert!(
+            paths.iter().all(|path| path.points.len() <= MAX_CHORDS + 1),
+            "every chained path is bounded"
         );
     }
 
