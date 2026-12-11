@@ -20,9 +20,8 @@
 //! Upstream's `[f64; 2]` points are [`Vec2`]s.
 
 use cad_geom::ring::Ring;
+use cad_geom::vec_geom::Vec2Geom;
 use cad_values::Vec2;
-
-use crate::dist;
 
 /// A closed loop's signed area: positive when its points run anticlockwise. The same
 /// implementation as [`Ring::signed_area`]; an empty loop encloses nothing.
@@ -74,7 +73,7 @@ fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
     } else {
         (((p.x - a.x) * dx + (p.y - a.y) * dy) / l2).clamp(0.0, 1.0)
     };
-    dist(p, Vec2::new(a.x + t * dx, a.y + t * dy))
+    p.dist(Vec2::new(a.x + t * dx, a.y + t * dy))
 }
 
 #[cfg(test)]

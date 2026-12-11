@@ -35,9 +35,8 @@ use std::collections::HashMap;
 
 use cad_geom::det;
 use cad_geom::sketch::seg_point_at;
+use cad_geom::vec_geom::Vec2Geom;
 use cad_values::{Seg2, Vec2};
-
-use crate::dist;
 
 /// The chain tolerance: segment ends within it join, as upstream's `TOL`.
 const TOL: f64 = 1e-3;
@@ -66,7 +65,7 @@ pub fn flatten(seg: &Seg2, step: f64) -> Vec<Vec2> {
     };
     match *seg {
         Seg2::Line { a, b } => {
-            let n = span(dist(a, b)).ceil().max(1.0) as usize;
+            let n = span(a.dist(b)).ceil().max(1.0) as usize;
             (0..=n)
                 .map(|i| {
                     let t = i as f64 / n as f64;
@@ -101,7 +100,7 @@ pub fn flatten(seg: &Seg2, step: f64) -> Vec<Vec2> {
             } else {
                 1.0
             };
-            let n = span(dist(a, apex) + dist(apex, b)).ceil().max(2.0) as usize;
+            let n = span(a.dist(apex) + apex.dist(b)).ceil().max(2.0) as usize;
             (0..=n)
                 .map(|i| {
                     let t = i as f64 / n as f64;
@@ -121,7 +120,7 @@ pub fn flatten(seg: &Seg2, step: f64) -> Vec<Vec2> {
         // Not in upstream's plugin format: sampled through the kernel's one segment
         // evaluator, spaced by the control polygon's length over the step.
         Seg2::Cubic { p0, p1, p2, p3 } => {
-            let n = span(dist(p0, p1) + dist(p1, p2) + dist(p2, p3))
+            let n = span(p0.dist(p1) + p1.dist(p2) + p2.dist(p3))
                 .ceil()
                 .max(2.0) as usize;
             (0..=n)
@@ -133,7 +132,7 @@ pub fn flatten(seg: &Seg2, step: f64) -> Vec<Vec2> {
                 .iter()
                 .take(usize::from(deg))
                 .zip(p.iter().skip(1))
-                .map(|(a, b)| dist(*a, *b))
+                .map(|(a, b)| a.dist(*b))
                 .sum();
             let n = span(poly).ceil().max(2.0) as usize;
             (0..=n)
@@ -198,7 +197,7 @@ pub fn chain_paths(curves: &[Seg2], step: f64) -> Vec<Path> {
     let key = |q: &Vec2| ((q.x / TOL).round() as i64, (q.y / TOL).round() as i64);
     let mut ends: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
     for (i, p) in pieces.iter().enumerate() {
-        if dist(start(p), end(p)) > TOL {
+        if start(p).dist(end(p)) > TOL {
             ends.entry(key(&start(p))).or_default().push(i);
             ends.entry(key(&end(p))).or_default().push(i);
         }
@@ -216,7 +215,7 @@ pub fn chain_paths(curves: &[Seg2], step: f64) -> Vec<Path> {
         let Some(mut chain) = pieces.get(i).cloned() else {
             continue;
         };
-        if dist(start(&chain), end(&chain)) <= TOL {
+        if start(&chain).dist(end(&chain)) <= TOL {
             chain.pop();
             out.push(Path {
                 points: chain,
@@ -246,14 +245,14 @@ pub fn chain_paths(curves: &[Seg2], step: f64) -> Vec<Path> {
                 let Some(mut q) = pieces.get(j).cloned() else {
                     break;
                 };
-                if dist(start(&q), tail) > dist(end(&q), tail) {
+                if start(&q).dist(tail) > end(&q).dist(tail) {
                     q.reverse();
                 }
                 chain.extend(q.into_iter().skip(1));
             }
             chain.reverse();
         }
-        let closed = chain.len() > 2 && dist(start(&chain), end(&chain)) <= TOL;
+        let closed = chain.len() > 2 && start(&chain).dist(end(&chain)) <= TOL;
         if closed {
             chain.pop();
         }
@@ -278,7 +277,7 @@ pub fn chain_loop(curves: &[Seg2], step: f64) -> Result<Vec<Vec2>, ChainError> {
         // A lone piece is its own loop only when its ends meet; its last point then repeats
         // its first and is dropped.
         let mut p = pieces.first().cloned().unwrap_or_default();
-        if p.len() >= 2 && dist(start(&p), end(&p)) <= TOL {
+        if p.len() >= 2 && start(&p).dist(end(&p)) <= TOL {
             p.pop();
             return Ok(p);
         }
@@ -294,7 +293,10 @@ pub fn chain_loop(curves: &[Seg2], step: f64) -> Result<Vec<Vec2>, ChainError> {
         return Err(ChainError::Empty);
     };
     // Orient the first piece so that its end touches the second piece.
-    if dist(end(&out), start(&second)).min(dist(end(&out), end(&second))) > TOL {
+    let near = end(&out)
+        .dist(start(&second))
+        .min(end(&out).dist(end(&second)));
+    if near > TOL {
         out.reverse();
     }
     // Join the rest, each at whichever of its ends is nearer, and refuse a gap.
@@ -303,15 +305,15 @@ pub fn chain_loop(curves: &[Seg2], step: f64) -> Result<Vec<Vec2>, ChainError> {
     rest.extend(iter);
     for (k, mut p) in rest.into_iter().enumerate() {
         let cur = end(&out);
-        if dist(start(&p), cur) > dist(end(&p), cur) {
+        if start(&p).dist(cur) > end(&p).dist(cur) {
             p.reverse();
         }
-        if dist(start(&p), cur) > TOL {
+        if start(&p).dist(cur) > TOL {
             return Err(ChainError::Gap { at: k + 1 });
         }
         out.extend(p.into_iter().skip(1));
     }
-    if dist(start(&out), end(&out)) > TOL {
+    if start(&out).dist(end(&out)) > TOL {
         return Err(ChainError::NotClosed);
     }
     out.pop();

@@ -19,12 +19,3 @@ pub use curve::{chain_loop, chain_paths, flatten, ChainError, Path};
 pub use depth::pass_depths;
 pub use ramp::{layer_step, ramp_closed, ramp_loop, ramp_open};
 pub use region::{signed_area, Region};
-
-use cad_values::Vec2;
-
-/// The distance between two points, as Carvepath's engine computed it: the square root of the
-/// summed squared components. Not [`Vec2Geom::dist`](cad_geom::vec_geom::Vec2Geom::dist), which
-/// is `hypot`: the ported code keeps upstream's formula and operation order.
-pub(crate) fn dist(a: Vec2, b: Vec2) -> f64 {
-    cad_geom::det::sqrt(cad_geom::det::powi(a.x - b.x, 2) + cad_geom::det::powi(a.y - b.y, 2))
-}
