@@ -22,7 +22,9 @@
 //! and a segment's sample count is capped ([`MAX_SAMPLES`], where upstream's
 //! `(len / 0.5).ceil() as usize` turned an infinite length into `usize::MAX` points). The
 //! sampling, the cumulative arc lengths, the ramp shapes and the 0.002 mm simplification are
-//! upstream's otherwise; [`flute`] runs [`ToolSpec::validate`] as upstream's did.
+//! upstream's otherwise; [`flute`] runs [`ToolSpec::validate`] as upstream's did, and the depth
+//! also carries `is_finite` (the review's finding: `+∞` passed and `pass_depths` gave nothing,
+//! so the flute returned `Ok` with no passes, saying nothing).
 
 use cad_geom::det;
 use cad_geom::vec_geom::Vec2Geom;
@@ -90,7 +92,8 @@ impl Default for FluteSpec {
 /// verbatim; [`FluteError::Tool`] is the tool's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FluteError {
-    /// The depth is not positive, or the ramp length is negative.
+    /// The depth is not positive and finite (the review's finding: `+∞` passed and fluted
+    /// nothing), or the ramp length is negative.
     DepthOrRampLengthInvalid,
     /// No open line to flute along.
     NoOpenLines,
@@ -158,7 +161,8 @@ fn flute_factor(s: f64, total: f64, p: &FluteSpec) -> f64 {
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn flute(paths: &[Path], p: &FluteSpec) -> Result<Toolpath, FluteError> {
     p.tool.validate("fluting").map_err(FluteError::Tool)?;
-    if !(p.depth > 0.0) || p.ramp_length < 0.0 {
+    // The finiteness check is the crate's addition (the review's finding).
+    if !(p.depth > 0.0 && p.depth.is_finite()) || p.ramp_length < 0.0 {
         return Err(FluteError::DepthOrRampLengthInvalid);
     }
     let open: Vec<&Path> = paths.iter().filter(|q| !q.closed).collect();
@@ -304,7 +308,7 @@ mod tests {
             points: vec![Vec2::ZERO, Vec2::new(10.0, 0.0)],
             closed: false,
         }];
-        for depth in [0.0, -1.0, f64::NAN] {
+        for depth in [0.0, -1.0, f64::NAN, f64::INFINITY] {
             let p = FluteSpec {
                 depth,
                 ..FluteSpec::default()
