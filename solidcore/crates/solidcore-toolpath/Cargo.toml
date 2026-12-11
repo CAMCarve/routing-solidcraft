@@ -1,0 +1,21 @@
+[package]
+name = "solidcore-toolpath"
+description = "The CAM toolpath maths shared by kernels and the applications on them: signed areas and regions on plain 2D loops, pass depths, ramp entries into a cut, and segment flattening and chaining. Belongs to no kernel."
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+rust-version.workspace = true
+repository = "https://github.com/tangency-labs/solidcore"
+keywords = ["cad", "cam", "toolpath"]
+categories = ["mathematics"]
+
+# Layers §3: a kernel-neutral crate depends on no kernel and no geometry crate above it. Its
+# functions take `cad-values` points and plain numbers and return points and numbers. It names
+# `cad-geom` for the pinned transcendentals (`det`), the closed ring its regions hold, and the
+# one segment evaluator its flattening samples Béziers with.
+[dependencies]
+cad-values = { version = "0.1.0", path = "../cad-values" }
+cad-geom = { version = "0.1.0", path = "../cad-geom" }
+
+[lints]
+workspace = true
