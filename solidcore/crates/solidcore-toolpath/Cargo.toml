@@ -4,7 +4,12 @@ description = "The CAM toolpath maths shared by kernels and the applications on 
 edition.workspace = true
 license.workspace = true
 version.workspace = true
-rust-version.workspace = true
+# 1.88, not the workspace's 1.85: `cavalier_contours` 0.9.0 (the offset, routing#4) declares
+# edition 2024 and `rust-version = "1.88"`, and a member cannot build below its dependency's
+# MSRV. The crate declares it itself, as nine solidcore crates already do; the workspace stays
+# at 1.85, because clippy reads its `msrv` from `rust-version` and 1.88's lints fail existing
+# code elsewhere.
+rust-version = "1.88"
 repository = "https://github.com/tangency-labs/solidcore"
 keywords = ["cad", "cam", "toolpath"]
 categories = ["mathematics"]
