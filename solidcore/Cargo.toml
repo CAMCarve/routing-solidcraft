@@ -11,6 +11,9 @@ rust-version = "1.85"
 
 [workspace.dependencies]
 thiserror = "2"
+# The 2D offset for the CAM toolpaths (solidcore-toolpath's `inset`): the version Carvepath and
+# SolidCraft's `crates/io` use, pinned so the ported offsets keep their numbers (routing#4).
+cavalier_contours = "=0.9.0"
 
 # Lints shared by every crate that opts in with `[lints] workspace = true`.
 # No crate contains `unsafe` (forbidden). Test code may unwrap/expect/panic/index: see
@@ -78,3 +81,19 @@ incremental = true
 # level.
 [profile.goldens.package.goldens]
 opt-level = 0
+
+# cavalier_contours checks its own intermediate slices and arc segments with debug assertions
+# (the same setting SolidCraft's root workspace carries, for the same reason: hostile input
+# trips one, and the crate's own release builds run without them). solidcore-toolpath's `inset`
+# feeds it region geometry, which is hostile input too, and dev builds — so `cargo test` — run
+# with assertions on.
+[profile.dev.package.cavalier_contours]
+debug-assertions = false
+
+# solidcore-toolpath's unit tests are the first goldens-profile units to depend on cavalier
+# (`cargo xtask fast` runs the suite under `--cargo-profile goldens`): a dense pocket's offset
+# trips one of the crate's debug-asserted self-checks on valid geometry, so the goldens profile
+# leaves the crate's assertions off too — as dev, the crate's own release builds and SolidCraft's
+# root workspace have them off. The profile's debug assertions stay on for this workspace's code.
+[profile.goldens.package.cavalier_contours]
+debug-assertions = false
