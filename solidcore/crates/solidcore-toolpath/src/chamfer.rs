@@ -36,15 +36,15 @@ use cad_geom::det;
 
 use super::curve::simplify;
 use super::depth::pass_depths;
-use super::offset::{side_loops, Side};
+use super::offset::{side_loops, Side, ToolSpec};
 use super::profile::{orient, Direction};
 use super::ramp::ramp_closed;
 use super::region::Region;
 use super::{Pass, Toolpath};
 
-/// The V-bit quantities the chamfer and prism read. Upstream's `Tool` is the feature crate's
-/// parameter type (P2.1), with cutting data per material and machine; the operations read only
-/// these three, and the feature crate's tool computes them.
+/// The V-bit quantities the chamfer, prism and engrave read. Upstream's `Tool` is the feature
+/// crate's parameter type (P2.1), with cutting data per material and machine; the operations
+/// read only these three, and the feature crate's tool computes them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VBitSpec {
     /// Included angle of the V-bit, degrees (60, 90, …).
@@ -127,6 +127,25 @@ impl std::fmt::Display for VBitError {
 }
 
 impl std::error::Error for VBitError {}
+
+impl ToolSpec {
+    /// The deepest cut the tool can make: its flute length, and for a V-bit with a known
+    /// diameter the depth at which it is full width. `None` when neither is known (upstream's
+    /// `Tool::max_cut_depth`). The flute length and the V-bit's quantities are not on
+    /// [`ToolSpec`] — upstream's `Tool` carries them, and here the feature crate's tool (P2.1)
+    /// will — so they come in as arguments: `flute_length` when the tool has one, the
+    /// [`VBitSpec`] when the tool is a V-bit.
+    pub fn max_cut_depth(&self, flute_length: Option<f64>, v: Option<&VBitSpec>) -> Option<f64> {
+        let mut m = flute_length.filter(|&fl| fl > 0.0);
+        if let Some(v) = v {
+            if self.diameter > v.tip_diameter && v.tan_half() > 0.0 {
+                let full = (self.diameter - v.tip_diameter) / (2.0 * v.tan_half());
+                m = Some(m.map_or(full, |x: f64| x.min(full)));
+            }
+        }
+        m
+    }
+}
 
 /// The chamfer operation's parameters: upstream's `ChamferParams` with the V-bit spec for the
 /// tool. The defaults are upstream's.
@@ -258,6 +277,7 @@ pub fn chamfer(regions: &[Region], p: &ChamferSpec) -> Result<Toolpath, ChamferE
     }
     Ok(Toolpath {
         passes,
+        dwell_s: 0.0,
         warnings: Vec::new(),
     })
 }
@@ -268,7 +288,7 @@ mod tests {
     use cad_geom::ring::Ring;
     use cad_values::Vec2;
 
-    use super::{chamfer, chamfer_depth, ChamferSpec, Pass, Side, VBitSpec};
+    use super::{chamfer, chamfer_depth, ChamferSpec, Pass, Side, ToolSpec, VBitSpec};
     use crate::region::{distance_to_loops, Region};
 
     /// A rectangle's loop, anticlockwise (upstream's `rect`).
@@ -476,5 +496,24 @@ mod tests {
             .unwrap_err();
             assert_eq!(e.to_string(), "chamfer: the width must be finite");
         }
+    }
+
+    #[test]
+    fn a_v_bit_is_full_width_at_its_depth_and_the_flute_length_caps_it() {
+        // Ported from Carvepath's `exact_profiles` (the `max_cut_depth` assertions).
+        let v = ToolSpec {
+            diameter: 12.0,
+            ..ToolSpec::default()
+        };
+        let vbit = VBitSpec {
+            angle_deg: 90.0,
+            tip_diameter: 1.0,
+            pass_depth: 3.0,
+        };
+        // A V-bit is full width at (D - tip) / (2 tan(a/2)); the flute length can be shorter.
+        assert!((v.max_cut_depth(None, Some(&vbit)).unwrap() - 5.5).abs() < 1e-9);
+        assert_eq!(v.max_cut_depth(Some(4.0), Some(&vbit)), Some(4.0));
+        // Neither the flute length nor a V-bit known: nothing to say.
+        assert_eq!(v.max_cut_depth(None, None), None);
     }
 }

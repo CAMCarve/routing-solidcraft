@@ -365,7 +365,11 @@ pub fn profile(regions: &[Region], p: &ProfileSpec) -> Result<Toolpath, ProfileE
             "{had} room for fewer tabs than asked, as few as {fewest}"
         ));
     }
-    Ok(Toolpath { passes, warnings })
+    Ok(Toolpath {
+        passes,
+        dwell_s: 0.0,
+        warnings,
+    })
 }
 
 #[cfg(test)]
