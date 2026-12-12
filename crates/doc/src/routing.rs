@@ -5,9 +5,10 @@
 //! the design opens.
 //!
 //! Computed paths are a derived cache and are never saved — a design saves definitions only, and
-//! they are recomputed when a design opens or a toolpath goes stale. Sources' persistent
-//! references (how a toolpath finds what it cuts after the design changes) and the fingerprints
-//! of a toolpath's inputs will join this section with their own format changes.
+//! they are recomputed when a design opens or a toolpath goes stale. Each toolpath's sources are
+//! persistent references to what it cuts (D2, `solidcraft-feature-routing`'s `SourceRef`); finding
+//! what a reference names now is [`crate::routing_follow`]'s, and the fingerprints of a toolpath's
+//! inputs will join this section with their own format change.
 
 use serde::{Deserialize, Serialize};
 use solidcraft_feature_routing::{Job, Setup, ToolSnapshot};
@@ -52,6 +53,13 @@ pub(crate) fn on_load(d: &mut Document) -> Result<()> {
         )));
     }
     let Some(job) = d.routing.as_mut() else { return Ok(()) };
+    // A toolpath's sources are pick lists read straight from the file: past their bounds the
+    // file is damaged or hostile, and the load refuses it the way the toolpath ceiling is.
+    for toolpath in &job.job.toolpaths {
+        for source in &toolpath.sources {
+            source.validate().map_err(|e| DocError::Invalid(format!("damaged design: routing source: {}", e.0)))?;
+        }
+    }
     let mut seen = std::collections::BTreeSet::new();
     for toolpath in &mut job.job.toolpaths {
         if seen.insert(toolpath.id.0) {
@@ -75,8 +83,9 @@ mod tests {
 
     use serde_json::{Value, json};
     use solidcraft_feature_routing::{
-        ChamferParams, DrillParams, EngraveParams, FinishParams, FluteParams, InlayParams, InlayPart, JobSetup, Kind, LibTool, MachineSetup,
-        PhotoParams, PocketParams, PrismParams, ProfileParams, RoughParams, ThreadParams, Tool, ToolpathDef, ToolpathId, VCarveParams,
+        ChamferParams, DrillParams, EngraveParams, FinishParams, FluteParams, InlayParams, InlayPart, JobSetup, Kind, LibTool, MAX_CURVES_PER_LOOP,
+        MAX_LOOPS, MachineSetup, PhotoParams, PocketParams, PrismParams, ProfileParams, RoughParams, SourceRef, ThreadParams, Tool, ToolpathDef,
+        ToolpathId, VCarveParams,
     };
 
     use super::*;
@@ -85,13 +94,34 @@ mod tests {
     /// trip drops shows up as a difference.
     fn every_kind() -> Vec<ToolpathDef> {
         vec![
-            ToolpathDef { id: ToolpathId(1), name: "Profile 1".into(), kind: Kind::Profile(ProfileParams { depth: 6.0, ..Default::default() }) },
-            ToolpathDef { id: ToolpathId(2), name: "Pocket 2".into(), kind: Kind::Pocket(PocketParams { depth: 4.0, ..Default::default() }) },
-            ToolpathDef { id: ToolpathId(3), name: "Drill 3".into(), kind: Kind::Drill(DrillParams { depth: 8.0, ..Default::default() }) },
-            ToolpathDef { id: ToolpathId(4), name: "Chamfer 4".into(), kind: Kind::Chamfer(ChamferParams { width: 2.0, ..Default::default() }) },
+            ToolpathDef {
+                id: ToolpathId(1),
+                name: "Profile 1".into(),
+                sources: vec![],
+                kind: Kind::Profile(ProfileParams { depth: 6.0, ..Default::default() }),
+            },
+            ToolpathDef {
+                id: ToolpathId(2),
+                name: "Pocket 2".into(),
+                sources: vec![],
+                kind: Kind::Pocket(PocketParams { depth: 4.0, ..Default::default() }),
+            },
+            ToolpathDef {
+                id: ToolpathId(3),
+                name: "Drill 3".into(),
+                sources: vec![],
+                kind: Kind::Drill(DrillParams { depth: 8.0, ..Default::default() }),
+            },
+            ToolpathDef {
+                id: ToolpathId(4),
+                name: "Chamfer 4".into(),
+                sources: vec![],
+                kind: Kind::Chamfer(ChamferParams { width: 2.0, ..Default::default() }),
+            },
             ToolpathDef {
                 id: ToolpathId(5),
                 name: "Inlay 5".into(),
+                sources: vec![],
                 kind: Kind::Inlay {
                     inlay: InlayParams::default(),
                     params: VCarveParams::default(),
@@ -103,23 +133,36 @@ mod tests {
             ToolpathDef {
                 id: ToolpathId(6),
                 name: "Quick engrave 6".into(),
+                sources: vec![],
                 kind: Kind::QuickEngrave(EngraveParams { depth: 0.2, ..Default::default() }),
             },
-            ToolpathDef { id: ToolpathId(7), name: "Fluting 7".into(), kind: Kind::Fluting(FluteParams { depth: 1.5, ..Default::default() }) },
-            ToolpathDef { id: ToolpathId(8), name: "Prism 8".into(), kind: Kind::Prism(PrismParams { height: 3.0, ..Default::default() }) },
-            ToolpathDef { id: ToolpathId(9), name: "Thread mill 9".into(), kind: Kind::ThreadMill(ThreadParams::default()) },
+            ToolpathDef {
+                id: ToolpathId(7),
+                name: "Fluting 7".into(),
+                sources: vec![],
+                kind: Kind::Fluting(FluteParams { depth: 1.5, ..Default::default() }),
+            },
+            ToolpathDef {
+                id: ToolpathId(8),
+                name: "Prism 8".into(),
+                sources: vec![],
+                kind: Kind::Prism(PrismParams { height: 3.0, ..Default::default() }),
+            },
+            ToolpathDef { id: ToolpathId(9), name: "Thread mill 9".into(), sources: vec![], kind: Kind::ThreadMill(ThreadParams::default()) },
             ToolpathDef {
                 id: ToolpathId(10),
                 name: "V-carve 10".into(),
+                sources: vec![],
                 kind: Kind::Vcarve { params: VCarveParams::default(), v_tool: Tool { diameter: 9.525, ..Default::default() }, clear_tool: None },
             },
             ToolpathDef {
                 id: ToolpathId(11),
                 name: "Roughing 11".into(),
+                sources: vec![],
                 kind: Kind::Roughing3d(RoughParams { allowance: 0.5, ..Default::default() }),
             },
-            ToolpathDef { id: ToolpathId(12), name: "Finishing 12".into(), kind: Kind::Finishing3d(FinishParams::default()) },
-            ToolpathDef { id: ToolpathId(13), name: "PhotoV-carve 13".into(), kind: Kind::PhotoVcarve(PhotoParams::default()) },
+            ToolpathDef { id: ToolpathId(12), name: "Finishing 12".into(), sources: vec![], kind: Kind::Finishing3d(FinishParams::default()) },
+            ToolpathDef { id: ToolpathId(13), name: "PhotoV-carve 13".into(), sources: vec![], kind: Kind::PhotoVcarve(PhotoParams::default()) },
         ]
     }
 
@@ -179,9 +222,9 @@ mod tests {
         doc.routing = Some(RoutingJob {
             job: Job {
                 toolpaths: vec![
-                    ToolpathDef { id: ToolpathId(7), name: "First".into(), kind: Kind::Profile(ProfileParams::default()) },
-                    ToolpathDef { id: ToolpathId(3), name: "Second".into(), kind: Kind::Pocket(PocketParams::default()) },
-                    ToolpathDef { id: ToolpathId(7), name: "Third".into(), kind: Kind::Drill(DrillParams::default()) },
+                    ToolpathDef { id: ToolpathId(7), name: "First".into(), sources: vec![], kind: Kind::Profile(ProfileParams::default()) },
+                    ToolpathDef { id: ToolpathId(3), name: "Second".into(), sources: vec![], kind: Kind::Pocket(PocketParams::default()) },
+                    ToolpathDef { id: ToolpathId(7), name: "Third".into(), sources: vec![], kind: Kind::Drill(DrillParams::default()) },
                 ],
             },
             ..Default::default()
@@ -225,6 +268,7 @@ mod tests {
                     .map(|i| ToolpathDef {
                         id: ToolpathId(i as u64 + 1),
                         name: format!("Toolpath {}", i + 1),
+                        sources: vec![],
                         kind: Kind::Profile(ProfileParams::default()),
                     })
                     .collect(),
@@ -249,6 +293,10 @@ mod tests {
             ("a toolpath without an id", json!({"job": {"toolpaths": [{"name": "x", "type": "profile"}]}})),
             ("a toolpath of an unknown kind", json!({"job": {"toolpaths": [{"id": 1, "name": "x", "type": "nonsense"}]}})),
             ("the setup an unknown unit", json!({"setup": {"job": {"units": "parsecs"}}})),
+            (
+                "a source of an unknown type",
+                json!({"job": {"toolpaths": [{"id": 1, "name": "x", "type": "profile", "sources": [{"type": "nonsense"}]}]}}),
+            ),
         ];
         for (what, routing) in shapes {
             let mut file: Value = serde_json::from_str(&text).unwrap();
@@ -276,5 +324,65 @@ mod tests {
         assert_eq!(again["routing"], file["routing"]);
         assert!(again["format_pending"].as_array().unwrap().contains(&json!("a-later-change")));
         assert_eq!(Document::from_json(&opened.to_json()).unwrap(), opened);
+    }
+
+    #[test]
+    fn sources_round_trip_through_a_design() {
+        let mut doc = routed(1000);
+        let sources = vec![
+            SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".to_string(), "c2".into()], vec![]] },
+            SourceRef::Curves { sketch: 1, curves: vec!["l1".into()] },
+            SourceRef::Body { name: "Body1".into() },
+        ];
+        doc.routing.as_mut().unwrap().job.toolpaths[0].sources = sources.clone();
+        let back = Document::from_json(&doc.to_json()).unwrap();
+        assert_eq!(back.routing.unwrap().job.toolpaths[0].sources, sources);
+        // The file names each reference's type, and the ids and names ride as they are.
+        let file: Value = serde_json::from_str(&doc.to_json()).unwrap();
+        let first = &file["routing"]["job"]["toolpaths"][0];
+        assert_eq!(first["sources"][0]["type"], json!("profiles"));
+        assert_eq!(first["sources"][0]["sketch"], json!(1));
+        assert_eq!(first["sources"][0]["loops"][0], json!(["c1", "c2"]));
+        assert_eq!(first["sources"][1]["type"], json!("curves"));
+        assert_eq!(first["sources"][1]["curves"], json!(["l1"]));
+        assert_eq!(first["sources"][2]["type"], json!("body"));
+        assert_eq!(first["sources"][2]["name"], json!("Body1"));
+    }
+
+    #[test]
+    fn a_toolpath_without_sources_saves_no_sources_field() {
+        let doc = routed(1000);
+        let file: Value = serde_json::from_str(&doc.to_json()).unwrap();
+        for toolpath in file["routing"]["job"]["toolpaths"].as_array().unwrap() {
+            assert!(toolpath.get("sources").is_none(), "a toolpath with no sources saves no field");
+        }
+        let back = Document::from_json(&doc.to_json()).unwrap();
+        assert_eq!(back, doc);
+    }
+
+    #[test]
+    fn a_source_past_its_bounds_is_refused_on_load() {
+        let mut doc = Document::new("Routed");
+        doc.routing = Some(RoutingJob {
+            job: Job {
+                toolpaths: vec![ToolpathDef {
+                    id: ToolpathId(1),
+                    name: "Profile 1".into(),
+                    sources: vec![SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into(); MAX_CURVES_PER_LOOP + 1]] }],
+                    kind: Kind::Profile(ProfileParams::default()),
+                }],
+            },
+            ..Default::default()
+        });
+        let err = Document::from_json(&doc.to_json()).unwrap_err();
+        assert!(err.to_string().contains("damaged design"), "{err}");
+        assert!(err.to_string().contains("curves"), "{err}");
+        // Within the bounds it loads, every variant.
+        doc.routing.as_mut().unwrap().job.toolpaths[0].sources = vec![
+            SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into(); MAX_CURVES_PER_LOOP]; MAX_LOOPS] },
+            SourceRef::Curves { sketch: 1, curves: vec!["l1".into(); MAX_CURVES_PER_LOOP] },
+            SourceRef::Body { name: "Body1".into() },
+        ];
+        assert!(Document::from_json(&doc.to_json()).is_ok());
     }
 }

@@ -17,10 +17,12 @@
 //! - A toolpath carries a stable [`ToolpathId`]; the list editing (`upsert`, `remove`, `move_to`)
 //!   keys on the id, where upstream keyed on the name, because the name changes (`.rename`) and
 //!   the commands update by id (§5.2). [`Job::fresh_name`] still mints names, as upstream's did.
-//! - `ToolpathDef` holds the definition only. Upstream's `sketch`, `profiles` and `curves` are
-//!   the source references (P3.2); `drawn` and `form` were the plugin's drawing and form state
-//!   (not ported); `Job`'s `version` was never read, and its `seconds` and `sources` maps are
-//!   the time and staleness state (P3.3), keyed by id there.
+//! - `ToolpathDef` holds the definition and its [`SourceRef`]s. Upstream's `sketch`, `profiles`
+//!   and `curves` (a sketch name, profile indices, curve ids) are the source references, in the
+//!   native form (`source.rs`, P3.2: sketch feature ids and curve-id sets, not names and
+//!   indices); `drawn` and `form` were the plugin's drawing and form state (not ported); `Job`'s
+//!   `version` was never read, and its `seconds` and `sources` maps are the time and staleness
+//!   state (P3.3), keyed by id there.
 //! - [`Kind`] has no `LaserProfile` (phase 8, decision D4). `Kind::tool_mut` and
 //!   `Kind::use_library_tool` are the tool library's (P2.2), ported with it.
 //! - [`job_tools`] reads the definitions, where upstream read the computed operations: a computed
@@ -36,6 +38,7 @@ use crate::ops::{
     ChamferParams, DrillParams, EngraveParams, FluteParams, InlayParams, PocketParams, PrismParams, ProfileParams, ThreadParams, VCarveParams,
 };
 use crate::relief::{FinishParams, ReliefSource, RoughParams};
+use crate::source::SourceRef;
 use crate::tool::{Tool, ToolKind};
 use crate::{RoutingError, err};
 
@@ -203,11 +206,16 @@ impl Kind {
     }
 }
 
-/// One toolpath of the job: its kind and parameters, under a stable id and a name.
+/// One toolpath of the job: its kind and parameters, under a stable id and a name, cutting what
+/// its [`SourceRef`]s reference (D2). A design with no sources for a toolpath saves none: the
+/// field is skipped when empty.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct ToolpathDef {
     pub id: ToolpathId,
     pub name: String,
+    /// What this toolpath cuts, by persistent reference, in the order the design lists them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<SourceRef>,
     #[serde(flatten)]
     pub kind: Kind,
 }
@@ -277,7 +285,7 @@ mod tests {
     use super::*;
 
     fn def(id: u64, name: &str, kind: Kind) -> ToolpathDef {
-        ToolpathDef { id: ToolpathId(id), name: name.into(), kind }
+        ToolpathDef { id: ToolpathId(id), name: name.into(), sources: vec![], kind }
     }
 
     #[test]
