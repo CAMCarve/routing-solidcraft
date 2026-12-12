@@ -28,6 +28,7 @@ mod library;
 pub mod ops;
 mod relief;
 pub mod setup;
+mod source;
 mod tool;
 
 pub use export::{Split, file_plan, require_job};
@@ -44,6 +45,7 @@ pub use setup::{
     Comment, Datum, Dialect, Flip, JobSetup, JobType, JobUnits, MachineSetup, ModelPosition, Pause, Post, Resolution, Setup, SpindleStart, Syntax,
     ToolChange, Units, ZZero,
 };
+pub use source::{MAX_CURVES_PER_LOOP, MAX_LOOPS, SourceRef};
 pub use tool::{Tool, ToolKind};
 // The toolpath types the writer's API is made of (Op carries a Toolpath, Syntax a DwellWord,
 // estimate_ops an Estimate): re-exported so a caller can build one without naming solidcore.
