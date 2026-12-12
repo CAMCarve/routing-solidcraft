@@ -1159,6 +1159,9 @@ fn same_geometry_inputs(a: &Document, b: &Document) -> bool {
         // Weld graphics do not feed feature evaluation.
         welds: _,
         weld_execution_class: _,
+        // A routing job's definitions do not feed feature evaluation either: it saves setups,
+        // tools and toolpaths, and computes G-code, never bodies.
+        routing: _,
         bend_notes: _,
         // The names of deleted features only label error messages.
         deleted_feature_names: _,

@@ -1,0 +1,280 @@
+//! What a design saves about its routing job — the setups, the tools it uses and its toolpath
+//! definitions, in cutting order (`Document.routing`). The model is `solidcraft-feature-routing`'s
+//! and its types are what a design saves; this module is the document's part: the toolpath ids
+//! join the design's shared id space, and a loaded file's duplicate toolpath ids are repaired as
+//! the design opens.
+//!
+//! Computed paths are a derived cache and are never saved — a design saves definitions only, and
+//! they are recomputed when a design opens or a toolpath goes stale. Sources' persistent
+//! references (how a toolpath finds what it cuts after the design changes) and the fingerprints
+//! of a toolpath's inputs will join this section with their own format changes.
+
+use serde::{Deserialize, Serialize};
+use solidcraft_feature_routing::{Job, Setup, ToolSnapshot};
+
+use crate::{DocError, Document, Result};
+
+/// A design's routing job may not hold more toolpaths than this: past it the file is damaged or
+/// hostile, and the load refuses it the way a feature list past [`crate::document::MAX_FEATURES`]
+/// is refused.
+pub const MAX_TOOLPATHS: usize = 10_000;
+
+/// What a design saves about its routing job: the Job Setup and Machine Setup, a snapshot of the
+/// library tools its toolpaths use, and the toolpath definitions, in cutting order.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RoutingJob {
+    /// The Job Setup and Machine Setup halves, and the material, machine and library names.
+    pub setup: Setup,
+    /// The library tools the design's toolpaths use, copied in when a toolpath picked one, so
+    /// the design stays complete without the library file.
+    pub tools: ToolSnapshot,
+    /// The toolpath definitions, in cutting order, each under its stable id.
+    pub job: Job,
+}
+
+/// What opening a design does for its routing section: refuse a toolpath list past its ceiling,
+/// and renumber duplicate toolpath ids. Called from the load path after the id floor has run
+/// (`crate::format`), the way plate keys are minted there.
+///
+/// A loaded file is hostile input: two toolpaths under one id make the list's editing act on the
+/// first one and a removal drop both. The first occurrence keeps its id, the file's own reference
+/// point; each later one gets a fresh id from the design's shared counter — past every id the file
+/// holds, so nothing collides and the counter stays past everything after this — the toolpath
+/// keeps its place in the list, and the repair is said in the document's load warnings. Nothing
+/// is lost, and the next save writes the consistent list.
+pub(crate) fn on_load(d: &mut Document) -> Result<()> {
+    if let Some(job) = d.routing.as_ref()
+        && job.job.toolpaths.len() > MAX_TOOLPATHS
+    {
+        return Err(DocError::Invalid(format!(
+            "damaged design: a routing job has too many toolpaths: {} (the most is {MAX_TOOLPATHS})",
+            job.job.toolpaths.len()
+        )));
+    }
+    let Some(job) = d.routing.as_mut() else { return Ok(()) };
+    let mut seen = std::collections::BTreeSet::new();
+    for toolpath in &mut job.job.toolpaths {
+        if seen.insert(toolpath.id.0) {
+            continue;
+        }
+        let fresh = d.next_id;
+        d.next_id = fresh.checked_add(1).ok_or_else(|| DocError::Invalid("damaged design: the id space is exhausted".into()))?;
+        toolpath.id = solidcraft_feature_routing::ToolpathId(fresh);
+        d.load_warnings.push(format!(
+            "routing: toolpath `{}` repeated a toolpath id already used in this job; it was given a new one so the list stays consistent",
+            toolpath.name
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+    use std::collections::BTreeSet;
+
+    use serde_json::{Value, json};
+    use solidcraft_feature_routing::{
+        ChamferParams, DrillParams, EngraveParams, FinishParams, FluteParams, InlayParams, InlayPart, JobSetup, Kind, LibTool, MachineSetup,
+        PhotoParams, PocketParams, PrismParams, ProfileParams, RoughParams, ThreadParams, Tool, ToolpathDef, ToolpathId, VCarveParams,
+    };
+
+    use super::*;
+
+    /// One toolpath of every kind, ids distinct, a few non-default values so a field the round
+    /// trip drops shows up as a difference.
+    fn every_kind() -> Vec<ToolpathDef> {
+        vec![
+            ToolpathDef { id: ToolpathId(1), name: "Profile 1".into(), kind: Kind::Profile(ProfileParams { depth: 6.0, ..Default::default() }) },
+            ToolpathDef { id: ToolpathId(2), name: "Pocket 2".into(), kind: Kind::Pocket(PocketParams { depth: 4.0, ..Default::default() }) },
+            ToolpathDef { id: ToolpathId(3), name: "Drill 3".into(), kind: Kind::Drill(DrillParams { depth: 8.0, ..Default::default() }) },
+            ToolpathDef { id: ToolpathId(4), name: "Chamfer 4".into(), kind: Kind::Chamfer(ChamferParams { width: 2.0, ..Default::default() }) },
+            ToolpathDef {
+                id: ToolpathId(5),
+                name: "Inlay 5".into(),
+                kind: Kind::Inlay {
+                    inlay: InlayParams::default(),
+                    params: VCarveParams::default(),
+                    v_tool: Tool { diameter: 6.0, ..Default::default() },
+                    clear_tool: Some(Tool { diameter: 3.0, ..Default::default() }),
+                    part: InlayPart::Male,
+                },
+            },
+            ToolpathDef {
+                id: ToolpathId(6),
+                name: "Quick engrave 6".into(),
+                kind: Kind::QuickEngrave(EngraveParams { depth: 0.2, ..Default::default() }),
+            },
+            ToolpathDef { id: ToolpathId(7), name: "Fluting 7".into(), kind: Kind::Fluting(FluteParams { depth: 1.5, ..Default::default() }) },
+            ToolpathDef { id: ToolpathId(8), name: "Prism 8".into(), kind: Kind::Prism(PrismParams { height: 3.0, ..Default::default() }) },
+            ToolpathDef { id: ToolpathId(9), name: "Thread mill 9".into(), kind: Kind::ThreadMill(ThreadParams::default()) },
+            ToolpathDef {
+                id: ToolpathId(10),
+                name: "V-carve 10".into(),
+                kind: Kind::Vcarve { params: VCarveParams::default(), v_tool: Tool { diameter: 9.525, ..Default::default() }, clear_tool: None },
+            },
+            ToolpathDef {
+                id: ToolpathId(11),
+                name: "Roughing 11".into(),
+                kind: Kind::Roughing3d(RoughParams { allowance: 0.5, ..Default::default() }),
+            },
+            ToolpathDef { id: ToolpathId(12), name: "Finishing 12".into(), kind: Kind::Finishing3d(FinishParams::default()) },
+            ToolpathDef { id: ToolpathId(13), name: "PhotoV-carve 13".into(), kind: Kind::PhotoVcarve(PhotoParams::default()) },
+        ]
+    }
+
+    /// A design with a routing job: both setup halves, a two-tool snapshot, and the toolpath of
+    /// every kind. `next_id` past every id in it, so a load does not have to raise it.
+    fn routed(next_id: u64) -> Document {
+        let mut doc = Document::new("Routed");
+        doc.next_id = next_id;
+        doc.routing = Some(RoutingJob {
+            setup: Setup {
+                job: Some(JobSetup { width: 300.0, height: 200.0, thickness: 18.0, ..Default::default() }),
+                machine: Some(MachineSetup { safe_z: 5.0, ..Default::default() }),
+                material_name: Some("MDF".into()),
+                machine_name: Some("Router 1".into()),
+                library: Some("shop-tools".into()),
+                ..Default::default()
+            },
+            tools: ToolSnapshot {
+                library: Some("shop-tools".into()),
+                tools: vec![
+                    LibTool { id: "t1".into(), name: "6 mm end mill".into(), ..Default::default() },
+                    LibTool { id: "t2".into(), name: "60 degree v-bit".into(), ..Default::default() },
+                ],
+            },
+            job: Job { toolpaths: every_kind() },
+        });
+        doc
+    }
+
+    #[test]
+    fn routing_round_trips_through_a_design() {
+        let doc = routed(1000);
+        let text = doc.to_json();
+        // The section is saved under "routing", with the job's toolpaths nested under it.
+        let file: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(file["routing"]["job"]["toolpaths"].as_array().unwrap().len(), 13);
+        let back = Document::from_json(&text).unwrap();
+        assert_eq!(back, doc);
+    }
+
+    #[test]
+    fn a_design_without_routing_saves_no_routing_field() {
+        let doc = Document::new("Old");
+        let text = doc.to_json();
+        let file: Value = serde_json::from_str(&text).unwrap();
+        // (The text does name "routing-job" in `format_pending`, as every design does while the
+        // change is pending; what matters is that the section itself is not saved.)
+        assert!(file.get("routing").is_none(), "a design without a routing job saves no section");
+        let back = Document::from_json(&text).unwrap();
+        assert_eq!(back, doc);
+        assert!(back.routing.is_none());
+    }
+
+    #[test]
+    fn duplicate_toolpath_ids_are_renumbered_on_load() {
+        let mut doc = Document::new("Routed");
+        doc.routing = Some(RoutingJob {
+            job: Job {
+                toolpaths: vec![
+                    ToolpathDef { id: ToolpathId(7), name: "First".into(), kind: Kind::Profile(ProfileParams::default()) },
+                    ToolpathDef { id: ToolpathId(3), name: "Second".into(), kind: Kind::Pocket(PocketParams::default()) },
+                    ToolpathDef { id: ToolpathId(7), name: "Third".into(), kind: Kind::Drill(DrillParams::default()) },
+                ],
+            },
+            ..Default::default()
+        });
+        let back = Document::from_json(&doc.to_json()).unwrap();
+        let job = back.routing.clone().unwrap().job;
+        let ids: Vec<u64> = job.toolpaths.iter().map(|t| t.id.0).collect();
+        // Both repeats are kept, in their places: the first keeps its id, the repeat gets a
+        // fresh one past every id the file held.
+        assert_eq!(ids.len(), 3);
+        assert_eq!(ids[0], 7);
+        assert_eq!(ids[1], 3);
+        assert!(ids[2] > 7, "the fresh id is past everything the file held, got {ids:?}");
+        let unique: BTreeSet<u64> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), 3);
+        // The repair is said in the load warnings, naming the toolpath.
+        assert_eq!(back.load_warnings.len(), 1);
+        assert!(back.load_warnings[0].contains("Third"), "{}", back.load_warnings[0]);
+        // The counter is past everything after the repair.
+        assert!(back.next_id > ids[2]);
+        // The repaired list edits by id the way it should: a removal drops exactly one...
+        let mut job = job;
+        assert!(job.remove(ToolpathId(7)));
+        assert_eq!(job.toolpaths.len(), 2);
+        assert!(job.toolpaths.iter().any(|t| t.name == "Third"));
+        // ...and a move finds the renumbered one.
+        assert!(job.move_to(ToolpathId(ids[2]), 0));
+        assert_eq!(job.toolpaths[0].name, "Third");
+        // Saving again writes the consistent list, and it loads without further repair.
+        let again = Document::from_json(&back.to_json()).unwrap();
+        assert!(again.load_warnings.is_empty());
+        assert_eq!(again.routing, back.routing);
+    }
+
+    #[test]
+    fn a_routing_job_past_its_ceiling_is_refused() {
+        let mut doc = Document::new("Huge");
+        doc.routing = Some(RoutingJob {
+            job: Job {
+                toolpaths: (0..=MAX_TOOLPATHS)
+                    .map(|i| ToolpathDef {
+                        id: ToolpathId(i as u64 + 1),
+                        name: format!("Toolpath {}", i + 1),
+                        kind: Kind::Profile(ProfileParams::default()),
+                    })
+                    .collect(),
+            },
+            ..Default::default()
+        });
+        assert_eq!(doc.routing.as_ref().unwrap().job.toolpaths.len(), MAX_TOOLPATHS + 1);
+        let err = Document::from_json(&doc.to_json()).unwrap_err();
+        assert!(err.to_string().contains("too many toolpaths"), "{err}");
+        // At the ceiling it loads.
+        doc.routing.as_mut().unwrap().job.toolpaths.pop();
+        let back = Document::from_json(&doc.to_json()).unwrap();
+        assert_eq!(back.routing.unwrap().job.toolpaths.len(), MAX_TOOLPATHS);
+    }
+
+    #[test]
+    fn hostile_routing_shapes_are_refused() {
+        let text = routed(1000).to_json();
+        let shapes = [
+            ("the section a number", json!(5)),
+            ("the toolpaths not a list", json!({"setup": {}, "tools": {}, "job": {"toolpaths": "nope"}})),
+            ("a toolpath without an id", json!({"job": {"toolpaths": [{"name": "x", "type": "profile"}]}})),
+            ("a toolpath of an unknown kind", json!({"job": {"toolpaths": [{"id": 1, "name": "x", "type": "nonsense"}]}})),
+            ("the setup an unknown unit", json!({"setup": {"job": {"units": "parsecs"}}})),
+        ];
+        for (what, routing) in shapes {
+            let mut file: Value = serde_json::from_str(&text).unwrap();
+            file["routing"] = routing;
+            let err = Document::from_json(&file.to_string()).unwrap_err();
+            assert!(!err.to_string().is_empty(), "{what} should be refused with a reason");
+        }
+    }
+
+    #[test]
+    fn a_newer_file_with_routing_keeps_it() {
+        let doc = routed(1000);
+        let mut file: Value = serde_json::from_str(&doc.to_json()).unwrap();
+        file["format"] = json!(crate::format::format_string(crate::format::FORMAT + 1));
+        file["format_pending"] = json!(["a-later-change"]);
+        let opened = Document::from_json(&file.to_string()).unwrap();
+        // The newer-file warning, and the section parses: this build knows it.
+        let report = opened.newer_file.as_ref().unwrap();
+        assert_eq!(report.unknown_changes, ["a-later-change"]);
+        assert!(report.notice().starts_with("Saved by a newer SolidCraft"), "{}", report.notice());
+        assert_eq!(opened.routing, doc.routing);
+        // Saving keeps the file's own number and change list, and the routing section.
+        let again: Value = serde_json::from_str(&opened.to_json()).unwrap();
+        assert_eq!(again["format"], file["format"]);
+        assert_eq!(again["routing"], file["routing"]);
+        assert!(again["format_pending"].as_array().unwrap().contains(&json!("a-later-change")));
+        assert_eq!(Document::from_json(&opened.to_json()).unwrap(), opened);
+    }
+}
