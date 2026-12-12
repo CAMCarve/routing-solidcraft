@@ -20,6 +20,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+mod export;
 mod gcode;
 mod image;
 mod job;
@@ -29,6 +30,7 @@ mod relief;
 pub mod setup;
 mod tool;
 
+pub use export::{Split, file_plan, require_job};
 pub use gcode::{Op, check_against, check_tools, estimate_ops, job_gcode, job_gcode_notes, job_gcode_post};
 pub use image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
 pub use job::{InlayPart, Job, Kind, ToolpathDef, ToolpathId, job_tools};
