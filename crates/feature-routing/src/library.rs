@@ -231,17 +231,26 @@ impl Default for Library {
     }
 }
 
+/// The lookup [`Library::find`] and [`ToolSnapshot::find`] both run, in one implementation so the
+/// two callers cannot drift (the P2.2 review's nit 1): a tool by id, then by name (any case),
+/// then by its number on `machine` — an earlier rule wins over a later one. The rules run in
+/// order, so the tools are materialised once; a library holds dozens of tools, not thousands.
+fn find_tool<'a>(tools: impl Iterator<Item = &'a LibTool>, key: &str, machine: &str) -> Option<&'a LibTool> {
+    let key = key.trim();
+    let tools: Vec<&LibTool> = tools.collect();
+    let by = |f: &dyn Fn(&LibTool) -> bool| tools.iter().copied().find(|t| f(t));
+    by(&|t| t.id == key)
+        .or_else(|| by(&|t| t.name.eq_ignore_ascii_case(key)))
+        .or_else(|| key.trim_start_matches(['T', 't', '#']).parse::<u32>().ok().and_then(|n| by(&|t| t.number_on(machine) == Some(n))))
+}
+
 impl Library {
     pub fn tools(&self) -> impl Iterator<Item = (&Group, &LibTool)> {
         self.groups.iter().flat_map(|g| g.tools.iter().map(move |t| (g, t)))
     }
     /// A tool by id, by name (any case), or by its number on `machine`.
     pub fn find(&self, key: &str, machine: &str) -> Option<&LibTool> {
-        let key = key.trim();
-        let by = |f: &dyn Fn(&LibTool) -> bool| self.tools().map(|(_, t)| t).find(|t| f(t));
-        by(&|t| t.id == key)
-            .or_else(|| by(&|t| t.name.eq_ignore_ascii_case(key)))
-            .or_else(|| key.trim_start_matches(['T', 't', '#']).parse::<u32>().ok().and_then(|n| by(&|t| t.number_on(machine) == Some(n))))
+        find_tool(self.tools().map(|(_, t)| t), key, machine)
     }
     pub fn find_mut(&mut self, id: &str) -> Option<&mut LibTool> {
         self.groups.iter_mut().flat_map(|g| g.tools.iter_mut()).find(|t| t.id == id)
@@ -589,11 +598,7 @@ impl ToolSnapshot {
     /// A tool by id, by name (any case), or by its number on `machine`: the same lookup as
     /// [`Library::find`], so code that reads either finds a tool the same way.
     pub fn find(&self, key: &str, machine: &str) -> Option<&LibTool> {
-        let key = key.trim();
-        let by = |f: &dyn Fn(&LibTool) -> bool| self.tools.iter().find(|t| f(t));
-        by(&|t| t.id == key)
-            .or_else(|| by(&|t| t.name.eq_ignore_ascii_case(key)))
-            .or_else(|| key.trim_start_matches(['T', 't', '#']).parse::<u32>().ok().and_then(|n| by(&|t| t.number_on(machine) == Some(n))))
+        find_tool(self.tools.iter(), key, machine)
     }
 }
 
