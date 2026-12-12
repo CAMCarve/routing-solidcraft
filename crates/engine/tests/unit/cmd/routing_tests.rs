@@ -1,12 +1,15 @@
-//! `routing.*`: the Job Setup and Machine Setup read or written with the same call, and the
-//! toolpath list with the state P3.3 leaves it in. A refused call leaves the design exactly what
-//! it was; a write is one undo step, taken by the session like every other design edit.
+//! `routing.*`: the Job Setup and Machine Setup read or written with the same call, the toolpath
+//! list with the state P3.3 leaves it in, the design's tools, and the tool libraries they come
+//! from. A refused call leaves the design exactly what it was; a write is one undo step, taken by
+//! the session like every other design edit. The tool library tests run on a temporary folder
+//! (`libraries::*_in`), never the user's.
 
 use serde_json::{Value, json};
 
 use solidcraft_doc::routing::RoutingJob;
 use solidcraft_doc::routing_fingerprint::fingerprint;
-use solidcraft_feature_routing::{Kind, ProfileParams, Setup, SourceRef, ToolpathDef, ToolpathId};
+use solidcraft_engine_routing::libraries;
+use solidcraft_feature_routing::{Kind, Library, ProfileParams, Setup, SourceRef, ToolpathDef, ToolpathId, starter};
 
 use crate::Session;
 
@@ -396,4 +399,429 @@ fn list_reports_toolpaths_in_order_with_their_state() {
     // Reading changes nothing: the list is the same call after call.
     let r2 = run(&mut s, "routing.list", json!({}));
     assert_eq!(r, r2);
+}
+
+/// The design's tools, as `routing.list` reports them.
+fn tools(s: &mut Session) -> Vec<Value> {
+    run(s, "routing.list", json!({}))["tools"].as_array().cloned().unwrap_or_default()
+}
+
+/// A library command run on `dir`, refused as bad parameters, with the design and the folder
+/// unchanged after.
+fn refuse_in(s: &mut Session, f: fn(&mut Session, &Value, &std::path::Path) -> crate::Result<Value>, p: Value, dir: &std::path::Path) {
+    let before = s.doc.to_json();
+    let files = folder_files(dir);
+    match f(s, &p, dir) {
+        Err(crate::EngineError::BadParams { .. }) => {}
+        other => panic!("{p} should be refused as bad parameters: {other:?}"),
+    }
+    assert_eq!(s.doc.to_json(), before, "{p} changed the design");
+    assert_eq!(folder_files(dir), files, "{p} changed the tool library folder");
+}
+
+/// Every file in `dir` with its bytes, sorted.
+fn folder_files(dir: &std::path::Path) -> Vec<(String, Vec<u8>)> {
+    let mut out: Vec<(String, Vec<u8>)> = match std::fs::read_dir(dir) {
+        Ok(entries) => entries
+            .filter_map(|e| e.ok())
+            .map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap_or_default()))
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    out.sort();
+    out
+}
+
+fn read_library(dir: &std::path::Path, name: &str) -> Library {
+    let text = std::fs::read_to_string(dir.join(format!("{name}.json"))).unwrap();
+    Library::parse(&text).unwrap()
+}
+
+#[test]
+fn a_new_tool_takes_defaults_a_free_name_and_the_next_number() {
+    let mut s = crate::session();
+    let r = run(&mut s, "routing.tool.add", json!({}));
+    assert_eq!(r["tool"], "new-tool");
+    let t = &r["tools"][0];
+    assert_eq!(t["name"], "New tool");
+    assert_eq!(t["kind"], "end_mill");
+    // The model's default cutter, 1/4 in, and the model's default cutting data.
+    assert_eq!(t["diameter"], 6.35);
+    assert_eq!(t["flutes"], 2);
+    assert_eq!(t["numbers"], json!([{"machine": "", "number": 1}]));
+    assert_eq!(t["cutting"][0]["feed"], 1000.0);
+    assert_eq!(t["cutting"][0]["plunge_feed"], 300.0);
+    assert_eq!(t["cutting"][0]["rpm"], 18000.0);
+
+    let r = run(&mut s, "routing.tool.add", json!({"diameter": 3.175, "flutes": 1, "kind": "ball_nose"}));
+    assert_eq!(r["tool"], "new-tool-2");
+    let t = &r["tools"][1];
+    assert_eq!(t["name"], "New tool 2");
+    assert_eq!(t["kind"], "ball_nose");
+    assert_eq!(t["diameter"], 3.175);
+    assert_eq!(t["numbers"][0]["number"], 2, "the number after the highest");
+
+    // A new laser starts at full power in one pass.
+    let r = run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.08, "feed": 600.0}));
+    assert_eq!(r["tools"][2]["cutting"][0]["power_pct"], 100.0);
+    assert_eq!(r["tools"][2]["cutting"][0]["passes"], 1);
+
+    // Each add is one undo step.
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(tools(&mut s).len(), 2);
+    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "edit.undo", json!({}));
+    assert!(tools(&mut s).is_empty());
+}
+
+#[test]
+fn cutting_data_is_the_job_materials_on_the_job_machine() {
+    let mut s = crate::session();
+    run(&mut s, "routing.job_setup", json!({"material_name": "MDF"}));
+    run(&mut s, "routing.machine_setup", json!({"machine_name": "Router"}));
+    let r = run(&mut s, "routing.tool.add", json!({"name": "Bit", "feed": 1500.0, "pass_depth": 3.0}));
+    let t = &r["tools"][0];
+    assert_eq!(
+        t["cutting"],
+        json!([{
+            "material": "MDF", "machine": "Router", "pass_depth": 3.0, "stepover": 0.4, "rpm": 18000.0, "feed": 1500.0,
+            "plunge_feed": 300.0, "power_pct": 0.0, "passes": 0, "air_assist": false
+        }])
+    );
+    assert_eq!(t["numbers"], json!([{"machine": "Router", "number": 1}]));
+
+    // Another material: its own entry, made from what the tool reads for it now (the MDF entry,
+    // the only one), so the field given is the only one that differs; MDF's stays.
+    run(&mut s, "routing.job_setup", json!({"material_name": "Oak"}));
+    let r = run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "feed": 900.0}));
+    let cutting = r["tools"][0]["cutting"].as_array().unwrap().clone();
+    assert_eq!(cutting.len(), 2);
+    assert_eq!(cutting[0]["material"], "MDF");
+    assert_eq!(cutting[0]["feed"], 1500.0);
+    assert_eq!(cutting[1]["material"], "Oak");
+    assert_eq!(cutting[1]["machine"], "Router");
+    assert_eq!(cutting[1]["feed"], 900.0);
+    assert_eq!(cutting[1]["pass_depth"], 3.0, "taken from what the tool read for Oak before");
+
+    // The material in another case is the same material: the entry is edited, not doubled.
+    run(&mut s, "routing.job_setup", json!({"material_name": "oak"}));
+    let r = run(&mut s, "routing.tool.edit", json!({"tool": "bit", "rpm": 16000.0}));
+    assert_eq!(r["tools"][0]["cutting"].as_array().map(Vec::len), Some(2));
+    assert_eq!(r["tools"][0]["cutting"][1]["rpm"], 16000.0);
+
+    // A size is the tool's, whatever the material.
+    let r = run(&mut s, "routing.tool.edit", json!({"tool": "T1", "diameter": 6.0, "notes": "spiral upcut"}));
+    assert_eq!(r["tool"], "bit");
+    assert_eq!(r["tools"][0]["diameter"], 6.0);
+    assert_eq!(r["tools"][0]["notes"], "spiral upcut");
+}
+
+#[test]
+fn tool_edits_that_break_a_rule_are_refused_and_change_nothing() {
+    let mut s = crate::session();
+    run(&mut s, "routing.tool.add", json!({"name": "Flat", "number": 3}));
+    run(&mut s, "routing.tool.add", json!({"name": "V", "kind": "v_bit", "diameter": 12.0, "angle_deg": 60.0}));
+    for p in [
+        // Another tool's name, in any case, or its number.
+        json!({"tool": "V", "name": "flat"}),
+        json!({"tool": "V", "number": 3}),
+        json!({"tool": "V", "name": "  "}),
+        // A V-bit's tip as wide as the bit.
+        json!({"tool": "V", "tip_diameter": 12.0}),
+        // A bull nose's corner radius past half the diameter.
+        json!({"tool": "Flat", "kind": "bull_nose", "corner_radius": 3.2}),
+        // A tapered ball nose's tip radius past half the diameter.
+        json!({"tool": "Flat", "kind": "tapered_ball_nose", "tip_radius": 4.0}),
+        // A cutter turned into a laser has no power in its cutting data.
+        json!({"tool": "Flat", "kind": "laser"}),
+        // No such tool, no tool, and a field the command does not know.
+        json!({"tool": "Missing", "feed": 100.0}),
+        json!({"tool": "T9", "feed": 100.0}),
+        json!({"feed": 100.0}),
+        json!({"tool": "Flat", "widht": 6.0}),
+    ] {
+        refuse(&mut s, "routing.tool.edit", p);
+    }
+    refuse(&mut s, "routing.tool.add", json!({"name": "FLAT"}));
+    refuse(&mut s, "routing.tool.add", json!({"name": "Other", "number": 3}));
+    refuse(&mut s, "routing.tool.add", json!({"name": "x".repeat(101)}));
+    refuse(&mut s, "routing.tool.copy", json!({"tool": "Flat", "name": "V"}));
+    refuse(&mut s, "routing.tool.delete", json!({"tool": "Nothing"}));
+    // An edit that gives the values the tool already has changes nothing: no undo step either.
+    let before = s.doc.to_json();
+    run(&mut s, "routing.tool.edit", json!({"tool": "Flat", "number": 3}));
+    assert_eq!(s.doc.to_json(), before);
+}
+
+#[test]
+fn a_copy_is_the_same_cutter_with_its_own_name_id_and_number() {
+    let mut s = crate::session();
+    run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 6.0, "feed": 1400.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "Drill", "kind": "drill"}));
+    let r = run(&mut s, "routing.tool.copy", json!({"tool": "Bit"}));
+    assert_eq!(r["tool"], "bit-copy");
+    let names: Vec<&str> = r["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(names, ["Bit", "Bit copy", "Drill"], "placed after the tool it copies");
+    let copy = &r["tools"][1];
+    assert_eq!(copy["diameter"], 6.0);
+    assert_eq!(copy["cutting"][0]["feed"], 1400.0);
+    assert_eq!(copy["numbers"][0]["number"], 3, "the next free number");
+    let r = run(&mut s, "routing.tool.copy", json!({"tool": "bit"}));
+    assert_eq!(r["tools"][1]["name"], "Bit copy 2", "a copy's name is free too");
+    let r = run(&mut s, "routing.tool.copy", json!({"tool": "Drill", "name": "Drill 2"}));
+    assert_eq!(r["tool"], "drill-2");
+
+    // Delete takes the tool out; undo puts it back where it was.
+    let before = tools(&mut s);
+    let names: Vec<&str> = before.iter().filter_map(|t| t["name"].as_str()).collect();
+    assert_eq!(names, ["Bit", "Bit copy 2", "Bit copy", "Drill", "Drill 2"]);
+    let r = run(&mut s, "routing.tool.delete", json!({"tool": "Bit copy"}));
+    assert_eq!(r["tool"], Value::Null);
+    assert_eq!(r["tools"].as_array().map(Vec::len), Some(4));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(tools(&mut s), before);
+}
+
+#[test]
+fn hostile_tool_params_never_panic() {
+    let mut s = crate::session();
+    run(&mut s, "routing.tool.add", json!({"name": "Bit"}));
+    let fields = [
+        json!({"name": 5}),
+        json!({"name": ["Bit"]}),
+        json!({"notes": true}),
+        json!({"notes": "n".repeat(4001)}),
+        json!({"kind": "router"}),
+        json!({"kind": 1}),
+        json!({"units": "cm"}),
+        json!({"diameter": 0}),
+        json!({"diameter": -6}),
+        json!({"diameter": "6"}),
+        json!({"diameter": 1e308}),
+        json!({"angle_deg": 0}),
+        json!({"angle_deg": 180}),
+        json!({"tip_diameter": -1}),
+        json!({"tip_radius": "r"}),
+        json!({"corner_radius": -0.5}),
+        json!({"flutes": 0}),
+        json!({"flutes": 2.5}),
+        json!({"flutes": 65}),
+        json!({"flutes": -1}),
+        json!({"flute_length": -1}),
+        json!({"number": 0}),
+        json!({"number": 10000}),
+        json!({"number": 1.5}),
+        json!({"number": "T1"}),
+        json!({"pass_depth": 0}),
+        json!({"stepover": 0}),
+        json!({"stepover": 1.01}),
+        json!({"rpm": -1}),
+        json!({"feed": 0}),
+        json!({"plunge_feed": "fast"}),
+        json!({"power_pct": 0}),
+        json!({"power_pct": 101}),
+        json!({"passes": 0}),
+        json!({"passes": 101}),
+        json!({"air_assist": "on"}),
+        json!({"tool": "Bit"}),
+    ];
+    for p in &fields {
+        refuse(&mut s, "routing.tool.add", p.clone());
+        let mut edit = p.clone();
+        if let Some(o) = edit.as_object_mut() {
+            o.entry("tool").or_insert(json!("Bit"));
+        }
+        if p.get("tool").is_none() {
+            refuse(&mut s, "routing.tool.edit", edit);
+        }
+    }
+    for p in
+        [json!({}), json!({"tool": 1}), json!({"tool": ""}), json!({"tool": null}), json!({"tool": "Bit", "name": 2}), json!({"tool": "Bit", "x": 1})]
+    {
+        refuse(&mut s, "routing.tool.copy", p.clone());
+        if p.get("name").is_none() && p.get("x").is_none() {
+            refuse(&mut s, "routing.tool.delete", p);
+        }
+    }
+    // Not an object at all: nothing to read, so nothing is written either way.
+    for p in [json!([1, 2]), json!("add"), json!(null), json!(7)] {
+        for id in ["routing.tool.edit", "routing.tool.copy", "routing.tool.delete"] {
+            refuse(&mut s, id, p.clone());
+        }
+        let _ = s.execute("routing.tool.add", &p);
+    }
+}
+
+#[test]
+fn a_new_library_starts_from_the_starter_set_and_the_design_takes_its_tools() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    let r = libraries::new_in(&mut s, &json!({"name": "Shop"}), dir.path()).unwrap();
+    let count = starter().tools().count();
+    assert_eq!(r["library"], "Shop");
+    assert_eq!(r["tools"], count);
+    assert_eq!(r["kept"], 0);
+    assert_eq!(read_library(dir.path(), "Shop"), starter(), "the file holds the starter set, read back unchanged");
+    let list = run(&mut s, "routing.list", json!({}));
+    assert_eq!(list["library"], "Shop");
+    assert_eq!(list["tools"].as_array().map(Vec::len), Some(count));
+    assert_eq!(s.doc.routing.as_ref().unwrap().setup.library.as_deref(), Some("Shop"));
+    // The design's copy is the library's tools exactly, in its order.
+    let lib_tools: Vec<_> = starter().tools().map(|(_, t)| t.clone()).collect();
+    assert_eq!(s.doc.routing.as_ref().unwrap().tools.tools, lib_tools);
+
+    // (The undo step is the session's, taken when the command runs through `execute`, as for every
+    // design edit: these calls run the command on a temporary folder directly.)
+    let mut s = crate::session();
+
+    // An empty one, on request; a name the folder already has is refused.
+    let r = libraries::new_in(&mut s, &json!({"name": "Blank", "starter": false}), dir.path()).unwrap();
+    assert_eq!(r["tools"], 0);
+    refuse_in(&mut s, libraries::new_in, json!({"name": "Shop"}), dir.path());
+    refuse_in(&mut s, libraries::new_in, json!({"name": "shop.json"}), dir.path());
+
+    let listed = libraries::list_in(&mut s, &json!({}), dir.path()).unwrap();
+    assert_eq!(listed["libraries"], json!([{"name": "Blank", "tools": 0, "error": null}, {"name": "Shop", "tools": count, "error": null}]));
+    assert_eq!(listed["design_library"], "Blank");
+}
+
+#[test]
+fn open_and_save_carry_tools_between_the_design_and_its_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    libraries::new_in(&mut s, &json!({"name": "Shop"}), dir.path()).unwrap();
+    let first = starter().tools().next().map(|(g, t)| (g.name.clone(), t.clone())).unwrap();
+    // A design tool of its own, and an edit to a library tool, in the design only.
+    run(&mut s, "routing.tool.add", json!({"name": "My bit", "number": 90}));
+    run(&mut s, "routing.tool.edit", json!({"tool": first.1.id, "notes": "resharpened"}));
+    assert_eq!(read_library(dir.path(), "Shop"), starter(), "tool edits change the design, never the file");
+
+    let before = s.doc.to_json();
+    let r = libraries::save_in(&mut s, &json!({}), dir.path()).unwrap();
+    assert_eq!(s.doc.to_json(), before, "a save leaves the design as it is");
+    assert_eq!(r["added"], 1);
+    assert_eq!(r["updated"], starter().tools().count());
+    assert_eq!(r["tools"], starter().tools().count() + 1);
+    let lib = read_library(dir.path(), "Shop");
+    // The edited tool is replaced where it stood, in its group; the new one is in "My tools".
+    let (group, t) = lib.tools().find(|(_, t)| t.id == first.1.id).unwrap();
+    assert_eq!(group.name, first.0);
+    assert_eq!(t.notes, "resharpened");
+    let (group, t) = lib.tools().find(|(_, t)| t.name == "My bit").unwrap();
+    assert_eq!(group.name, "My tools");
+    assert_eq!(t.number_on(""), Some(90));
+    assert_eq!(lib.materials, starter().materials, "the library's materials stay");
+
+    // A fresh design opens it: every tool, the edit and the design's own tool included.
+    let mut fresh = crate::session();
+    let r = libraries::open_in(&mut fresh, &json!({"name": "Shop"}), dir.path()).unwrap();
+    assert_eq!(r["tools"], starter().tools().count() + 1);
+    assert_eq!(fresh.doc.routing.as_ref().unwrap().tools.find(&first.1.id, "").map(|t| t.notes.as_str()), Some("resharpened"));
+
+    // Opening a library keeps the design's tools it does not hold, and replaces those it does.
+    let mut mine = crate::session();
+    run(&mut mine, "routing.tool.add", json!({"name": "Only mine"}));
+    libraries::new_in(&mut mine, &json!({"name": "Other", "starter": false}), dir.path()).unwrap();
+    let r = libraries::open_in(&mut mine, &json!({"name": "Shop"}), dir.path()).unwrap();
+    assert_eq!(r["kept"], 1);
+    assert!(tools(&mut mine).iter().any(|t| t["name"] == "Only mine"));
+    // With no name, open re-reads the design's own library.
+    let r = libraries::open_in(&mut mine, &json!({}), dir.path()).unwrap();
+    assert_eq!(r["library"], "Shop");
+
+    // Save under a new name makes that library.
+    let r = libraries::save_in(&mut mine, &json!({"name": "Copy"}), dir.path()).unwrap();
+    assert_eq!(r["added"], r["tools"]);
+    assert!(dir.path().join("Copy.json").is_file());
+}
+
+#[test]
+fn library_refusals_name_the_problem_and_change_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    // Nothing to open or save yet.
+    refuse_in(&mut s, libraries::open_in, json!({}), dir.path());
+    refuse_in(&mut s, libraries::open_in, json!({"name": "Missing"}), dir.path());
+    refuse_in(&mut s, libraries::save_in, json!({"name": "Shop"}), dir.path());
+    // Names that are no file name in the folder.
+    for name in ["", "  ", "../Shop", "a/b", "a\\b", ".hidden", "trailing.", "CON", "nul", "x:y", "tab\there", &"n".repeat(65)] {
+        refuse_in(&mut s, libraries::new_in, json!({"name": name}), dir.path());
+        refuse_in(&mut s, libraries::open_in, json!({"name": name}), dir.path());
+    }
+    for p in [json!({}), json!({"name": 5}), json!({"name": "Shop", "starter": "yes"}), json!({"name": "Shop", "tools": []})] {
+        refuse_in(&mut s, libraries::new_in, p, dir.path());
+    }
+    refuse_in(&mut s, libraries::list_in, json!({"bogus": 1}), dir.path());
+    refuse_in(&mut s, libraries::save_in, json!({"name": ["Shop"]}), dir.path());
+    assert!(s.doc.routing.is_none());
+
+    // A broken file in the folder is reported by list and refused by open, never taken in part.
+    std::fs::write(dir.path().join("Broken.json"), "{\"groups\": [{\"tools\": [{\"id\": \"a\", \"name\": \"\"}]}]}").unwrap();
+    std::fs::write(dir.path().join("Garbage.json"), "not json").unwrap();
+    std::fs::write(dir.path().join("Future.json"), "{\"version\": 99}").unwrap();
+    for name in ["Broken", "Garbage", "Future"] {
+        refuse_in(&mut s, libraries::open_in, json!({"name": name}), dir.path());
+    }
+    let listed = libraries::list_in(&mut s, &json!({}), dir.path()).unwrap();
+    let rows = listed["libraries"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|r| r["tools"].is_null() && r["error"].is_string()), "{listed}");
+    // A save onto a broken file never overwrites it.
+    run(&mut s, "routing.tool.add", json!({}));
+    refuse_in(&mut s, libraries::save_in, json!({"name": "Garbage"}), dir.path());
+}
+
+#[test]
+fn import_copies_a_library_file_into_the_folder_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let file = elsewhere.path().join("bits.json");
+    std::fs::write(&file, starter().to_text()).unwrap();
+    let path = file.to_string_lossy().into_owned();
+
+    let mut s = crate::session();
+    let r = libraries::import_in(&mut s, &json!({"path": path}), folder.path()).unwrap();
+    assert_eq!(r["library"], "bits", "named after the file");
+    assert_eq!(read_library(folder.path(), "bits"), starter());
+    assert_eq!(s.doc.routing.as_ref().unwrap().setup.library.as_deref(), Some("bits"));
+    // The same library again is used as it is.
+    let r = libraries::import_in(&mut s, &json!({"path": path}), folder.path()).unwrap();
+    assert_eq!(r["tools"], starter().tools().count());
+    // Under another name, a second copy.
+    libraries::import_in(&mut s, &json!({"path": path, "name": "Shop bits"}), folder.path()).unwrap();
+    assert!(folder.path().join("Shop bits.json").is_file());
+
+    // A different library under a name the folder has is refused; the folder's copy stays.
+    std::fs::write(&file, Library::default().to_text()).unwrap();
+    refuse_in(&mut s, libraries::import_in, json!({"path": path}), folder.path());
+    // Not a JSON tool library, not readable, or broken.
+    let vtdb = elsewhere.path().join("tools.vtdb");
+    std::fs::write(&vtdb, b"SQLite format 3\0").unwrap();
+    let garbage = elsewhere.path().join("garbage.json");
+    std::fs::write(&garbage, b"\xff\xfe not text").unwrap();
+    let nameless = elsewhere.path().join("nameless.json");
+    std::fs::write(&nameless, "{\"groups\": [{\"tools\": [{\"id\": \"a\", \"name\": \"\"}]}]}").unwrap();
+    for p in [
+        json!({"path": vtdb.to_string_lossy()}),
+        json!({"path": garbage.to_string_lossy()}),
+        json!({"path": nameless.to_string_lossy()}),
+        json!({"path": elsewhere.path().join("missing.json").to_string_lossy()}),
+        json!({"path": ""}),
+        json!({"path": 5}),
+        json!({}),
+        json!({"path": path, "name": "../up"}),
+        json!({"path": path, "bogus": true}),
+    ] {
+        refuse_in(&mut s, libraries::import_in, p, folder.path());
+    }
+}
+
+#[test]
+fn library_commands_are_in_the_file_group_and_tool_commands_in_none() {
+    for id in ["routing.library.open", "routing.library.save", "routing.library.new", "routing.library.import", "routing.library.list"] {
+        assert_eq!(solidcraft_engine::plugin::command_group(id), Some("file"), "{id}");
+    }
+    for id in ["routing.tool.add", "routing.tool.edit", "routing.tool.copy", "routing.tool.delete", "routing.list"] {
+        assert_eq!(solidcraft_engine::plugin::command_group(id), None, "{id}");
+    }
 }

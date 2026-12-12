@@ -1,9 +1,13 @@
-//! The contracts of `routing.*`: the three parameter schemas and the three result schemas, the
-//! key check against them, and what Strict refuses before a handler runs.
+//! The contracts of `routing.*`: the parameter and result schemas, the key check against them, and
+//! what Strict refuses before a handler runs.
 
 use serde_json::json;
 
-use super::{JobSetupParams, JobSetupResult, ListParams, ListResult, MachineSetupParams, MachineSetupResult};
+use super::{
+    JobSetupParams, JobSetupResult, LibraryImportParams, LibraryListParams, LibraryListed, LibraryNewParams, LibraryOpenParams, LibraryOpened,
+    LibrarySaveParams, LibrarySaved, ListParams, ListResult, MachineSetupParams, MachineSetupResult, ToolAddParams, ToolCopyParams, ToolDeleteParams,
+    ToolEditParams, ToolResult,
+};
 use crate::schema::tests::{assert_keys, conforms};
 use crate::schema::{ParamCheck, input_schema_for, output_schema_for};
 
@@ -53,6 +57,40 @@ fn schemas_and_the_key_check_agree() {
         ],
     );
     assert_keys(input_schema_for::<ListParams>(), &[]);
+    let tool_fields = [
+        "air_assist",
+        "angle_deg",
+        "corner_radius",
+        "diameter",
+        "feed",
+        "flute_length",
+        "flutes",
+        "kind",
+        "name",
+        "notes",
+        "number",
+        "pass_depth",
+        "passes",
+        "plunge_feed",
+        "power_pct",
+        "rpm",
+        "stepover",
+        "tip_diameter",
+        "tip_radius",
+        "units",
+    ];
+    assert_keys(input_schema_for::<ToolAddParams>(), &tool_fields);
+    let mut edit: Vec<&str> = tool_fields.to_vec();
+    edit.push("tool");
+    edit.sort_unstable();
+    assert_keys(input_schema_for::<ToolEditParams>(), &edit);
+    assert_keys(input_schema_for::<ToolCopyParams>(), &["name", "tool"]);
+    assert_keys(input_schema_for::<ToolDeleteParams>(), &["tool"]);
+    assert_keys(input_schema_for::<LibraryOpenParams>(), &["name"]);
+    assert_keys(input_schema_for::<LibrarySaveParams>(), &["name"]);
+    assert_keys(input_schema_for::<LibraryNewParams>(), &["name", "starter"]);
+    assert_keys(input_schema_for::<LibraryImportParams>(), &["name", "path"]);
+    assert_keys(input_schema_for::<LibraryListParams>(), &[]);
 }
 
 #[test]
@@ -72,6 +110,40 @@ fn valid_results_conform_to_output_schema() {
     let schema = output_schema_for::<ListResult>();
     let schema = schema.as_value();
     assert!(conforms(schema, schema, &r), "{r} doesn't match {schema}");
+
+    let schema = output_schema_for::<ToolResult>();
+    let schema = schema.as_value();
+    for (id, p) in [
+        ("routing.tool.add", json!({"name": "6 mm end mill", "diameter": 6.0, "feed": 1200.0})),
+        ("routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1})),
+        ("routing.tool.edit", json!({"tool": "6 mm end mill", "rpm": 16000.0, "units": "in"})),
+        ("routing.tool.copy", json!({"tool": "6 mm end mill"})),
+        ("routing.tool.delete", json!({"tool": "Diode"})),
+    ] {
+        let r = s.execute(id, &p).unwrap_or_else(|e| panic!("{id}: {e}"));
+        assert!(conforms(schema, schema, &r), "{id}: {r} doesn't match {schema}");
+    }
+    // The list with tools in it.
+    let r = s.execute("routing.list", &json!({})).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(r["tools"].as_array().map(Vec::len), Some(2));
+    let schema = output_schema_for::<ListResult>();
+    let schema = schema.as_value();
+    assert!(conforms(schema, schema, &r), "{r} doesn't match {schema}");
+
+    // The library results, on a temporary folder.
+    let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+    let made = solidcraft_engine_routing::libraries::new_in(&mut s, &json!({"name": "Shop"}), dir.path()).unwrap_or_else(|e| panic!("{e}"));
+    let schema = output_schema_for::<LibraryOpened>();
+    let schema = schema.as_value();
+    assert!(conforms(schema, schema, &made), "{made} doesn't match {schema}");
+    let saved = solidcraft_engine_routing::libraries::save_in(&mut s, &json!({}), dir.path()).unwrap_or_else(|e| panic!("{e}"));
+    let schema = output_schema_for::<LibrarySaved>();
+    let schema = schema.as_value();
+    assert!(conforms(schema, schema, &saved), "{saved} doesn't match {schema}");
+    let listed = solidcraft_engine_routing::libraries::list_in(&mut s, &json!({}), dir.path()).unwrap_or_else(|e| panic!("{e}"));
+    let schema = output_schema_for::<LibraryListed>();
+    let schema = schema.as_value();
+    assert!(conforms(schema, schema, &listed), "{listed} doesn't match {schema}");
 }
 
 #[test]
@@ -96,11 +168,27 @@ fn strict_refuses_unknown_keys_and_invalid_values() {
     for bad in [json!({"bogus": 1}), json!({"toolpaths": []})] {
         assert!(s.execute("routing.list", &bad).is_err(), "expected refusal for {bad}");
     }
+    for bad in [json!({"bogus": 1}), json!({"diameter": 0.0}), json!({"kind": "router"}), json!({"flutes": 0}), json!({"stepover": 1.5})] {
+        assert!(s.execute("routing.tool.add", &bad).is_err(), "expected refusal for {bad}");
+    }
+    for (id, bad) in [
+        ("routing.tool.edit", json!({"diameter": 6.0})),
+        ("routing.tool.copy", json!({})),
+        ("routing.tool.delete", json!({"tool": 3})),
+        ("routing.library.new", json!({})),
+        ("routing.library.import", json!({"name": "Shop"})),
+        ("routing.library.list", json!({"name": "Shop"})),
+        ("routing.library.open", json!({"name": 5})),
+        ("routing.library.save", json!({"bogus": 1})),
+    ] {
+        assert!(s.execute(id, &bad).is_err(), "expected refusal for {id} {bad}");
+    }
     // What each schema takes, Strict passes on to the handlers.
     for (id, ok) in [
         ("routing.job_setup", json!({"width": 600.0, "datum": "upper_left"})),
         ("routing.machine_setup", json!({"safe_z": 10.0, "dialect": "linux_cnc"})),
         ("routing.list", json!({})),
+        ("routing.tool.add", json!({"name": "Bit", "diameter": 3.175, "flutes": 2})),
     ] {
         assert!(s.execute(id, &ok).is_ok(), "{id} {ok} should pass");
     }
