@@ -332,12 +332,14 @@ mod tests {
         let sources = vec![
             SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".to_string(), "c2".into()], vec![]] },
             SourceRef::Curves { sketch: 1, curves: vec!["l1".into()] },
-            SourceRef::Body { name: "Body1".into() },
+            SourceRef::Body { name: "Body1".into(), seen_pieces: vec![] },
+            SourceRef::Body { name: "Body2".into(), seen_pieces: vec!["Body2 (2)".into()] },
         ];
         doc.routing.as_mut().unwrap().job.toolpaths[0].sources = sources.clone();
         let back = Document::from_json(&doc.to_json()).unwrap();
         assert_eq!(back.routing.unwrap().job.toolpaths[0].sources, sources);
-        // The file names each reference's type, and the ids and names ride as they are.
+        // The file names each reference's type, and the ids and names ride as they are. An empty
+        // seen_pieces saves no field, the way an empty sources list does.
         let file: Value = serde_json::from_str(&doc.to_json()).unwrap();
         let first = &file["routing"]["job"]["toolpaths"][0];
         assert_eq!(first["sources"][0]["type"], json!("profiles"));
@@ -347,6 +349,8 @@ mod tests {
         assert_eq!(first["sources"][1]["curves"], json!(["l1"]));
         assert_eq!(first["sources"][2]["type"], json!("body"));
         assert_eq!(first["sources"][2]["name"], json!("Body1"));
+        assert!(first["sources"][2].get("seen_pieces").is_none());
+        assert_eq!(first["sources"][3]["seen_pieces"], json!(["Body2 (2)"]));
     }
 
     #[test]
@@ -381,7 +385,7 @@ mod tests {
         doc.routing.as_mut().unwrap().job.toolpaths[0].sources = vec![
             SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into(); MAX_CURVES_PER_LOOP]; MAX_LOOPS] },
             SourceRef::Curves { sketch: 1, curves: vec!["l1".into(); MAX_CURVES_PER_LOOP] },
-            SourceRef::Body { name: "Body1".into() },
+            SourceRef::Body { name: "Body1".into(), seen_pieces: vec![] },
         ];
         assert!(Document::from_json(&doc.to_json()).is_ok());
     }

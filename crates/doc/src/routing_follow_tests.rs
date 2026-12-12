@@ -156,7 +156,7 @@ fn an_empty_pick_stands_for_every_closed_profile() {
 }
 
 #[test]
-fn a_body_source_survives_the_body_being_split_and_never_takes_the_piece() {
+fn a_body_source_on_a_split_body_is_ambiguous_until_every_piece_is_answered() {
     let mut doc = Document::new("Split");
     // A plate 40 by 20 by 10, then a cut through everything taking its middle: the plate comes
     // apart in two pieces.
@@ -172,12 +172,32 @@ fn a_body_source_survives_the_body_being_split_and_never_takes_the_piece() {
     // The first piece keeps the name; the piece split off carries the original's name as where
     // it came from, and a name of its own.
     assert!(state.body("Plate").is_some(), "{bodies:?}");
-    let piece = state.bodies.iter().find(|b| b.split_from.as_deref() == Some("Plate")).unwrap_or_else(|| panic!("no split piece in {bodies:?}"));
-    assert_ne!(piece.name, "Plate");
-    // The source on the original body is found; the piece never answers to it, and is found by
-    // its own name only.
-    assert_eq!(source_status(&doc, &state, &SourceRef::Body { name: "Plate".into() }), SourceStatus::Found);
-    assert_eq!(source_status(&doc, &state, &SourceRef::Body { name: piece.name.clone() }), SourceStatus::Found);
+    let piece =
+        state.bodies.iter().find(|b| b.split_from.as_deref() == Some("Plate")).unwrap_or_else(|| panic!("no split piece in {bodies:?}")).name.clone();
+    // What the source named — the whole body — is no longer what is there: the source is
+    // ambiguous, both pieces offered by name, never taken by themselves. The toolpath does not
+    // silently narrow to the first piece.
+    match source_status(&doc, &state, &SourceRef::Body { name: "Plate".into(), seen_pieces: vec![] }) {
+        SourceStatus::Ambiguous { why, candidates } => {
+            assert_eq!(candidates, 2, "{why}");
+            assert!(why.contains("Plate"), "{why}");
+            assert!(why.contains(&piece), "{why}");
+            assert!(why.contains("pick which to cut"), "{why}");
+        }
+        other => panic!("a split body's source must be ambiguous, never taken: {other:?}"),
+    }
+    // One piece answered for is enough: the re-pick settled the split, and the source is found.
+    let answered = SourceRef::Body { name: "Plate".into(), seen_pieces: vec![piece.clone()] };
+    assert_eq!(source_status(&doc, &state, &answered), SourceStatus::Found);
+    // An answer for a piece that is not there does not settle the split: the real piece is still
+    // unanswered, so the source is still ambiguous.
+    let extra = SourceRef::Body { name: "Plate".into(), seen_pieces: vec!["Plate (9)".into()] };
+    match source_status(&doc, &state, &extra) {
+        SourceStatus::Ambiguous { why, .. } => assert!(why.contains("pick which to cut"), "{why}"),
+        other => panic!("an unrelated answer must not settle a split: {other:?}"),
+    }
+    // The piece's own source is found: it is a body by its own name, with no split of its own.
+    assert_eq!(source_status(&doc, &state, &SourceRef::Body { name: piece, seen_pieces: vec![] }), SourceStatus::Found);
 }
 
 #[test]
@@ -189,7 +209,7 @@ fn a_renamed_body_makes_its_source_lost() {
         json!({"type": "box", "corner": ["0", "0", "0"], "length": "40", "width": "20", "height": "10", "operation": "new_body"}),
     );
     let model = evaluated(&doc);
-    let src = SourceRef::Body { name: "Plate".into() };
+    let src = SourceRef::Body { name: "Plate".into(), seen_pieces: vec![] };
     assert_eq!(source_status(&doc, &model.state(), &src), SourceStatus::Found);
     // The rename: the document's own maps are not rewritten into a toolpath's sources, the way
     // they are not into a weld's part (the precedent P3.2 follows). The old name is lost until
@@ -200,7 +220,7 @@ fn a_renamed_body_makes_its_source_lost() {
         SourceStatus::Lost(why) => assert!(why.contains("Plate"), "{why}"),
         other => panic!("a renamed body's old name must be lost: {other:?}"),
     }
-    assert_eq!(source_status(&doc, &model.state(), &SourceRef::Body { name: "Panel".into() }), SourceStatus::Found);
+    assert_eq!(source_status(&doc, &model.state(), &SourceRef::Body { name: "Panel".into(), seen_pieces: vec![] }), SourceStatus::Found);
 }
 
 #[test]
@@ -256,7 +276,7 @@ fn a_body_whose_maker_is_suppressed_is_suppressed() {
         "Plate",
         json!({"type": "box", "corner": ["0", "0", "0"], "length": "40", "width": "20", "height": "10", "operation": "new_body"}),
     );
-    let src = SourceRef::Body { name: "Plate".into() };
+    let src = SourceRef::Body { name: "Plate".into(), seen_pieces: vec![] };
     let model = evaluated(&doc);
     assert_eq!(source_status(&doc, &model.state(), &src), SourceStatus::Found);
     let plate = doc.find_feature("Plate").unwrap().id;
@@ -285,8 +305,8 @@ fn a_pick_whose_curves_bound_several_profiles_is_ambiguous_never_taken() {
     assert!(bounds.iter().filter(|b| b.len() == 2).count() >= 2, "the cut was meant to make twins: {bounds:?}");
     let picked = SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string(), "l1".into()]] };
     match source_status(&doc, &model.state(), &picked) {
-        SourceStatus::Ambiguous { profiles, why } => {
-            assert_eq!(profiles, 2, "{why}");
+        SourceStatus::Ambiguous { candidates, why } => {
+            assert_eq!(candidates, 2, "{why}");
             assert!(why.contains("c1"), "{why}");
         }
         other => panic!("a pick finding several profiles must be ambiguous, never taken: {other:?}"),
@@ -341,7 +361,10 @@ fn a_toolpath_works_out_its_sources_in_order() {
     let toolpath = ToolpathDef {
         id: ToolpathId(1),
         name: "Profile 1".into(),
-        sources: vec![SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]] }, SourceRef::Body { name: "Body1".into() }],
+        sources: vec![
+            SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]] },
+            SourceRef::Body { name: "Body1".into(), seen_pieces: vec![] },
+        ],
         kind: Kind::Profile(ProfileParams::default()),
     };
     let model = evaluated(&doc);

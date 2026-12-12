@@ -27,9 +27,10 @@ pub enum SourceStatus {
     /// deleted: why. The toolpath keeps its last good result until its source is picked again,
     /// and is never retargeted onto what the edit leaves behind.
     Lost(String),
-    /// The curves now bound several profiles (a change made twins): why, and how many. The
-    /// candidates are offered, never taken by themselves.
-    Ambiguous { why: String, profiles: usize },
+    /// The reference names several things and cannot be told apart (a change made twins, or a
+    /// split body with pieces not yet answered for): why, and how many. The candidates are
+    /// offered, never taken by themselves — the welds' rule for a split face, one level down.
+    Ambiguous { why: String, candidates: usize },
     /// The source is made by a feature the design leaves out now (suppressed, or rolled back):
     /// why. It comes back when the feature does.
     Suppressed(String),
@@ -74,7 +75,7 @@ pub fn source_status(doc: &Document, state: &ModelState, source: &SourceRef) -> 
                                 "{} profiles of sketch `{}` are bounded by exactly the curves {:?}; the candidates are offered, never taken by themselves",
                                 n, ss.name, curves
                             ),
-                            profiles: n,
+                            candidates: n,
                         });
                     }
                 }
@@ -93,19 +94,35 @@ pub fn source_status(doc: &Document, state: &ModelState, source: &SourceRef) -> 
             }
             SourceStatus::Found
         }
-        SourceRef::Body { name } => {
-            if state.body(name).is_some() {
-                return SourceStatus::Found;
-            }
-            // Gone: a feature the design leaves out keeps the names it made, so the body may
-            // come back when the feature does (the welds' rule for their parts).
-            let out = left_out(&doc.features, doc.marker);
-            for (f, why) in out.values() {
-                if f.body_names.iter().any(|b| b == name) {
-                    return SourceStatus::Suppressed(format!("body `{name}` is made by a feature the design leaves out ({why})"));
+        SourceRef::Body { name, seen_pieces } => {
+            if state.body(name).is_none() {
+                // Gone: a feature the design leaves out keeps the names it made, so the body may
+                // come back when the feature does (the welds' rule for their parts).
+                let out = left_out(&doc.features, doc.marker);
+                for (f, why) in out.values() {
+                    if f.body_names.iter().any(|b| b == name) {
+                        return SourceStatus::Suppressed(format!("body `{name}` is made by a feature the design leaves out ({why})"));
+                    }
                 }
+                return SourceStatus::Lost(format!("body `{name}` is gone (it was renamed or deleted): pick it again"));
             }
-            SourceStatus::Lost(format!("body `{name}` is gone (it was renamed or deleted): pick it again"))
+            // Found — but a cut may have split it. The first piece keeps the name and the piece
+            // split off carries `split_from`; what the source named, the whole body, is no longer
+            // what is there, so the pieces are offered and never taken by themselves, the welds'
+            // rule for a split face one level down. Only a split-off piece answered for in
+            // `seen_pieces` (P4's re-pick command, or the user adding the piece as a source of its
+            // own) settles it, so a later split is caught too. An unsplit body has no piece to
+            // answer for and is found.
+            let pieces: Vec<&str> = state.bodies.iter().filter(|b| b.split_from.as_deref() == Some(name.as_str())).map(|b| b.name.as_str()).collect();
+            let unanswered: Vec<&&str> = pieces.iter().filter(|p| !seen_pieces.iter().any(|s| s == *p)).collect();
+            if !unanswered.is_empty() {
+                let listed: Vec<String> = std::iter::once(name.as_str()).chain(pieces.iter().copied()).map(|p| format!("`{p}`")).collect();
+                return SourceStatus::Ambiguous {
+                    why: format!("body `{name}` was split into {} pieces: {}; pick which to cut", listed.len(), listed.join(", ")),
+                    candidates: listed.len(),
+                };
+            }
+            SourceStatus::Found
         }
     }
 }
