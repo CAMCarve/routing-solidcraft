@@ -1167,6 +1167,7 @@ fn finish_decode(
     // let a later deletion make them available again after loading an older design.
     d.next_id = d.next_item_id()?;
     mint_plate_keys(&mut d)?;
+    crate::routing::on_load(&mut d)?;
     // Fill in what older designs (and hand-edited files) may lack; a no-op otherwise.
     normalise(&mut d, unit_words)?;
     d.recover_unit_word_params(recovered)?;
