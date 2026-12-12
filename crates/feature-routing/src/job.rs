@@ -21,8 +21,8 @@
 //!   the source references (P3.2); `drawn` and `form` were the plugin's drawing and form state
 //!   (not ported); `Job`'s `version` was never read, and its `seconds` and `sources` maps are
 //!   the time and staleness state (P3.3), keyed by id there.
-//! - [`Kind`] has no `LaserProfile` (phase 8, decision D4); `Kind::use_library_tool` comes with
-//!   the tool library (P2.2), and with it `Kind::tool_mut`.
+//! - [`Kind`] has no `LaserProfile` (phase 8, decision D4). `Kind::tool_mut` and
+//!   `Kind::use_library_tool` are the tool library's (P2.2), ported with it.
 //! - [`job_tools`] reads the definitions, where upstream read the computed operations: a computed
 //!   V-carve runs its clearing tool before the bit, which the definition does not show. The
 //!   export's grouping (P2.4) reads the computed runs.
@@ -37,6 +37,7 @@ use crate::ops::{
 };
 use crate::relief::{FinishParams, ReliefSource, RoughParams};
 use crate::tool::{Tool, ToolKind};
+use crate::{RoutingError, err};
 
 /// A toolpath's stable id: the name can change, the id does not. As the document's other ids, a
 /// plain number; the document's id source mints them (P3.1, P4.1).
@@ -89,6 +90,23 @@ impl Kind {
             Kind::Roughing3d(p) => &p.tool,
             Kind::Finishing3d(p) => &p.tool,
             Kind::PhotoVcarve(p) => &p.tool,
+        }
+    }
+    /// The toolpath's main tool, to change (V-carve and inlay: the V-bit).
+    pub fn tool_mut(&mut self) -> &mut Tool {
+        match self {
+            Kind::Vcarve { v_tool, .. } | Kind::Inlay { v_tool, .. } => v_tool,
+            Kind::Profile(p) => &mut p.tool,
+            Kind::Pocket(p) => &mut p.tool,
+            Kind::Drill(p) => &mut p.tool,
+            Kind::Chamfer(p) => &mut p.tool,
+            Kind::QuickEngrave(p) => &mut p.tool,
+            Kind::Fluting(p) => &mut p.tool,
+            Kind::Prism(p) => &mut p.tool,
+            Kind::ThreadMill(p) => &mut p.tool,
+            Kind::Roughing3d(p) => &mut p.tool,
+            Kind::Finishing3d(p) => &mut p.tool,
+            Kind::PhotoVcarve(p) => &mut p.tool,
         }
     }
     /// The depth the toolpath is set to cut, mm, for the kinds that have one setting for it
@@ -152,6 +170,36 @@ impl Kind {
             Kind::PhotoVcarve(p) => Some(&p.place),
             _ => None,
         }
+    }
+    /// Use a library tool for this toolpath: its exact shape, flutes, cutting length, tool number
+    /// and name. Sizes, angles, speeds and feeds stay as the toolpath has them (the form starts
+    /// from the library's, and an edit there is this toolpath's own).
+    pub fn use_library_tool(&mut self, lib: &Tool) -> Result<(), RoutingError> {
+        if !self.accepts().contains(&lib.kind) {
+            let names: Vec<String> = self.accepts().iter().map(|k| format!("{k:?}")).collect();
+            return err(format!("{} is a {:?}; {} needs {}", lib.name(), lib.kind, self.label(), names.join(" or ")));
+        }
+        // V-bit toolpaths whose forms have no diameter field: the bit's diameter can only come
+        // from the library (it sets how deep the bit reaches at full width).
+        let no_diameter_field = matches!(self, Kind::Vcarve { .. } | Kind::Inlay { .. } | Kind::Chamfer(_) | Kind::Prism(_) | Kind::PhotoVcarve(_));
+        let t = self.tool_mut();
+        if no_diameter_field {
+            t.diameter = lib.diameter;
+        }
+        if !matches!(t.kind, ToolKind::Drill | ToolKind::ThreadMill) || t.kind != lib.kind {
+            t.kind = lib.kind;
+        }
+        t.flutes = lib.flutes;
+        t.flute_length = lib.flute_length;
+        t.corner_radius = lib.corner_radius;
+        t.tip_radius = lib.tip_radius;
+        if lib.kind == ToolKind::TaperedBallNose {
+            t.angle_deg = lib.angle_deg;
+        }
+        t.number = lib.number;
+        t.library_name = lib.library_name.clone();
+        t.material = lib.material.clone();
+        Ok(())
     }
 }
 
@@ -358,5 +406,69 @@ mod tests {
             Kind::Profile(p) => assert_eq!(p.depth, 4.0),
             _ => panic!("wrong kind"),
         }
+    }
+
+    /// `tool_mut` reaches the tool each kind holds: the V-carve's V-bit and a params' tool.
+    #[test]
+    fn tool_mut_reaches_the_tool() {
+        let mut k = Kind::Vcarve { params: VCarveParams::default(), v_tool: Tool::default(), clear_tool: None };
+        k.tool_mut().flutes = 3;
+        assert_eq!(k.tool().flutes, 3, "the V-carve's V-bit");
+        let mut k = Kind::Pocket(PocketParams::default());
+        k.tool_mut().diameter = 6.0;
+        assert_eq!(k.tool().diameter, 6.0);
+    }
+
+    /// A library tool's shape, flutes, cutting length, number and name go into the toolpath; its
+    /// sizes, angles, speeds and feeds stay the toolpath's own (a form edit is that toolpath's).
+    #[test]
+    fn use_library_tool_takes_the_libraries_shape() {
+        let lib_tool = Tool {
+            kind: ToolKind::EndMill,
+            diameter: 6.35,
+            flutes: 2,
+            flute_length: 25.4,
+            number: Some(3),
+            library_name: Some("1/4 in end mill".into()),
+            material: Some("MDF".into()),
+            feed: 3660.0,
+            rpm: 16000.0,
+            ..Tool::default()
+        };
+        // A profile's form has its own diameter: it stays; the kind follows the library tool.
+        let mut k = Kind::Profile(ProfileParams { tool: Tool { diameter: 3.175, ..Tool::default() }, ..ProfileParams::default() });
+        k.use_library_tool(&lib_tool).unwrap();
+        let t = k.tool();
+        assert_eq!(t.diameter, 3.175);
+        assert_eq!(t.kind, ToolKind::EndMill);
+        assert_eq!(t.flute_length, 25.4);
+        assert_eq!(t.number, Some(3));
+        assert_eq!(t.library_name.as_deref(), Some("1/4 in end mill"));
+        assert_eq!(t.material.as_deref(), Some("MDF"));
+        assert_eq!((t.feed, t.rpm), (1000.0, 18000.0), "the toolpath's own speeds and feeds");
+
+        // A V-carve's form has no diameter field: the bit's diameter can only come from the
+        // library (it sets how deep the bit reaches at full width). The angle stays its own.
+        // A 12.7 mm 90 deg V-bit reaches 6.35 mm, not the 1.59 the toolpath's own 3.175 would.
+        let vbit = Tool { kind: ToolKind::VBit, diameter: 12.7, angle_deg: 60.0, number: Some(9), ..Tool::default() };
+        let mut k = Kind::Vcarve { params: VCarveParams::default(), v_tool: Tool { diameter: 3.175, ..Tool::default() }, clear_tool: None };
+        k.use_library_tool(&vbit).unwrap();
+        let t = k.tool();
+        assert_eq!(t.diameter, 12.7);
+        assert_eq!(t.number, Some(9));
+        assert_eq!(t.angle_deg, 90.0, "the toolpath's own angle");
+        assert!((t.max_cut_depth().unwrap() - 6.35).abs() < 1e-9);
+
+        // A tapered ball nose's taper angle comes with it.
+        let tapered = Tool { kind: ToolKind::TaperedBallNose, diameter: 6.35, angle_deg: 7.2, tip_radius: 0.8, ..Tool::default() };
+        let mut k = Kind::Roughing3d(RoughParams::default());
+        k.use_library_tool(&tapered).unwrap();
+        let t = k.tool();
+        assert_eq!((t.kind, t.angle_deg, t.tip_radius), (ToolKind::TaperedBallNose, 7.2, 0.8));
+
+        // A kind refuses a tool it cannot cut with, in upstream's words.
+        let mut k = Kind::Vcarve { params: VCarveParams::default(), v_tool: Tool::default(), clear_tool: None };
+        let refused = k.use_library_tool(&lib_tool).unwrap_err();
+        assert_eq!(refused.0, "1/4 in end mill is a EndMill; V-carve needs VBit");
     }
 }

@@ -1,15 +1,17 @@
 //! The Routing job model: what a design carries about a CNC routing job, as data.
 //!
-//! The setups (material, datum, machine, controller), the tools with their cutting data, every
-//! operation's parameters with their defaults and limits, and the toolpath list in cutting order.
+//! The setups (material, datum, machine, controller), the tools with their cutting data, the tool
+//! library and the design's snapshot of it, every operation's parameters with their defaults and
+//! limits, and the toolpath list in cutting order.
 //! This crate keeps the choices; the toolpath maths is `solidcore-toolpath`'s, the commands that
 //! run them are `engine-routing`'s, and the document that stores them is `doc`'s (layer rule:
 //! `solidcore/docs/layers.md`).
 //!
 //! Ported from `CAMCarve/carvepath` `crates/engine` at `78e6a0c` (v0.4.1): `setup.rs`, `ops.rs`
 //! (the parameter types and `Tool`), `job.rs`, `relief.rs` (the parameter types), `image.rs` (the
-//! parameter types) and `lib.rs` (the V-carve `Params`). The field names, defaults, serde shapes
-//! and validation messages are upstream's; the deviations are listed per module and in the PR.
+//! parameter types), `library.rs` (the tool database format and starter set) and `lib.rs` (the
+//! V-carve `Params`). The field names, defaults, serde shapes and validation messages are
+//! upstream's; the deviations are listed per module and in the PR.
 //!
 //! As upstream, the crate holds two `Side` types: [`setup::Side`], which face of the material a
 //! toolpath cuts, and [`ops::Side`], which side of a region a cut runs on. Both are used
@@ -20,6 +22,7 @@
 
 mod image;
 mod job;
+mod library;
 pub mod ops;
 mod relief;
 pub mod setup;
@@ -27,6 +30,7 @@ mod tool;
 
 pub use image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
 pub use job::{InlayPart, Job, Kind, ToolpathDef, ToolpathId, job_tools};
+pub use library::{Cutting, FILE_NAME, Geometry, Group, LibTool, Library, Number, ToolSnapshot, VERSION, feeds_for_job, job_context, starter};
 pub use ops::{
     ChamferParams, Direction, DrillParams, EngraveParams, Fill, FluteParams, FluteRamp, INLAY_PLUG_GAP, InlayParams, PocketParams, PocketStyle,
     PrismParams, ProfileParams, TabShape, ThreadParams, VCarveParams,
