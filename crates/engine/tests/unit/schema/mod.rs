@@ -495,6 +495,13 @@ pub(crate) mod routes {
     mod tests;
 }
 #[path = "."]
+pub(crate) mod routing {
+    #[allow(unused_imports)]
+    pub use solidcraft_engine::schema::routing::*;
+    #[path = "routing_tests.rs"]
+    mod tests;
+}
+#[path = "."]
 pub(crate) mod save {
     #[allow(unused_imports)]
     pub use solidcraft_engine::schema::save::*;
