@@ -20,6 +20,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+mod gcode;
 mod image;
 mod job;
 mod library;
@@ -28,6 +29,7 @@ mod relief;
 pub mod setup;
 mod tool;
 
+pub use gcode::{Op, check_against, check_tools, estimate_ops, job_gcode, job_gcode_notes, job_gcode_post};
 pub use image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
 pub use job::{InlayPart, Job, Kind, ToolpathDef, ToolpathId, job_tools};
 pub use library::{Cutting, FILE_NAME, Geometry, Group, LibTool, Library, Number, ToolSnapshot, VERSION, feeds_for_job, job_context, starter};
@@ -37,9 +39,13 @@ pub use ops::{
 };
 pub use relief::{FinishParams, RasterDir, ReliefSource, RoughParams};
 pub use setup::{
-    Datum, Dialect, Flip, JobSetup, JobType, JobUnits, MachineSetup, ModelPosition, Resolution, Setup, SpindleStart, ToolChange, Units, ZZero,
+    Comment, Datum, Dialect, Flip, JobSetup, JobType, JobUnits, MachineSetup, ModelPosition, Pause, Post, Resolution, Setup, SpindleStart, Syntax,
+    ToolChange, Units, ZZero,
 };
 pub use tool::{Tool, ToolKind};
+// The toolpath types the writer's API is made of (Op carries a Toolpath, Syntax a DwellWord,
+// estimate_ops an Estimate): re-exported so a caller can build one without naming solidcore.
+pub use solidcore_toolpath::{DwellWord, Estimate, Move, Pass, Toolpath};
 
 /// Why the model refused a value: upstream's message, verbatim.
 #[derive(Debug, Clone, PartialEq, Eq)]

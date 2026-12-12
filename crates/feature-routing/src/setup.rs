@@ -18,16 +18,21 @@
 //! | [`SpindleStart`]      | `SpindleStart`              |
 //! | [`ModelPosition`]     | `ModelPosition`             |
 //! | [`Dialect`]           | `Dialect`                   |
+//! | [`Comment`]           | `Comment`                   |
+//! | [`Pause`]             | `Pause`                     |
+//! | [`Syntax`]            | `Syntax`                    |
 //! | [`MachineSetup`]      | `MachineSetup`              |
 //! | [`Setup`]             | `Setup`                     |
+//! | [`Post`]              | `Post`                      |
 //!
-//! Deviations: upstream's `[f64; 2]` points are [`Vec2`]s. [`Setup`] has no `laser` field (the
-//! laser's output settings are phase 8, decision D4); a design saved with one reads with the
-//! field defaulted when phase 8 adds it. [`Dialect`] carries [`Dialect::has_m6`], the one fact
-//! [`MachineSetup::check`] needs of the controller's G-code; the spelling of each dialect's G-code
-//! (`syntax()`, `Syntax`, `Post`) is the writer's, P2.3. The legacy
-//! `spindle_delay` migration lives on as [`MachineSetup::spindle_start`]'s rule, not as a key: a
-//! setup without the choice waits when a wait was set, else pauses.
+//! Deviations: upstream's `[f64; 2]` points are [`Vec2`]s and its `[f64; 3]` points are
+//! [`Vec3`]s. [`Setup`] has no `laser` field (the laser's output settings are phase 8, decision
+//! D4); a design saved with one reads with the field defaulted when phase 8 adds it. The dwell
+//! spelling is solidcore's `DwellWord`, one enum shared with the time estimate (upstream keeps a
+//! second `Dwell` here); [`Dialect::syntax`] takes its `m6` from [`Dialect::has_m6`], the one
+//! source, so the check and the spelling can't disagree. The legacy `spindle_delay` migration
+//! lives on as [`MachineSetup::spindle_start`]'s rule, not as a key: a setup without the choice
+//! waits when a wait was set, else pauses.
 //!
 //! Upstream's `JobSetup::flipped` (the side-2 point mirror) is not here: mirroring a point is
 //! coordinate maths, which app crates hold none of (`cargo xtask app-geometry`; the inventory tags
@@ -36,8 +41,9 @@
 //! the zero is and which face Z0 is on.
 
 use crate::{RoutingError, err};
-use cad_values::Vec2;
+use cad_values::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
+use solidcore_toolpath::DwellWord;
 
 /// Which corner or point of the material X0 Y0 is measured from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
@@ -311,10 +317,110 @@ impl Dialect {
     }
 
     /// Whether the controller has a tool change command (M6). Only Marlin has none; the writer
-    /// (P2.3) reads the full spelling of each dialect's G-code from its `syntax()`.
+    /// reads the full spelling of each dialect's G-code from its `syntax()`.
     pub fn has_m6(self) -> bool {
         self != Dialect::Marlin
     }
+
+    /// How its G-code is spelled. Taken from each controller's documentation; only GRBL (on a
+    /// Buildbotics controller) has been run on a machine. The `m6` flag comes from [`has_m6`],
+    /// the one source, so [`MachineSetup::check`] and the writer can't disagree about it.
+    pub fn syntax(self) -> Syntax {
+        let g = Syntax { m6: self.has_m6(), ..Syntax::GRBL };
+        match self {
+            Dialect::Grbl => g,
+            // G4 P is seconds or milliseconds by a General Config checkbox (Mach3, UCCNC): seconds,
+            // as NIST's G-code has it. A tool's length comes from the tool table with G43 H.
+            Dialect::Mach => Syntax { tool_offset: true, extension: "tap", ..g },
+            // G04 P is milliseconds. M6 measures the new tool and sets its offset itself, so no G43.
+            Dialect::Masso => Syntax { dwell: DwellWord::PMillis, ..g },
+            // M6 loads the tool; G43 H applies its length from the tool table.
+            Dialect::LinuxCnc => Syntax { tool_offset: true, end: Some("M2"), extension: "ngc", ..g },
+            // ; comments, M117 messages, G4 P in milliseconds, one command a line, no M6 or M30
+            // (`m6` false comes from `has_m6`, as everywhere here).
+            Dialect::Marlin => Syntax {
+                comment: Comment::Semicolon,
+                pause: Pause::M117M0,
+                dwell: DwellWord::PMillis,
+                end: None,
+                one_code_per_line: true,
+                extension: "gcode",
+                ..g
+            },
+        }
+    }
+}
+
+/// How a comment is written (upstream's `Comment`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Comment {
+    /// `( text )`
+    Paren,
+    /// `; text`
+    Semicolon,
+}
+
+/// How the program stops for the operator (upstream's `Pause`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pause {
+    /// `(MSG, text)` then `M0`: controllers that show MSG comments show the text.
+    MsgM0,
+    /// `M117 text` (a message on the screen) then `M0`. Marlin's `M0 text` would read a
+    /// message starting `S2`... or `P5`... as a time-out.
+    M117M0,
+}
+
+/// The parts of a G-code program that differ between controllers. The writer reads only this
+/// (upstream's `Syntax`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Syntax {
+    pub comment: Comment,
+    pub pause: Pause,
+    /// How a dwell of some seconds is written: solidcore's `DwellWord`, the one enum the time
+    /// estimate reads too.
+    pub dwell: DwellWord,
+    /// Number each line of code (N10, N20, ...); comment lines are not numbered.
+    pub line_numbers: bool,
+    /// A `%` line first and last.
+    pub percent: bool,
+    /// The program's last line: `M30` or `M2`; `None`: none (Marlin's M30 deletes a file).
+    pub end: Option<&'static str>,
+    /// One command a line: `G21` and `G90` on lines of their own, and no `G17` (Marlin runs
+    /// only a line's first command, and knows G17 only in some builds).
+    pub one_code_per_line: bool,
+    /// The controller has an `M6` tool change; without one, tool changes are pauses. Set from
+    /// [`Dialect::has_m6`], the one source.
+    pub m6: bool,
+    /// After `T.. M6`, `G43 H..` applies the tool table's length for that tool.
+    pub tool_offset: bool,
+    /// The extension of its files, without the dot.
+    pub extension: &'static str,
+}
+
+impl Syntax {
+    /// The line that waits `s` seconds, with `places` decimals where it is written in seconds
+    /// (upstream's `Syntax::dwell_code`).
+    pub fn dwell_code(&self, s: f64, places: usize) -> String {
+        match self.dwell {
+            DwellWord::PSeconds => format!("G4 P{s:.places$}"),
+            DwellWord::PMillis => format!("G4 P{:.0}", s * 1000.0),
+            DwellWord::SSeconds => format!("G4 S{s:.places$}"),
+        }
+    }
+
+    /// GRBL, as Carvepath has always written it. Buildbotics and LinuxCNC read it too.
+    pub const GRBL: Syntax = Syntax {
+        comment: Comment::Paren,
+        pause: Pause::MsgM0,
+        dwell: DwellWord::PSeconds,
+        line_numbers: false,
+        percent: false,
+        end: Some("M30"),
+        one_code_per_line: false,
+        m6: true,
+        tool_offset: false,
+        extension: "nc",
+    };
 }
 
 /// The Machine Setup: how the program moves over the material and how it is written. (Its model
@@ -470,6 +576,99 @@ impl Setup {
             ModelPosition::GapAbove => gap,
             ModelPosition::GapBelow => (j.thickness - gap - model_thickness).max(0.0),
         })
+    }
+}
+
+/// How the program is written, in machine coordinates (upstream's `Post`). The writer
+/// (`crate::gcode`) reads only this; [`Post::from_setup`] builds it from the design's setups.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Post {
+    /// Rapid height, machine Z, mm.
+    pub safe_z: f64,
+    /// Start and end position, machine coordinates, mm; `None`: no home moves.
+    pub home: Option<Vec3>,
+    pub return_home: bool,
+    pub units: Units,
+    pub tool_change: ToolChange,
+    pub spindle_delay_s: f64,
+    pub spindle_start: SpindleStart,
+    /// What Z0 is, for the program's comments.
+    pub z_zero: ZZero,
+    /// Machine Z of the material top (0, or the thickness with Z0 on the bed), for depths.
+    pub surface_z: f64,
+    /// Plunge (Z2), machine Z: rapid down to here before feeding into the material.
+    pub plunge_z: Option<f64>,
+    /// Write a run of moves along a circle as one arc (G2/G3) rather than many short lines.
+    pub arcs: bool,
+    /// How the controller wants it spelled: comments, pauses, dwells, line numbers.
+    pub syntax: Syntax,
+}
+
+impl Post {
+    /// With Z0 on the face for `side` (see [`JobSetup::z_shift_for`]).
+    pub fn for_side(setup: &Setup, fallback_safe_z: f64, side: Side) -> Post {
+        let mut post = Post::from_setup(setup, fallback_safe_z);
+        if let Some(j) = setup.job {
+            let d = j.z_shift_for(side) - j.z_shift();
+            post.safe_z += d;
+            post.surface_z += d;
+            if let Some(z) = post.plunge_z.as_mut() {
+                *z += d;
+            }
+            if let Some(h) = post.home.as_mut() {
+                h.z += d;
+            }
+        }
+        post
+    }
+
+    /// The program as Carvepath has always written it: mm, Z0 on the material top, no home moves.
+    pub fn plain(safe_z: f64) -> Post {
+        Post {
+            safe_z,
+            home: None,
+            return_home: false,
+            units: Units::Mm,
+            tool_change: ToolChange::Pause,
+            spindle_delay_s: 0.0,
+            spindle_start: SpindleStart::None,
+            z_zero: ZZero::Surface,
+            surface_z: 0.0,
+            plunge_z: None,
+            arcs: true,
+            syntax: Syntax::GRBL,
+        }
+    }
+
+    /// From the design's setup; `fallback_safe_z` when there is no Machine Setup.
+    pub fn from_setup(setup: &Setup, fallback_safe_z: f64) -> Post {
+        let job = setup.job;
+        let dz = job.map_or(0.0, |j| j.z_shift());
+        let z_zero = job.map_or(ZZero::Surface, |j| j.z_zero);
+        match setup.machine {
+            None => Post {
+                safe_z: fallback_safe_z + dz,
+                z_zero,
+                surface_z: dz,
+                spindle_start: SpindleStart::Pause,
+                units: setup.machine_or_default().units,
+                ..Post::plain(fallback_safe_z)
+            },
+            Some(m) => Post {
+                safe_z: m.safe_z + dz,
+                home: Some(Vec3::new(m.home_x, m.home_y, m.home_z + dz)),
+                return_home: m.return_home,
+                units: m.units,
+                tool_change: if m.dialect.syntax().m6 { m.tool_change } else { ToolChange::Pause },
+                spindle_delay_s: m.spindle_delay_s,
+                spindle_start: m.spindle_start(),
+                z_zero,
+                surface_z: dz,
+                plunge_z: m.plunge_gap.map(|g| g + dz),
+                arcs: true,
+                syntax: m.dialect.syntax(),
+            },
+        }
     }
 }
 

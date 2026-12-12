@@ -101,6 +101,13 @@ impl Toolpath {
     }
 }
 
+/// Whether the tool goes straight down from `from` to `to`: the same X and Y, within a nanometre,
+/// and a lower Z. The writer's plunge — it feeds down at the plunge feed and dwells at the bottom
+/// of a drilled hole (upstream's `vertical_down`, ops.rs l.1655).
+pub fn straight_down(from: Vec3, to: Vec3) -> bool {
+    (to.x - from.x).abs() < 1e-9 && (to.y - from.y).abs() < 1e-9 && to.z < from.z
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,5 +186,33 @@ mod tests {
         };
         assert!((tp.deepest() - 4.0).abs() < 1e-12);
         assert_eq!(Toolpath::default().deepest(), 0.0);
+    }
+
+    #[test]
+    fn straight_down_is_the_same_xy_and_a_lower_z() {
+        // The writer's plunge. Within a nanometre counts as the same XY, as the writer's was.
+        let v = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+        assert!(straight_down(v(1.0, 2.0, -1.0), v(1.0, 2.0, -3.0)));
+        assert!(straight_down(v(1.0, 2.0, 0.0), v(1.0 + 5e-10, 2.0, -1.0)));
+        assert!(
+            !straight_down(v(1.0, 2.0, -1.0), v(1.0 + 2e-9, 2.0, -3.0)),
+            "past the nanometre"
+        );
+        assert!(
+            !straight_down(v(1.0, 2.0, -1.0), v(1.5, 2.0, -3.0)),
+            "sideways is not down"
+        );
+        assert!(
+            !straight_down(v(1.0, 2.0, -1.0), v(1.0, 2.5, -3.0)),
+            "sideways is not down"
+        );
+        assert!(
+            !straight_down(v(1.0, 2.0, -1.0), v(1.0, 2.0, -1.0)),
+            "level is not down"
+        );
+        assert!(
+            !straight_down(v(1.0, 2.0, -3.0), v(1.0, 2.0, -1.0)),
+            "up is not down"
+        );
     }
 }

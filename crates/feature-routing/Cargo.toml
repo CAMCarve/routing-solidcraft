@@ -15,6 +15,9 @@ workspace = true
 cad-geom = { workspace = true }
 # Points in and out of the setup's datum maths, the workspace's plain CAD values.
 cad-values = { workspace = true }
+# The toolpath maths the G-code writer reads (passes, arcs, time estimates): the layer rule puts
+# every geometric quantity here, the writer keeps only the machine's choices.
+solidcore-toolpath = { workspace = true }
 # The tool library file is JSON (Carvepath's and tooldb's format, read and written unchanged).
 serde = { workspace = true }
 serde_json = { workspace = true }
