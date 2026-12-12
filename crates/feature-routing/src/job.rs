@@ -1,0 +1,362 @@
+//! The toolpath list a design carries, in cutting order: each entry is a toolpath's kind and
+//! parameters under a stable id and a name the operator can change.
+//!
+//! Ported from `CAMCarve/carvepath` `crates/engine/src/job.rs` at `78e6a0c` (`InlayPart`, `Kind`,
+//! `ToolpathDef`, `Job` and its list editing, `job_tools`).
+//!
+//! | Rust                  | Upstream              |
+//! |-----------------------|-----------------------|
+//! | [`ToolpathId`]        | (new: a stable id)    |
+//! | [`InlayPart`]         | `InlayPart`           |
+//! | [`Kind`]              | `Kind`                |
+//! | [`ToolpathDef`]       | `ToolpathDef`         |
+//! | [`Job`]               | `Job`                 |
+//! | [`job_tools`]         | `job_tools`           |
+//!
+//! Deviations, all toward plan §5.1's document model:
+//! - A toolpath carries a stable [`ToolpathId`]; the list editing (`upsert`, `remove`, `move_to`)
+//!   keys on the id, where upstream keyed on the name, because the name changes (`.rename`) and
+//!   the commands update by id (§5.2). [`Job::fresh_name`] still mints names, as upstream's did.
+//! - `ToolpathDef` holds the definition only. Upstream's `sketch`, `profiles` and `curves` are
+//!   the source references (P3.2); `drawn` and `form` were the plugin's drawing and form state
+//!   (not ported); `Job`'s `version` was never read, and its `seconds` and `sources` maps are
+//!   the time and staleness state (P3.3), keyed by id there.
+//! - [`Kind`] has no `LaserProfile` (phase 8, decision D4); `Kind::use_library_tool` comes with
+//!   the tool library (P2.2), and with it `Kind::tool_mut`.
+//! - [`job_tools`] reads the definitions, where upstream read the computed operations: a computed
+//!   V-carve runs its clearing tool before the bit, which the definition does not show. The
+//!   export's grouping (P2.4) reads the computed runs.
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::image::{ImagePlace, PhotoParams};
+use crate::ops::{
+    ChamferParams, DrillParams, EngraveParams, FluteParams, InlayParams, PocketParams, PrismParams, ProfileParams, ThreadParams, VCarveParams,
+};
+use crate::relief::{FinishParams, ReliefSource, RoughParams};
+use crate::tool::{Tool, ToolKind};
+
+/// A toolpath's stable id: the name can change, the id does not. As the document's other ids, a
+/// plain number; the document's id source mints them (P3.1, P4.1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ToolpathId(pub u64);
+
+/// Which part of an inlay a toolpath cuts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InlayPart {
+    #[default]
+    Both,
+    Female,
+    Male,
+}
+
+/// The kind of toolpath and its parameters.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Kind {
+    Vcarve { params: VCarveParams, v_tool: Tool, clear_tool: Option<Tool> },
+    Profile(ProfileParams),
+    Pocket(PocketParams),
+    Drill(DrillParams),
+    Chamfer(ChamferParams),
+    Inlay { inlay: InlayParams, params: VCarveParams, v_tool: Tool, clear_tool: Option<Tool>, part: InlayPart },
+    QuickEngrave(EngraveParams),
+    Fluting(FluteParams),
+    Prism(PrismParams),
+    ThreadMill(ThreadParams),
+    Roughing3d(RoughParams),
+    Finishing3d(FinishParams),
+    PhotoVcarve(PhotoParams),
+}
+
+impl Kind {
+    /// The toolpath's main tool (V-carve and inlay: the V-bit).
+    pub fn tool(&self) -> &Tool {
+        match self {
+            Kind::Vcarve { v_tool, .. } | Kind::Inlay { v_tool, .. } => v_tool,
+            Kind::Profile(p) => &p.tool,
+            Kind::Pocket(p) => &p.tool,
+            Kind::Drill(p) => &p.tool,
+            Kind::Chamfer(p) => &p.tool,
+            Kind::QuickEngrave(p) => &p.tool,
+            Kind::Fluting(p) => &p.tool,
+            Kind::Prism(p) => &p.tool,
+            Kind::ThreadMill(p) => &p.tool,
+            Kind::Roughing3d(p) => &p.tool,
+            Kind::Finishing3d(p) => &p.tool,
+            Kind::PhotoVcarve(p) => &p.tool,
+        }
+    }
+    /// The depth the toolpath is set to cut, mm, for the kinds that have one setting for it
+    /// (V-carve: its deepest). `None` for those whose depth follows the geometry or a model.
+    pub fn depth(&self) -> Option<f64> {
+        match self {
+            Kind::Vcarve { params, .. } => Some(params.max_depth),
+            Kind::Profile(p) => Some(p.depth),
+            Kind::Pocket(p) => Some(p.depth),
+            Kind::Drill(p) => Some(p.depth),
+            Kind::QuickEngrave(p) => Some(p.depth),
+            Kind::Fluting(p) => Some(p.depth),
+            Kind::PhotoVcarve(p) => Some(p.max_depth),
+            _ => None,
+        }
+    }
+    /// The tool types this kind of toolpath can cut with.
+    pub fn accepts(&self) -> &'static [ToolKind] {
+        use ToolKind::*;
+        match self {
+            Kind::Vcarve { .. } | Kind::Inlay { .. } | Kind::Chamfer(_) | Kind::Prism(_) | Kind::PhotoVcarve(_) => &[VBit],
+            Kind::Profile(_) | Kind::Pocket(_) => &[EndMill, BullNose],
+            Kind::Drill(_) => &[Drill, EndMill],
+            Kind::QuickEngrave(_) => &[VBit, EndMill],
+            Kind::Fluting(_) => &[BallNose, VBit, EndMill],
+            Kind::ThreadMill(_) => &[ThreadMill],
+            Kind::Roughing3d(_) | Kind::Finishing3d(_) => &[EndMill, BallNose, BullNose, TaperedBallNose],
+        }
+    }
+    pub fn label(&self) -> &'static str {
+        match self {
+            Kind::Vcarve { .. } => "V-carve",
+            Kind::Profile(_) => "Profile",
+            Kind::Pocket(_) => "Pocket",
+            Kind::Drill(_) => "Drilling",
+            Kind::Chamfer(_) => "Chamfer",
+            Kind::Inlay { .. } => "V-carve inlay",
+            Kind::QuickEngrave(_) => "Quick Engrave",
+            Kind::Fluting(_) => "Fluting",
+            Kind::Prism(_) => "Prism",
+            Kind::ThreadMill(_) => "Thread Milling",
+            Kind::Roughing3d(_) => "3D Roughing",
+            Kind::Finishing3d(_) => "3D Finishing",
+            Kind::PhotoVcarve(_) => "Photo V-carve",
+        }
+    }
+    /// For 3D toolpaths: how the model is placed, and the finest tool
+    /// diameter the model must be sampled for.
+    pub fn relief(&self) -> Option<(&ReliefSource, f64)> {
+        match self {
+            Kind::Roughing3d(p) if p.image.is_none() => Some((&p.source, p.tool.diameter)),
+            Kind::Finishing3d(p) if p.image.is_none() => Some((&p.source, p.tool.diameter)),
+            _ => None,
+        }
+    }
+    /// For toolpaths made from an image: where it is placed.
+    pub fn image(&self) -> Option<&ImagePlace> {
+        match self {
+            Kind::Roughing3d(p) => p.image.as_ref().map(|i| &i.place),
+            Kind::Finishing3d(p) => p.image.as_ref().map(|i| &i.place),
+            Kind::PhotoVcarve(p) => Some(&p.place),
+            _ => None,
+        }
+    }
+}
+
+/// One toolpath of the job: its kind and parameters, under a stable id and a name.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct ToolpathDef {
+    pub id: ToolpathId,
+    pub name: String,
+    #[serde(flatten)]
+    pub kind: Kind,
+}
+
+/// The job's toolpaths, in cutting order.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
+pub struct Job {
+    #[serde(default)]
+    pub toolpaths: Vec<ToolpathDef>,
+}
+
+impl Job {
+    /// Add or replace (by id, keeping its place in the list).
+    pub fn upsert(&mut self, def: ToolpathDef) {
+        match self.toolpaths.iter_mut().find(|t| t.id == def.id) {
+            Some(t) => *t = def,
+            None => self.toolpaths.push(def),
+        }
+    }
+    pub fn remove(&mut self, id: ToolpathId) -> bool {
+        let n = self.toolpaths.len();
+        self.toolpaths.retain(|t| t.id != id);
+        n != self.toolpaths.len()
+    }
+    /// Move a toolpath to a 0-based position in the list.
+    pub fn move_to(&mut self, id: ToolpathId, position: usize) -> bool {
+        match self.toolpaths.iter().position(|t| t.id == id) {
+            Some(i) => {
+                let t = self.toolpaths.remove(i);
+                let pos = position.min(self.toolpaths.len());
+                self.toolpaths.insert(pos, t);
+                true
+            }
+            None => false,
+        }
+    }
+    /// A name not yet used: "Profile 1", "Profile 2", ...
+    pub fn fresh_name(&self, base: &str) -> String {
+        let taken: BTreeSet<&str> = self.toolpaths.iter().map(|t| t.name.as_str()).collect();
+        let mut i = 1usize;
+        loop {
+            let n = format!("{base} {i}");
+            if !taken.contains(n.as_str()) {
+                return n;
+            }
+            i += 1;
+        }
+    }
+}
+
+/// The tools a job uses, in the order they run: each toolpath's tool, a tool repeated in a row
+/// counted once. See the module header for what the definitions do not show.
+pub fn job_tools(defs: &[ToolpathDef]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for d in defs {
+        let n = d.kind.tool().name();
+        if out.last() != Some(&n) {
+            out.push(n);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::float_cmp, clippy::panic)]
+    use super::*;
+
+    fn def(id: u64, name: &str, kind: Kind) -> ToolpathDef {
+        ToolpathDef { id: ToolpathId(id), name: name.into(), kind }
+    }
+
+    #[test]
+    fn list_editing() {
+        let mut job = Job::default();
+        for (id, name) in [(1, "A"), (2, "B"), (3, "C")] {
+            job.upsert(def(id, name, Kind::Drill(DrillParams::default())));
+        }
+        assert_eq!(job.toolpaths.len(), 3);
+        // Replace by id, keeping its place.
+        job.upsert(def(2, "B", Kind::Drill(DrillParams { depth: 9.0, ..DrillParams::default() })));
+        assert_eq!(job.toolpaths.len(), 3);
+        match &job.toolpaths[1].kind {
+            Kind::Drill(p) => assert_eq!(p.depth, 9.0),
+            _ => panic!("wrong kind"),
+        }
+        assert!(job.move_to(ToolpathId(3), 0));
+        assert!(!job.move_to(ToolpathId(99), 0), "an id not in the list");
+        assert!(job.remove(ToolpathId(2)));
+        assert!(!job.remove(ToolpathId(2)), "gone");
+        assert_eq!(job.toolpaths.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["C", "A"]);
+        assert_eq!(job.fresh_name("A"), "A 1");
+        job.upsert(def(4, "A 1", Kind::Drill(DrillParams::default())));
+        assert_eq!(job.fresh_name("A"), "A 2", "the next free name");
+        // A position past the end lands at the end.
+        assert!(job.move_to(ToolpathId(1), 99));
+        assert_eq!(job.toolpaths.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["C", "A 1", "A"]);
+    }
+
+    #[test]
+    fn kinds_name_their_tool_and_depth() {
+        let vbit = Tool { kind: ToolKind::VBit, ..Tool::default() };
+        let v = Kind::Vcarve { params: VCarveParams { max_depth: 2.0, ..VCarveParams::default() }, v_tool: vbit.clone(), clear_tool: None };
+        assert_eq!(v.depth(), Some(2.0));
+        assert_eq!(Kind::Profile(ProfileParams { depth: 4.0, ..ProfileParams::default() }).depth(), Some(4.0));
+        assert_eq!(Kind::Chamfer(ChamferParams::default()).depth(), None, "the depth follows the geometry");
+        assert_eq!(v.tool(), &vbit, "the V-carve's main tool is the V-bit");
+        let inlay_v = Tool { kind: ToolKind::VBit, angle_deg: 90.0, ..Tool::default() };
+        let inlay =
+            Kind::Inlay { inlay: Default::default(), params: VCarveParams::default(), v_tool: inlay_v, clear_tool: None, part: InlayPart::Female };
+        assert_eq!(inlay.tool().angle_deg, 90.0);
+    }
+
+    #[test]
+    fn each_kind_accepts_its_tools() {
+        use ToolKind::*;
+        assert_eq!(Kind::Profile(ProfileParams::default()).accepts(), &[EndMill, BullNose]);
+        assert_eq!(Kind::Drill(DrillParams::default()).accepts(), &[Drill, EndMill]);
+        assert_eq!(Kind::Chamfer(ChamferParams::default()).accepts(), &[VBit]);
+        assert_eq!(Kind::QuickEngrave(EngraveParams::default()).accepts(), &[VBit, EndMill]);
+        assert_eq!(Kind::Fluting(FluteParams::default()).accepts(), &[BallNose, VBit, EndMill]);
+        assert_eq!(Kind::ThreadMill(ThreadParams::default()).accepts(), &[ThreadMill]);
+        assert_eq!(Kind::Roughing3d(RoughParams::default()).accepts(), &[EndMill, BallNose, BullNose, TaperedBallNose]);
+        assert_eq!(Kind::Vcarve { params: VCarveParams::default(), v_tool: Tool::default(), clear_tool: None }.accepts(), &[VBit]);
+    }
+
+    #[test]
+    fn labels_and_relief_image_accessors() {
+        assert_eq!(Kind::Profile(ProfileParams::default()).label(), "Profile");
+        assert_eq!(Kind::Vcarve { params: VCarveParams::default(), v_tool: Tool::default(), clear_tool: None }.label(), "V-carve");
+        assert_eq!(
+            Kind::Inlay {
+                inlay: Default::default(),
+                params: VCarveParams::default(),
+                v_tool: Tool::default(),
+                clear_tool: None,
+                part: InlayPart::Both
+            }
+            .label(),
+            "V-carve inlay"
+        );
+        assert_eq!(Kind::PhotoVcarve(Default::default()).label(), "Photo V-carve");
+        // A body 3D toolpath shows its source; an image one shows its placement.
+        let rough = Kind::Roughing3d(RoughParams::default());
+        let (source, diameter) = rough.relief().unwrap();
+        assert_eq!(source.scale, 1.0);
+        assert_eq!(diameter, 3.175);
+        assert!(rough.image().is_none());
+        let photo = Kind::PhotoVcarve(PhotoParams::default());
+        assert_eq!(photo.image().unwrap().width, 100.0);
+        assert!(photo.relief().is_none(), "an image toolpath has no body source");
+    }
+
+    #[test]
+    fn job_tools_group_consecutive_runs() {
+        let em = || Tool { kind: ToolKind::EndMill, diameter: 3.0, ..Tool::default() };
+        let vbit = Tool { kind: ToolKind::VBit, angle_deg: 60.0, ..Tool::default() };
+        let defs = vec![
+            def(1, "A", Kind::Profile(ProfileParams { tool: em(), ..ProfileParams::default() })),
+            def(2, "B", Kind::Profile(ProfileParams { tool: Tool { diameter: 6.0, ..em() }, ..ProfileParams::default() })),
+            def(3, "C", Kind::Vcarve { params: VCarveParams::default(), v_tool: vbit, clear_tool: None }),
+        ];
+        assert_eq!(job_tools(&defs), vec!["3 mm end mill", "6 mm end mill", "60deg V-bit"]);
+        // The same tool in a row counts once.
+        let same = vec![
+            def(1, "A", Kind::Profile(ProfileParams { tool: em(), ..ProfileParams::default() })),
+            def(2, "B", Kind::Pocket(PocketParams { tool: em(), ..PocketParams::default() })),
+        ];
+        assert_eq!(job_tools(&same), vec!["3 mm end mill"]);
+    }
+
+    #[test]
+    fn a_job_round_trips_through_json() {
+        let mut job = Job::default();
+        job.upsert(def(
+            1,
+            "Letters",
+            Kind::Vcarve {
+                params: VCarveParams { max_depth: 1.0, flat_tool_diameter: 1.0, ..VCarveParams::default() },
+                v_tool: Tool::default(),
+                clear_tool: None,
+            },
+        ));
+        let second = job.fresh_name("Profile");
+        job.upsert(def(2, &second, Kind::Profile(ProfileParams { depth: 4.0, ..ProfileParams::default() })));
+        let json = serde_json::to_string(&job).unwrap();
+        assert!(json.contains(r#""type":"profile""#) && json.contains(r#""type":"vcarve""#), "{json}");
+        let back: Job = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.toolpaths.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), vec!["Letters", "Profile 1"]);
+        assert_eq!(back.toolpaths.iter().map(|t| t.id).collect::<Vec<_>>(), vec![ToolpathId(1), ToolpathId(2)]);
+        match &back.toolpaths[0].kind {
+            Kind::Vcarve { params, .. } => assert_eq!(params.max_depth, 1.0),
+            _ => panic!("wrong kind"),
+        }
+        match &back.toolpaths[1].kind {
+            Kind::Profile(p) => assert_eq!(p.depth, 4.0),
+            _ => panic!("wrong kind"),
+        }
+    }
+}
