@@ -1,0 +1,836 @@
+//! The tool library: cutters with their exact geometry, organised in groups, with cutting data
+//! (pass depth, stepover, speeds and feeds) per material and machine, and tool numbers per
+//! machine. Kept as one JSON file shared by every design — `carvepath-tools.json`, read and
+//! written unchanged, the format Carvepath and tooldb share — and a design keeps a
+//! [`ToolSnapshot`] of the tools its toolpaths use, so it stays complete on its own.
+//!
+//! Ported from `CAMCarve/carvepath` `crates/engine/src/library.rs` at `78e6a0c` (v0.4.1). The
+//! field names, defaults, serde shapes and validation messages are upstream's; the tests port
+//! upstream's `tests/library.rs`.
+//!
+//! | Rust                  | Upstream              |
+//! |-----------------------|-----------------------|
+//! | [`FILE_NAME`]         | `FILE_NAME`           |
+//! | [`VERSION`]           | `VERSION`             |
+//! | [`Cutting`]           | `Cutting`             |
+//! | [`Number`]            | `Number`              |
+//! | [`Geometry`]          | `Geometry`            |
+//! | [`LibTool`]           | `LibTool`             |
+//! | [`Group`]             | `Group`               |
+//! | [`Library`]           | `Library`             |
+//! | [`starter`]           | `starter`             |
+//! | [`job_context`]       | `job_context`         |
+//! | [`feeds_for_job`]     | `feeds_for_job`       |
+//! | [`ToolSnapshot`]      | (new: plan §5.1's `RoutingJob.tools`; upstream's whole-library metadata copy, below) |
+//!
+//! Deviations:
+//! - Refusals are [`crate::RoutingError`] where upstream returned a bare `String` (the crate's
+//!   error type since P2.1); the messages are upstream's, except the version guard, which names
+//!   SolidCraft rather than the plugin it replaces.
+//! - `DESIGN_KEY`, `copy_value`, `copy_in` and `design_library` are not ported: they were the
+//!   plugin's design-metadata plumbing. Natively the design's copy is [`ToolSnapshot`] (plan
+//!   §5.1), document data P3.1 stores in `Document.routing`; `routing.import_carvepath` (P10.1)
+//!   reads the plugin's metadata with serde_json directly.
+//! - The starter set keeps its laser entry: a file written here must read back in Carvepath, and
+//!   the format has to carry the laser tools Carvepath writes (tooldb's seven-kind list cannot
+//!   read them, which is tooldb's limit, not this format's). Laser toolpaths are phase 8 (D4),
+//!   so until then the entry is data nothing runs.
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+use crate::tool::{Tool, ToolKind};
+use crate::{RoutingError, err};
+
+/// The library file's name in its folder.
+pub const FILE_NAME: &str = "carvepath-tools.json";
+/// The format version written; older files are read and upgraded.
+pub const VERSION: u32 = 1;
+
+/// Pass depth, stepover, speeds and feeds for one material on one machine.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Cutting {
+    pub material: String,
+    pub machine: String,
+    /// Deepest cut per pass, mm.
+    pub pass_depth: f64,
+    /// Stepover, a fraction of the diameter.
+    pub stepover: f64,
+    pub rpm: f64,
+    /// Feed and plunge rates, mm/min.
+    pub feed: f64,
+    pub plunge_feed: f64,
+    /// Laser: power, % of full (`feed` is its speed).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub power_pct: f64,
+    /// Laser: passes round each shape.
+    #[serde(skip_serializing_if = "is_zero_u32")]
+    pub passes: u32,
+    /// Laser: air assist on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub air_assist: bool,
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
+impl Default for Cutting {
+    fn default() -> Self {
+        Cutting {
+            material: String::new(),
+            machine: String::new(),
+            pass_depth: 1.5,
+            stepover: 0.4,
+            rpm: 18000.0,
+            feed: 1000.0,
+            plunge_feed: 300.0,
+            power_pct: 0.0,
+            passes: 0,
+            air_assist: false,
+        }
+    }
+}
+
+/// A tool number on one machine.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Number {
+    pub machine: String,
+    pub number: u32,
+}
+
+/// What a cutter is: its type and exact shape.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Geometry {
+    pub kind: ToolKind,
+    /// Cutting diameter, mm (V-bit: its widest; tapered ball nose: where the taper ends).
+    pub diameter: f64,
+    /// V-bit or tapered ball nose: included angle, degrees.
+    pub angle_deg: f64,
+    /// V-bit flat tip diameter, mm.
+    pub tip_diameter: f64,
+    /// Tapered ball nose tip radius, mm.
+    pub tip_radius: f64,
+    /// Bull nose corner radius, mm.
+    pub corner_radius: f64,
+    pub flutes: u32,
+    /// Cutting length, mm (0: not known).
+    pub flute_length: f64,
+}
+
+impl Default for Geometry {
+    fn default() -> Self {
+        Geometry {
+            kind: ToolKind::EndMill,
+            diameter: 6.35,
+            angle_deg: 90.0,
+            tip_diameter: 0.0,
+            tip_radius: 0.0,
+            corner_radius: 0.0,
+            flutes: 2,
+            flute_length: 0.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+#[derive(Default)]
+pub struct LibTool {
+    /// Stable id: toolpaths refer to it.
+    pub id: String,
+    pub name: String,
+    pub notes: String,
+    pub geometry: Geometry,
+    pub cutting: Vec<Cutting>,
+    pub numbers: Vec<Number>,
+    /// The units its sizes and feeds are shown and typed in (the library keeps mm). Absent: worked
+    /// out from its name, so a "1/4 in" tool is in inches.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub units: Option<crate::setup::JobUnits>,
+}
+
+impl LibTool {
+    /// The units its sizes and feeds are shown in: its own, else inches when its name says so.
+    pub fn units(&self) -> crate::setup::JobUnits {
+        self.units.unwrap_or_else(|| {
+            let n = format!(" {} ", self.name.to_lowercase());
+            if n.contains(" in ") || n.contains('"') || n.contains("inch") { crate::setup::JobUnits::In } else { crate::setup::JobUnits::Mm }
+        })
+    }
+
+    /// The cutting data for a material on a machine: that pair, else that material on any machine,
+    /// else the first entry, else defaults.
+    pub fn cutting_for(&self, material: &str, machine: &str) -> Cutting {
+        let eq = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+        self.cutting
+            .iter()
+            .find(|c| eq(&c.material, material) && eq(&c.machine, machine))
+            .or_else(|| self.cutting.iter().find(|c| eq(&c.material, material)))
+            .or_else(|| self.cutting.first())
+            .cloned()
+            .unwrap_or_default()
+    }
+    pub fn number_on(&self, machine: &str) -> Option<u32> {
+        self.numbers.iter().find(|n| n.machine.eq_ignore_ascii_case(machine)).map(|n| n.number)
+    }
+    /// The engine's tool: this geometry with the cutting data for a material and machine.
+    pub fn tool_for(&self, material: &str, machine: &str) -> Tool {
+        let g = &self.geometry;
+        let c = self.cutting_for(material, machine);
+        Tool {
+            kind: g.kind,
+            diameter: g.diameter,
+            angle_deg: g.angle_deg,
+            tip_diameter: g.tip_diameter,
+            tip_radius: g.tip_radius,
+            corner_radius: g.corner_radius,
+            flutes: g.flutes,
+            flute_length: g.flute_length,
+            feed: c.feed,
+            plunge_feed: c.plunge_feed,
+            rpm: c.rpm,
+            pass_depth: c.pass_depth,
+            stepover: c.stepover,
+            number: self.number_on(machine),
+            library_name: Some(self.name.clone()),
+            material: Some(material.to_string()),
+            power_pct: c.power_pct,
+            passes: c.passes,
+            air_assist: c.air_assist,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+#[derive(Default)]
+pub struct Group {
+    pub name: String,
+    pub tools: Vec<LibTool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Library {
+    pub version: u32,
+    pub materials: Vec<String>,
+    pub machines: Vec<String>,
+    pub groups: Vec<Group>,
+}
+
+impl Default for Library {
+    fn default() -> Self {
+        Library { version: VERSION, materials: Vec::new(), machines: Vec::new(), groups: Vec::new() }
+    }
+}
+
+/// The lookup [`Library::find`] and [`ToolSnapshot::find`] both run, in one implementation so the
+/// two callers cannot drift (the P2.2 review's nit 1): a tool by id, then by name (any case),
+/// then by its number on `machine` — an earlier rule wins over a later one. The rules run in
+/// order, so the tools are materialised once; a library holds dozens of tools, not thousands.
+fn find_tool<'a>(tools: impl Iterator<Item = &'a LibTool>, key: &str, machine: &str) -> Option<&'a LibTool> {
+    let key = key.trim();
+    let tools: Vec<&LibTool> = tools.collect();
+    let by = |f: &dyn Fn(&LibTool) -> bool| tools.iter().copied().find(|t| f(t));
+    by(&|t| t.id == key)
+        .or_else(|| by(&|t| t.name.eq_ignore_ascii_case(key)))
+        .or_else(|| key.trim_start_matches(['T', 't', '#']).parse::<u32>().ok().and_then(|n| by(&|t| t.number_on(machine) == Some(n))))
+}
+
+impl Library {
+    pub fn tools(&self) -> impl Iterator<Item = (&Group, &LibTool)> {
+        self.groups.iter().flat_map(|g| g.tools.iter().map(move |t| (g, t)))
+    }
+    /// A tool by id, by name (any case), or by its number on `machine`.
+    pub fn find(&self, key: &str, machine: &str) -> Option<&LibTool> {
+        find_tool(self.tools().map(|(_, t)| t), key, machine)
+    }
+    pub fn find_mut(&mut self, id: &str) -> Option<&mut LibTool> {
+        self.groups.iter_mut().flat_map(|g| g.tools.iter_mut()).find(|t| t.id == id)
+    }
+    /// An id not yet used, from a name: "6-35-mm-end-mill", then "-2", ...
+    pub fn fresh_id(&self, name: &str) -> String {
+        let base: String = name.to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        let base = base.split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
+        let base = if base.is_empty() { "tool".to_string() } else { base };
+        let taken = |id: &str| self.tools().any(|(_, t)| t.id == id);
+        if !taken(&base) {
+            return base;
+        }
+        (2..).map(|k| format!("{base}-{k}")).find(|id| !taken(id)).unwrap_or(base)
+    }
+    /// Read a library file; an empty or missing file is an empty library.
+    pub fn parse(text: &str) -> Result<Library, RoutingError> {
+        if text.trim().is_empty() {
+            return Ok(Library::default());
+        }
+        let mut lib: Library = serde_json::from_str(text).map_err(|e| RoutingError(format!("the tool library can't be read: {e}")))?;
+        if lib.version > VERSION {
+            return err(format!("the tool library is format {}, newer than this SolidCraft reads ({VERSION})", lib.version));
+        }
+        lib.version = VERSION;
+        Ok(lib)
+    }
+    pub fn to_text(&self) -> String {
+        serde_json::to_string_pretty(self).unwrap_or_default()
+    }
+    pub fn check(&self) -> Result<(), RoutingError> {
+        let mut ids = BTreeSet::new();
+        for (_, t) in self.tools() {
+            if t.name.trim().is_empty() {
+                return err("every tool needs a name");
+            }
+            if !ids.insert(t.id.as_str()) {
+                return err(format!("two tools share the id '{}'", t.id));
+            }
+            let g = &t.geometry;
+            if !(g.diameter > 0.0) {
+                return err(format!("{}: the diameter must be above 0", t.name));
+            }
+            if g.kind == ToolKind::Laser {
+                for c in &t.cutting {
+                    if !(c.feed > 0.0 && c.power_pct > 0.0 && c.power_pct <= 100.0) {
+                        return err(format!(
+                            "{} ({}, {}): a laser needs a speed above 0 and a power above 0 and at most 100%",
+                            t.name, c.material, c.machine
+                        ));
+                    }
+                }
+                continue;
+            }
+            if g.flutes == 0 {
+                return err(format!("{}: it needs at least one flute", t.name));
+            }
+            for c in &t.cutting {
+                if !(c.feed > 0.0 && c.plunge_feed > 0.0 && c.rpm > 0.0 && c.pass_depth > 0.0) {
+                    return err(format!("{} ({}, {}): feeds, speed and pass depth must be above 0", t.name, c.material, c.machine));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Starting values: a common set of router bits, with cutting data for a few materials on one
+/// machine: a hobby router with a 1.5 kW, 24,000 rpm spindle, such as a Onefinity.
+///
+/// Feed = rpm x flutes x chip load, with chip loads at or below the low end of the bit makers'
+/// charts (Amana's, Freud's and SpeTool's, for industrial routers cutting 1 x the diameter deep), since a
+/// hobby gantry flexes more: passes about half the diameter deep in wood, 0.1-0.5 mm in aluminium.
+/// Speeds drop for 1/4 in bits, acrylic and aluminium so the bit cuts chips instead of rubbing
+/// (which melts acrylic and welds aluminium to the flutes); drills run at 8,000 rpm, about the
+/// lowest such a spindle turns. Plunge is about 30% of the feed. They are starting points: check
+/// them against the bit maker's figures and a cut in scrap.
+pub fn starter() -> Library {
+    const MACHINE: &str = "My router";
+    const MATERIALS: [&str; 5] = ["Softwood", "Hardwood", "MDF", "Acrylic", "Aluminium"];
+    // Per material, in MATERIALS' order: (pass depth mm, stepover, rpm, feed, plunge feed mm/min).
+    type Rows = [(f64, f64, f64, f64, f64); 5];
+    let end_mill_18: Rows = [
+        (1.6, 0.4, 18000.0, 2740.0, 800.0),
+        (1.2, 0.4, 18000.0, 2290.0, 640.0),
+        (1.6, 0.4, 18000.0, 3200.0, 960.0),
+        (1.0, 0.4, 16000.0, 2030.0, 500.0),
+        (0.5, 0.3, 12000.0, 610.0, 150.0),
+    ];
+    let end_mill_14: Rows = [
+        (3.2, 0.4, 16000.0, 3660.0, 1000.0),
+        (2.5, 0.4, 16000.0, 3250.0, 900.0),
+        (3.2, 0.4, 16000.0, 4060.0, 1000.0),
+        (2.0, 0.4, 14000.0, 2840.0, 700.0),
+        (0.5, 0.25, 12000.0, 1100.0, 200.0),
+    ];
+    let end_mill_6mm: Rows = [
+        (3.0, 0.4, 16000.0, 3500.0, 1000.0),
+        (2.4, 0.4, 16000.0, 3100.0, 900.0),
+        (3.0, 0.4, 16000.0, 3900.0, 1000.0),
+        (1.9, 0.4, 14000.0, 2700.0, 700.0),
+        (0.5, 0.25, 12000.0, 1050.0, 200.0),
+    ];
+    let ball_18: Rows = [
+        (1.6, 0.1, 18000.0, 3200.0, 1000.0),
+        (1.2, 0.1, 18000.0, 2740.0, 800.0),
+        (1.6, 0.1, 18000.0, 3200.0, 1000.0),
+        (0.8, 0.1, 16000.0, 2030.0, 600.0),
+        (0.3, 0.1, 14000.0, 710.0, 200.0),
+    ];
+    let ball_14: Rows = [
+        (3.2, 0.1, 16000.0, 4060.0, 1000.0),
+        (2.5, 0.1, 16000.0, 3250.0, 900.0),
+        (3.2, 0.1, 16000.0, 4060.0, 1000.0),
+        (1.6, 0.1, 14000.0, 2840.0, 700.0),
+        (0.4, 0.1, 12000.0, 910.0, 200.0),
+    ];
+    let bull_14: Rows = end_mill_14.map(|(d, _, rpm, f, p)| (d, 0.2, rpm, f, p));
+    let tapered: Rows = [
+        (1.5, 0.12, 18000.0, 1370.0, 450.0),
+        (1.0, 0.12, 18000.0, 1200.0, 400.0),
+        (1.5, 0.12, 18000.0, 1370.0, 450.0),
+        (0.5, 0.12, 18000.0, 1000.0, 300.0),
+        (0.2, 0.12, 18000.0, 730.0, 200.0),
+    ];
+    let v_bit: Rows = [
+        (3.0, 0.2, 18000.0, 1830.0, 600.0),
+        (2.0, 0.2, 18000.0, 1650.0, 550.0),
+        (3.0, 0.2, 18000.0, 3000.0, 1000.0),
+        (1.0, 0.2, 16000.0, 1630.0, 500.0),
+        (0.2, 0.2, 12000.0, 610.0, 150.0),
+    ];
+    let engraver: Rows = [
+        (0.5, 0.2, 18000.0, 910.0, 300.0),
+        (0.4, 0.2, 18000.0, 690.0, 230.0),
+        (0.5, 0.2, 18000.0, 910.0, 300.0),
+        (0.3, 0.2, 16000.0, 610.0, 200.0),
+        (0.1, 0.2, 12000.0, 400.0, 100.0),
+    ];
+    // A drill only plunges; its pass depth is a peck: twice the diameter in wood, once in the rest.
+    let drill_3: Rows = [
+        (6.0, 0.4, 8000.0, 810.0, 810.0),
+        (6.0, 0.4, 8000.0, 610.0, 610.0),
+        (6.0, 0.4, 8000.0, 810.0, 810.0),
+        (3.0, 0.4, 8000.0, 610.0, 610.0),
+        (3.0, 0.4, 8000.0, 410.0, 410.0),
+    ];
+    let drill_6: Rows = [
+        (12.0, 0.4, 8000.0, 1220.0, 1220.0),
+        (12.0, 0.4, 8000.0, 1020.0, 1020.0),
+        (12.0, 0.4, 8000.0, 1220.0, 1220.0),
+        (6.0, 0.4, 8000.0, 810.0, 810.0),
+        (6.0, 0.4, 8000.0, 410.0, 410.0),
+    ];
+    let cutting = |rows: Rows| -> Vec<Cutting> {
+        MATERIALS
+            .iter()
+            .zip(rows)
+            .map(|(m, (pass_depth, stepover, rpm, feed, plunge_feed))| Cutting {
+                material: m.to_string(),
+                machine: MACHINE.to_string(),
+                pass_depth,
+                stepover,
+                rpm,
+                feed,
+                plunge_feed,
+                ..Cutting::default()
+            })
+            .collect()
+    };
+    let mut lib = Library {
+        version: VERSION,
+        materials: MATERIALS.iter().map(|m| m.to_string()).collect(),
+        machines: vec![MACHINE.to_string()],
+        groups: Vec::new(),
+    };
+    let mut number = 0;
+    let mut tool = |name: &str, g: Geometry, rows: Rows, notes: &str| {
+        number += 1;
+        LibTool {
+            id: String::new(),
+            name: name.to_string(),
+            notes: notes.to_string(),
+            cutting: cutting(rows),
+            geometry: g,
+            numbers: vec![Number { machine: MACHINE.to_string(), number }],
+            units: None,
+        }
+    };
+    let em = |d: f64, fl: f64| Geometry { kind: ToolKind::EndMill, diameter: d, flutes: 2, flute_length: fl, ..Geometry::default() };
+    let groups = vec![
+        (
+            "End Mills",
+            vec![
+                tool("1/8 in end mill", em(3.175, 12.7), end_mill_18, "2-flute upcut"),
+                tool("1/4 in end mill", em(6.35, 25.4), end_mill_14, "2-flute upcut"),
+                tool("6 mm end mill", em(6.0, 22.0), end_mill_6mm, "2-flute upcut"),
+            ],
+        ),
+        (
+            "Ball Nose",
+            vec![
+                tool(
+                    "1/8 in ball nose",
+                    Geometry { kind: ToolKind::BallNose, diameter: 3.175, flutes: 2, flute_length: 12.7, ..Geometry::default() },
+                    ball_18,
+                    "",
+                ),
+                tool(
+                    "1/4 in ball nose",
+                    Geometry { kind: ToolKind::BallNose, diameter: 6.35, flutes: 2, flute_length: 25.4, ..Geometry::default() },
+                    ball_14,
+                    "",
+                ),
+                tool(
+                    "1/4 in bull nose r1",
+                    Geometry { kind: ToolKind::BullNose, diameter: 6.35, corner_radius: 1.0, flutes: 2, flute_length: 19.0, ..Geometry::default() },
+                    bull_14,
+                    "corner radius 1 mm",
+                ),
+            ],
+        ),
+        (
+            "Tapered Ball Nose",
+            vec![tool(
+                "1/16 in tapered ball nose",
+                Geometry {
+                    kind: ToolKind::TaperedBallNose,
+                    diameter: 6.35,
+                    angle_deg: 7.2,
+                    tip_radius: 0.79375,
+                    flutes: 2,
+                    flute_length: 25.4,
+                    ..Geometry::default()
+                },
+                tapered,
+                "1/32 in tip radius, 3.6 degrees per side, 1/4 in shank",
+            )],
+        ),
+        (
+            "V-Bits",
+            vec![
+                tool(
+                    "60 deg V-bit",
+                    Geometry { kind: ToolKind::VBit, diameter: 12.7, angle_deg: 60.0, flutes: 2, flute_length: 11.0, ..Geometry::default() },
+                    v_bit,
+                    "1/2 in",
+                ),
+                tool(
+                    "90 deg V-bit",
+                    Geometry { kind: ToolKind::VBit, diameter: 12.7, angle_deg: 90.0, flutes: 2, flute_length: 6.35, ..Geometry::default() },
+                    v_bit,
+                    "1/2 in",
+                ),
+            ],
+        ),
+        (
+            "Engraving",
+            vec![tool(
+                "30 deg engraver 0.2 mm tip",
+                Geometry {
+                    kind: ToolKind::VBit,
+                    diameter: 3.175,
+                    angle_deg: 30.0,
+                    tip_diameter: 0.2,
+                    flutes: 1,
+                    flute_length: 5.5,
+                    ..Geometry::default()
+                },
+                engraver,
+                "",
+            )],
+        ),
+        (
+            "Drills",
+            vec![
+                tool(
+                    "3 mm drill",
+                    Geometry { kind: ToolKind::Drill, diameter: 3.0, angle_deg: 118.0, flutes: 2, flute_length: 30.0, ..Geometry::default() },
+                    drill_3,
+                    "",
+                ),
+                tool(
+                    "6 mm drill",
+                    Geometry { kind: ToolKind::Drill, diameter: 6.0, angle_deg: 118.0, flutes: 2, flute_length: 50.0, ..Geometry::default() },
+                    drill_6,
+                    "",
+                ),
+            ],
+        ),
+    ];
+    for (name, tools) in groups {
+        let mut g = Group { name: name.to_string(), tools: Vec::new() };
+        for mut t in tools {
+            t.id = lib.fresh_id(&t.name);
+            g.tools.push(t);
+            // Ids must be unique as tools are added.
+            lib.groups.retain(|x| x.name != name);
+            lib.groups.push(g.clone());
+        }
+    }
+    // A diode laser, for Laser Profile: an xTool D1 Pro's 10 W module cutting 3 mm sheet. Starting
+    // points well short of the maker's figures; a diode doesn't cut clear acrylic or metal.
+    let laser_rows = [("Softwood", 300.0, 2), ("Hardwood", 200.0, 3), ("MDF", 240.0, 3)];
+    let laser = LibTool {
+        id: lib.fresh_id("xTool D1 Pro 10 W laser"),
+        name: "xTool D1 Pro 10 W laser".into(),
+        notes: "Kerf about 0.1 mm. Speeds for 3 mm sheet at full power: check on scrap. Diode lasers don't cut clear acrylic or metal".into(),
+        geometry: Geometry { kind: ToolKind::Laser, diameter: 0.1, flutes: 1, ..Geometry::default() },
+        cutting: laser_rows
+            .iter()
+            .map(|&(m, feed, passes)| Cutting {
+                material: m.into(),
+                machine: MACHINE.into(),
+                feed,
+                power_pct: 100.0,
+                passes,
+                air_assist: true,
+                ..Cutting::default()
+            })
+            .collect(),
+        numbers: vec![Number { machine: MACHINE.to_string(), number: 90 }],
+        units: Some(crate::setup::JobUnits::Mm),
+    };
+    lib.groups.push(Group { name: "Lasers".into(), tools: vec![laser] });
+    lib
+}
+
+/// The design's copy of the library tools its toolpaths use (plan §5.1's `RoutingJob.tools`),
+/// kept as the library holds them — geometry plus cutting data per material and machine, and
+/// tool numbers per machine — so the design stays complete without the library file. Upstream
+/// copied its whole library into the design's metadata; natively the design keeps the tools it
+/// uses, and the commands (P4) copy a library entry in when a toolpath picks it. P3.1 stores a
+/// snapshot in `Document.routing`.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, Default)]
+#[serde(default)]
+pub struct ToolSnapshot {
+    /// The library the tools were copied from (`Setup.library`), when they came from one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library: Option<String>,
+    pub tools: Vec<LibTool>,
+}
+
+impl ToolSnapshot {
+    /// A tool by id, by name (any case), or by its number on `machine`: the same lookup as
+    /// [`Library::find`], so code that reads either finds a tool the same way.
+    pub fn find(&self, key: &str, machine: &str) -> Option<&LibTool> {
+        find_tool(self.tools.iter(), key, machine)
+    }
+}
+
+/// The job's material and machine: the setup's (spelled as the database spells them), else the
+/// database's first.
+pub fn job_context(lib: &Library, setup: &crate::setup::Setup) -> (String, String) {
+    let pick = |chosen: &Option<String>, names: &[String]| match chosen {
+        Some(c) => names.iter().find(|n| n.eq_ignore_ascii_case(c)).cloned().unwrap_or_else(|| c.clone()),
+        None => names.first().cloned().unwrap_or_default(),
+    };
+    (pick(&setup.material_name, &lib.materials), pick(&setup.machine_name, &lib.machines))
+}
+
+/// `tool` with the feeds and speed of the job's material, when it came from the Tool Database
+/// for another material: a toolpath made for MDF, exported for a job in hardwood, takes the
+/// hardwood feeds. A tool whose feeds are already the job material's keeps its own (an edit made
+/// in the toolpath's form stays). Returns whether it changed.
+pub fn feeds_for_job(tool: &mut Tool, lib: &Library, setup: &crate::setup::Setup) -> bool {
+    let (material, machine) = job_context(lib, setup);
+    let Some(made_for) = tool.material.as_deref() else { return false };
+    if material.is_empty() || made_for.eq_ignore_ascii_case(&material) {
+        return false;
+    }
+    let key = tool.library_name.clone().or_else(|| tool.number.map(|n| format!("T{n}")));
+    let Some(lt) = key.and_then(|k| lib.find(&k, &machine)) else { return false };
+    let c = lt.cutting_for(&material, &machine);
+    tool.feed = c.feed;
+    tool.plunge_feed = c.plunge_feed;
+    tool.rpm = c.rpm;
+    if tool.kind == ToolKind::Laser {
+        tool.power_pct = c.power_pct;
+    }
+    tool.material = Some(material);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::float_cmp)]
+
+    use super::*;
+    use crate::setup::{JobUnits, Setup};
+
+    /// Port of upstream's `starter_library_is_valid_and_round_trips`.
+    #[test]
+    fn starter_library_is_valid_and_round_trips() {
+        let lib = starter();
+        lib.check().unwrap();
+        assert!(lib.tools().count() >= 10);
+        let again = Library::parse(&lib.to_text()).unwrap();
+        assert_eq!(again, lib);
+        assert_eq!(Library::parse("").unwrap(), Library::default());
+        assert!(Library::parse(r#"{"version": 99}"#).is_err());
+    }
+
+    /// Port of upstream's `tools_are_found_by_id_name_or_number`.
+    #[test]
+    fn tools_are_found_by_id_name_or_number() {
+        let lib = starter();
+        let t = lib.find("1/4 in end mill", "My router").unwrap();
+        assert_eq!(lib.find(&t.id, "x").unwrap().name, t.name);
+        let n = t.number_on("My router").unwrap();
+        assert_eq!(lib.find(&format!("T{n}"), "My router").unwrap().id, t.id);
+        assert!(lib.find("T999", "My router").is_none());
+        // Cutting data follows the material, falling back to the first.
+        let hard = t.tool_for("Hardwood", "My router");
+        let soft = t.tool_for("softwood", "Other machine");
+        assert!(hard.feed < soft.feed, "{} {}", hard.feed, soft.feed);
+        assert_eq!(hard.number, Some(n));
+        assert_eq!(hard.name(), "1/4 in end mill");
+        // Chip load: feed / (rpm x flutes).
+        let cl = hard.chip_load().unwrap();
+        assert!((cl - hard.feed / (hard.rpm * 2.0)).abs() < 1e-12);
+    }
+
+    /// Port of upstream's `a_tool_shows_its_own_units`.
+    #[test]
+    fn a_tool_shows_its_own_units() {
+        let lib = starter();
+        let quarter = lib.tools().find(|(_, t)| t.name == "1/4 in end mill").map(|(_, t)| t.clone()).unwrap();
+        assert_eq!(quarter.units(), JobUnits::In);
+        let six = lib.tools().find(|(_, t)| t.name == "6 mm end mill").map(|(_, t)| t.clone()).unwrap();
+        assert_eq!(six.units(), JobUnits::Mm);
+        let set = LibTool { units: Some(JobUnits::Mm), ..quarter };
+        assert_eq!(set.units(), JobUnits::Mm);
+    }
+
+    /// Port of upstream's `the_starter_set_has_its_own_speeds_per_tool_and_material`.
+    #[test]
+    fn the_starter_set_has_its_own_speeds_per_tool_and_material() {
+        let lib = starter();
+        let row = |tool: &str, material: &str| lib.find(tool, "My router").unwrap().cutting_for(material, "My router");
+        // Drills run at a spindle's lowest speed, not a router's 18,000 rpm.
+        assert_eq!(row("3 mm drill", "Hardwood").rpm, 8000.0);
+        assert_eq!(row("6 mm drill", "MDF").plunge_feed, 1220.0);
+        for (_, t) in lib.tools().filter(|(_, t)| t.geometry.kind != ToolKind::Laser) {
+            let soft = row(&t.name, "Softwood");
+            let al = row(&t.name, "Aluminium");
+            assert!(al.feed < soft.feed && al.pass_depth < soft.pass_depth, "{}: aluminium is cut gently", t.name);
+            assert!(row(&t.name, "Acrylic").rpm <= soft.rpm, "{}", t.name);
+        }
+        // Speeds differ: the old formula ran everything at 18,000 rpm.
+        let speeds: BTreeSet<u64> = lib.tools().flat_map(|(_, t)| t.cutting.iter().map(|c| c.rpm as u64)).collect();
+        assert!(speeds.len() >= 4, "{speeds:?}");
+    }
+
+    /// Port of upstream's `an_export_for_another_material_takes_its_feeds_and_speed` (the
+    /// `feeds_for_job` half; its metadata-copy half is the snapshot round-trip below).
+    #[test]
+    fn an_export_for_another_material_takes_its_feeds_and_speed() {
+        let lib = starter();
+        let machine = lib.machines[0].clone();
+        let lt = lib
+            .tools()
+            .map(|(_, t)| t)
+            .find(|t| t.cutting.iter().any(|c| c.material == "MDF") && t.cutting.iter().any(|c| c.material == "Hardwood"))
+            .unwrap();
+        let made = lt.tool_for("MDF", &machine);
+        assert_eq!(made.material.as_deref(), Some("MDF"));
+        let hard = lt.cutting_for("Hardwood", &machine);
+        let setup = |m: &str| Setup { material_name: Some(m.into()), library: Some("shop".into()), ..Setup::default() };
+
+        // Another material: its feeds, plunge and speed; the shape stays.
+        let mut t = made.clone();
+        assert!(feeds_for_job(&mut t, &lib, &setup("hardwood")));
+        assert_eq!((t.feed, t.plunge_feed, t.rpm), (hard.feed, hard.plunge_feed, hard.rpm));
+        assert_eq!((t.pass_depth, t.diameter), (made.pass_depth, made.diameter));
+        assert_eq!(t.material.as_deref(), Some("Hardwood"));
+
+        // The same material: the toolpath's own values, edits and all.
+        let mut edited = made.clone();
+        edited.feed = 1234.0;
+        assert!(!feeds_for_job(&mut edited, &lib, &setup("mdf")));
+        assert_eq!(edited.feed, 1234.0);
+
+        // A tool not from the database, or from before tools recorded their material, is left alone.
+        let mut own = made.clone();
+        own.material = None;
+        assert!(!feeds_for_job(&mut own, &lib, &setup("Hardwood")));
+        assert_eq!(own.feed, made.feed);
+    }
+
+    /// The design's copy of its tools round-trips through the document data, and finds a tool
+    /// the way the library does (upstream's `copy_in` half, natively).
+    #[test]
+    fn a_design_keeps_the_tools_its_toolpaths_use() {
+        let lib = starter();
+        let lt = lib.find("1/4 in end mill", "My router").unwrap().clone();
+        let snap = ToolSnapshot { library: Some("shop".into()), tools: vec![lt.clone()] };
+        // Found by id, by name in any case, or by its number on the machine.
+        assert_eq!(snap.find(&lt.id, "My router").unwrap(), &lt);
+        assert_eq!(snap.find("1/4 IN END MILL", "My router").unwrap().id, lt.id);
+        assert_eq!(snap.find(&format!("T{}", lt.number_on("My router").unwrap()), "My router").unwrap().id, lt.id);
+        assert!(snap.find("T999", "My router").is_none());
+        // Through the document, and back.
+        let text = serde_json::to_string(&snap).unwrap();
+        assert_eq!(serde_json::from_str::<ToolSnapshot>(&text).unwrap(), snap);
+        // A design with no routing tools reads an empty snapshot (additive fields default).
+        assert_eq!(serde_json::from_str::<ToolSnapshot>("{}").unwrap(), ToolSnapshot::default());
+    }
+
+    /// A Carvepath file carries its laser tools; this format reads them (tooldb's seven-kind
+    /// list cannot, which is tooldb's limit). D4 parks the laser toolpaths, not the file.
+    #[test]
+    fn a_carvepath_laser_entry_reads() {
+        let text = r#"{
+            "version": 1,
+            "materials": ["MDF"],
+            "machines": ["My router"],
+            "groups": [{
+                "name": "Lasers",
+                "tools": [{
+                    "id": "diode",
+                    "name": "diode laser",
+                    "geometry": { "kind": "laser", "diameter": 0.1, "flutes": 1 },
+                    "cutting": [{ "material": "MDF", "machine": "My router", "feed": 240.0, "power_pct": 100.0, "passes": 3 }]
+                }]
+            }]
+        }"#;
+        let lib = Library::parse(text).unwrap();
+        lib.check().unwrap();
+        let t = lib.find("diode", "My router").unwrap();
+        assert_eq!(t.geometry.kind, ToolKind::Laser);
+        let tool = t.tool_for("MDF", "My router");
+        assert!(tool.is_laser());
+        assert_eq!((tool.feed, tool.power_pct, tool.passes), (240.0, 100.0, 3));
+    }
+
+    /// `fresh_id` slugs a name and keeps ids unique; `find_mut` reaches a tool by id.
+    #[test]
+    fn ids_come_from_names_and_stay_unique() {
+        let mut lib = Library::default();
+        assert_eq!(lib.fresh_id("6 mm Upcut!"), "6-mm-upcut");
+        assert_eq!(lib.fresh_id("   "), "tool");
+        let add = |lib: &mut Library, name: &str| {
+            let id = lib.fresh_id(name);
+            lib.groups.push(Group { name: "G".into(), tools: vec![LibTool { id: id.clone(), name: name.into(), ..LibTool::default() }] });
+            id
+        };
+        assert_eq!(add(&mut lib, "6 mm Upcut!"), "6-mm-upcut");
+        assert_eq!(add(&mut lib, "6 mm Upcut!"), "6-mm-upcut-2");
+        assert_eq!(lib.find_mut("6-mm-upcut-2").unwrap().name, "6 mm Upcut!");
+        assert!(lib.find_mut("no-such-id").is_none());
+    }
+
+    /// `check` refuses what a machine cannot run, with upstream's messages.
+    #[test]
+    fn check_refuses_what_it_cannot_cut() {
+        let tool = |g: Geometry| LibTool { id: "t".into(), name: "T".into(), geometry: g, ..LibTool::default() };
+        let cut = |feed: f64| Cutting { feed, ..Cutting::default() };
+        let lib = |tools: Vec<LibTool>| Library { groups: vec![Group { name: "G".into(), tools }], ..Library::default() };
+
+        assert!(lib(vec![tool(Geometry::default())]).check().is_ok());
+        assert_eq!(lib(vec![LibTool { name: "  ".into(), ..tool(Geometry::default()) }]).check().unwrap_err().0, "every tool needs a name");
+        assert_eq!(lib(vec![tool(Geometry::default()), tool(Geometry::default())]).check().unwrap_err().0, "two tools share the id 't'");
+        assert_eq!(lib(vec![tool(Geometry { diameter: 0.0, ..Geometry::default() })]).check().unwrap_err().0, "T: the diameter must be above 0");
+        assert_eq!(lib(vec![tool(Geometry { flutes: 0, ..Geometry::default() })]).check().unwrap_err().0, "T: it needs at least one flute");
+        assert_eq!(
+            lib(vec![LibTool { cutting: vec![cut(0.0)], ..tool(Geometry::default()) }]).check().unwrap_err().0,
+            "T (, ): feeds, speed and pass depth must be above 0"
+        );
+        // A laser: no flute count, but a speed and a power.
+        let laser = tool(Geometry { kind: ToolKind::Laser, diameter: 0.1, flutes: 0, ..Geometry::default() });
+        let powered = |feed: f64, power: f64| Cutting { feed, power_pct: power, ..Cutting::default() };
+        assert!(lib(vec![LibTool { cutting: vec![powered(240.0, 80.0)], ..laser.clone() }]).check().is_ok());
+        assert_eq!(
+            lib(vec![LibTool { cutting: vec![cut(240.0)], ..laser.clone() }]).check().unwrap_err().0,
+            "T (, ): a laser needs a speed above 0 and a power above 0 and at most 100%"
+        );
+        assert_eq!(
+            lib(vec![LibTool { cutting: vec![powered(0.0, 80.0)], ..laser }]).check().unwrap_err().0,
+            "T (, ): a laser needs a speed above 0 and a power above 0 and at most 100%"
+        );
+    }
+}
