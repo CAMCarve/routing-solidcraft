@@ -1,0 +1,132 @@
+//! What a toolpath cuts, by persistent reference (decision D2): the design saves references, not
+//! geometry, and the toolpath follows the design by them — the way welds name their picks. A
+//! reference is the identity data only — a sketch feature's id with the curve ids of the profiles
+//! or curves picked, or a body's name; finding what a reference names now is the document's
+//! (`doc`'s `routing_follow`), and a reference that can't be found is said, never quietly moved
+//! onto something else.
+//!
+//! Profiles are picked by the curve ids bounding each one's outer loop, the way sheet metal's
+//! `ProfileSel::Curves` does (`doc`'s `profile_refs`): content, not position, so a pick survives
+//! reorders and parameter edits. Carvepath picked by profile index (its `ToolpathDef::profiles`,
+//! `crates/engine/src/job.rs` at `78e6a0c`), which an edit that reorders the profiles breaks; the
+//! curve-id set is the native form of the same pick.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{RoutingError, err};
+
+/// The most profiles one source may pick. Bounded as sheet metal's profile selections are: a file
+/// is hostile input, and a pick list is read straight from it.
+pub const MAX_LOOPS: usize = 64;
+
+/// The most curve ids one picked profile may name. The same bound sheet metal's curve picks carry
+/// (`doc`'s `profile_refs`): past it a repeated or excessive id list is refused, not resolved.
+pub const MAX_CURVES_PER_LOOP: usize = 512;
+
+/// What one toolpath cuts, by persistent reference (D2). A toolpath holds a list of them; which
+/// reference resolves to what now, and what happens when it does not, is `doc`'s
+/// (`crate::routing_follow`'s `SourceStatus`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum SourceRef {
+    /// A sketch's closed profiles: the sketch feature's id, and for each picked profile the ids of
+    /// the curves bounding its outer loop. An empty pick list is every closed profile of the
+    /// sketch, as Carvepath's was. Content-based: it survives the sketch's reordering and edits,
+    /// and a curve deleted from it is lost, never retargeted onto another profile.
+    Profiles { sketch: u64, loops: Vec<Vec<String>> },
+    /// Specific sketch curves by id — open lines for Fluting and Quick Engrave. Curve ids survive
+    /// solves, parameter edits and splits; deleting the curve loses the id for good.
+    Curves { sketch: u64, curves: Vec<String> },
+    /// A body, by its name in the model (3D toolpaths cut the model, as Carvepath's did through
+    /// its `sketch` field). A cut that splits the body makes the source ambiguous — the pieces are
+    /// offered, never taken by themselves, the welds' rule for a split face — until `seen_pieces`
+    /// answers for every piece (P4's re-pick command fills it, or the user adds a piece as a
+    /// source of its own). A renamed body is lost until the source is picked again, the way a
+    /// weld's part is.
+    Body {
+        name: String,
+        /// The split pieces the user has already answered for, by their names: a piece not here
+        /// keeps the source ambiguous, so a later split is caught too. Skipped when empty.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        seen_pieces: Vec<String>,
+    },
+}
+
+impl SourceRef {
+    /// Whether this reference is within the bounds a loaded file must stay inside: the pick lists
+    /// are bounded as the design's other lists are, so a hostile file cannot make the resolver
+    /// walk an unbounded list. Called from the design's load path (`doc`'s routing section).
+    pub fn validate(&self) -> Result<(), RoutingError> {
+        match self {
+            SourceRef::Profiles { loops, .. } => {
+                if loops.len() > MAX_LOOPS {
+                    return err(format!("a source picks {} profiles; the most is {MAX_LOOPS}", loops.len()));
+                }
+                for curves in loops {
+                    if curves.len() > MAX_CURVES_PER_LOOP {
+                        return err(format!("a source's picked profile names {} curves; the most is {MAX_CURVES_PER_LOOP}", curves.len()));
+                    }
+                }
+            }
+            SourceRef::Curves { curves, .. } => {
+                if curves.len() > MAX_CURVES_PER_LOOP {
+                    return err(format!("a source picks {} curves; the most is {MAX_CURVES_PER_LOOP}", curves.len()));
+                }
+            }
+            SourceRef::Body { seen_pieces, .. } => {
+                if seen_pieces.len() > MAX_LOOPS {
+                    return err(format!("a source answers for {} split pieces; the most is {MAX_LOOPS}", seen_pieces.len()));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+    use serde_json::from_value;
+
+    use super::*;
+
+    #[test]
+    fn a_source_round_trips_through_its_type_tag() {
+        let sources = vec![
+            SourceRef::Profiles { sketch: 7, loops: vec![vec!["c1".to_string(), "c2".into()], vec![]] },
+            SourceRef::Curves { sketch: 7, curves: vec!["l1".into()] },
+            SourceRef::Body { name: "Body1".into(), seen_pieces: vec![] },
+        ];
+        let text = serde_json::to_string(&sources).unwrap();
+        // The tag says the variant; the ids and names ride as they are. An empty seen_pieces
+        // saves no field, the way an empty sources list does.
+        assert!(text.contains(r#""type":"profiles""#), "{text}");
+        assert!(text.contains(r#""type":"curves""#), "{text}");
+        assert!(text.contains(r#""type":"body""#), "{text}");
+        assert!(!text.contains("seen_pieces"), "{text}");
+        assert_eq!(from_value::<Vec<SourceRef>>(serde_json::from_str(&text).unwrap()).unwrap(), sources);
+    }
+
+    #[test]
+    fn an_unknown_source_type_is_refused() {
+        let err = from_value::<SourceRef>(serde_json::json!({"type": "nonsense", "sketch": 1})).unwrap_err();
+        assert!(!err.to_string().is_empty());
+    }
+
+    #[test]
+    fn a_source_past_its_bounds_is_refused() {
+        let ok = SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into(); MAX_CURVES_PER_LOOP]; MAX_LOOPS] };
+        ok.validate().unwrap();
+        let too_many_loops = SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into()]; MAX_LOOPS + 1] };
+        assert!(too_many_loops.validate().unwrap_err().to_string().contains("profiles"));
+        let too_many_curves = SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into(); MAX_CURVES_PER_LOOP + 1]] };
+        assert!(too_many_curves.validate().unwrap_err().to_string().contains("curves"));
+        let too_many_curve_picks = SourceRef::Curves { sketch: 1, curves: vec!["l1".into(); MAX_CURVES_PER_LOOP + 1] };
+        assert!(too_many_curve_picks.validate().unwrap_err().to_string().contains("curves"));
+        SourceRef::Body { name: "Body1".into(), seen_pieces: vec![] }.validate().unwrap();
+        let too_many_pieces = SourceRef::Body { name: "Body1".into(), seen_pieces: vec!["p".into(); MAX_LOOPS + 1] };
+        assert!(too_many_pieces.validate().unwrap_err().to_string().contains("pieces"));
+        let answered = SourceRef::Body { name: "Body1".into(), seen_pieces: vec!["Plate".into(), "Plate (2)".into()] };
+        answered.validate().unwrap();
+    }
+}
