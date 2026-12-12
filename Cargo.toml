@@ -123,6 +123,9 @@ solidcore-nurbs = { path = "solidcore/crates/solidcore-nurbs" }
 # Geometry as data (solidcore's layers §1, "Record"): the B-rep record, its structural validation
 # and the native body file. Vendored with solidcore, in the same subtree.
 solidcore-record = { path = "solidcore/crates/solidcore-record" }
+# The toolpath maths (offsets, arcs, estimates): all of Routing's geometry lives here, the feature
+# crate keeps only the choices (solidcraft-layers).
+solidcore-toolpath = { path = "solidcore/crates/solidcore-toolpath" }
 # The modelling layer (solidcore's layers §1, "Ops"): the record-level calls SolidCraft makes into the
 # kernel, converting through solidcore-convert.
 solidcore-ops = { path = "solidcore/crates/solidcore-ops" }

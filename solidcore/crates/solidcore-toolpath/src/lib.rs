@@ -23,7 +23,9 @@
 //! with [`PrismSpec`], [`inlay`] with [`InlaySpec`] and [`inlay_male_regions`] (the pocket and
 //! the plug), [`joined_by_travel`] (passes to the one line the machine draws),
 //! [`with_direction_ticks`] (direction ticks to draw into a pass), [`fit_arc`] (the longest arc
-//! on a run of points, its G2/G3 way from the turning sense), [`simplify_indices`] with
+//! on a run of points, its G2/G3 way from the turning sense) with [`arc_offsets`] (the arc's I
+//! and J, the centre from the start) and [`straight_down`] (whether a move goes straight down,
+//! the writer's plunge), [`simplify_indices`] with
 //! [`dist_to_segment`] (the indices a chord covers, and the point-to-segment distance),
 //! [`distance_to_loops`], and the 3D pieces: [`Cutter`] with [`CutterShape`] (a cutter's exact
 //! profile), [`Heightmap`] with [`ReliefSource`] and [`GridSpec`] (a model sampled from above,
@@ -63,7 +65,7 @@ mod thread;
 mod toolpath;
 mod vcarve;
 
-pub use arcs::{fit_arc, ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM};
+pub use arcs::{arc_offsets, fit_arc, ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM};
 pub use chamfer::{chamfer, chamfer_depth, ChamferError, ChamferSpec, VBitError, VBitSpec};
 pub use curve::{
     chain_loop, chain_paths, dist_to_segment, flatten, simplify, simplify_indices, ChainError, Path,
@@ -101,5 +103,5 @@ pub use tabs::{
     apply_ramped_tabs, apply_tabs, ring_length, tab_centres, tab_intervals, tab_slope, TabShape,
 };
 pub use thread::{thread_mill, ThreadError, ThreadSpec};
-pub use toolpath::{Move, Pass, Toolpath};
+pub use toolpath::{straight_down, Move, Pass, Toolpath};
 pub use vcarve::{vcarve_regions, VCarveError, VCarveResult, VCarveSpec, VCarveStats};
