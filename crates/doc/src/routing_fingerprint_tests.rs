@@ -1,0 +1,354 @@
+//! Fingerprints of a toolpath's inputs (P3.3): what counts as a change and what doesn't. The
+//! rules are Carvepath's oracle test `a_toolpath_is_out_of_date_when_its_sketch_body_or_setup_changes`
+//! (`crates/engine/tests/job.rs` at `78e6a0c`), ported: solver noise below 0.1 µm and the solver's
+//! flags don't count, a moved curve, a changed setup, a gone source do — and the plan's widening
+//! over Carvepath, that the toolpath's own parameters and tool are in the fingerprint too (the
+//! plugin recomputed on every edit, so its fingerprint never carried them).
+
+use cad_values::Vec2;
+use serde_json::json;
+use solidcraft_feature_routing::{
+    Fingerprint, JobSetup, Kind, MachineSetup, ProfileParams, RoughParams, Setup, SourceRef, Tool, ToolpathDef, ToolpathId,
+};
+use solidcraft_sketch::{CurveKind, Sketch};
+
+use super::{ToolpathState, fingerprint, toolpath_state};
+use crate::routing_follow::{SourceStatus, source_status};
+use crate::{Document, FeatureKind, Model, ModelState, PlaneRef};
+
+/// A design with two sketches on the origin plane, each with its own circles: the first holds
+/// `c1` at the origin with radius 10 and `c2` at (40, 0) with radius 8 (the routing_follow tests'
+/// sketch); the second holds `x1` at (200, 0) with radius 5, an edit elsewhere for the tests.
+fn two_sketches() -> (Document, u64) {
+    let mut doc = Document::new("Stamped");
+    let mut sk = Sketch::new();
+    sk.add_circle(Vec2::new(0.0, 0.0), 10.0, None, Some("c1")).unwrap();
+    sk.add_circle(Vec2::new(40.0, 0.0), 8.0, None, Some("c2")).unwrap();
+    let id = doc.add_feature(FeatureKind::Sketch { plane: PlaneRef::Origin { name: "XY".into() }, sketch: sk }, Some("Sketch1")).unwrap();
+    let mut sk = Sketch::new();
+    sk.add_circle(Vec2::new(200.0, 0.0), 5.0, None, Some("x1")).unwrap();
+    doc.add_feature(FeatureKind::Sketch { plane: PlaneRef::Origin { name: "XY".into() }, sketch: sk }, Some("Sketch2")).unwrap();
+    (doc, id)
+}
+
+/// The design read back and evaluated: the model at the end of its timeline, every feature solved.
+fn evaluated(doc: &Document) -> Model {
+    let doc = crate::format::read(&doc.to_json()).unwrap();
+    let mut model = Model::new();
+    model.evaluate(&doc);
+    assert!(model.results.iter().all(|r| r.error.is_none()), "{:?}", model.results.iter().filter_map(|r| r.error.as_ref()).collect::<Vec<_>>());
+    model
+}
+
+/// The sketch feature `sketch`'s mutable model, or a panic naming why it is not one.
+fn sketch_of(doc: &mut Document, sketch: u64) -> &mut Sketch {
+    let feature = doc.feature_mut(sketch).unwrap();
+    let FeatureKind::Sketch { sketch, .. } = &mut feature.kind else {
+        panic!("feature {sketch} is not a sketch");
+    };
+    sketch
+}
+
+/// The sketch's circle `id` grown to `r`, its id kept: a parameter edit at the document level.
+fn edit_circle(doc: &mut Document, sketch: u64, id: &str, r: f64) {
+    let sk = sketch_of(doc, sketch);
+    let i = sk.curve_index(id).unwrap();
+    let CurveKind::Circle { c, .. } = &sk.curves[i].kind else {
+        panic!("{id} is not a circle");
+    };
+    let c = *c;
+    sk.curves[i].kind = CurveKind::Circle { c, r };
+}
+
+/// The sketch's curve `id` deleted, its id gone for good.
+fn delete_curve(doc: &mut Document, sketch: u64, id: &str) {
+    let sk = sketch_of(doc, sketch);
+    let i = sk.curve_index(id).unwrap();
+    sk.remove_curves(&[i]);
+}
+
+/// A plate 40 by 20 by 10 named `Plate`, the routing_follow tests' box, with its feature id back.
+fn plate(doc: &mut Document) -> u64 {
+    let kind: FeatureKind = serde_json::from_value(
+        json!({"type": "box", "corner": ["0", "0", "0"], "length": "40", "width": "20", "height": "10", "operation": "new_body"}),
+    )
+    .unwrap();
+    let id = doc.add_feature(kind, Some("Plate")).unwrap();
+    if let Some(f) = doc.features.iter_mut().find(|f| f.name == "Plate") {
+        f.body_names = vec!["Plate".to_string()];
+    }
+    id
+}
+
+/// A profile toolpath cutting `c1` of `sketch`, at a depth and with a bit of its own, so a
+/// parameter or tool edit has something to change.
+fn profile_toolpath(sketch: u64) -> ToolpathDef {
+    ToolpathDef {
+        id: ToolpathId(1),
+        name: "Profile 1".into(),
+        sources: vec![SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]] }],
+        inputs: None,
+        kind: Kind::Profile(ProfileParams { depth: 6.0, tool: Tool { diameter: 6.0, ..Default::default() }, ..Default::default() }),
+    }
+}
+
+/// A 3D roughing toolpath cutting the body `Plate`.
+fn rough_toolpath() -> ToolpathDef {
+    ToolpathDef {
+        id: ToolpathId(2),
+        name: "Roughing".into(),
+        sources: vec![SourceRef::Body { name: "Plate".into(), seen_pieces: vec![] }],
+        inputs: None,
+        kind: Kind::Roughing3d(RoughParams::default()),
+    }
+}
+
+/// The setups the tests compute under: an 18 mm job, no machine half saved yet.
+fn setup() -> Setup {
+    Setup { job: Some(JobSetup { thickness: 18.0, ..Default::default() }), ..Default::default() }
+}
+
+/// The toolpath's fingerprint as it stands now — what P4.4 saves when a computation finishes.
+fn computed(state: &ModelState, setup: &Setup, def: &ToolpathDef) -> Fingerprint {
+    fingerprint(state, setup, def).unwrap_or_else(|why| panic!("the fingerprint should compute: {why}"))
+}
+
+/// The toolpath with its fingerprint saved, as a computed toolpath is.
+fn with_inputs(state: &ModelState, setup: &Setup, def: &ToolpathDef) -> ToolpathDef {
+    let mut def = def.clone();
+    def.inputs = Some(computed(state, setup, &def));
+    def
+}
+
+#[test]
+fn an_unrelated_edit_leaves_the_toolpath_up_to_date() {
+    let (mut doc, sketch) = two_sketches();
+    let model = evaluated(&doc);
+    let def = with_inputs(&model.state(), &setup(), &profile_toolpath(sketch));
+    let state = model.state();
+    assert_eq!(toolpath_state(&doc, &state, &setup(), &def), ToolpathState::UpToDate);
+    // The same inputs always give the same digest, across calls.
+    assert_eq!(computed(&state, &setup(), &def), computed(&state, &setup(), &def));
+    // The edits: the other sketch's curve grown, and an unrelated body made. Neither is what the
+    // toolpath cuts, and neither is in the sketch its source names.
+    let other = doc.features.iter().find(|f| f.name == "Sketch2").map(|f| f.id).unwrap();
+    let sk = sketch_of(&mut doc, other);
+    let i = sk.curve_index("x1").unwrap();
+    if let CurveKind::Circle { c, .. } = &sk.curves[i].kind {
+        let c = *c;
+        sk.curves[i].kind = CurveKind::Circle { c, r: 6.0 };
+    }
+    plate(&mut doc);
+    let model = evaluated(&doc);
+    let state = model.state();
+    assert_eq!(toolpath_state(&doc, &state, &setup(), &def), ToolpathState::UpToDate, "an edit elsewhere in the design must not stale the toolpath");
+}
+
+#[test]
+fn moving_a_picked_curve_makes_it_stale() {
+    let (mut doc, sketch) = two_sketches();
+    let model = evaluated(&doc);
+    let def = with_inputs(&model.state(), &setup(), &profile_toolpath(sketch));
+    // The oracle's 1 mm move: the circle grows, its id kept.
+    edit_circle(&mut doc, sketch, "c1", 11.0);
+    let model = evaluated(&doc);
+    let state = model.state();
+    assert_eq!(toolpath_state(&doc, &state, &setup(), &def), ToolpathState::Stale);
+    assert_ne!(computed(&state, &setup(), &def), def.inputs.clone().unwrap(), "what changed is what the fingerprint is taken of");
+    // The source is still found: the edit moved geometry, it did not lose the pick.
+    assert_eq!(source_status(&doc, &state, &def.sources[0]), SourceStatus::Found);
+}
+
+#[test]
+fn solver_noise_and_flags_do_not_count() {
+    let (mut doc, sketch) = two_sketches();
+    let model = evaluated(&doc);
+    let def = with_inputs(&model.state(), &setup(), &profile_toolpath(sketch));
+    // The oracle's noise rule: a move far below a micron is solver noise, not a change (the
+    // quantum is 0.1 µm, Carvepath's `settled`).
+    edit_circle(&mut doc, sketch, "c1", 10.0 + 1e-9);
+    let model = evaluated(&doc);
+    let state = model.state();
+    assert_eq!(toolpath_state(&doc, &state, &setup(), &def), ToolpathState::UpToDate, "a 1e-9 mm move is below the quantum");
+    // And the solver's flags: marking every point fixed changes no geometry, and the flags are
+    // dropped from the fingerprint at any depth.
+    let sk = sketch_of(&mut doc, sketch);
+    for p in sk.points.iter_mut() {
+        p.fixed = true;
+    }
+    let model = evaluated(&doc);
+    let state = model.state();
+    assert_eq!(toolpath_state(&doc, &state, &setup(), &def), ToolpathState::UpToDate, "a flag is not geometry");
+}
+
+#[test]
+fn a_setup_change_makes_it_stale() {
+    let (doc, sketch) = two_sketches();
+    let model = evaluated(&doc);
+    let def = with_inputs(&model.state(), &setup(), &profile_toolpath(sketch));
+    // The oracle's setup rule: the material gets thinner.
+    let mut thinner = setup();
+    thinner.job.as_mut().unwrap().thickness = 12.0;
+    assert_eq!(toolpath_state(&doc, &model.state(), &thinner, &def), ToolpathState::Stale);
+    // The machine's safe height, and the material the job is cut in (which picks the tools'
+    // cutting data) are setups too.
+    let mut higher = setup();
+    higher.machine = Some(MachineSetup { safe_z: 5.0, ..Default::default() });
+    assert_eq!(toolpath_state(&doc, &model.state(), &higher, &def), ToolpathState::Stale);
+    let mut mdf = setup();
+    mdf.material_name = Some("MDF".into());
+    assert_eq!(toolpath_state(&doc, &model.state(), &mdf, &def), ToolpathState::Stale);
+    // The same setups as when it was computed: up to date.
+    assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &def), ToolpathState::UpToDate);
+}
+
+#[test]
+fn a_parameter_or_tool_change_makes_it_stale() {
+    let (doc, sketch) = two_sketches();
+    let model = evaluated(&doc);
+    let def = with_inputs(&model.state(), &setup(), &profile_toolpath(sketch));
+    // The plan's widening over Carvepath: the toolpath's own parameters and bit are inputs of
+    // its computation, and the native compute is a background job, so an edit must stale it.
+    let mut deeper = def.clone();
+    match &mut deeper.kind {
+        Kind::Profile(p) => p.depth = 7.0,
+        _ => panic!("not a profile"),
+    }
+    assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &deeper), ToolpathState::Stale);
+    let mut smaller = def.clone();
+    match &mut smaller.kind {
+        Kind::Profile(p) => p.tool.diameter = 3.0,
+        _ => panic!("not a profile"),
+    }
+    assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &smaller), ToolpathState::Stale);
+}
+
+#[test]
+fn a_rename_does_not_stale() {
+    let (doc, sketch) = two_sketches();
+    let model = evaluated(&doc);
+    let def = with_inputs(&model.state(), &setup(), &profile_toolpath(sketch));
+    // Native's stable id makes the rename inert: the fingerprint is taken of the inputs, and the
+    // name is not one (Carvepath keyed on names, where a rename moved the toolpath).
+    let mut renamed = def.clone();
+    renamed.name = "Profile one".into();
+    assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &renamed), ToolpathState::UpToDate);
+}
+
+#[test]
+fn a_gone_source_needs_attention_not_merely_stale() {
+    let (mut doc, sketch) = two_sketches();
+    let model = evaluated(&doc);
+    let def = with_inputs(&model.state(), &setup(), &profile_toolpath(sketch));
+    // The oracle's gone-source rule, with P3.2's stronger outcome: the curve is deleted, the
+    // sketch still solves onto c2's profile — but the pick is lost, and a lost source must be
+    // picked again, not queued for a recomputation that cannot run.
+    delete_curve(&mut doc, sketch, "c1");
+    let model = evaluated(&doc);
+    match toolpath_state(&doc, &model.state(), &setup(), &def) {
+        ToolpathState::NeedsAttention(why) => assert!(why.contains("c1"), "{why}"),
+        other => panic!("a deleted curve's toolpath must need attention, not {other:?}"),
+    }
+}
+
+#[test]
+fn resizing_a_body_makes_it_stale() {
+    let mut doc = Document::new("Bodied");
+    let plate_id = plate(&mut doc);
+    let model = evaluated(&doc);
+    let def = with_inputs(&model.state(), &setup(), &rough_toolpath());
+    assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &def), ToolpathState::UpToDate);
+    // The edit: the plate grows a millimetre, in place, its name kept.
+    let feature = doc.feature_mut(plate_id).unwrap();
+    let FeatureKind::Box { length, .. } = &mut feature.kind else {
+        panic!("Plate is not a box");
+    };
+    *length = "41".into();
+    let model = evaluated(&doc);
+    assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &def), ToolpathState::Stale);
+    // The body's gone: needs attention, the way a gone sketch is.
+    doc.features.retain(|f| f.id != plate_id);
+    let model = evaluated(&doc);
+    match toolpath_state(&doc, &model.state(), &setup(), &def) {
+        ToolpathState::NeedsAttention(why) => assert!(why.contains("Plate"), "{why}"),
+        other => panic!("a gone body's toolpath must need attention, not {other:?}"),
+    }
+}
+
+#[test]
+fn a_split_answer_and_the_seen_pieces_ride_the_fingerprint() {
+    let mut doc = Document::new("Bodied");
+    plate(&mut doc);
+    let model = evaluated(&doc);
+    let state = model.state();
+    let def = rough_toolpath();
+    let plain = computed(&state, &setup(), &def);
+    // Answering a split piece changes what the toolpath cuts, so it is in the fingerprint: the
+    // same design, the same body, a different answer, a different fingerprint.
+    let mut answered = def.clone();
+    answered.sources = vec![SourceRef::Body { name: "Plate".into(), seen_pieces: vec!["Plate (2)".into()] }];
+    assert_ne!(computed(&state, &setup(), &answered), plain);
+    // The fingerprint is a value like any other: the same answer gives the same digest.
+    assert_eq!(computed(&state, &setup(), &answered), computed(&state, &setup(), &answered));
+}
+
+#[test]
+fn a_toolpath_without_sources_still_fingerprints_its_parameters() {
+    let (doc, _sketch) = two_sketches();
+    let model = evaluated(&doc);
+    // A toolpath with no sources (a design with none saves none): its fingerprint is its
+    // parameters, tool and the setups — and an edit to any of them stales it.
+    let def = ToolpathDef { id: ToolpathId(3), name: "Drill".into(), sources: vec![], inputs: None, kind: Kind::Profile(ProfileParams::default()) };
+    let def = with_inputs(&model.state(), &setup(), &def);
+    assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &def), ToolpathState::UpToDate);
+    let mut deeper = def.clone();
+    match &mut deeper.kind {
+        Kind::Profile(p) => p.depth = 5.0,
+        _ => panic!("not a profile"),
+    }
+    assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &deeper), ToolpathState::Stale);
+}
+
+#[test]
+fn a_never_computed_toolpath_is_never_computed() {
+    let (doc, sketch) = two_sketches();
+    let model = evaluated(&doc);
+    // No fingerprint saved: the toolpath has never been computed, which is not "stale" (P4.4
+    // queues it) and not "up to date" (nothing to show).
+    let def = profile_toolpath(sketch);
+    assert_eq!(def.inputs, None);
+    assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &def), ToolpathState::NeverComputed);
+}
+
+#[test]
+fn the_fingerprint_payload_is_the_inputs_and_their_geometry() {
+    // The digest is over a canonical value; what matters here is that it is stable and that two
+    // designs differing in any input differ. The exact payload is not asserted (it would break on
+    // every rule change); its two halves are: the value's shape is exercised by the tests above,
+    // and the digest's length and shape are the fingerprint type's rule, tested in the crate.
+    let (doc, sketch) = two_sketches();
+    let model = evaluated(&doc);
+    let def = profile_toolpath(sketch);
+    let fp = computed(&model.state(), &setup(), &def);
+    assert_eq!(fp.as_str().len(), 64);
+    assert!(fp.as_str().chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+    // The toolpath as a computed one is: its fingerprint saved, and up to date.
+    let def = with_inputs(&model.state(), &setup(), &def);
+    assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &def), ToolpathState::UpToDate);
+    // A design with a curve moved elsewhere gives a different digest...
+    let mut doc2 = doc.clone();
+    edit_circle(&mut doc2, sketch, "c2", 9.0);
+    let model2 = evaluated(&doc2);
+    assert_ne!(computed(&model2.state(), &setup(), &def), fp, "the same sketch's geometry is in every pick's fingerprint");
+    // ...and an edit inside the picked sketch stales the toolpath even when the curve moved is
+    // not the one picked: the whole solved sketch is what the fingerprint is taken of (Carvepath's
+    // rule), and the pick itself is never retargeted — it is found, and the toolpath is stale.
+    assert_eq!(toolpath_state(&doc2, &model2.state(), &setup(), &def), ToolpathState::Stale);
+    // ...and so does the toolpath's own depth changed.
+    let mut def2 = def.clone();
+    match &mut def2.kind {
+        Kind::Profile(p) => p.depth = 7.0,
+        _ => panic!("not a profile"),
+    }
+    assert_ne!(computed(&model.state(), &setup(), &def2), fp);
+}

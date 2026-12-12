@@ -21,8 +21,10 @@
 //!   and `curves` (a sketch name, profile indices, curve ids) are the source references, in the
 //!   native form (`source.rs`, P3.2: sketch feature ids and curve-id sets, not names and
 //!   indices); `drawn` and `form` were the plugin's drawing and form state (not ported); `Job`'s
-//!   `version` was never read, and its `seconds` and `sources` maps are the time and staleness
-//!   state (P3.3), keyed by id there.
+//!   `version` was never read, and its `sources` map — the staleness state — is P3.3's, and lives
+//!   on each toolpath (`ToolpathDef::inputs`, plan §5.1) rather than as a map keyed by id, so a
+//!   toolpath renumbered on load keeps its own fingerprint; its `seconds` map was not ported, the
+//!   estimate being worked out from the definitions when it is needed (`estimate_ops`).
 //! - [`Kind`] has no `LaserProfile` (phase 8, decision D4). `Kind::tool_mut` and
 //!   `Kind::use_library_tool` are the tool library's (P2.2), ported with it.
 //! - [`job_tools`] reads the definitions, where upstream read the computed operations: a computed
@@ -33,6 +35,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::fingerprint::Fingerprint;
 use crate::image::{ImagePlace, PhotoParams};
 use crate::ops::{
     ChamferParams, DrillParams, EngraveParams, FluteParams, InlayParams, PocketParams, PrismParams, ProfileParams, ThreadParams, VCarveParams,
@@ -216,6 +219,13 @@ pub struct ToolpathDef {
     /// What this toolpath cuts, by persistent reference, in the order the design lists them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<SourceRef>,
+    /// The fingerprint of everything this toolpath was last computed from (plan §5.1, P3.3): its
+    /// sources' exact geometry, its parameters and tool, and the setups, as a [`Fingerprint`] the
+    /// document takes (`doc`'s `routing_fingerprint`). Different from the inputs as they are now,
+    /// the toolpath is stale and recomputes in the background (P4.4). None until it is computed;
+    /// skipped when None, so a design with no computed toolpaths saves the same bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<Fingerprint>,
     #[serde(flatten)]
     pub kind: Kind,
 }
@@ -285,7 +295,7 @@ mod tests {
     use super::*;
 
     fn def(id: u64, name: &str, kind: Kind) -> ToolpathDef {
-        ToolpathDef { id: ToolpathId(id), name: name.into(), sources: vec![], kind }
+        ToolpathDef { id: ToolpathId(id), name: name.into(), sources: vec![], inputs: None, kind }
     }
 
     #[test]

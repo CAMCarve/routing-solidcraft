@@ -1,0 +1,214 @@
+//! The fingerprint of a toolpath's inputs (P3.3, plan §5.1 and §5.7): the digest of everything
+//! the toolpath was last computed from — its sources' exact solved geometry, its parameters and
+//! tool, and the setups — saved on the toolpath itself
+//! ([`solidcraft_feature_routing::ToolpathDef::inputs`]) and compared with the inputs as they are
+//! now, so a design edit marks the toolpath stale or leaves it up to date. A finished computation
+//! is adopted only while its fingerprint still matches (P4.4's rule; this is the compute it keys
+//! on), and [`toolpath_state`] is the stale and needs-attention rule the design shows.
+//!
+//! The rules are Carvepath's (`crates/engine/src/job.rs` at `78e6a0c`, ported): every number is
+//! rounded to 0.1 µm and the solver's flags (`fixed`, `fully_constrained`) are dropped at any
+//! depth, so solver noise, sub-0.1 µm moves and constraints that move nothing do not count; a
+//! sketch counts through its solved geometry — plane, points, curves, 3D wires and the profiles'
+//! curve membership — never through its constraints or solver state; a body through its measured
+//! shape. Where the two differ, toward the plan: the toolpath's parameters and tool are in the
+//! fingerprint (the plugin recomputed on every edit, so Carvepath's did not carry them, and the
+//! native compute is a background job that has to), the digest is SHA-256 and not FNV-1a (the
+//! inventory: "native uses a proper digest"), and the fingerprint rides on the toolpath under its
+//! stable id and not on a map keyed by name — a rename, a reordering or a duplicate-id repair's
+//! renumbering leaves the toolpath up to date.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use solidcraft_feature_routing::{Fingerprint, Setup, SourceRef, ToolpathDef};
+
+use crate::routing_follow::{SourceStatus, source_statuses};
+use crate::{Document, ModelState};
+
+/// The keys the fingerprint drops at any depth: the solver's flags. Carvepath's `settled` dropped
+/// them from the sketch's inspect output; a curve's or a point's `fixed` flag is the same thing
+/// here — a flag, not geometry.
+const FLAGS: [&str; 2] = ["fixed", "fully_constrained"];
+
+/// Where a toolpath stands with its last computation, after the design changed (P3.3).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ToolpathState {
+    /// Its inputs are what they were when it was last computed: the last result is still what it
+    /// cuts, and nothing needs doing.
+    UpToDate,
+    /// Its inputs changed since: the toolpath recomputes in the background (P4.4) and its last
+    /// result stays visible until the new one is adopted.
+    Stale,
+    /// Never computed: no fingerprint saved. The regeneration command queues it (P4.4).
+    NeverComputed,
+    /// A source is not found, or its geometry could not be measured: why. It keeps its last good
+    /// result until its source is picked again (P3.2's rule) — needs attention, never silently
+    /// retargeted, and not merely "stale": a recomputation cannot run on a lost source.
+    NeedsAttention(String),
+}
+
+/// The fingerprint of `toolpath`'s inputs as they are now: its sources' solved geometry, its
+/// parameters and tool, and the setups — a SHA-256 digest of a canonical JSON value, in hex
+/// ([`solidcraft_feature_routing::Fingerprint`]).
+///
+/// The same inputs always give the same digest, across runs and builds; the value's keys are
+/// sorted and its numbers rounded to 0.1 µm, so nothing that does not move what the toolpath cuts
+/// changes it.
+///
+/// # Errors
+///
+/// With why, when a source could not be measured: a sketch that did not solve, a body that is
+/// gone, or the kernel refusing a measure. [`toolpath_state`] checks the sources' statuses first
+/// and turns this into [`ToolpathState::NeedsAttention`].
+pub fn fingerprint(state: &ModelState, setup: &Setup, toolpath: &ToolpathDef) -> Result<Fingerprint, String> {
+    let mut seen: BTreeMap<u64, Value> = BTreeMap::new();
+    let mut sources = Vec::with_capacity(toolpath.sources.len());
+    for source in &toolpath.sources {
+        sources.push(source_input(state, source, &mut seen)?);
+    }
+    let kind = serde_json::to_value(&toolpath.kind).map_err(|e| format!("a toolpath's parameters did not serialize: {e}"))?;
+    let value = json!({
+        // The payload's version: a change to what goes in is a new fingerprint for every
+        // toolpath, which is what it should be.
+        "v": 1,
+        "setup": {
+            "job": setup.job.clone(),
+            "machine": setup.machine.clone(),
+            "material": setup.material_name.clone(),
+        },
+        "kind": kind,
+        "sources": sources,
+    });
+    let text = settled(&value, &FLAGS).to_string();
+    let digest = Sha256::digest(text.as_bytes());
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    // The hex we just wrote is a fingerprint by construction; parsing keeps the type's one rule.
+    Fingerprint::parse(&hex).map_err(|e| e.0)
+}
+
+/// Where `toolpath` stands with its last computation, after the design changed (P3.3).
+///
+/// A source that is not found makes the toolpath need attention first (P3.2's statuses): a lost
+/// source must be picked again, and calling that "stale" would queue a recomputation that cannot
+/// run. Otherwise the saved fingerprint against the inputs as they are now: none, never computed;
+/// the same, up to date; different, stale.
+pub fn toolpath_state(doc: &Document, state: &ModelState, setup: &Setup, toolpath: &ToolpathDef) -> ToolpathState {
+    for status in source_statuses(doc, state, toolpath) {
+        if !matches!(status, SourceStatus::Found) {
+            return ToolpathState::NeedsAttention(attention(&status));
+        }
+    }
+    match fingerprint(state, setup, toolpath) {
+        Err(why) => ToolpathState::NeedsAttention(why),
+        Ok(now) => match &toolpath.inputs {
+            None => ToolpathState::NeverComputed,
+            Some(then) if then == &now => ToolpathState::UpToDate,
+            Some(_) => ToolpathState::Stale,
+        },
+    }
+}
+
+/// What a source's status says, for [`ToolpathState::NeedsAttention`].
+fn attention(status: &SourceStatus) -> String {
+    match status {
+        SourceStatus::Lost(why) | SourceStatus::Suppressed(why) | SourceStatus::Failed(why) | SourceStatus::Ambiguous { why, .. } => why.clone(),
+        SourceStatus::Found => "a source is not found".into(),
+    }
+}
+
+/// One source's part of the fingerprint: the pick itself and the geometry it names.
+fn source_input(state: &ModelState, source: &SourceRef, seen: &mut BTreeMap<u64, Value>) -> Result<Value, String> {
+    match source {
+        SourceRef::Profiles { sketch, loops } => Ok(json!({
+            "type": "profiles",
+            "sketch": sketch_input(state, *sketch, seen)?,
+            "loops": loops,
+        })),
+        SourceRef::Curves { sketch, curves } => Ok(json!({
+            "type": "curves",
+            "sketch": sketch_input(state, *sketch, seen)?,
+            "curves": curves,
+        })),
+        SourceRef::Body { name, seen_pieces } => {
+            let body = state.body(name).ok_or_else(|| format!("body `{name}` is gone (it was renamed or deleted)"))?;
+            let measure = solidcraft_kernel::measure_mass(&body.body).map_err(|e| format!("body `{name}` could not be measured: {e}"))?;
+            Ok(json!({
+                "type": "body",
+                "name": name,
+                "seen_pieces": seen_pieces,
+                "measure": {
+                    "volume": measure.volume,
+                    "area": measure.area,
+                    "centroid": [measure.centroid.x, measure.centroid.y, measure.centroid.z],
+                    "bbox": {
+                        "min": [measure.bbox.min.x, measure.bbox.min.y, measure.bbox.min.z],
+                        "max": [measure.bbox.max.x, measure.bbox.max.y, measure.bbox.max.z],
+                    },
+                },
+            }))
+        }
+    }
+}
+
+/// The sketch's solved geometry, once per sketch per [`fingerprint`] call (Carvepath's `seen`
+/// map, within one call): its world plane, the solved points, its curves, its 3D wires, and its
+/// profiles' curve membership and shape. The constraints, patterns, links and offsets are out —
+/// they count only through what they move, exactly Carvepath's rule — and so is the derived
+/// `region` geometry of each profile, which is made from the curves.
+fn sketch_input(state: &ModelState, sketch: u64, seen: &mut BTreeMap<u64, Value>) -> Result<Value, String> {
+    if let Some(v) = seen.get(&sketch) {
+        return Ok(v.clone());
+    }
+    let ss = state.sketch(sketch).ok_or_else(|| format!("sketch {sketch} did not solve; see the design's errors"))?;
+    let sk = &ss.sketch;
+    let mut curves = Vec::with_capacity(sk.curves.len());
+    for c in sk.curves.iter() {
+        curves.push(serde_json::to_value(c).map_err(|e| format!("a sketch curve did not serialize: {e}"))?);
+    }
+    let value = json!({
+        "plane": ss.plane,
+        "points": sk.points.iter().map(|p| json!([p.pos.x, p.pos.y])).collect::<Vec<_>>(),
+        "curves": curves,
+        "wires": serde_json::to_value(&sk.wires).map_err(|e| format!("a sketch's 3D curves did not serialize: {e}"))?,
+        "profiles": ss.profiles.iter().map(|p| json!({
+            "outer": p.outer_curves.clone(),
+            "holes": p.hole_curves.clone(),
+            "area": p.area,
+            "centroid": [p.centroid.x, p.centroid.y],
+        })).collect::<Vec<_>>(),
+        "profiles_3d": ss.profiles_3d.iter().map(|p| json!({
+            "plane": p.plane,
+            "outer": p.outer_curves.clone(),
+            "holes": p.hole_curves.clone(),
+            "area": p.area,
+            "centroid": [p.centroid.x, p.centroid.y, p.centroid.z],
+        })).collect::<Vec<_>>(),
+    });
+    seen.insert(sketch, value.clone());
+    Ok(value)
+}
+
+/// A JSON value with its numbers rounded to 0.1 µm and the `drop`ped keys left out, at any depth:
+/// Carvepath's `settled` (`job.rs` at `78e6a0c`), ported. Solver noise below a tenth of a micron
+/// and flags don't count.
+fn settled(v: &Value, drop: &[&str]) -> Value {
+    match v {
+        Value::Number(n) => n.as_f64().map_or(Value::Null, |f| {
+            let r = (f * 1e4).round() / 1e4;
+            // -0 and 0 alike.
+            json!(if r == 0.0 { 0.0 } else { r })
+        }),
+        Value::Array(a) => Value::Array(a.iter().map(|x| settled(x, drop)).collect()),
+        Value::Object(o) => {
+            Value::Object(o.iter().filter(|(k, _)| !drop.contains(&k.as_str())).map(|(k, x)| (k.clone(), settled(x, drop))).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+#[cfg(test)]
+#[path = "routing_fingerprint_tests.rs"]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+mod tests;
