@@ -1,0 +1,32 @@
+{
+  "en": {
+    "cmd.routing.job_setup": "Job Setup",
+    "cmd.routing.machine_setup": "Machine Setup",
+    "cmd.routing.list": "Toolpaths"
+  },
+  "ar": {
+    "cmd.routing.job_setup": "إعداد المهمة",
+    "cmd.routing.machine_setup": "إعداد الآلة",
+    "cmd.routing.list": "مسارات التشغيل"
+  },
+  "he": {
+    "cmd.routing.job_setup": "הגדרת עבודה",
+    "cmd.routing.machine_setup": "הגדרת המכונה",
+    "cmd.routing.list": "מסלולי חיתוך"
+  },
+  "ja": {
+    "cmd.routing.job_setup": "ジョブ設定",
+    "cmd.routing.machine_setup": "機械設定",
+    "cmd.routing.list": "刀具経路"
+  },
+  "vi": {
+    "cmd.routing.job_setup": "Thiết lập công việc",
+    "cmd.routing.machine_setup": "Thiết lập máy",
+    "cmd.routing.list": "Đường dao"
+  },
+  "zh": {
+    "cmd.routing.job_setup": "作业设置",
+    "cmd.routing.machine_setup": "机床设置",
+    "cmd.routing.list": "刀具路径"
+  }
+}
