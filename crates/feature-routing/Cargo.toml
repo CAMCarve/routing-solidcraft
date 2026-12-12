@@ -15,7 +15,6 @@ workspace = true
 cad-geom = { workspace = true }
 # Points in and out of the setup's datum maths, the workspace's plain CAD values.
 cad-values = { workspace = true }
+# The tool library file is JSON (Carvepath's and tooldb's format, read and written unchanged).
 serde = { workspace = true }
-
-[dev-dependencies]
 serde_json = { workspace = true }
