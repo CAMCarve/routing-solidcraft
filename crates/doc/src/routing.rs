@@ -7,8 +7,10 @@
 //! Computed paths are a derived cache and are never saved — a design saves definitions only, and
 //! they are recomputed when a design opens or a toolpath goes stale. Each toolpath's sources are
 //! persistent references to what it cuts (D2, `solidcraft-feature-routing`'s `SourceRef`); finding
-//! what a reference names now is [`crate::routing_follow`]'s, and the fingerprints of a toolpath's
-//! inputs will join this section with their own format change.
+//! what a reference names now is [`crate::routing_follow`]'s. Each toolpath also saves the
+//! fingerprint of everything it was last computed from (`inputs`, P3.3): [`crate::routing_fingerprint`]
+//! takes it from the design as it stands, and compares the two to say whether the toolpath is up
+//! to date, stale, or in need of attention.
 
 use serde::{Deserialize, Serialize};
 use solidcraft_feature_routing::{Job, Setup, ToolSnapshot};
@@ -54,10 +56,16 @@ pub(crate) fn on_load(d: &mut Document) -> Result<()> {
     }
     let Some(job) = d.routing.as_mut() else { return Ok(()) };
     // A toolpath's sources are pick lists read straight from the file: past their bounds the
-    // file is damaged or hostile, and the load refuses it the way the toolpath ceiling is.
+    // file is damaged or hostile, and the load refuses it the way the toolpath ceiling is. Its
+    // fingerprint is cache state in the same position: anything but 64 hex digits is refused.
     for toolpath in &job.job.toolpaths {
         for source in &toolpath.sources {
             source.validate().map_err(|e| DocError::Invalid(format!("damaged design: routing source: {}", e.0)))?;
+        }
+        if let Some(inputs) = &toolpath.inputs
+            && !solidcraft_feature_routing::is_fingerprint(inputs.as_str())
+        {
+            return Err(DocError::Invalid("damaged design: a toolpath's fingerprint is not 64 hex digits".into()));
         }
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -83,9 +91,9 @@ mod tests {
 
     use serde_json::{Value, json};
     use solidcraft_feature_routing::{
-        ChamferParams, DrillParams, EngraveParams, FinishParams, FluteParams, InlayParams, InlayPart, JobSetup, Kind, LibTool, MAX_CURVES_PER_LOOP,
-        MAX_LOOPS, MachineSetup, PhotoParams, PocketParams, PrismParams, ProfileParams, RoughParams, SourceRef, ThreadParams, Tool, ToolpathDef,
-        ToolpathId, VCarveParams,
+        ChamferParams, DrillParams, EngraveParams, FINGERPRINT_HEX_LEN, Fingerprint, FinishParams, FluteParams, InlayParams, InlayPart, JobSetup,
+        Kind, LibTool, MAX_CURVES_PER_LOOP, MAX_LOOPS, MachineSetup, PhotoParams, PocketParams, PrismParams, ProfileParams, RoughParams, SourceRef,
+        ThreadParams, Tool, ToolpathDef, ToolpathId, VCarveParams,
     };
 
     use super::*;
@@ -98,30 +106,35 @@ mod tests {
                 id: ToolpathId(1),
                 name: "Profile 1".into(),
                 sources: vec![],
+                inputs: None,
                 kind: Kind::Profile(ProfileParams { depth: 6.0, ..Default::default() }),
             },
             ToolpathDef {
                 id: ToolpathId(2),
                 name: "Pocket 2".into(),
                 sources: vec![],
+                inputs: None,
                 kind: Kind::Pocket(PocketParams { depth: 4.0, ..Default::default() }),
             },
             ToolpathDef {
                 id: ToolpathId(3),
                 name: "Drill 3".into(),
                 sources: vec![],
+                inputs: None,
                 kind: Kind::Drill(DrillParams { depth: 8.0, ..Default::default() }),
             },
             ToolpathDef {
                 id: ToolpathId(4),
                 name: "Chamfer 4".into(),
                 sources: vec![],
+                inputs: None,
                 kind: Kind::Chamfer(ChamferParams { width: 2.0, ..Default::default() }),
             },
             ToolpathDef {
                 id: ToolpathId(5),
                 name: "Inlay 5".into(),
                 sources: vec![],
+                inputs: None,
                 kind: Kind::Inlay {
                     inlay: InlayParams::default(),
                     params: VCarveParams::default(),
@@ -134,35 +147,58 @@ mod tests {
                 id: ToolpathId(6),
                 name: "Quick engrave 6".into(),
                 sources: vec![],
+                inputs: None,
                 kind: Kind::QuickEngrave(EngraveParams { depth: 0.2, ..Default::default() }),
             },
             ToolpathDef {
                 id: ToolpathId(7),
                 name: "Fluting 7".into(),
                 sources: vec![],
+                inputs: None,
                 kind: Kind::Fluting(FluteParams { depth: 1.5, ..Default::default() }),
             },
             ToolpathDef {
                 id: ToolpathId(8),
                 name: "Prism 8".into(),
                 sources: vec![],
+                inputs: None,
                 kind: Kind::Prism(PrismParams { height: 3.0, ..Default::default() }),
             },
-            ToolpathDef { id: ToolpathId(9), name: "Thread mill 9".into(), sources: vec![], kind: Kind::ThreadMill(ThreadParams::default()) },
+            ToolpathDef {
+                id: ToolpathId(9),
+                name: "Thread mill 9".into(),
+                sources: vec![],
+                inputs: None,
+                kind: Kind::ThreadMill(ThreadParams::default()),
+            },
             ToolpathDef {
                 id: ToolpathId(10),
                 name: "V-carve 10".into(),
                 sources: vec![],
+                inputs: None,
                 kind: Kind::Vcarve { params: VCarveParams::default(), v_tool: Tool { diameter: 9.525, ..Default::default() }, clear_tool: None },
             },
             ToolpathDef {
                 id: ToolpathId(11),
                 name: "Roughing 11".into(),
                 sources: vec![],
+                inputs: None,
                 kind: Kind::Roughing3d(RoughParams { allowance: 0.5, ..Default::default() }),
             },
-            ToolpathDef { id: ToolpathId(12), name: "Finishing 12".into(), sources: vec![], kind: Kind::Finishing3d(FinishParams::default()) },
-            ToolpathDef { id: ToolpathId(13), name: "PhotoV-carve 13".into(), sources: vec![], kind: Kind::PhotoVcarve(PhotoParams::default()) },
+            ToolpathDef {
+                id: ToolpathId(12),
+                name: "Finishing 12".into(),
+                sources: vec![],
+                inputs: None,
+                kind: Kind::Finishing3d(FinishParams::default()),
+            },
+            ToolpathDef {
+                id: ToolpathId(13),
+                name: "PhotoV-carve 13".into(),
+                sources: vec![],
+                inputs: None,
+                kind: Kind::PhotoVcarve(PhotoParams::default()),
+            },
         ]
     }
 
@@ -222,9 +258,21 @@ mod tests {
         doc.routing = Some(RoutingJob {
             job: Job {
                 toolpaths: vec![
-                    ToolpathDef { id: ToolpathId(7), name: "First".into(), sources: vec![], kind: Kind::Profile(ProfileParams::default()) },
-                    ToolpathDef { id: ToolpathId(3), name: "Second".into(), sources: vec![], kind: Kind::Pocket(PocketParams::default()) },
-                    ToolpathDef { id: ToolpathId(7), name: "Third".into(), sources: vec![], kind: Kind::Drill(DrillParams::default()) },
+                    ToolpathDef {
+                        id: ToolpathId(7),
+                        name: "First".into(),
+                        sources: vec![],
+                        inputs: None,
+                        kind: Kind::Profile(ProfileParams::default()),
+                    },
+                    ToolpathDef {
+                        id: ToolpathId(3),
+                        name: "Second".into(),
+                        sources: vec![],
+                        inputs: None,
+                        kind: Kind::Pocket(PocketParams::default()),
+                    },
+                    ToolpathDef { id: ToolpathId(7), name: "Third".into(), sources: vec![], inputs: None, kind: Kind::Drill(DrillParams::default()) },
                 ],
             },
             ..Default::default()
@@ -269,6 +317,7 @@ mod tests {
                         id: ToolpathId(i as u64 + 1),
                         name: format!("Toolpath {}", i + 1),
                         sources: vec![],
+                        inputs: None,
                         kind: Kind::Profile(ProfileParams::default()),
                     })
                     .collect(),
@@ -373,6 +422,7 @@ mod tests {
                     id: ToolpathId(1),
                     name: "Profile 1".into(),
                     sources: vec![SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into(); MAX_CURVES_PER_LOOP + 1]] }],
+                    inputs: None,
                     kind: Kind::Profile(ProfileParams::default()),
                 }],
             },
@@ -388,5 +438,91 @@ mod tests {
             SourceRef::Body { name: "Body1".into(), seen_pieces: vec![] },
         ];
         assert!(Document::from_json(&doc.to_json()).is_ok());
+    }
+
+    #[test]
+    fn inputs_round_trip_through_a_design() {
+        let mut doc = routed(1000);
+        let hex = "a1b2c3d4e5f60718".repeat(4);
+        let fingerprint = Fingerprint::parse(&hex).unwrap();
+        doc.routing.as_mut().unwrap().job.toolpaths[0].inputs = Some(fingerprint.clone());
+        // The digest saves under the toolpath that computed it; the others save no field, the way
+        // a toolpath with no sources saves none.
+        let file: Value = serde_json::from_str(&doc.to_json()).unwrap();
+        assert_eq!(file["routing"]["job"]["toolpaths"][0]["inputs"], json!(hex));
+        assert!(file["routing"]["job"]["toolpaths"][1].get("inputs").is_none());
+        let back = Document::from_json(&doc.to_json()).unwrap();
+        assert_eq!(back.routing.unwrap().job.toolpaths[0].inputs, Some(fingerprint));
+    }
+
+    #[test]
+    fn a_fingerprint_that_is_not_hex_is_refused_on_load() {
+        let text = routed(1000).to_json();
+        let shapes = [
+            ("a short digest", json!("abc")),
+            ("a long digest", json!("a".repeat(FINGERPRINT_HEX_LEN + 1))),
+            ("an uppercase digit", json!("A".repeat(FINGERPRINT_HEX_LEN))),
+            ("a non-hex digit", json!(format!("{}g", "a".repeat(FINGERPRINT_HEX_LEN - 1)))),
+            // (A number where the digest is never reaches the load rule: serde refuses it as a
+            // wrong type first, the way it refuses every other field of the wrong type.)
+        ];
+        for (what, inputs) in shapes {
+            let mut file: Value = serde_json::from_str(&text).unwrap();
+            file["routing"]["job"]["toolpaths"][0]["inputs"] = inputs;
+            let err = Document::from_json(&file.to_string()).unwrap_err();
+            assert!(err.to_string().contains("fingerprint"), "{what} should be refused as a fingerprint, got: {err}");
+        }
+        // The right shape loads.
+        let mut file: Value = serde_json::from_str(&text).unwrap();
+        file["routing"]["job"]["toolpaths"][0]["inputs"] = json!("a".repeat(FINGERPRINT_HEX_LEN));
+        assert!(Document::from_json(&file.to_string()).is_ok());
+    }
+
+    #[test]
+    fn duplicate_id_repair_keeps_each_toolpaths_own_fingerprint() {
+        // The carry from P3.2's review: a fingerprint keyed by id would have to be remapped when
+        // the repair renumbers a toolpath. Riding on the toolpath itself, there is nothing to
+        // remap — the renumbered toolpath keeps its own digest, and the file's other toolpaths
+        // keep theirs.
+        let first = Fingerprint::parse(&"a1b2c3d4e5f60718".repeat(4)).unwrap();
+        let third = Fingerprint::parse(&"9876543210fedcba".repeat(4)).unwrap();
+        let mut doc = Document::new("Routed");
+        doc.routing = Some(RoutingJob {
+            job: Job {
+                toolpaths: vec![
+                    ToolpathDef {
+                        id: ToolpathId(7),
+                        name: "First".into(),
+                        sources: vec![],
+                        inputs: Some(first.clone()),
+                        kind: Kind::Profile(ProfileParams::default()),
+                    },
+                    ToolpathDef {
+                        id: ToolpathId(3),
+                        name: "Second".into(),
+                        sources: vec![],
+                        inputs: None,
+                        kind: Kind::Pocket(PocketParams::default()),
+                    },
+                    ToolpathDef {
+                        id: ToolpathId(7),
+                        name: "Third".into(),
+                        sources: vec![],
+                        inputs: Some(third.clone()),
+                        kind: Kind::Drill(DrillParams::default()),
+                    },
+                ],
+            },
+            ..Default::default()
+        });
+        let back = Document::from_json(&doc.to_json()).unwrap();
+        let job = back.routing.unwrap().job;
+        assert_eq!(job.toolpaths[0].id, ToolpathId(7));
+        assert_eq!(job.toolpaths[0].inputs, Some(first));
+        assert_eq!(job.toolpaths[1].inputs, None);
+        let renumbered = &job.toolpaths[2];
+        assert_ne!(renumbered.id, ToolpathId(7), "the repeat is renumbered");
+        assert_eq!(renumbered.name, "Third");
+        assert_eq!(renumbered.inputs, Some(third), "the renumbered toolpath keeps its own fingerprint");
     }
 }
