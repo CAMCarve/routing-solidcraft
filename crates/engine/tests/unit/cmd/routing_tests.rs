@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use solidcraft_doc::routing::RoutingJob;
 use solidcraft_doc::routing_fingerprint::fingerprint;
-use solidcraft_engine_routing::libraries;
+use solidcraft_engine_app::routing_libraries as libraries;
 use solidcraft_feature_routing::{Kind, Library, ProfileParams, Setup, SourceRef, ToolpathDef, ToolpathId, starter};
 
 use crate::Session;

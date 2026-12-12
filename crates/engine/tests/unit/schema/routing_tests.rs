@@ -132,15 +132,15 @@ fn valid_results_conform_to_output_schema() {
 
     // The library results, on a temporary folder.
     let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
-    let made = solidcraft_engine_routing::libraries::new_in(&mut s, &json!({"name": "Shop"}), dir.path()).unwrap_or_else(|e| panic!("{e}"));
+    let made = solidcraft_engine_app::routing_libraries::new_in(&mut s, &json!({"name": "Shop"}), dir.path()).unwrap_or_else(|e| panic!("{e}"));
     let schema = output_schema_for::<LibraryOpened>();
     let schema = schema.as_value();
     assert!(conforms(schema, schema, &made), "{made} doesn't match {schema}");
-    let saved = solidcraft_engine_routing::libraries::save_in(&mut s, &json!({}), dir.path()).unwrap_or_else(|e| panic!("{e}"));
+    let saved = solidcraft_engine_app::routing_libraries::save_in(&mut s, &json!({}), dir.path()).unwrap_or_else(|e| panic!("{e}"));
     let schema = output_schema_for::<LibrarySaved>();
     let schema = schema.as_value();
     assert!(conforms(schema, schema, &saved), "{saved} doesn't match {schema}");
-    let listed = solidcraft_engine_routing::libraries::list_in(&mut s, &json!({}), dir.path()).unwrap_or_else(|e| panic!("{e}"));
+    let listed = solidcraft_engine_app::routing_libraries::list_in(&mut s, &json!({}), dir.path()).unwrap_or_else(|e| panic!("{e}"));
     let schema = output_schema_for::<LibraryListed>();
     let schema = schema.as_value();
     assert!(conforms(schema, schema, &listed), "{listed} doesn't match {schema}");

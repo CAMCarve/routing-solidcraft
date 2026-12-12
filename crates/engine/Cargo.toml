@@ -139,9 +139,6 @@ craft-plugin = { workspace = true, features = ["test-support"] }
 # The routing commands' tests build the job's toolpaths (kinds, sources, toolpath defs) the way
 # the design holds them.
 solidcraft-feature-routing = { workspace = true }
-# The tool library tests run `routing.library.*` on a temporary folder (`libraries::*_in`), never
-# the user's tool library folder.
-solidcraft-engine-routing = { workspace = true }
 solidcraft-profile = { workspace = true, features = ["enabled"] }
 # Export tests simulate portal destinations. Model-cache tests also run without a git commit.
 solidcraft-io = { workspace = true, features = ["cadir", "dxf-legacy-baseline-tests", "test-support", "trust-unknown-source"] }

@@ -10,7 +10,8 @@
 //! the folder refuse, and the design's tools still work.
 //!
 //! The commands that take a folder are also given one (`*_in`), so a test runs them on a
-//! temporary folder rather than the user's.
+//! temporary folder rather than the user's (the engine's tests reach them through engine-app's
+//! `routing_libraries`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
