@@ -87,6 +87,13 @@ pub fn fit_arc(
     best
 }
 
+/// An arc's centre relative to its start, in the plane: the I and J a controller's G2/G3 word
+/// carries (upstream's writer works them out from the fit's centre, ops.rs l.1663). `start` is
+/// the arc's first point; its Z is ignored, as the arc is planar and I and J are always in XY.
+pub fn arc_offsets(start: Vec3, centre: Vec2) -> (f64, f64) {
+    (centre.x - start.x, centre.y - start.y)
+}
+
 /// The circle in XY through three points, or `None` when they are (nearly) in a line.
 fn circle_through(a: Vec3, b: Vec3, c: Vec3) -> Option<(Vec2, f64)> {
     let (bx, by, cx, cy) = (b.x - a.x, b.y - a.y, c.x - a.x, c.y - a.y);
@@ -152,7 +159,7 @@ mod tests {
     use cad_geom::det;
     use cad_values::{Vec2, Vec3};
 
-    use super::{fit_arc, ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM};
+    use super::{arc_offsets, fit_arc, ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM};
 
     /// Points along a circle's arc, `steps` chords from `from_deg` to `to_deg` at depth `z`.
     fn arc_points(c: Vec2, r: f64, from_deg: f64, to_deg: f64, steps: usize, z: f64) -> Vec<Vec3> {
@@ -301,5 +308,28 @@ mod tests {
         }
         // The same quarter turn fits with the real tolerance.
         assert!(fit_arc(&quarter, ARC_TOLERANCE_MM, ARC_MIN_STEPS, ARC_MAX_RADIUS_MM).is_some());
+    }
+
+    #[test]
+    fn arc_offsets_are_the_centre_measured_from_the_start() {
+        // The writer's I and J. Offsets the other way, and the start's Z ignored (the arc is
+        // planar).
+        let (i, j) = arc_offsets(Vec3::new(1.0, 2.0, -3.0), Vec2::new(4.0, 6.0));
+        assert!(
+            (i - 3.0).abs() < 1e-12 && (j - 4.0).abs() < 1e-12,
+            "{i} {j}"
+        );
+        let (i, j) = arc_offsets(Vec3::new(5.0, 0.5, 9.0), Vec2::new(2.0, 1.0));
+        assert!(
+            (i + 3.0).abs() < 1e-12 && (j - 0.5).abs() < 1e-12,
+            "{i} {j}"
+        );
+        // The offsets of a fit: the start is on the circle, so they sit at its radius.
+        let pts = arc_points(Vec2::new(0.0, 0.0), 2.5, 0.0, 90.0, 24, -1.0);
+        let (e, c, _ccw) =
+            fit_arc(&pts, ARC_TOLERANCE_MM, ARC_MIN_STEPS, ARC_MAX_RADIUS_MM).unwrap();
+        let (i, j) = arc_offsets(pts[0], c);
+        assert!((det::hypot(i, j) - 2.5).abs() < 1e-9, "radius {i} {j}");
+        assert_eq!(pts[e].z, -1.0);
     }
 }

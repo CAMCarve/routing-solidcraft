@@ -24,7 +24,9 @@
 //!   (solidcore-toolpath), the name and the tool are this crate's. [`Op`] is the writer's view of
 //!   the union.
 //! - upstream's `[f64; 3]` points are [`Vec3`]s, and the arc fit is solidcore's `fit_arc`
-//!   (P1.5), which returns a `Vec2` centre.
+//!   (P1.5), which returns a `Vec2` centre; the arc's I and J (solidcore's `arc_offsets`) and
+//!   the plunge detection (solidcore's `straight_down`) are solidcore's too — the writer keeps
+//!   the machine's choices, not the coordinate maths (the layer rule).
 //! - the writers return `Result`: the port checks the feeds it emits (the P1.4 review's carry-note
 //!   — P1's `> 0` checks let `+inf` through, and `inf` would be written as `Finf`), which upstream
 //!   has no need for. The refusal names the operation.
@@ -43,7 +45,9 @@
 use crate::setup::{Comment, Pause, Post, SpindleStart, ToolChange, Units, ZZero};
 use crate::{JobSetup, RoutingError, Tool, ToolKind, err};
 use cad_values::Vec3;
-use solidcore_toolpath::{ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM, Estimate, RAPID, Toolpath, estimate, fit_arc};
+use solidcore_toolpath::{
+    ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM, Estimate, RAPID, Toolpath, arc_offsets, estimate, fit_arc, straight_down,
+};
 
 /// The longest run of moves the writer will fit as one arc (upstream's `ARC_MAX_POINTS`,
 /// ops.rs l.1439): `fit_arc` is quadratic in it, and a 20 000-point gentle arc took 5.2 s in a
@@ -291,21 +295,22 @@ pub fn job_gcode_notes(ops: &[Op], title: &str, post: &Post, only_tool: Option<&
                     at = q;
                     continue;
                 }
-                let vertical_down = (q.x - at.x).abs() < 1e-9 && (q.y - at.y).abs() < 1e-9 && q.z < at.z;
+                let vertical_down = straight_down(at, q);
                 // A run of cutting moves on one circle at one depth is one arc (G2/G3).
                 if !m.rapid && post.arcs {
                     let run: Vec<Vec3> =
                         std::iter::once(at).chain(pass.moves[k - 1..].iter().take_while(|m| !m.rapid).take(ARC_MAX_POINTS).map(|m| m.to)).collect();
                     if let Some((e, c, ccw)) = fit_arc(&run, ARC_TOLERANCE_MM, ARC_MIN_STEPS, ARC_MAX_RADIUS_MM) {
                         let end = run[e];
+                        let (i, j) = arc_offsets(at, c);
                         out.line(&format!(
                             "{} X{:.4} Y{:.4} Z{:.4} I{:.4} J{:.4} F{}",
                             if ccw { "G3" } else { "G2" },
                             u(end.x),
                             u(end.y),
                             u(end.z),
-                            u(c.x - at.x),
-                            u(c.y - at.y),
+                            u(i),
+                            u(j),
                             feed(o.tool.feed)
                         ));
                         k += e - 1;
