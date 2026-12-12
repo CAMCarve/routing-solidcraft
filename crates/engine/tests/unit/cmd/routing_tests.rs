@@ -167,6 +167,110 @@ fn setups_refuse_values_the_model_refuses() {
 }
 
 #[test]
+fn a_name_alone_writes_the_name_and_invents_no_setup() {
+    let mut s = crate::session();
+    // Review P4.1, finding 1: the names belong to the setups, not to the job or the machine. On a
+    // blank design a name alone must not invent a Job Setup — one would get an export past P2.4's
+    // gate, on stock nobody set.
+    let r = run(&mut s, "routing.job_setup", json!({"material_name": "MDF"}));
+    assert_eq!(r["job"], Value::Null, "a name alone invents no Job Setup");
+    assert_eq!(r["material_name"], "MDF");
+    let setup = s.doc.routing.as_ref().unwrap().setup.clone();
+    assert!(setup.job.is_none(), "the design holds no Job Setup after a name-only write");
+    assert_eq!(setup.material_name.as_deref(), Some("MDF"));
+
+    // The same rule for the machine name.
+    let r = run(&mut s, "routing.machine_setup", json!({"machine_name": "Router 1"}));
+    assert_eq!(r["machine"], Value::Null, "a name alone invents no Machine Setup");
+    assert_eq!(r["machine_name"], "Router 1");
+    let setup = s.doc.routing.as_ref().unwrap().setup.clone();
+    assert!(setup.machine.is_none());
+    assert_eq!(setup.machine_name.as_deref(), Some("Router 1"));
+
+    // With a job present, a name alone leaves it exactly as it was.
+    run(&mut s, "routing.job_setup", json!({"width": 600.0, "thickness": 18.0}));
+    let r = run(&mut s, "routing.job_setup", json!({"material_name": "Ply"}));
+    assert_eq!(r["job"]["width"], 600.0, "the job survives a name-only write");
+    assert_eq!(r["job"]["thickness"], 18.0);
+    assert_eq!(r["material_name"], "Ply");
+
+    // Clearing a name the design does not hold opens no section.
+    let mut blank = crate::session();
+    let r = run(&mut blank, "routing.job_setup", json!({"material_name": "   "}));
+    assert_eq!(r["material_name"], Value::Null);
+    assert!(blank.doc.routing.is_none(), "clearing an absent name changes nothing");
+    let r = run(&mut blank, "routing.machine_setup", json!({"machine_name": ""}));
+    assert_eq!(r["machine_name"], Value::Null);
+    assert!(blank.doc.routing.is_none());
+}
+
+#[test]
+fn a_field_the_command_does_not_know_is_refused() {
+    let mut s = crate::session();
+    // Review P4.1, finding 2: the read-or-write shape would let a typo read as a successful
+    // write. Refused at every check level, naming the field and the fields there are.
+    let before = s.doc.to_json();
+    let err = s.execute("routing.job_setup", &json!({"widht": 600.0})).expect_err("a typo'd field is refused");
+    let crate::EngineError::BadParams { msg, .. } = &err else {
+        panic!("{err}");
+    };
+    assert!(msg.contains("unknown field `widht`"), "{msg}");
+    assert!(msg.contains("fields: ") && msg.contains("width") && msg.contains("material_name"), "the refusal lists the fields: {msg}");
+    assert_eq!(s.doc.to_json(), before, "a refusal changes nothing");
+
+    refuse(&mut s, "routing.machine_setup", json!({"safte_z": 5.0}));
+    // A typo beside a good field is refused too: the good field must not smuggle it past.
+    refuse(&mut s, "routing.job_setup", json!({"widht": 600.0, "width": 600.0}));
+    // Several unknown fields are named together.
+    let err = s.execute("routing.job_setup", &json!({"widht": 1.0, "heigth": 2.0})).expect_err("refused");
+    let crate::EngineError::BadParams { msg, .. } = &err else {
+        panic!("{err}");
+    };
+    assert!(msg.contains("unknown fields") && msg.contains("`widht`") && msg.contains("`heigth`"), "{msg}");
+    assert!(s.doc.routing.is_none());
+
+    // An empty call still reads.
+    let r = run(&mut s, "routing.job_setup", json!({}));
+    assert_eq!(r["job"], Value::Null);
+
+    // At the strict level the contract refuses the same calls through its `deny_unknown_fields`,
+    // and a good write still goes through.
+    s.param_check = crate::schema::ParamCheck::Strict;
+    refuse(&mut s, "routing.job_setup", json!({"widht": 600.0}));
+    refuse(&mut s, "routing.machine_setup", json!({"machine_nam": "Router 1"}));
+    let r = run(&mut s, "routing.job_setup", json!({"width": 600.0}));
+    assert_eq!(r["job"]["width"], 600.0);
+}
+
+#[test]
+fn a_number_out_of_range_is_refused_as_out_of_range() {
+    let mut s = crate::session();
+    // Review P4.1, finding 3: 1e308 is a number; the refusal must say it is out of range, not
+    // that it is not a number.
+    let err = s.execute("routing.job_setup", &json!({"width": 1e308})).expect_err("1e308 is refused");
+    let crate::EngineError::BadParams { msg, .. } = &err else {
+        panic!("{err}");
+    };
+    assert!(msg.contains("out of range") && msg.contains("1e9"), "{msg}");
+    assert!(!msg.contains("must be a number"), "a number out of range is not refused as a wrong type: {msg}");
+
+    // A value that is not a number still says so.
+    let err = s.execute("routing.job_setup", &json!({"width": "wide"})).expect_err("text is refused");
+    let crate::EngineError::BadParams { msg, .. } = &err else {
+        panic!("{err}");
+    };
+    assert!(msg.contains("must be a number") && !msg.contains("out of range"), "{msg}");
+
+    refuse(&mut s, "routing.machine_setup", json!({"safe_z": 1e308}));
+    refuse(&mut s, "routing.job_setup", json!({"offset_x": 1e308}));
+    assert!(s.doc.routing.is_none(), "a refusal on a blank design creates nothing");
+
+    // A number in range still writes.
+    let r = run(&mut s, "routing.job_setup", json!({"width": 600.0, "thickness": 18.0}));
+    assert_eq!(r["job"]["width"], 600.0);
+}
+
+#[test]
 fn hostile_params_never_panic() {
     let mut s = crate::session();
     // Every wrong type, every out-of-range value and every unknown variant the two setups take,
