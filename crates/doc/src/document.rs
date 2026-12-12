@@ -6998,6 +6998,11 @@ pub struct Document {
     /// The design's execution class to EN 1090-2 (#24180 W43), for its welds as one weldment.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::weld::deserialize_execution_class")]
     pub weld_execution_class: Option<crate::weld::ExecutionClass>,
+    /// The design's routing job: the setups, the tools it uses and its toolpath definitions, in
+    /// cutting order ([`crate::routing`]). None until a routing job is created; computed paths
+    /// are a cache and are never saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing: Option<crate::routing::RoutingJob>,
     /// Bend notes (RFC 0025, §4.6): where each shows a sheet-metal bend's note, whose text is
     /// read from the bend. Off until asked for (`sheet.bend_notes.add`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -7343,6 +7348,7 @@ impl Document {
             .chain(a.exploded.iter().map(|v| v.id))
             .chain(a.rigid_groups.iter().map(|g| g.id))
             .chain(self.cable_routes.iter().map(|r| r.id))
+            .chain(self.routing.iter().flat_map(|r| r.job.toolpaths.iter()).map(|t| t.id.0))
             .chain(self.configs.rows.iter().map(|r| r.id))
             .max()
             .unwrap_or(0);
@@ -7416,6 +7422,7 @@ impl Document {
             annotations: Default::default(),
             welds: Vec::new(),
             weld_execution_class: None,
+            routing: None,
             bend_notes: Vec::new(),
             visibility: Visibility::default(),
             drawings: Vec::new(),
