@@ -172,6 +172,7 @@ pub(crate) mod parameter_sweep {
 pub(crate) mod render {
     mod light_union_tests;
 }
+mod routing_tests;
 #[path = "."]
 pub(crate) mod sheet {
     #[path = "sheet_batch_cuts_tests.rs"]

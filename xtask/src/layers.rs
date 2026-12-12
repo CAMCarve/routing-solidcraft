@@ -107,6 +107,7 @@ pub const TABLE: &[(&str, Class)] = &[
     // command families in crates of their own, each built on the engine, and the crate that hands
     // every family to the engine for each program (solidcraft_engine_app::install)
     ("engine-cam", Class::Layer(4)),
+    ("engine-routing", Class::Layer(4)),
     ("engine-app", Class::Layer(4)),
     ("ui-egui", Class::Layer(5)),
     ("gpu", Class::Layer(5)),
@@ -202,7 +203,7 @@ pub const INTRA_LAYER_ORDER: &[&[&str]] = &[
     &["feature-holes", "feature-fabrication"],
     &["feature-sheet-metal", "feature-plastic"],
     // a command family builds on the engine; engine-app installs every family
-    &["engine", "engine-cam", "engine-app"],
+    &["engine", "engine-cam", "engine-routing", "engine-app"],
     // the engine's integration tests install every family first (dev only: cargo refuses a normal cycle)
     &["engine-app", "engine"],
 ];

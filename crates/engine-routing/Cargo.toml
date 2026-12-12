@@ -1,0 +1,24 @@
+[package]
+# Include the ignored inputs staged by scripts/package-inputs.py before cargo package/publish.
+include = ["**"]
+name = "solidcraft-engine-routing"
+description = "SolidCraft engine commands: the Routing family (routing.*), a CNC router's job setups and toolpath list"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["solidcore"]
+# solidcore, the kernel we ship (crates/kernel's `solidcore`); off in the kernel stub build
+# (`cargo xtask kernel-stub`, docs/design/kernel-layer.md §3).
+solidcore = ["solidcraft-engine/solidcore", "solidcraft-doc/solidcore"]
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+solidcraft-doc = { workspace = true }
+solidcraft-engine = { workspace = true }
+solidcraft-feature-routing = { workspace = true }
