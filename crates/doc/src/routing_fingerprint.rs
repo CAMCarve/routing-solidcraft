@@ -11,12 +11,13 @@
 //! depth, so solver noise, sub-0.1 µm moves and constraints that move nothing do not count; a
 //! sketch counts through its solved geometry — plane, points, curves, 3D wires and the profiles'
 //! curve membership — never through its constraints or solver state; a body through its measured
-//! shape. Where the two differ, toward the plan: the toolpath's parameters and tool are in the
-//! fingerprint (the plugin recomputed on every edit, so Carvepath's did not carry them, and the
-//! native compute is a background job that has to), the digest is SHA-256 and not FNV-1a (the
-//! inventory: "native uses a proper digest"), and the fingerprint rides on the toolpath under its
-//! stable id and not on a map keyed by name — a rename, a reordering or a duplicate-id repair's
-//! renumbering leaves the toolpath up to date.
+//! shape and each of its faces' area and centre, so an edit that keeps the whole-body numbers but
+//! moves a face is seen. Where the two differ, toward the plan: the toolpath's parameters and tool
+//! are in the fingerprint (the plugin recomputed on every edit, so Carvepath's did not carry
+//! them, and the native compute is a background job that has to), the digest is SHA-256 and not
+//! FNV-1a (the inventory: "native uses a proper digest"), and the fingerprint rides on the
+//! toolpath under its stable id and not on a map keyed by name — a rename, a reordering or a
+//! duplicate-id repair's renumbering leaves the toolpath up to date.
 
 use std::collections::BTreeMap;
 
@@ -134,6 +135,20 @@ fn source_input(state: &ModelState, source: &SourceRef, seen: &mut BTreeMap<u64,
         SourceRef::Body { name, seen_pieces } => {
             let body = state.body(name).ok_or_else(|| format!("body `{name}` is gone (it was renamed or deleted)"))?;
             let measure = solidcraft_kernel::measure_mass(&body.body).map_err(|e| format!("body `{name}` could not be measured: {e}"))?;
+            // The body's shape face by face, not only its mass properties (review 2026-12-12): an
+            // edit that moves material symmetrically about the centre keeps volume, area, centroid
+            // and box, so the four whole-body numbers alone would leave a symmetrically edited
+            // body up to date and the toolpath would cut the old shape. Each face's area and
+            // centroid, sorted so the face order does not matter, catches any face moving or
+            // changing size. A mesh body has no B-rep faces (`face_centroid` gives `None` for it);
+            // its four whole-body numbers still ride.
+            let mut faces: Vec<[f64; 4]> = Vec::new();
+            for i in 0..body.body.face_count() {
+                if let Some((area, c)) = body.body.face_centroid(i).map_err(|e| format!("body `{name}`'s faces could not be measured: {e}"))? {
+                    faces.push([area, c.x, c.y, c.z]);
+                }
+            }
+            faces.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             Ok(json!({
                 "type": "body",
                 "name": name,
@@ -147,6 +162,7 @@ fn source_input(state: &ModelState, source: &SourceRef, seen: &mut BTreeMap<u64,
                         "max": [measure.bbox.max.x, measure.bbox.max.y, measure.bbox.max.z],
                     },
                 },
+                "faces": serde_json::to_value(&faces).map_err(|e| format!("body `{name}`'s faces did not serialize: {e}"))?,
             }))
         }
     }

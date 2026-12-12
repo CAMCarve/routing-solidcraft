@@ -13,6 +13,7 @@ use solidcraft_feature_routing::{
 use solidcraft_sketch::{CurveKind, Sketch};
 
 use super::{ToolpathState, fingerprint, toolpath_state};
+use crate::expr::Expr;
 use crate::routing_follow::{SourceStatus, source_status};
 use crate::{Document, FeatureKind, Model, ModelState, PlaneRef};
 
@@ -118,6 +119,68 @@ fn with_inputs(state: &ModelState, setup: &Setup, def: &ToolpathDef) -> Toolpath
     let mut def = def.clone();
     def.inputs = Some(computed(state, setup, &def));
     def
+}
+
+/// A 100 × 40 × 10 plate named `Plate`, with a 5 × 5 × 5 pocket cut from the top at each x in
+/// `pocket_xs` (the review's probe geometry: the pockets span y 17.5–22.5, centred, and z 5 to
+/// the top face); the plate's feature id and the pockets', in order.
+fn pocketed_plate(doc: &mut Document, pocket_xs: &[f64]) -> (u64, Vec<u64>) {
+    let kind: FeatureKind = serde_json::from_value(
+        json!({"type": "box", "corner": ["0", "0", "0"], "length": "100", "width": "40", "height": "10", "operation": "new_body"}),
+    )
+    .unwrap();
+    let plate = doc.add_feature(kind, Some("Plate")).unwrap();
+    if let Some(f) = doc.features.iter_mut().find(|f| f.name == "Plate") {
+        f.body_names = vec!["Plate".to_string()];
+    }
+    let mut pockets = Vec::with_capacity(pocket_xs.len());
+    for (n, x) in pocket_xs.iter().enumerate() {
+        let kind: FeatureKind = serde_json::from_value(json!({
+            "type": "box",
+            "corner": [format!("{x}"), "17.5", "5"],
+            "length": "5",
+            "width": "5",
+            "height": "5",
+            "operation": "cut",
+        }))
+        .unwrap();
+        pockets.push(doc.add_feature(kind, Some(&format!("Pocket{}", n + 1))).unwrap());
+    }
+    (plate, pockets)
+}
+
+/// The box feature `id`'s corner x expression set to `x`, its y and z kept.
+fn move_box_x(doc: &mut Document, id: u64, x: f64) {
+    let feature = doc.feature_mut(id).unwrap();
+    let FeatureKind::Box { corner, .. } = &mut feature.kind else {
+        panic!("feature {id} is not a box");
+    };
+    corner[0] = Expr::new(format!("{x}"));
+}
+
+/// The body `name`'s whole-body numbers — volume, area, centroid and box — rounded to the
+/// fingerprint's quantum (0.1 µm), the way its `settled` rounds them: two states equal here are
+/// states the four whole-body numbers alone cannot tell apart.
+fn whole_body(state: &ModelState, name: &str) -> Vec<f64> {
+    let body = state.body(name).unwrap();
+    let m = solidcraft_kernel::measure_mass(&body.body).unwrap();
+    let q = |v: f64| {
+        let r = (v * 1e4).round() / 1e4;
+        if r == 0.0 { 0.0 } else { r }
+    };
+    vec![
+        q(m.volume),
+        q(m.area),
+        q(m.centroid.x),
+        q(m.centroid.y),
+        q(m.centroid.z),
+        q(m.bbox.min.x),
+        q(m.bbox.min.y),
+        q(m.bbox.min.z),
+        q(m.bbox.max.x),
+        q(m.bbox.max.y),
+        q(m.bbox.max.z),
+    ]
 }
 
 #[test]
@@ -351,4 +414,39 @@ fn the_fingerprint_payload_is_the_inputs_and_their_geometry() {
         _ => panic!("not a profile"),
     }
     assert_ne!(computed(&model.state(), &setup(), &def2), fp);
+}
+
+#[test]
+fn a_symmetric_body_edit_makes_it_stale() {
+    // Review 2026-12-12, finding 1, the probe: a 100 × 40 × 10 plate with two 5 × 5 × 5 pockets
+    // at x = 20–25 and 75–80, both moved 10 mm inwards, symmetrically about the plate's centre.
+    // The move keeps volume, area, centroid and box, so the four whole-body numbers alone left the
+    // toolpath up to date and it would have cut the old pockets; the body's faces ride the
+    // fingerprint, and they moved.
+    let mut doc = Document::new("Bodied");
+    let (_plate, pockets) = pocketed_plate(&mut doc, &[20.0, 75.0]);
+    let model = evaluated(&doc);
+    let def = with_inputs(&model.state(), &setup(), &rough_toolpath());
+    assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &def), ToolpathState::UpToDate);
+    let before = whole_body(&model.state(), "Plate");
+    // The edit: both pockets move 10 mm inwards.
+    move_box_x(&mut doc, pockets[0], 30.0);
+    move_box_x(&mut doc, pockets[1], 65.0);
+    let model = evaluated(&doc);
+    assert_eq!(whole_body(&model.state(), "Plate"), before, "the probe's edit keeps the whole-body numbers at the quantum");
+    assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &def), ToolpathState::Stale, "the pockets moved: the faces say so");
+}
+
+#[test]
+fn a_pocket_moved_to_its_mirror_position_makes_it_stale() {
+    // Review 2026-12-12, finding 1, the mirror case: the plate's one pocket moved to its mirror
+    // position across the centre plane (x = 50), from 20–25 to 75–80.
+    let mut doc = Document::new("Bodied");
+    let (_plate, pockets) = pocketed_plate(&mut doc, &[20.0]);
+    let model = evaluated(&doc);
+    let def = with_inputs(&model.state(), &setup(), &rough_toolpath());
+    assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &def), ToolpathState::UpToDate);
+    move_box_x(&mut doc, pockets[0], 75.0);
+    let model = evaluated(&doc);
+    assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &def), ToolpathState::Stale);
 }
