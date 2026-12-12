@@ -38,9 +38,18 @@ pub enum SourceRef {
     /// solves, parameter edits and splits; deleting the curve loses the id for good.
     Curves { sketch: u64, curves: Vec<String> },
     /// A body, by its name in the model (3D toolpaths cut the model, as Carvepath's did through
-    /// its `sketch` field). A split keeps the first piece's name; a renamed body is lost until the
-    /// source is picked again, the way a weld's part is.
-    Body { name: String },
+    /// its `sketch` field). A cut that splits the body makes the source ambiguous — the pieces are
+    /// offered, never taken by themselves, the welds' rule for a split face — until `seen_pieces`
+    /// answers for every piece (P4's re-pick command fills it, or the user adds a piece as a
+    /// source of its own). A renamed body is lost until the source is picked again, the way a
+    /// weld's part is.
+    Body {
+        name: String,
+        /// The split pieces the user has already answered for, by their names: a piece not here
+        /// keeps the source ambiguous, so a later split is caught too. Skipped when empty.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        seen_pieces: Vec<String>,
+    },
 }
 
 impl SourceRef {
@@ -64,7 +73,11 @@ impl SourceRef {
                     return err(format!("a source picks {} curves; the most is {MAX_CURVES_PER_LOOP}", curves.len()));
                 }
             }
-            SourceRef::Body { .. } => {}
+            SourceRef::Body { seen_pieces, .. } => {
+                if seen_pieces.len() > MAX_LOOPS {
+                    return err(format!("a source answers for {} split pieces; the most is {MAX_LOOPS}", seen_pieces.len()));
+                }
+            }
         }
         Ok(())
     }
@@ -82,13 +95,15 @@ mod tests {
         let sources = vec![
             SourceRef::Profiles { sketch: 7, loops: vec![vec!["c1".to_string(), "c2".into()], vec![]] },
             SourceRef::Curves { sketch: 7, curves: vec!["l1".into()] },
-            SourceRef::Body { name: "Body1".into() },
+            SourceRef::Body { name: "Body1".into(), seen_pieces: vec![] },
         ];
         let text = serde_json::to_string(&sources).unwrap();
-        // The tag says the variant; the ids and names ride as they are.
+        // The tag says the variant; the ids and names ride as they are. An empty seen_pieces
+        // saves no field, the way an empty sources list does.
         assert!(text.contains(r#""type":"profiles""#), "{text}");
         assert!(text.contains(r#""type":"curves""#), "{text}");
         assert!(text.contains(r#""type":"body""#), "{text}");
+        assert!(!text.contains("seen_pieces"), "{text}");
         assert_eq!(from_value::<Vec<SourceRef>>(serde_json::from_str(&text).unwrap()).unwrap(), sources);
     }
 
@@ -108,6 +123,10 @@ mod tests {
         assert!(too_many_curves.validate().unwrap_err().to_string().contains("curves"));
         let too_many_curve_picks = SourceRef::Curves { sketch: 1, curves: vec!["l1".into(); MAX_CURVES_PER_LOOP + 1] };
         assert!(too_many_curve_picks.validate().unwrap_err().to_string().contains("curves"));
-        SourceRef::Body { name: "Body1".into() }.validate().unwrap();
+        SourceRef::Body { name: "Body1".into(), seen_pieces: vec![] }.validate().unwrap();
+        let too_many_pieces = SourceRef::Body { name: "Body1".into(), seen_pieces: vec!["p".into(); MAX_LOOPS + 1] };
+        assert!(too_many_pieces.validate().unwrap_err().to_string().contains("pieces"));
+        let answered = SourceRef::Body { name: "Body1".into(), seen_pieces: vec!["Plate".into(), "Plate (2)".into()] };
+        answered.validate().unwrap();
     }
 }
