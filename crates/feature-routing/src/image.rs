@@ -12,15 +12,15 @@
 //!
 //! Deviations: upstream's `ImagePlace` named the image file in the plugin's "images" folder — a
 //! host workaround. Natively the image is a source reference (P3.2), so [`ImagePlace`] holds the
-//! placement only, as `solidcore-toolpath`'s does; [`ImagePlace::check`] keeps the width rule and
-//! drops the name one. The relief's sampling (`heightmap`) and the grooves themselves are
-//! `solidcore-toolpath`'s, and the photo groove's black depth is computed there
+//! placement only, as `solidcore-toolpath`'s does, dropping the name one. The width rule is not
+//! repeated here: `solidcore-toolpath`'s `ImagePlace::check` runs it, more strictly (with the
+//! image's proportions and finiteness), when P4.3 places the image — two validators of one value
+//! drift (the P2.1 review's finding 1). The relief's sampling (`heightmap`) and the grooves
+//! themselves are `solidcore-toolpath`'s, and the photo groove's black depth is computed there
 //! (`PhotoSpec::black_depth`).
 
 use serde::{Deserialize, Serialize};
 
-use crate::RoutingError;
-use crate::err;
 use crate::tool::Tool;
 
 /// Where an image lies on the stock.
@@ -39,15 +39,6 @@ pub struct ImagePlace {
 impl Default for ImagePlace {
     fn default() -> Self {
         ImagePlace { width: 100.0, x: 0.0, y: 0.0, invert: false }
-    }
-}
-
-impl ImagePlace {
-    pub fn check(&self) -> Result<(), RoutingError> {
-        if !(self.width > 0.0) {
-            return err("image width must be above 0");
-        }
-        Ok(())
     }
 }
 
@@ -125,14 +116,6 @@ mod tests {
         assert_eq!((p.tool.kind, p.tool.angle_deg), (ToolKind::VBit, 60.0));
         assert_eq!((p.line_spacing, p.max_depth, p.min_depth), (1.0, 0.0, 0.0));
         assert_eq!((p.direction, p.lift_length), (LineDir::X, 2.0));
-    }
-
-    #[test]
-    fn the_place_check_keeps_the_width_rule() {
-        assert!(ImagePlace::default().check().is_ok());
-        // Upstream's "no image named" went with the file name: the image is a source reference.
-        assert_eq!(ImagePlace { width: 0.0, ..ImagePlace::default() }.check().unwrap_err().to_string(), "image width must be above 0");
-        assert_eq!(ImagePlace { width: -1.0, ..ImagePlace::default() }.check().unwrap_err().to_string(), "image width must be above 0");
     }
 
     #[test]

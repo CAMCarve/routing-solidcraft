@@ -450,24 +450,15 @@ impl Default for VCarveParams {
 }
 
 impl VCarveParams {
-    /// The limits upstream's `validate` set, in upstream's order, under upstream's messages.
-    /// Upstream's `<= 0.0` let NaN through (it is neither above nor below); the checks are written
-    /// `!(x > 0.0)`, which refuses NaN as well, as solidcore's do.
+    /// The spindle speed's limit — the one check solidcore's `VCarveSpec::validate` does not
+    /// carry, because no spec holds it and it reaches the program's `S` word. The parameter
+    /// limits upstream's `validate` set are not repeated here: `VCarveSpec::validate` runs them,
+    /// more strictly (finiteness included, and `simplify_tol` besides), when P4.3's conversion
+    /// builds the spec, and two validators of one value drift (the P2.1 review's finding 1).
     pub fn validate(&self) -> Result<(), crate::RoutingError> {
-        if !(1.0..179.0).contains(&self.bit_angle_deg) {
-            return crate::err("bit angle must be between 1 and 179 degrees");
-        }
-        if !(self.max_depth > 0.0) || !(self.step > 0.0) {
-            return crate::err("max_depth and step must be positive");
-        }
-        if !(self.flat_tool_diameter >= 0.0) || !(self.stepdown >= 0.0) {
-            return crate::err("flat_tool_diameter and stepdown must not be negative");
-        }
-        if !(0.0..=45.0).contains(&self.ramp_angle_deg) {
-            return crate::err("ramp_angle_deg must be between 0 (plunge) and 45 degrees");
-        }
-        if self.flat_tool_diameter > 0.0 && !(0.05..=0.95).contains(&self.stepover) {
-            return crate::err("stepover must be between 0.05 and 0.95 of the flat tool's diameter");
+        // The same rule as `Tool::validate`'s: 0 stays allowed, NaN and the infinities are out.
+        if !(self.rpm >= 0.0 && self.rpm.is_finite()) {
+            return crate::err("the spindle speed must be 0 or above");
         }
         Ok(())
     }
@@ -547,28 +538,19 @@ mod tests {
     #[test]
     fn vcarve_params_validate() {
         assert!(VCarveParams::default().validate().is_ok());
+        // The geometry limits are solidcore's `VCarveSpec::validate`'s now (the P2.1 review's
+        // finding 1): one validator of one value, run at P4.3's conversion, where the spec is
+        // built. The model no longer refuses these, and a re-added duplicate fails here.
+        assert!(VCarveParams { bit_angle_deg: 0.5, ..VCarveParams::default() }.validate().is_ok());
+        assert!(VCarveParams { max_depth: f64::INFINITY, ..VCarveParams::default() }.validate().is_ok());
+        assert!(VCarveParams { simplify_tol: f64::NAN, ..VCarveParams::default() }.validate().is_ok());
+        // The spindle speed is checked here: no solidcore spec carries it, and it reaches the
+        // program's S word. The same rule as `Tool::validate`'s, 0 allowed.
         let e = |p: VCarveParams| p.validate().unwrap_err().to_string();
-        assert_eq!(e(VCarveParams { bit_angle_deg: 0.5, ..VCarveParams::default() }), "bit angle must be between 1 and 179 degrees");
-        assert_eq!(e(VCarveParams { bit_angle_deg: 180.0, ..VCarveParams::default() }), "bit angle must be between 1 and 179 degrees");
-        // Upstream's range is `1.0..179.0`, half-open: 1 is in, 179 is out.
-        assert!(VCarveParams { bit_angle_deg: 1.0, ..VCarveParams::default() }.validate().is_ok());
-        assert!(VCarveParams { bit_angle_deg: 178.5, ..VCarveParams::default() }.validate().is_ok());
-        assert_eq!(e(VCarveParams { bit_angle_deg: 179.0, ..VCarveParams::default() }), "bit angle must be between 1 and 179 degrees");
-        assert_eq!(e(VCarveParams { max_depth: 0.0, ..VCarveParams::default() }), "max_depth and step must be positive");
-        assert_eq!(e(VCarveParams { step: -1.0, ..VCarveParams::default() }), "max_depth and step must be positive");
-        // NaN is neither above nor below: refused, where upstream's `<= 0.0` passed it.
-        assert_eq!(e(VCarveParams { max_depth: f64::NAN, ..VCarveParams::default() }), "max_depth and step must be positive");
-        assert_eq!(e(VCarveParams { flat_tool_diameter: -0.5, ..VCarveParams::default() }), "flat_tool_diameter and stepdown must not be negative");
-        assert_eq!(e(VCarveParams { ramp_angle_deg: 46.0, ..VCarveParams::default() }), "ramp_angle_deg must be between 0 (plunge) and 45 degrees");
-        assert!(VCarveParams { ramp_angle_deg: 0.0, ..VCarveParams::default() }.validate().is_ok());
-        assert!(VCarveParams { ramp_angle_deg: 45.0, ..VCarveParams::default() }.validate().is_ok());
-        // The step-over fraction is checked only with a clearing tool.
-        assert!(VCarveParams { stepover: 0.99, ..VCarveParams::default() }.validate().is_ok());
-        assert_eq!(
-            e(VCarveParams { flat_tool_diameter: 6.0, stepover: 0.99, ..VCarveParams::default() }),
-            "stepover must be between 0.05 and 0.95 of the flat tool's diameter"
-        );
-        assert!(VCarveParams { flat_tool_diameter: 6.0, stepover: 0.05, ..VCarveParams::default() }.validate().is_ok());
+        assert_eq!(e(VCarveParams { rpm: -1.0, ..VCarveParams::default() }), "the spindle speed must be 0 or above");
+        assert_eq!(e(VCarveParams { rpm: f64::NAN, ..VCarveParams::default() }), "the spindle speed must be 0 or above");
+        assert_eq!(e(VCarveParams { rpm: f64::INFINITY, ..VCarveParams::default() }), "the spindle speed must be 0 or above");
+        assert!(VCarveParams { rpm: 0.0, ..VCarveParams::default() }.validate().is_ok());
     }
 
     #[test]

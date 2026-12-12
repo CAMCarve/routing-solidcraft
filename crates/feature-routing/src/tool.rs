@@ -175,7 +175,9 @@ impl Tool {
     }
     /// The limits every operation reads: upstream's checks, in upstream's order, under upstream's
     /// messages, with `what` the operation's name as the message's prefix. Infinity is refused
-    /// where upstream's `> 0` let it through.
+    /// where upstream's `> 0` let it through. Two checks are the crate's own, where upstream had
+    /// none and no solidcore spec carries the value: the spindle speed (the program's `S` word;
+    /// 0 stays allowed) and the V-bit's flat tip diameter (matching `VBitSpec::validate`'s).
     pub fn validate(&self, what: &str) -> Result<(), RoutingError> {
         let bad = |m: &str| err(format!("{what}: {m}"));
         if self.kind == ToolKind::Laser {
@@ -199,6 +201,11 @@ impl Tool {
         if self.kind == ToolKind::VBit && !(1.0..179.0).contains(&self.angle_deg) {
             return bad("V-bit angle must be between 1 and 179 degrees");
         }
+        // The crate's own, matching `VBitSpec::validate`'s: a negative tip put the tool centre
+        // inside the part, and upstream never checked it (the P1.3 review's finding).
+        if self.kind == ToolKind::VBit && !(self.tip_diameter >= 0.0 && self.tip_diameter.is_finite()) {
+            return bad("the V-bit's flat tip diameter must not be negative");
+        }
         if self.kind == ToolKind::BullNose && !(self.corner_radius >= 0.0 && self.corner_radius <= self.radius()) {
             return bad("the corner radius must be between 0 and the tool's radius");
         }
@@ -208,6 +215,12 @@ impl Tool {
         }
         if !(self.feed > 0.0 && self.feed.is_finite() && self.plunge_feed > 0.0 && self.plunge_feed.is_finite()) {
             return bad("feeds must be positive");
+        }
+        // The crate's own: the speed reaches the program's `S` word, and no solidcore spec carries
+        // it, so nothing downstream refuses it either. 0 stays allowed (the review's finding 2);
+        // the laser branch above returns before this, so a spindle-less toolpath is unaffected.
+        if !(self.rpm >= 0.0 && self.rpm.is_finite()) {
+            return bad("the spindle speed must be 0 or above");
         }
         if !(self.pass_depth > 0.0 && self.pass_depth.is_finite()) {
             return bad("pass depth must be positive");
@@ -333,6 +346,26 @@ mod tests {
         );
         assert_eq!(e(Tool { feed: 0.0, ..Tool::default() }), "profile: feeds must be positive");
         assert_eq!(e(Tool { plunge_feed: f64::NAN, ..Tool::default() }), "profile: feeds must be positive");
+        // The crate's own: the spindle speed reaches the program's S word, and no spec carries it.
+        assert_eq!(e(Tool { rpm: -1.0, ..Tool::default() }), "profile: the spindle speed must be 0 or above");
+        assert_eq!(e(Tool { rpm: f64::NAN, ..Tool::default() }), "profile: the spindle speed must be 0 or above");
+        assert_eq!(e(Tool { rpm: f64::INFINITY, ..Tool::default() }), "profile: the spindle speed must be 0 or above");
+        // 0 stays allowed, as the message says; a toolpath with no spindle is the laser's, and its
+        // branch returns above before this check.
+        assert!(Tool { rpm: 0.0, ..Tool::default() }.validate("profile").is_ok());
+        assert!(
+            Tool { kind: ToolKind::Laser, diameter: 0.1, power_pct: 80.0, feed: 1200.0, rpm: f64::NAN, ..Tool::default() }.validate("laser").is_ok()
+        );
+        // The V-bit's flat tip diameter, as `VBitSpec::validate`'s refuses it.
+        assert_eq!(
+            e(Tool { kind: ToolKind::VBit, tip_diameter: -1.0, ..Tool::default() }),
+            "profile: the V-bit's flat tip diameter must not be negative"
+        );
+        assert_eq!(
+            e(Tool { kind: ToolKind::VBit, tip_diameter: f64::NAN, ..Tool::default() }),
+            "profile: the V-bit's flat tip diameter must not be negative"
+        );
+        assert!(Tool { kind: ToolKind::VBit, tip_diameter: 0.2, ..Tool::default() }.validate("profile").is_ok());
         assert_eq!(e(Tool { pass_depth: -1.0, ..Tool::default() }), "profile: pass depth must be positive");
         assert_eq!(e(Tool { stepover: 0.04, ..Tool::default() }), "profile: step-over must be between 0.05 and 0.95 of the tool diameter");
         assert_eq!(e(Tool { stepover: 0.96, ..Tool::default() }), "profile: step-over must be between 0.05 and 0.95 of the tool diameter");
