@@ -365,6 +365,7 @@ fn a_toolpath_works_out_its_sources_in_order() {
             SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]] },
             SourceRef::Body { name: "Body1".into(), seen_pieces: vec![] },
         ],
+        inputs: None,
         kind: Kind::Profile(ProfileParams::default()),
     };
     let model = evaluated(&doc);
@@ -378,6 +379,6 @@ fn a_toolpath_works_out_its_sources_in_order() {
         other => panic!("{other:?}"),
     }
     // A toolpath with no sources works out to no statuses.
-    let bare = ToolpathDef { id: ToolpathId(2), name: "Bare".into(), sources: vec![], kind: Kind::Profile(ProfileParams::default()) };
+    let bare = ToolpathDef { id: ToolpathId(2), name: "Bare".into(), sources: vec![], inputs: None, kind: Kind::Profile(ProfileParams::default()) };
     assert!(source_statuses(&doc, &model.state(), &bare).is_empty());
 }
