@@ -1,0 +1,54 @@
+//! The Routing job model: what a design carries about a CNC routing job, as data.
+//!
+//! The setups (material, datum, machine, controller), the tools with their cutting data, every
+//! operation's parameters with their defaults and limits, and the toolpath list in cutting order.
+//! This crate keeps the choices; the toolpath maths is `solidcore-toolpath`'s, the commands that
+//! run them are `engine-routing`'s, and the document that stores them is `doc`'s (layer rule:
+//! `solidcore/docs/layers.md`).
+//!
+//! Ported from `CAMCarve/carvepath` `crates/engine` at `78e6a0c` (v0.4.1): `setup.rs`, `ops.rs`
+//! (the parameter types and `Tool`), `job.rs`, `relief.rs` (the parameter types), `image.rs` (the
+//! parameter types) and `lib.rs` (the V-carve `Params`). The field names, defaults, serde shapes
+//! and validation messages are upstream's; the deviations are listed per module and in the PR.
+//!
+//! As upstream, the crate holds two `Side` types: [`setup::Side`], which face of the material a
+//! toolpath cuts, and [`ops::Side`], which side of a region a cut runs on. Both are used
+//! qualified, as upstream's callers do; their modules are public for that, the rest re-export flat.
+
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
+#![forbid(unsafe_code)]
+
+mod image;
+mod job;
+pub mod ops;
+mod relief;
+pub mod setup;
+mod tool;
+
+pub use image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
+pub use job::{InlayPart, Job, Kind, ToolpathDef, ToolpathId, job_tools};
+pub use ops::{
+    ChamferParams, Direction, DrillParams, EngraveParams, Fill, FluteParams, FluteRamp, INLAY_PLUG_GAP, InlayParams, PocketParams, PocketStyle,
+    PrismParams, ProfileParams, TabShape, ThreadParams, VCarveParams,
+};
+pub use relief::{FinishParams, RasterDir, ReliefSource, RoughParams};
+pub use setup::{
+    Datum, Dialect, Flip, JobSetup, JobType, JobUnits, MachineSetup, ModelPosition, Resolution, Setup, SpindleStart, ToolChange, Units, ZZero,
+};
+pub use tool::{Tool, ToolKind};
+
+/// Why the model refused a value: upstream's message, verbatim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoutingError(pub String);
+
+impl std::fmt::Display for RoutingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for RoutingError {}
+
+pub(crate) fn err<T>(m: impl Into<String>) -> Result<T, RoutingError> {
+    Err(RoutingError(m.into()))
+}
