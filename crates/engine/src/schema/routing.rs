@@ -159,8 +159,9 @@ pub enum RoutingToolpathState {
 
 /// Parameters for `routing.job_setup`: the Job Setup's fields, every one optional. No parameters
 /// (or all absent) read the design's Job Setup; any present writes the fields given and leaves
-/// the rest untouched. `material_name` belongs to the setup beside the Job Setup: an empty string
-/// clears it.
+/// the rest untouched. `material_name` belongs to the setup beside the Job Setup: a call that
+/// gives no Job Setup field but the name writes the name alone and leaves the job as it is, and
+/// an empty string clears it. A field the command does not know is refused.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct JobSetupParams {
@@ -230,8 +231,9 @@ pub struct JobSetupParams {
 }
 
 /// Parameters for `routing.machine_setup`: the Machine Setup's fields, every one optional, read
-/// or written like [`JobSetupParams`]. `machine_name` belongs to the setup beside it: an empty
-/// string clears it.
+/// or written like [`JobSetupParams`]. `machine_name` belongs to the setup beside it: a call that
+/// gives no Machine Setup field but the name writes the name alone and leaves the machine as it
+/// is, and an empty string clears it.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct MachineSetupParams {
