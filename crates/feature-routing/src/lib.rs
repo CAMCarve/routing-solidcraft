@@ -21,6 +21,7 @@
 #![forbid(unsafe_code)]
 
 mod export;
+mod fingerprint;
 mod gcode;
 mod image;
 mod job;
@@ -32,6 +33,7 @@ mod source;
 mod tool;
 
 pub use export::{Split, file_plan, require_job};
+pub use fingerprint::{FINGERPRINT_HEX_LEN, Fingerprint, is_fingerprint};
 pub use gcode::{Op, check_against, check_tools, estimate_ops, job_gcode, job_gcode_notes, job_gcode_post};
 pub use image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
 pub use job::{InlayPart, Job, Kind, ToolpathDef, ToolpathId, job_tools};
