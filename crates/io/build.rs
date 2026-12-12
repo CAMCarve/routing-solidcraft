@@ -64,6 +64,7 @@ pub(crate) const EVALUATION_CRATES: &[&str] = &[
     "feature-mesh-fit",
     "feature-plastic",
     "feature-route",
+    "feature-routing",
     "feature-shaft-spline",
     "feature-sheet-metal",
     "feature-weld",
