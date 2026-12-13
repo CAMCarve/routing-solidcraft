@@ -1,4 +1,3 @@
-#![cfg(test)]
 //! The OB lettering fixture: Carvepath's `crates/engine/tests/data/ob_sketch.json`
 //! (the lettering "Ob"), ported to `Seg2`s. Every curve is a conic of shape ratio
 //! 0.5 — an ordinary quadratic Bézier, weight 1 — or a line, so the ported fixture
@@ -7,13 +6,12 @@
 
 use cad_values::{Seg2, Vec2};
 
-use super::region::{inked_regions, SketchProfile};
-use super::Region;
+use super::region::SketchProfile;
 
 /// The four profiles of the OB sketch, in the sketch's order: the O (outer, with its
 /// counter as a hole), the O's counter on its own, the b (outer, with its counter),
 /// and the b's counter on its own.
-pub(crate) fn ob_profiles() -> Vec<SketchProfile> {
+pub fn ob_profiles() -> Vec<SketchProfile> {
     vec![
         SketchProfile {
             outer: vec![
@@ -390,6 +388,9 @@ pub(crate) fn ob_profiles() -> Vec<SketchProfile> {
 
 /// The OB sketch's inked regions at the default step: the O and the b, the two
 /// counters skipped.
-pub(crate) fn ob_regions() -> Vec<Region> {
-    inked_regions(&ob_profiles(), 0.15).unwrap().0
+#[cfg(test)]
+pub(crate) fn ob_regions() -> Vec<super::Region> {
+    super::region::inked_regions(&ob_profiles(), 0.15)
+        .unwrap()
+        .0
 }

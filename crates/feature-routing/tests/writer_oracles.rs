@@ -1,6 +1,6 @@
-//! Three of Carvepath's oracle tests the writer makes portable, over geometry solidcore
-//! computes: a thread program, an outside profile whose corners come out as arcs, and the G4
-//! dwell line at the bottom of every hole. Ported from `CAMCarve/carvepath` (Apache-2.0)
+//! Five of Carvepath's oracle tests the writer makes portable, over geometry solidcore
+//! computes: a thread program, an outside profile whose corners come out as arcs, the G4
+//! dwell line at the bottom of every hole, and two V-carve programs on the OB lettering. Ported from `CAMCarve/carvepath` (Apache-2.0)
 //! `crates/engine/tests/ops2.rs` (`thread_gcode_rises_one_pitch_per_turn`, l.202) and
 //! `crates/engine/tests/ops.rs` (`an_outside_profile_writes_its_corners_as_arcs`, l.839,
 //! `drilling_dwell_is_written`, l.596), under upstream's names and numbers.
@@ -8,14 +8,18 @@
 //! Upstream's operation builders return an `Operation` with the passes inside it; the port splits
 //! that (solidcore returns a `Toolpath`, the writer pairs it with a name and a tool), so the tests
 //! wrap the toolpath in an `Op` — the pairing P4.3's builders will do. The two V-carve G-code
-//! shape tests (`gcode_is_well_formed`, `two_tool_gcode_orders_clearing_first_with_a_pause`) wait
-//! for P4.3: they need `vcarve_operations` (P4.3 orchestration) and the OB lettering fixture,
-//! which is test-private in solidcore-toolpath.
+//! shape tests (`gcode_is_well_formed`, `two_tool_gcode_orders_clearing_first_with_a_pause`,
+//! `crates/engine/tests/engine.rs` l.119 and l.226) run the V-carve as a toolpath computes it
+//! ([`compute`], P4.3) on the OB lettering, which solidcore-toolpath shares through its
+//! `test-support` feature (routing DECISIONS, 2026-12-13).
 
 use cad_geom::{det, ring::Ring};
 use cad_values::Vec2;
+use solidcore_toolpath::inked_regions;
+use solidcore_toolpath::ob::ob_profiles;
 use solidcore_toolpath::{DrillSpec, ProfileSpec, Region, ThreadSpec, ToolSpec, drill, profile, thread_mill};
-use solidcraft_feature_routing::{Op, Post, Tool, ToolKind, job_gcode, job_gcode_post};
+use solidcraft_feature_routing::compute::{Geometry, compute};
+use solidcraft_feature_routing::{Kind, Op, Post, Tool, ToolKind, VCarveParams, job_gcode, job_gcode_post};
 
 /// A 40 x 20 plate (upstream's `rect_region`, its loop anticlockwise as the port's is).
 fn rect_region() -> Vec<Region> {
@@ -82,4 +86,48 @@ fn drilling_dwell_is_written() {
     };
     let g = job_gcode(&[op], "holes", 5.0, None).unwrap();
     assert_eq!(g.matches("G4 P0.50").count(), 3, "one dwell per hole");
+}
+
+/// A V-carve of the OB lettering as Carvepath's tests wrote it (its `vcarve_gcode`): the V-bit
+/// (tool 2) at `p`'s angle and the flat clearing tool (tool 1) when `p` names one, both at `p`'s
+/// feeds; straight moves only.
+fn ob_vcarve_gcode(p: &VCarveParams) -> String {
+    let regions = inked_regions(&ob_profiles(), p.step).unwrap().0;
+    let tool = |kind, number| Tool { kind, feed: p.feed, plunge_feed: p.plunge_feed, rpm: p.rpm, number: Some(number), ..Tool::default() };
+    let v_tool = Tool { angle_deg: p.bit_angle_deg, ..tool(ToolKind::VBit, 2) };
+    let clear_tool = (p.flat_tool_diameter > 0.0).then(|| Tool {
+        diameter: p.flat_tool_diameter,
+        stepover: p.stepover,
+        pass_depth: if p.stepdown > 0.0 { p.stepdown } else { p.max_depth },
+        ..tool(ToolKind::EndMill, 1)
+    });
+    let kind = Kind::Vcarve { params: *p, v_tool, clear_tool };
+    let ops = compute(&kind, "Ob", &Geometry::Regions(&regions)).unwrap();
+    job_gcode_post(&ops, "Ob", &Post { arcs: false, ..Post::plain(p.safe_z) }, None).unwrap()
+}
+
+#[test]
+fn gcode_is_well_formed() {
+    // Ported from Carvepath's `gcode_is_well_formed` (tests/engine.rs:119).
+    let p = VCarveParams::default();
+    let g = ob_vcarve_gcode(&p);
+    assert!(g.contains("G21"));
+    assert!(g.trim_end().ends_with("M30"));
+    // Never below max depth, never a cutting move above the stock.
+    for line in g.lines().filter(|l| !l.starts_with('(')) {
+        if let Some(z) = line.split_whitespace().find_map(|w| w.strip_prefix('Z')) {
+            let z: f64 = z.parse().unwrap();
+            assert!(z >= -p.max_depth - 1e-6, "too deep: {line}");
+        }
+    }
+}
+
+#[test]
+fn two_tool_gcode_orders_clearing_first_with_a_pause() {
+    // Ported from Carvepath's `two_tool_gcode_orders_clearing_first_with_a_pause`
+    // (tests/engine.rs:226).
+    let p = VCarveParams { max_depth: 1.0, flat_tool_diameter: 1.0, ..VCarveParams::default() };
+    let g = ob_vcarve_gcode(&p);
+    let (c, m0, v) = (g.find("tool 1:").unwrap(), g.rfind("\nM0").unwrap(), g.find("tool 2:").unwrap());
+    assert!(c < m0 && m0 < v, "{g}");
 }
