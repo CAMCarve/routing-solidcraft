@@ -2189,7 +2189,7 @@ fn vcarving_follows_the_centre_line_as_deep_as_the_shape_is_wide() {
     assert!((z0 + 1.0).abs() < 1e-9, "the clearing's floor: {z0}");
     assert!(x0 >= 4.0 - 0.01 && x1 <= 16.0 + 0.01 && y0 >= 4.0 - 0.01 && y1 <= 6.0 + 0.01, "the mill's centre: {x0}..{x1}, {y0}..{y1}");
     let (_, _, _, _, z0, _) = extents(&ops[1]);
-    assert!(z0 >= -1.0 - 1e-9 && z0 < -1.0 + 1e-6, "the V-bit stops at the cap: {z0}");
+    assert!((-1.0 - 1e-9..-1.0 + 1e-6).contains(&z0), "the V-bit stops at the cap: {z0}");
 }
 
 #[test]
