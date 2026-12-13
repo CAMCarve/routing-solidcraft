@@ -106,25 +106,34 @@ impl std::fmt::Display for DrillError {
 
 impl std::error::Error for DrillError {}
 
+impl DrillSpec {
+    /// The spec's checks, apart from the operation (P4.3): a command validates before it saves,
+    /// the operation validates again on every call. Upstream's checks, in upstream's order; the
+    /// negated comparisons are upstream's, because `!(x > tol)` refuses NaN too (`x <= tol` would
+    /// not), as in solidcore-kernel's sheet.rs.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    pub fn validate(&self) -> Result<(), DrillError> {
+        // The finiteness checks are the crate's addition (the review's finding: `+∞` passed and
+        // fed to z = −∞, or drilled nothing at all).
+        if !(self.depth > 0.0
+            && self.depth.is_finite()
+            && self.peck >= 0.0
+            && self.peck.is_finite()
+            && self.dwell_s >= 0.0
+            && self.dwell_s.is_finite())
+        {
+            return Err(DrillError::DepthPeckDwellInvalid);
+        }
+        if !(self.tool.plunge_feed > 0.0) {
+            return Err(DrillError::PlungeFeedNotPositive);
+        }
+        Ok(())
+    }
+}
+
 /// Drill every circle: rapid to above the stock, then feed each peck, retracting between them.
-// The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
-// would not), as in solidcore-kernel's sheet.rs.
-#[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn drill(circles: &[(Vec2, f64)], p: &DrillSpec) -> Result<Toolpath, DrillError> {
-    // The finiteness checks are the crate's addition (the review's finding: `+∞` passed and
-    // fed to z = −∞, or drilled nothing at all).
-    if !(p.depth > 0.0
-        && p.depth.is_finite()
-        && p.peck >= 0.0
-        && p.peck.is_finite()
-        && p.dwell_s >= 0.0
-        && p.dwell_s.is_finite())
-    {
-        return Err(DrillError::DepthPeckDwellInvalid);
-    }
-    if !(p.tool.plunge_feed > 0.0) {
-        return Err(DrillError::PlungeFeedNotPositive);
-    }
+    p.validate()?;
     let picked: Vec<Vec2> = circles
         .iter()
         .filter(|(_, rad)| {

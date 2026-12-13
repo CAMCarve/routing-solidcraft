@@ -19,19 +19,19 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use solidcore_toolpath::{Region, SketchProfile, inked_regions};
+use solidcore_toolpath::{Path, Region, SketchProfile, chain_paths, inked_regions};
 use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
 use solidcraft_doc::routing_fingerprint::{ToolpathState, toolpath_state};
 use solidcraft_doc::routing_follow::{SourceStatus, source_status};
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{
-    ComputedMove, ComputedOp, ComputedPass, RoutingDirection, RoutingPocketStyle, RoutingSide, RoutingSourceRef, RoutingTabShape,
-    RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
+    ComputedMove, ComputedOp, ComputedPass, RoutingDirection, RoutingFill, RoutingFluteRamp, RoutingPocketStyle, RoutingSide, RoutingSourceRef,
+    RoutingTabShape, RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
-use solidcraft_feature_routing::compute::{Geometry, check, compute};
+use solidcraft_feature_routing::compute::{Geometry, Needs, check, compute, needs};
 use solidcraft_feature_routing::{
-    Direction, Job, Kind, Op, PocketStyle, Side, SourceRef, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
+    Direction, Fill, FluteRamp, Job, Kind, Op, PocketStyle, Side, SourceRef, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
 };
 use solidcraft_sketch::profile_by_curves;
 
@@ -41,6 +41,12 @@ use crate::{opt_bool, opt_count, opt_enum, opt_num, opt_str, reject_unknown_fiel
 pub(crate) const PROFILE: &str = "routing.toolpath.profile";
 pub(crate) const POCKET: &str = "routing.toolpath.pocket";
 pub(crate) const PATHS: &str = "routing.toolpath.paths";
+pub(crate) const DRILL: &str = "routing.toolpath.drill";
+pub(crate) const THREAD_MILL: &str = "routing.toolpath.thread_mill";
+pub(crate) const CHAMFER: &str = "routing.toolpath.chamfer";
+pub(crate) const PRISM: &str = "routing.toolpath.prism";
+pub(crate) const QUICK_ENGRAVE: &str = "routing.toolpath.quick_engrave";
+pub(crate) const FLUTING: &str = "routing.toolpath.fluting";
 
 /// The flattening step the sources are chained at, mm. Upstream's `compute` hardcoded the same
 /// step for every sketch geometry it chained (`job.rs`'s `let step = 0.15`); the params' `step`
@@ -82,6 +88,18 @@ const POCKET_KEYS: &[&str] =
     &["id", "name", "tool", "sources", "depth", "style", "raster_angle_deg", "allowance", "ramp_angle_deg", "final_pass", "step"];
 /// Every key `routing.toolpath.paths` knows.
 const PATHS_KEYS: &[&str] = &["toolpath"];
+/// The keys every create-or-update command knows, before its kind's own.
+const COMMON_KEYS: &[&str] = &["id", "name", "tool", "sources"];
+/// Each kind's own keys.
+const DRILL_KEYS: &[&str] = &["depth", "peck", "full_retract", "dwell_s", "min_diameter", "max_diameter"];
+const THREAD_MILL_KEYS: &[&str] =
+    &["pitch", "length", "internal", "right_hand", "major_diameter", "thread_depth", "radial_passes", "min_diameter", "max_diameter"];
+const CHAMFER_KEYS: &[&str] = &["width", "side", "direction", "step"];
+const PRISM_KEYS: &[&str] = &["height", "direction", "step"];
+const QUICK_ENGRAVE_KEYS: &[&str] = &["depth", "fill", "fill_stepover", "raster_angle_deg", "step"];
+const FLUTING_KEYS: &[&str] = &["depth", "ramp", "ramp_length", "smooth", "step"];
+/// The most radial passes one thread may ask for.
+const MAX_RADIAL_PASSES: u32 = 100;
 
 pub(crate) fn run_profile(s: &mut Session, p: &Value) -> Result<Value> {
     reject_unknown_fields(p, PROFILE, PROFILE_KEYS)?;
@@ -91,6 +109,131 @@ pub(crate) fn run_profile(s: &mut Session, p: &Value) -> Result<Value> {
 pub(crate) fn run_pocket(s: &mut Session, p: &Value) -> Result<Value> {
     reject_unknown_fields(p, POCKET, POCKET_KEYS)?;
     toolpath_write(s, p, POCKET, Kind::Pocket(Default::default()), pocket_fields)
+}
+
+/// A kind's keys: the common ones and its own, refused past them.
+fn reject_unknown(p: &Value, cmd: &str, own: &[&str]) -> Result<()> {
+    let keys: Vec<&str> = COMMON_KEYS.iter().chain(own).copied().collect();
+    reject_unknown_fields(p, cmd, &keys)
+}
+
+pub(crate) fn run_drill(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown(p, DRILL, DRILL_KEYS)?;
+    toolpath_write(s, p, DRILL, Kind::Drill(Default::default()), drill_fields)
+}
+
+pub(crate) fn run_thread_mill(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown(p, THREAD_MILL, THREAD_MILL_KEYS)?;
+    toolpath_write(s, p, THREAD_MILL, Kind::ThreadMill(Default::default()), thread_mill_fields)
+}
+
+pub(crate) fn run_chamfer(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown(p, CHAMFER, CHAMFER_KEYS)?;
+    toolpath_write(s, p, CHAMFER, Kind::Chamfer(Default::default()), chamfer_fields)
+}
+
+pub(crate) fn run_prism(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown(p, PRISM, PRISM_KEYS)?;
+    toolpath_write(s, p, PRISM, Kind::Prism(Default::default()), prism_fields)
+}
+
+pub(crate) fn run_quick_engrave(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown(p, QUICK_ENGRAVE, QUICK_ENGRAVE_KEYS)?;
+    toolpath_write(s, p, QUICK_ENGRAVE, Kind::QuickEngrave(Default::default()), quick_engrave_fields)
+}
+
+pub(crate) fn run_fluting(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown(p, FLUTING, FLUTING_KEYS)?;
+    toolpath_write(s, p, FLUTING, Kind::Fluting(Default::default()), fluting_fields)
+}
+
+/// Writes each number given over the field it names.
+fn set_num(p: &Value, key: &str, cmd: &str, field: &mut f64) -> Result<()> {
+    if let Some(v) = opt_num(p, key, cmd)? {
+        *field = v;
+    }
+    Ok(())
+}
+
+/// Writes each boolean given over the field it names.
+fn set_bool(p: &Value, key: &str, cmd: &str, field: &mut bool) -> Result<()> {
+    if let Some(v) = opt_bool(p, key, cmd)? {
+        *field = v;
+    }
+    Ok(())
+}
+
+/// The kind a field writer was handed was not its own: a programming error, never the caller's.
+fn wrong_kind(cmd: &str) -> EngineError {
+    EngineError::Internal(cmd.to_string(), "the kind does not match the command".into())
+}
+
+fn drill_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::Drill(params) = kind else { return Err(wrong_kind(cmd)) };
+    set_num(p, "depth", cmd, &mut params.depth)?;
+    set_num(p, "peck", cmd, &mut params.peck)?;
+    set_bool(p, "full_retract", cmd, &mut params.full_retract)?;
+    set_num(p, "dwell_s", cmd, &mut params.dwell_s)?;
+    set_num(p, "min_diameter", cmd, &mut params.min_diameter)?;
+    set_num(p, "max_diameter", cmd, &mut params.max_diameter)
+}
+
+fn thread_mill_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::ThreadMill(params) = kind else { return Err(wrong_kind(cmd)) };
+    set_num(p, "pitch", cmd, &mut params.pitch)?;
+    set_num(p, "length", cmd, &mut params.length)?;
+    set_bool(p, "internal", cmd, &mut params.internal)?;
+    set_bool(p, "right_hand", cmd, &mut params.right_hand)?;
+    set_num(p, "major_diameter", cmd, &mut params.major_diameter)?;
+    set_num(p, "thread_depth", cmd, &mut params.thread_depth)?;
+    if let Some(v) = opt_count(p, "radial_passes", cmd, 1, MAX_RADIAL_PASSES)? {
+        params.radial_passes = v as usize;
+    }
+    set_num(p, "min_diameter", cmd, &mut params.min_diameter)?;
+    set_num(p, "max_diameter", cmd, &mut params.max_diameter)
+}
+
+fn chamfer_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::Chamfer(params) = kind else { return Err(wrong_kind(cmd)) };
+    set_num(p, "width", cmd, &mut params.width)?;
+    if let Some(v) = opt_enum::<RoutingSide>(p, "side", cmd)? {
+        params.side = side(v);
+    }
+    if let Some(v) = opt_enum::<RoutingDirection>(p, "direction", cmd)? {
+        params.direction = direction(v);
+    }
+    set_num(p, "step", cmd, &mut params.step)
+}
+
+fn prism_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::Prism(params) = kind else { return Err(wrong_kind(cmd)) };
+    set_num(p, "height", cmd, &mut params.height)?;
+    if let Some(v) = opt_enum::<RoutingDirection>(p, "direction", cmd)? {
+        params.direction = direction(v);
+    }
+    set_num(p, "step", cmd, &mut params.step)
+}
+
+fn quick_engrave_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::QuickEngrave(params) = kind else { return Err(wrong_kind(cmd)) };
+    set_num(p, "depth", cmd, &mut params.depth)?;
+    if let Some(v) = opt_enum::<RoutingFill>(p, "fill", cmd)? {
+        params.fill = fill(v);
+    }
+    set_num(p, "fill_stepover", cmd, &mut params.fill_stepover)?;
+    set_num(p, "raster_angle_deg", cmd, &mut params.raster_angle_deg)?;
+    set_num(p, "step", cmd, &mut params.step)
+}
+
+fn fluting_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::Fluting(params) = kind else { return Err(wrong_kind(cmd)) };
+    set_num(p, "depth", cmd, &mut params.depth)?;
+    if let Some(v) = opt_enum::<RoutingFluteRamp>(p, "ramp", cmd)? {
+        params.ramp = flute_ramp(v);
+    }
+    set_num(p, "ramp_length", cmd, &mut params.ramp_length)?;
+    set_bool(p, "smooth", cmd, &mut params.smooth)?;
+    set_num(p, "step", cmd, &mut params.step)
 }
 
 /// The profile parameters a call gives, written over the kind's (a create's default, an update's
@@ -354,8 +497,7 @@ pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
     })?;
 
     check_found(s, &tp.sources, PATHS)?;
-    let regions = regions_of(s, tp, PATHS)?;
-    let ops: Vec<Op> = compute(&tp.kind, &tp.name, &Geometry::Regions(&regions)).map_err(|e| bad(PATHS, e.0))?;
+    let ops: Vec<Op> = computed(s, tp, PATHS)?;
 
     // The last line of defence (review P4.3's finding 1): the bounds in `compute::check` and the
     // work budget in `compute` (the re-review's finding 2) keep ordinary jobs far below this, and
@@ -480,6 +622,108 @@ fn check_found(s: &Session, sources: &[SourceRef], cmd: &str) -> Result<()> {
     Ok(())
 }
 
+/// The toolpath's operations computed now from its sources, each resolved to the geometry its
+/// kind cuts (`compute::needs`): regions, circles, or chained lines with the regions they bound.
+pub(crate) fn computed(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
+    let Some(need) = needs(&tp.kind) else {
+        return Err(bad(cmd, format!("the `{}` toolpath kind is not computed yet", tp.kind.label())));
+    };
+    match need {
+        Needs::Regions => {
+            let regions = regions_of(s, tp, cmd)?;
+            compute(&tp.kind, &tp.name, &Geometry::Regions(&regions)).map_err(|e| bad(cmd, e.0))
+        }
+        Needs::Circles => {
+            let circles = circles_of(s, tp, cmd)?;
+            compute(&tp.kind, &tp.name, &Geometry::Circles(&circles)).map_err(|e| bad(cmd, e.0))
+        }
+        Needs::Lines => {
+            let (paths, regions) = lines_of(s, tp, cmd)?;
+            compute(&tp.kind, &tp.name, &Geometry::Lines { paths: &paths, regions: &regions }).map_err(|e| bad(cmd, e.0))
+        }
+    }
+}
+
+/// The curves a sketch source picks, by index into the sketch's curve list, construction curves
+/// left out (upstream cut only what was drawn to be cut): a `profiles` source with no loops is
+/// every curve of the sketch, with loops the curves bounding them; a `curves` source names its
+/// own. The source statuses were checked before this, so a named curve is there.
+fn picked_curves(ss: &solidcraft_doc::SolvedSketch, source: &SourceRef) -> Vec<usize> {
+    let wanted: Option<Vec<&String>> = match source {
+        SourceRef::Profiles { loops, .. } if loops.is_empty() => None,
+        SourceRef::Profiles { loops, .. } => Some(loops.iter().flatten().collect()),
+        SourceRef::Curves { curves, .. } => Some(curves.iter().collect()),
+        SourceRef::Body { .. } => Some(Vec::new()),
+    };
+    ss.sketch
+        .curves
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| !c.construction)
+        .filter(|(_, c)| wanted.as_ref().is_none_or(|w| w.iter().any(|id| **id == c.id)))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// The solved sketch a sketch source names; a body source is refused for the sketch kinds.
+fn sketch_of<'m>(model: &'m solidcraft_doc::ModelState, tp: &ToolpathDef, source: &SourceRef, cmd: &str) -> Result<&'m solidcraft_doc::SolvedSketch> {
+    let sketch = match source {
+        SourceRef::Profiles { sketch, .. } | SourceRef::Curves { sketch, .. } => *sketch,
+        SourceRef::Body { .. } => return Err(bad(cmd, format!("a {} cuts sketch geometry; this source is a body", tp.kind.label()))),
+    };
+    model.sketch(sketch).ok_or_else(|| bad(cmd, format!("sketch feature {sketch} is gone (it was deleted): pick it again")))
+}
+
+/// The circles the toolpath's sources pick, as (centre, radius): upstream's `sketch_circles`
+/// over the picked curves.
+fn circles_of(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Vec<(cad_values::Vec2, f64)>> {
+    if tp.sources.is_empty() {
+        return Err(bad(cmd, format!("{}: the toolpath has no sources: pick what it cuts", tp.name)));
+    }
+    let model = s.model.state();
+    let mut out = Vec::new();
+    for source in &tp.sources {
+        let ss = sketch_of(&model, tp, source, cmd)?;
+        for ci in picked_curves(ss, source) {
+            let is_circle = ss.sketch.curves.get(ci).is_some_and(|c| matches!(c.kind, solidcraft_sketch::CurveKind::Circle { .. }));
+            if let (true, Some(c), Some(r)) = (is_circle, ss.sketch.center(ci), ss.sketch.radius(ci)) {
+                out.push((c, r));
+            }
+        }
+        if out.is_empty() {
+            return Err(bad(cmd, format!("{}: sketch '{}' has no circles to cut", tp.name, ss.name)));
+        }
+    }
+    Ok(out)
+}
+
+/// The lines the toolpath's sources pick, chained end to end (upstream's `sketch_paths`), with
+/// the closed regions among the sketch's profiles whose curves are all picked (what an
+/// engraving's fill fills).
+fn lines_of(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<Path>, Vec<Region>)> {
+    if tp.sources.is_empty() {
+        return Err(bad(cmd, format!("{}: the toolpath has no sources: pick what it cuts", tp.name)));
+    }
+    let model = s.model.state();
+    let mut paths = Vec::new();
+    let mut regions = Vec::new();
+    for source in &tp.sources {
+        let ss = sketch_of(&model, tp, source, cmd)?;
+        let picked = picked_curves(ss, source);
+        let segs: Vec<cad_values::Seg2> = picked.iter().flat_map(|ci| ss.sketch.segs(*ci)).collect();
+        if segs.is_empty() {
+            return Err(bad(cmd, format!("{}: sketch '{}' has no lines to cut", tp.name, ss.name)));
+        }
+        paths.extend(chain_paths(&segs, SOURCE_STEP));
+        let ids: Vec<&str> = picked.iter().filter_map(|ci| ss.sketch.curves.get(*ci)).map(|c| c.id.as_str()).collect();
+        let inside: Vec<SketchProfile> =
+            ss.profiles.iter().filter(|pr| pr.outer_curves.iter().all(|id| ids.contains(&id.as_str()))).map(sketch_profile).collect();
+        let (found, _skipped) = inked_regions(&inside, SOURCE_STEP).map_err(|e| bad(cmd, format!("sketch `{}`: {e}", ss.name)))?;
+        regions.extend(found);
+    }
+    Ok((paths, regions))
+}
+
 /// The regions the toolpath's sources resolve to now: every source a `profiles` source (the kinds
 /// computed so far cut profiles), each found (checked before this), chained at [`SOURCE_STEP`].
 /// An empty pick is every closed profile of the sketch, nested ones left out as `inked_regions`
@@ -593,6 +837,23 @@ fn pocket_style(v: RoutingPocketStyle) -> PocketStyle {
     match v {
         RoutingPocketStyle::Offset => PocketStyle::Offset,
         RoutingPocketStyle::Raster => PocketStyle::Raster,
+    }
+}
+
+fn fill(v: RoutingFill) -> Fill {
+    match v {
+        RoutingFill::None => Fill::None,
+        RoutingFill::Offset => Fill::Offset,
+        RoutingFill::Raster => Fill::Raster,
+    }
+}
+
+fn flute_ramp(v: RoutingFluteRamp) -> FluteRamp {
+    match v {
+        RoutingFluteRamp::Full => FluteRamp::Full,
+        RoutingFluteRamp::Start => FluteRamp::Start,
+        RoutingFluteRamp::End => FluteRamp::End,
+        RoutingFluteRamp::Both => FluteRamp::Both,
     }
 }
 

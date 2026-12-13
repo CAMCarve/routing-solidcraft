@@ -10,26 +10,74 @@
 //! CAMCarve. The references a toolpath cuts are resolved by the caller (the app crate, which has
 //! the design); this module computes from what they resolve to and nothing else.
 
-use solidcore_toolpath::{PocketSpec, ProfileSpec, Region, ToolSpec, Toolpath, pocket, profile};
+use cad_values::Vec2;
+use solidcore_toolpath::{
+    ChamferSpec, DrillSpec, EngraveSpec, FluteSpec, Path, PocketSpec, PrismSpec, ProfileSpec, Region, ThreadSpec, ToolSpec, Toolpath, VBitSpec,
+    chamfer, chamfer_depth, drill, flute, pocket, prism, profile, quick_engrave, thread_mill,
+};
 
-use crate::ops::{Direction, PocketParams, PocketStyle, ProfileParams, Side, TabShape};
+use crate::ops::{
+    ChamferParams, Direction, DrillParams, EngraveParams, Fill, FluteParams, FluteRamp, PocketParams, PocketStyle, PrismParams, ProfileParams, Side,
+    TabShape, ThreadParams,
+};
 use crate::{Kind, Op, RoutingError, Tool, err};
 
-/// What a toolpath cuts, resolved from its [`SourceRef`]s by the caller. The variants join with
-/// the kinds that use them: this PR carries the region-based kinds; the curve, circle, path and
-/// body variants land with their kinds (drill, fluting, the 3D kinds).
+/// What a toolpath cuts, resolved from its [`SourceRef`]s by the caller: the kind says which
+/// geometry it reads, and the caller resolves its sources to that.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Geometry<'a> {
-    /// Closed regions in the sketch plane: what a profile or a pocket cuts.
+    /// Closed regions in the sketch plane: what a profile, pocket, chamfer or prism cuts.
     Regions(&'a [Region]),
+    /// Circles as (centre, radius): what drilling and thread milling cut.
+    Circles(&'a [(Vec2, f64)]),
+    /// Chained sketch lines, and the closed regions among them: fluting follows the open lines,
+    /// quick engrave follows every line and fills the regions when asked.
+    Lines {
+        /// The sketch's curves chained end to end (upstream's `sketch_paths`).
+        paths: &'a [Path],
+        /// The closed regions the same curves bound (upstream's `sketch_regions`).
+        regions: &'a [Region],
+    },
+}
+
+/// What each kind reads, for the caller to resolve its sources to ([`Kind`]'s geometry).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Needs {
+    /// Closed regions.
+    Regions,
+    /// Circles.
+    Circles,
+    /// Chained lines and the regions they bound.
+    Lines,
+}
+
+/// The geometry a kind cuts; `None` for the kinds this crate does not compute yet.
+pub fn needs(kind: &Kind) -> Option<Needs> {
+    match kind {
+        Kind::Profile(_) | Kind::Pocket(_) | Kind::Chamfer(_) | Kind::Prism(_) => Some(Needs::Regions),
+        Kind::Drill(_) | Kind::ThreadMill(_) => Some(Needs::Circles),
+        Kind::QuickEngrave(_) | Kind::Fluting(_) => Some(Needs::Lines),
+        _ => None,
+    }
 }
 
 impl Geometry<'_> {
-    /// The regions: this PR's geometry is all regions; the curve, circle, path and body variants
-    /// join with the kinds that read them, and each then answers for its own kind.
-    fn regions(&self) -> &[Region] {
+    fn regions(&self, what: &str) -> Result<&[Region], RoutingError> {
         match self {
-            Geometry::Regions(r) => r,
+            Geometry::Regions(r) => Ok(r),
+            _ => err(format!("{what} cuts closed sketch profiles")),
+        }
+    }
+    fn circles(&self, what: &str) -> Result<&[(Vec2, f64)], RoutingError> {
+        match self {
+            Geometry::Circles(c) => Ok(c),
+            _ => err(format!("{what} cuts sketch circles")),
+        }
+    }
+    fn lines(&self, what: &str) -> Result<(&[Path], &[Region]), RoutingError> {
+        match self {
+            Geometry::Lines { paths, regions } => Ok((paths, regions)),
+            _ => err(format!("{what} follows sketch lines")),
         }
     }
 }
@@ -47,6 +95,17 @@ const MAX_RAMP_ANGLE_DEG: f64 = 90.0;
 /// An allowance no larger in size than something physical: the ring's length grows with it, and
 /// the spec checks bound only what the maths needs.
 const MAX_ALLOWANCE_MM: f64 = 1_000.0;
+/// The finest flattening and sampling step a kind may ask for, mm. A step is how finely curves
+/// are followed: fluting samples each line at it, and the offsets flatten their arcs at it, so the
+/// work grows as one over the step. Carvepath's step is 0.15 mm; a hundredth of a millimetre is
+/// below anything a router cuts.
+const MIN_STEP_MM: f64 = 0.01;
+/// The most helical turns one thread may ask for: its length over the pitch, times the radial
+/// passes (each turn is a few dozen moves round each circle).
+const MAX_THREAD_TURNS: usize = 2_000;
+/// The narrowest spacing an engraving's fill may ask for, mm: the fill's rows (or loops) are its
+/// fill step-over times the cut's width apart, and their count grows as one over it.
+const MIN_FILL_SPACING_MM: f64 = 0.01;
 /// The most moves one toolpath may compute in all (review P4.3's re-review, finding 2). The input
 /// bounds keep every parameter finite, but the work is the region's size over the tool's diameter
 /// times the pass count: a tiny diameter multiplies a pocket's rings without end (a Ø 0.01 tool
@@ -109,7 +168,109 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
             spec_pocket(p).validate().map_err(|e| RoutingError(e.to_string()))?;
             bounded(p.depth, p.tool.pass_depth, p.ramp_angle_deg, p.allowance)?;
         }
+        Kind::Drill(p) => {
+            p.tool.validate("drilling")?;
+            spec_drill(p).validate().map_err(|e| RoutingError(e.to_string()))?;
+            not_negative(&[("min_diameter", p.min_diameter), ("max_diameter", p.max_diameter)])?;
+            // Each hole is drilled in pecks: the depth over the peck (0: one go).
+            if p.peck > 0.0 {
+                passes_within(pass_count(p.depth, p.peck), "pecks", "drill deeper pecks or shallower")?;
+            }
+        }
+        Kind::Chamfer(p) => {
+            p.tool.validate("chamfer")?;
+            let spec = spec_chamfer(p);
+            spec.validate().map_err(|e| RoutingError(e.to_string()))?;
+            step_within(p.step)?;
+            passes_within(pass_count(chamfer_depth(&spec), p.tool.pass_depth), "passes", "give the tool a deeper pass or cut narrower")?;
+        }
+        Kind::QuickEngrave(p) => {
+            p.tool.validate("quick engrave")?;
+            let spec = spec_engrave(p);
+            spec.validate().map_err(|e| RoutingError(e.to_string()))?;
+            if p.fill != Fill::None {
+                step_within(p.step)?;
+                let spacing = p.fill_stepover * solidcore_toolpath::cut_width(&spec.tool, spec.v.as_ref(), p.depth);
+                if !(spacing >= MIN_FILL_SPACING_MM) {
+                    return err(format!(
+                        "the fill's rows would be {spacing} mm apart, closer than {MIN_FILL_SPACING_MM} mm; engrave deeper, with a wider tool, or a wider fill step-over"
+                    ));
+                }
+            }
+        }
+        Kind::Fluting(p) => {
+            p.tool.validate("fluting")?;
+            spec_flute(p).validate().map_err(|e| RoutingError(e.to_string()))?;
+            step_within(p.step)?;
+        }
+        Kind::Prism(p) => {
+            p.tool.validate("prism")?;
+            spec_prism(p).validate().map_err(|e| RoutingError(e.to_string()))?;
+            step_within(p.step)?;
+            if p.height > 0.0 {
+                passes_within(pass_count(p.height, p.tool.pass_depth), "passes", "give the tool a deeper pass or a lower prism")?;
+            }
+        }
+        Kind::ThreadMill(p) => {
+            p.tool.validate("thread milling")?;
+            spec_thread(p).validate().map_err(|e| RoutingError(e.to_string()))?;
+            not_negative(&[
+                ("major_diameter", p.major_diameter),
+                ("thread_depth", p.thread_depth),
+                ("min_diameter", p.min_diameter),
+                ("max_diameter", p.max_diameter),
+            ])?;
+            let turns = (p.length / p.pitch).ceil().max(1.0) as usize;
+            let all = turns.saturating_mul(p.radial_passes);
+            if all > MAX_THREAD_TURNS {
+                return err(format!(
+                    "the thread is {turns} turns over {} radial passes, {all} in all, more than the {MAX_THREAD_TURNS} a toolpath may ask for; use fewer radial passes, a coarser pitch or a shorter thread",
+                    p.radial_passes
+                ));
+            }
+        }
         other => return err(format!("the `{}` toolpath kind is not computed yet", other.label())),
+    }
+    Ok(())
+}
+
+/// Sizes where 0 means "none" or "work it out": a negative one is a mistake, not a smaller
+/// "none" (the commands' contract says 0 or more, and the operations read anything at or below
+/// 0 as unset, so it would cut as if the field were left out).
+fn not_negative(sizes: &[(&str, f64)]) -> Result<(), RoutingError> {
+    for (name, v) in sizes {
+        if !(*v >= 0.0) {
+            return err(format!("`{name}` is {v}: it must be 0 or more (0: none)"));
+        }
+    }
+    Ok(())
+}
+
+/// A pass (or peck) count within [`MAX_PASSES`].
+fn passes_within(passes: usize, what: &str, way_out: &str) -> Result<(), RoutingError> {
+    if passes > MAX_PASSES {
+        return err(format!("that is {passes} {what}, more than the {MAX_PASSES} a toolpath may ask for; {way_out}"));
+    }
+    Ok(())
+}
+
+/// A flattening or sampling step no finer than [`MIN_STEP_MM`].
+fn step_within(step: f64) -> Result<(), RoutingError> {
+    if !(step >= MIN_STEP_MM) {
+        return err(format!("the step is {step} mm, finer than the {MIN_STEP_MM} mm a toolpath may ask for"));
+    }
+    Ok(())
+}
+
+/// A computed result within the work budget ([`MAX_MOVES`]): the kinds without a one-pass probe
+/// are bounded by their inputs ([`check`]) and read against the budget once computed, so `paths`
+/// and the regeneration never keep a result past it.
+fn result_within(toolpath: &Toolpath) -> Result<(), RoutingError> {
+    let moves: usize = toolpath.passes.iter().map(|pass| pass.moves.len()).sum();
+    if moves > MAX_MOVES {
+        return err(format!(
+            "the cut is {moves} moves, more than the {MAX_MOVES} a toolpath may ask for; cut fewer shapes, with a larger tool or a coarser step"
+        ));
     }
     Ok(())
 }
@@ -141,7 +302,7 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
     check(kind)?;
     match kind {
         Kind::Profile(p) => {
-            let regions = geometry.regions();
+            let regions = geometry.regions(kind.label())?;
             let passes = pass_count(p.depth, p.tool.pass_depth);
             // The work budget ([`MAX_MOVES`]): one pass answers for the whole, so the probe — the
             // same cut at a single pass, the tool's pass depth lifted to the full depth — is
@@ -149,22 +310,72 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
             // single pass asked, the probe is the computation itself and its result is the answer.
             let mut probe = spec_profile(p);
             probe.tool.pass_depth = p.depth;
-            let toolpath = profile(regions, &probe).map_err(|e| RoutingError(e.to_string()))?;
-            within_budget(&toolpath, passes)?;
-            let toolpath = if passes == 1 { toolpath } else { profile(regions, &spec_profile(p)).map_err(|e| RoutingError(e.to_string()))? };
+            let toolpath = match profile(regions, &probe) {
+                Ok(one) => {
+                    within_budget(&one, passes)?;
+                    if passes == 1 { one } else { profile(regions, &spec_profile(p)).map_err(|e| RoutingError(e.to_string()))? }
+                }
+                // The probe cuts the whole depth in one pass, which a ramp sized for one pass of
+                // the real cut may not reach: its refusal is the probe's, not the cut's, so the
+                // real cut is computed and its result read against the budget instead.
+                Err(_) if passes > 1 => {
+                    let all = profile(regions, &spec_profile(p)).map_err(|e| RoutingError(e.to_string()))?;
+                    result_within(&all)?;
+                    all
+                }
+                Err(e) => return Err(RoutingError(e.to_string())),
+            };
             Ok(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }])
         }
         Kind::Pocket(p) => {
-            let regions = geometry.regions();
+            let regions = geometry.regions(kind.label())?;
             let passes = pass_count(p.depth, p.tool.pass_depth);
             // The work budget ([`MAX_MOVES`]), as for a profile: the probe first, the bound read
             // against it before the rest is computed.
             let mut probe = spec_pocket(p);
             probe.tool.pass_depth = p.depth;
-            let toolpath = pocket(regions, &probe).map_err(|e| RoutingError(e.to_string()))?;
-            within_budget(&toolpath, passes)?;
-            let toolpath = if passes == 1 { toolpath } else { pocket(regions, &spec_pocket(p)).map_err(|e| RoutingError(e.to_string()))? };
+            let toolpath = match pocket(regions, &probe) {
+                Ok(one) => {
+                    within_budget(&one, passes)?;
+                    if passes == 1 { one } else { pocket(regions, &spec_pocket(p)).map_err(|e| RoutingError(e.to_string()))? }
+                }
+                // The probe cuts the whole depth in one pass, which a ramp sized for one pass of
+                // the real cut may not reach: its refusal is the probe's, not the cut's, so the
+                // real cut is computed and its result read against the budget instead.
+                Err(_) if passes > 1 => {
+                    let all = pocket(regions, &spec_pocket(p)).map_err(|e| RoutingError(e.to_string()))?;
+                    result_within(&all)?;
+                    all
+                }
+                Err(e) => return Err(RoutingError(e.to_string())),
+            };
             Ok(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }])
+        }
+        Kind::Drill(p) => {
+            let circles = geometry.circles(kind.label())?;
+            single(name, &p.tool, drill(circles, &spec_drill(p)).map_err(|e| RoutingError(e.to_string()))?)
+        }
+        Kind::ThreadMill(p) => {
+            let circles = geometry.circles(kind.label())?;
+            single(name, &p.tool, thread_mill(circles, &spec_thread(p)).map_err(|e| RoutingError(e.to_string()))?)
+        }
+        Kind::Chamfer(p) => {
+            let regions = geometry.regions(kind.label())?;
+            single(name, &p.tool, chamfer(regions, &spec_chamfer(p)).map_err(|e| RoutingError(e.to_string()))?)
+        }
+        Kind::Prism(p) => {
+            let regions = geometry.regions(kind.label())?;
+            single(name, &p.tool, prism(regions, &spec_prism(p)).map_err(|e| RoutingError(e.to_string()))?)
+        }
+        Kind::QuickEngrave(p) => {
+            let (paths, regions) = geometry.lines(kind.label())?;
+            // The fill reads the regions only when one is asked for, as upstream's `compute` did.
+            let regions: &[Region] = if p.fill == Fill::None { &[] } else { regions };
+            single(name, &p.tool, quick_engrave(paths, regions, &spec_engrave(p)).map_err(|e| RoutingError(e.to_string()))?)
+        }
+        Kind::Fluting(p) => {
+            let (paths, _) = geometry.lines(kind.label())?;
+            single(name, &p.tool, flute(paths, &spec_flute(p)).map_err(|e| RoutingError(e.to_string()))?)
         }
         // Unreachable after `check`, which refuses every other kind; the match still has to be
         // exhaustive, and this is the honest answer for a kind that slips through.
@@ -223,6 +434,107 @@ fn spec_pocket(p: &PocketParams) -> PocketSpec {
         allowance: p.allowance,
         ramp_angle_deg: p.ramp_angle_deg,
         final_pass: p.final_pass,
+        step: p.step,
+    }
+}
+
+/// A single-operation kind's result as its one [`Op`], named after the toolpath, once it is within
+/// the work budget.
+fn single(name: &str, tool: &Tool, toolpath: Toolpath) -> Result<Vec<Op>, RoutingError> {
+    result_within(&toolpath)?;
+    Ok(vec![Op { name: name.to_string(), tool: tool.clone(), toolpath }])
+}
+
+/// A V-bit as the maths reads it: its angle, flat tip and depth per pass.
+fn vbit_spec(t: &Tool) -> VBitSpec {
+    VBitSpec { angle_deg: t.angle_deg, tip_diameter: t.tip_diameter, pass_depth: t.pass_depth }
+}
+
+fn side_spec(side: Side) -> solidcore_toolpath::Side {
+    match side {
+        Side::Outside => solidcore_toolpath::Side::Outside,
+        Side::Inside => solidcore_toolpath::Side::Inside,
+        Side::On => solidcore_toolpath::Side::On,
+    }
+}
+
+fn direction_spec(direction: Direction) -> solidcore_toolpath::Direction {
+    match direction {
+        Direction::Climb => solidcore_toolpath::Direction::Climb,
+        Direction::Conventional => solidcore_toolpath::Direction::Conventional,
+    }
+}
+
+/// The drilling parameters as the operation's spec.
+fn spec_drill(p: &DrillParams) -> DrillSpec {
+    DrillSpec {
+        tool: tool_spec(&p.tool),
+        depth: p.depth,
+        peck: p.peck,
+        full_retract: p.full_retract,
+        dwell_s: p.dwell_s,
+        min_diameter: p.min_diameter,
+        max_diameter: p.max_diameter,
+    }
+}
+
+/// The thread-milling parameters as the operation's spec.
+fn spec_thread(p: &ThreadParams) -> ThreadSpec {
+    ThreadSpec {
+        tool: tool_spec(&p.tool),
+        pitch: p.pitch,
+        length: p.length,
+        internal: p.internal,
+        right_hand: p.right_hand,
+        major_diameter: p.major_diameter,
+        thread_depth: p.thread_depth,
+        radial_passes: p.radial_passes,
+        min_diameter: p.min_diameter,
+        max_diameter: p.max_diameter,
+    }
+}
+
+/// The chamfer parameters as the operation's spec: the V-bit as the maths reads it.
+fn spec_chamfer(p: &ChamferParams) -> ChamferSpec {
+    ChamferSpec { tool: vbit_spec(&p.tool), width: p.width, side: side_spec(p.side), direction: direction_spec(p.direction), step: p.step }
+}
+
+/// The prism parameters as the operation's spec.
+fn spec_prism(p: &PrismParams) -> PrismSpec {
+    PrismSpec { tool: vbit_spec(&p.tool), height: p.height, direction: direction_spec(p.direction), step: p.step }
+}
+
+/// The quick-engrave parameters as the operation's spec: a V-bit's cone sizes the cut's width,
+/// any other tool cuts its own diameter (upstream's `quick_engrave`).
+fn spec_engrave(p: &EngraveParams) -> EngraveSpec {
+    EngraveSpec {
+        tool: tool_spec(&p.tool),
+        v: (p.tool.kind == crate::ToolKind::VBit).then(|| vbit_spec(&p.tool)),
+        depth: p.depth,
+        fill: match p.fill {
+            Fill::None => solidcore_toolpath::Fill::None,
+            Fill::Offset => solidcore_toolpath::Fill::Offset,
+            Fill::Raster => solidcore_toolpath::Fill::Raster,
+        },
+        fill_stepover: p.fill_stepover,
+        raster_angle_deg: p.raster_angle_deg,
+        step: p.step,
+    }
+}
+
+/// The fluting parameters as the operation's spec.
+fn spec_flute(p: &FluteParams) -> FluteSpec {
+    FluteSpec {
+        tool: tool_spec(&p.tool),
+        depth: p.depth,
+        ramp: match p.ramp {
+            FluteRamp::Full => solidcore_toolpath::FluteRamp::Full,
+            FluteRamp::Start => solidcore_toolpath::FluteRamp::Start,
+            FluteRamp::End => solidcore_toolpath::FluteRamp::End,
+            FluteRamp::Both => solidcore_toolpath::FluteRamp::Both,
+        },
+        ramp_length: p.ramp_length,
+        smooth: p.smooth,
         step: p.step,
     }
 }

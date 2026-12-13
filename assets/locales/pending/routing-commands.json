@@ -12,9 +12,15 @@
     "cmd.routing.tool.copy": "Copy Tool",
     "cmd.routing.tool.delete": "Delete Tool",
     "cmd.routing.tool.edit": "Edit Tool",
+    "cmd.routing.toolpath.chamfer": "Chamfer",
+    "cmd.routing.toolpath.drill": "Drilling",
+    "cmd.routing.toolpath.fluting": "Fluting",
     "cmd.routing.toolpath.paths": "Toolpath Paths",
     "cmd.routing.toolpath.pocket": "Pocket",
-    "cmd.routing.toolpath.profile": "Profile"
+    "cmd.routing.toolpath.prism": "Prism",
+    "cmd.routing.toolpath.profile": "Profile",
+    "cmd.routing.toolpath.quick_engrave": "Quick Engrave",
+    "cmd.routing.toolpath.thread_mill": "Thread Milling"
   },
   "ar": {
     "cmd.routing.job_setup": "إعداد المهمة",
@@ -29,9 +35,15 @@
     "cmd.routing.tool.copy": "نسخ الأداة",
     "cmd.routing.tool.delete": "حذف الأداة",
     "cmd.routing.tool.edit": "تحرير الأداة",
+    "cmd.routing.toolpath.chamfer": "شطف الحواف",
+    "cmd.routing.toolpath.drill": "الثقب",
+    "cmd.routing.toolpath.fluting": "تخديد",
     "cmd.routing.toolpath.paths": "حساب المسارات",
     "cmd.routing.toolpath.pocket": "تجويف",
-    "cmd.routing.toolpath.profile": "قطع محيطي"
+    "cmd.routing.toolpath.prism": "نحت منشوري",
+    "cmd.routing.toolpath.profile": "قطع محيطي",
+    "cmd.routing.toolpath.quick_engrave": "نقش سريع",
+    "cmd.routing.toolpath.thread_mill": "تفريز اللولب"
   },
   "he": {
     "cmd.routing.job_setup": "הגדרת עבודה",
@@ -46,9 +58,15 @@
     "cmd.routing.tool.copy": "העתקת כלי",
     "cmd.routing.tool.delete": "מחיקת כלי",
     "cmd.routing.tool.edit": "עריכת כלי",
+    "cmd.routing.toolpath.chamfer": "שיפוע",
+    "cmd.routing.toolpath.drill": "קידוח",
+    "cmd.routing.toolpath.fluting": "חריצים",
     "cmd.routing.toolpath.paths": "חישוב מסלולים",
     "cmd.routing.toolpath.pocket": "חפירה",
-    "cmd.routing.toolpath.profile": "חיתוך היקפי"
+    "cmd.routing.toolpath.prism": "פריזמה",
+    "cmd.routing.toolpath.profile": "חיתוך היקפי",
+    "cmd.routing.toolpath.quick_engrave": "חריטה מהירה",
+    "cmd.routing.toolpath.thread_mill": "כרסום תבריג"
   },
   "ja": {
     "cmd.routing.job_setup": "ジョブ設定",
@@ -63,9 +81,15 @@
     "cmd.routing.tool.copy": "工具をコピー",
     "cmd.routing.tool.delete": "工具を削除",
     "cmd.routing.tool.edit": "工具を編集",
+    "cmd.routing.toolpath.chamfer": "面取り",
+    "cmd.routing.toolpath.drill": "穴あけ",
+    "cmd.routing.toolpath.fluting": "溝彫り",
     "cmd.routing.toolpath.paths": "経路の計算",
     "cmd.routing.toolpath.pocket": "ポケット加工",
-    "cmd.routing.toolpath.profile": "輪郭切削"
+    "cmd.routing.toolpath.prism": "プリズム彫り",
+    "cmd.routing.toolpath.profile": "輪郭切削",
+    "cmd.routing.toolpath.quick_engrave": "クイック彫刻",
+    "cmd.routing.toolpath.thread_mill": "ねじ切りフライス"
   },
   "vi": {
     "cmd.routing.job_setup": "Thiết lập công việc",
@@ -80,9 +104,15 @@
     "cmd.routing.tool.copy": "Sao chép dao",
     "cmd.routing.tool.delete": "Xóa dao",
     "cmd.routing.tool.edit": "Sửa dao",
+    "cmd.routing.toolpath.chamfer": "Vát cạnh",
+    "cmd.routing.toolpath.drill": "Khoan",
+    "cmd.routing.toolpath.fluting": "Khắc rãnh",
     "cmd.routing.toolpath.paths": "Tính đường dao",
     "cmd.routing.toolpath.pocket": "Khoét",
-    "cmd.routing.toolpath.profile": "Cắt biên dạng"
+    "cmd.routing.toolpath.prism": "Khắc lăng trụ",
+    "cmd.routing.toolpath.profile": "Cắt biên dạng",
+    "cmd.routing.toolpath.quick_engrave": "Khắc nhanh",
+    "cmd.routing.toolpath.thread_mill": "Phay ren"
   },
   "zh": {
     "cmd.routing.job_setup": "作业设置",
@@ -97,8 +127,14 @@
     "cmd.routing.tool.copy": "复制刀具",
     "cmd.routing.tool.delete": "删除刀具",
     "cmd.routing.tool.edit": "编辑刀具",
+    "cmd.routing.toolpath.chamfer": "倒角",
+    "cmd.routing.toolpath.drill": "钻孔",
+    "cmd.routing.toolpath.fluting": "开槽",
     "cmd.routing.toolpath.paths": "计算刀具路径",
     "cmd.routing.toolpath.pocket": "挖槽",
-    "cmd.routing.toolpath.profile": "轮廓切割"
+    "cmd.routing.toolpath.prism": "棱柱雕刻",
+    "cmd.routing.toolpath.profile": "轮廓切割",
+    "cmd.routing.toolpath.quick_engrave": "快速雕刻",
+    "cmd.routing.toolpath.thread_mill": "螺纹铣削"
   }
 }

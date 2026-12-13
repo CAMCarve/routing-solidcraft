@@ -10,7 +10,7 @@ use std::sync::Arc;
 use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
 use solidcraft_doc::routing_fingerprint::fingerprint;
 use solidcraft_engine_app::routing_libraries as libraries;
-use solidcraft_feature_routing::{DrillParams, Kind, LibTool, Library, Number, ProfileParams, Setup, SourceRef, ToolpathDef, ToolpathId, starter};
+use solidcraft_feature_routing::{Kind, LibTool, Library, Number, ProfileParams, Setup, SourceRef, ToolpathDef, ToolpathId, starter};
 
 use crate::Session;
 
@@ -1278,17 +1278,17 @@ fn toolpath_sources_are_checked_before_anything_is_saved() {
         let doc = Arc::make_mut(&mut s.doc);
         doc.routing.as_mut().unwrap().job.toolpaths.push(ToolpathDef {
             id: ToolpathId(77),
-            name: "Holes".into(),
+            name: "Rough".into(),
             sources: vec![SourceRef::Profiles { sketch, loops: vec![] }],
             inputs: None,
-            kind: Kind::Drill(DrillParams::default()),
+            kind: Kind::Roughing3d(solidcraft_feature_routing::RoughParams::default()),
         });
     }
-    let err = s.execute("routing.toolpath.paths", &json!({"toolpath": "Holes"})).expect_err("the kind is refused");
+    let err = s.execute("routing.toolpath.paths", &json!({"toolpath": "Rough"})).expect_err("the kind is refused");
     let crate::EngineError::BadParams { msg, .. } = &err else {
         panic!("{err}");
     };
-    assert!(msg.contains("Drilling") && msg.contains("not computed yet"), "{msg}");
+    assert!(msg.contains("3D Roughing") && msg.contains("not computed yet"), "{msg}");
 }
 
 #[test]
@@ -1510,5 +1510,269 @@ fn hostile_toolpath_params_never_panic() {
         for id in ["routing.toolpath.profile", "routing.toolpath.pocket", "routing.toolpath.paths"] {
             refuse(&mut s, id, p.clone());
         }
+    }
+}
+
+/// A session with one tool of each kind the 2D kinds cut with, and three sketches: two circles
+/// (Ø6 at (10, 10), Ø10 at (40, 10)), a 20 × 10 rectangle from the origin, and a 50 mm line
+/// along X. Returns the sketches' ids: holes, rectangle, line.
+fn shapes_session() -> (Session, u64, u64, u64) {
+    let mut s = crate::session();
+    run(&mut s, "routing.tool.add", json!({"name": "Drill3", "kind": "drill", "diameter": 3.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "TM", "kind": "thread_mill", "diameter": 4.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "V90", "kind": "v_bit", "diameter": 12.7, "angle_deg": 90.0, "pass_depth": 10.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "Ball", "kind": "ball_nose", "diameter": 6.35, "pass_depth": 10.0}));
+    let sketch = |s: &mut Session, name: &str| run(s, "sketch.create", json!({"plane": "XY", "name": name}))["sketch"].as_u64().expect("a sketch id");
+    let holes = sketch(&mut s, "Holes");
+    run(&mut s, "sketch.circle.center", json!({"center": [10, 10], "radius": 3}));
+    run(&mut s, "sketch.circle.center", json!({"center": [40, 10], "radius": 5}));
+    run(&mut s, "sketch.finish", json!({}));
+    let rect = sketch(&mut s, "Box");
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [20, 10]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let line = sketch(&mut s, "Line");
+    run(&mut s, "sketch.line", json!({"points": [[0, 0], [50, 0]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    (s, holes, rect, line)
+}
+
+/// The one operation `cmd` with `p` computes, through `routing.toolpath.paths`.
+fn computed_op(s: &mut Session, cmd: &str, p: Value) -> Value {
+    let made = run(s, cmd, p);
+    let id = made["toolpath"]["id"].clone();
+    let paths = run(s, "routing.toolpath.paths", json!({"toolpath": id}));
+    let ops = paths["ops"].as_array().unwrap_or_else(|| panic!("paths has ops: {paths}"));
+    assert_eq!(ops.len(), 1, "{cmd} makes one operation");
+    ops[0].clone()
+}
+
+/// Every cutting move's point, in order.
+fn cut_points(op: &Value) -> Vec<[f64; 3]> {
+    let mut out = Vec::new();
+    for pass in op["passes"].as_array().unwrap_or_else(|| panic!("passes: {op}")) {
+        for m in pass["moves"].as_array().unwrap_or_else(|| panic!("moves: {pass}")) {
+            if m["rapid"] == false {
+                let to = &m["to"];
+                out.push([to[0].as_f64().unwrap(), to[1].as_f64().unwrap(), to[2].as_f64().unwrap()]);
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn drilling_pecks_each_circle_to_depth() {
+    let (mut s, holes, _, _) = shapes_session();
+    let op = computed_op(&mut s, "routing.toolpath.drill", json!({"tool": "Drill3", "sources": all_profiles(holes), "depth": 6.0, "peck": 2.0}));
+    let cuts = cut_points(&op);
+    // Every cut is straight down at a circle's centre, (10, 10) or (40, 10).
+    for p in &cuts {
+        assert!(((p[0] - 10.0).abs() < 1e-9 || (p[0] - 40.0).abs() < 1e-9) && (p[1] - 10.0).abs() < 1e-9, "a cut off a hole centre: {p:?}");
+    }
+    // 6 mm in 2 mm pecks: -2, -4 and -6 at each hole, so six cutting moves.
+    let mut depths: Vec<f64> = cuts.iter().map(|p| p[2]).collect();
+    depths.sort_by(f64::total_cmp);
+    assert_eq!(depths, vec![-6.0, -6.0, -4.0, -4.0, -2.0, -2.0]);
+    // Only circles in the diameter range: the Ø6 one alone.
+    let op =
+        computed_op(&mut s, "routing.toolpath.drill", json!({"tool": "Drill3", "sources": all_profiles(holes), "depth": 6.0, "max_diameter": 8.0}));
+    assert!(cut_points(&op).iter().all(|p| (p[0] - 10.0).abs() < 1e-9), "only the Ø6 circle is drilled");
+}
+
+#[test]
+fn thread_milling_follows_the_hole_at_its_cutting_radius() {
+    let (mut s, holes, _, _) = shapes_session();
+    let op = computed_op(
+        &mut s,
+        "routing.toolpath.thread_mill",
+        json!({"tool": "TM", "sources": all_profiles(holes), "pitch": 1.0, "length": 3.0, "radial_passes": 1, "min_diameter": 9.0}),
+    );
+    // The Ø10 hole only; an internal thread at full depth puts the Ø4 tool's centre on radius
+    // 5 - 2 = 3 at the bottom, so the helix spans x 37..43 and y 7..13, down to the length.
+    let (x0, x1, y0, y1, z0, _) = extents(&op);
+    assert!((x0 - 37.0).abs() < 1e-6 && (x1 - 43.0).abs() < 1e-6, "x {x0}..{x1}");
+    assert!((y0 - 7.0).abs() < 1e-6 && (y1 - 13.0).abs() < 1e-6, "y {y0}..{y1}");
+    assert!((z0 + 3.0).abs() < 1e-9, "the thread's length: {z0}");
+    // Three turns of 1 mm pitch: the cut's depth falls by 3 mm over the helix, never upward.
+    let cuts = cut_points(&op);
+    let helix: Vec<f64> = cuts.iter().map(|p| p[2]).collect();
+    assert!(helix.windows(2).all(|w| w[1] >= w[0] - 1e-9) || helix.windows(2).all(|w| w[1] <= w[0] + 1e-9), "a helix runs one way in Z");
+}
+
+#[test]
+fn chamfer_and_prism_cut_as_deep_as_the_v_bit_reaches() {
+    let (mut s, _, rect, _) = shapes_session();
+    // A 90° V-bit's cut is as wide as it is deep: a 2 mm chamfer is 2 mm deep, its tip on the
+    // rectangle's edge.
+    let op = computed_op(&mut s, "routing.toolpath.chamfer", json!({"tool": "V90", "sources": all_profiles(rect), "width": 2.0}));
+    let (x0, x1, y0, y1, z0, z1) = extents(&op);
+    assert!((z0 + 2.0).abs() < 1e-9 && (z1 + 2.0).abs() < 1e-9, "z {z0}..{z1}");
+    assert!(x0.abs() < 1e-9 && (x1 - 20.0).abs() < 1e-9 && y0.abs() < 1e-9 && (y1 - 10.0).abs() < 1e-9, "on the edge");
+    // A prism with no height peaks each shape at the surface: the 10 mm-wide rectangle's
+    // half-width, 5 mm, under a 90° bit.
+    let op = computed_op(&mut s, "routing.toolpath.prism", json!({"tool": "V90", "sources": all_profiles(rect)}));
+    let (_, _, _, _, z0, _) = extents(&op);
+    assert!((z0 + 5.0).abs() < 1e-9, "the prism's depth: {z0}");
+}
+
+#[test]
+fn quick_engrave_and_fluting_follow_the_lines() {
+    let (mut s, _, rect, line) = shapes_session();
+    let op = computed_op(&mut s, "routing.toolpath.quick_engrave", json!({"tool": "V90", "sources": all_profiles(rect), "depth": 0.3}));
+    let cuts = cut_points(&op);
+    assert!(cuts.iter().all(|p| (p[2] + 0.3).abs() < 1e-9), "every cut at the engraving's depth");
+    let on_edge = |p: &[f64; 3]| p[0].abs() < 1e-9 || (p[0] - 20.0).abs() < 1e-9 || p[1].abs() < 1e-9 || (p[1] - 10.0).abs() < 1e-9;
+    assert!(cuts.iter().all(on_edge), "along the rectangle's outline");
+    // A fill adds rows inside the outline.
+    let filled =
+        computed_op(&mut s, "routing.toolpath.quick_engrave", json!({"tool": "V90", "sources": all_profiles(rect), "depth": 0.3, "fill": "raster"}));
+    assert!(cut_points(&filled).iter().any(|p| !on_edge(p)), "the fill cuts inside the outline");
+    // Fluting, ramped both ends over 10 mm: full depth through the middle, shallow at both ends.
+    let op = computed_op(
+        &mut s,
+        "routing.toolpath.fluting",
+        json!({"tool": "Ball", "sources": all_profiles(line), "depth": 3.0, "ramp": "both", "ramp_length": 10.0}),
+    );
+    let cuts = cut_points(&op);
+    // Every sample from x 10 to x 40, past both 10 mm ramps, is at full depth.
+    let middle: Vec<&[f64; 3]> = cuts.iter().filter(|p| p[0] >= 10.0 + 1e-6 && p[0] <= 40.0 - 1e-6).collect();
+    assert!(!middle.is_empty() && middle.iter().all(|p| (p[2] + 3.0).abs() < 1e-9), "full depth in the middle: {middle:?}");
+    let (first, last) = (cuts.first().unwrap(), cuts.last().unwrap());
+    assert!(first[2] > -1e-9 && last[2] > -1e-9, "both ends rise to the surface: {first:?} {last:?}");
+    assert!(cuts.iter().all(|p| p[1].abs() < 1e-9 && p[2] >= -3.0 - 1e-9), "along the line, never past the depth");
+}
+
+#[test]
+fn a_2d_kind_refuses_geometry_it_cannot_cut() {
+    let (mut s, holes, rect, line) = shapes_session();
+    // Drilling a sketch without circles, fluting a closed rectangle (no open lines): refused at
+    // compute, the saved toolpath left as it was.
+    let made = run(&mut s, "routing.toolpath.drill", json!({"tool": "Drill3", "sources": all_profiles(rect), "depth": 3.0}));
+    let id = made["toolpath"]["id"].clone();
+    refuse(&mut s, "routing.toolpath.paths", json!({"toolpath": id}));
+    // A V-bit kind refuses an end mill; a chamfer refuses an open line (no closed profile).
+    refuse(&mut s, "routing.toolpath.chamfer", json!({"tool": "Drill3", "sources": all_profiles(rect), "width": 1.0}));
+    let made = run(&mut s, "routing.toolpath.fluting", json!({"tool": "Ball", "sources": all_profiles(holes), "depth": 1.0}));
+    let id = made["toolpath"]["id"].clone();
+    refuse(&mut s, "routing.toolpath.paths", json!({"toolpath": id}));
+    let _ = line;
+}
+
+#[test]
+fn hostile_2d_kind_params_never_panic() {
+    let (mut s, holes, rect, line) = shapes_session();
+    let cases: [(&str, &str, u64, Vec<Value>); 6] = [
+        (
+            "routing.toolpath.drill",
+            "Drill3",
+            holes,
+            vec![
+                json!({"depth": -1.0}),
+                json!({"peck": -1.0}),
+                json!({"peck": "x"}),
+                json!({"dwell_s": 1e9}),
+                json!({"full_retract": "yes"}),
+                json!({"min_diameter": -1.0}),
+                json!({"depth": 1000.0, "peck": 0.001}),
+                json!({"ramp": "both"}),
+            ],
+        ),
+        (
+            "routing.toolpath.thread_mill",
+            "TM",
+            holes,
+            vec![
+                json!({"pitch": 0.0}),
+                json!({"pitch": -1.0}),
+                json!({"length": 0.0}),
+                json!({"radial_passes": 0}),
+                json!({"radial_passes": 101}),
+                json!({"radial_passes": 1.5}),
+                json!({"internal": 1}),
+                json!({"pitch": 0.001, "length": 100.0}),
+                json!({"thread_depth": -1.0}),
+            ],
+        ),
+        (
+            "routing.toolpath.chamfer",
+            "V90",
+            rect,
+            vec![
+                json!({"width": 0.0}),
+                json!({"width": -2.0}),
+                json!({"side": "on_top"}),
+                json!({"direction": 3}),
+                json!({"step": 0.0}),
+                json!({"step": 1e-6}),
+                json!({"width": 1e6}),
+                json!({"depth": 2.0}),
+            ],
+        ),
+        (
+            "routing.toolpath.prism",
+            "V90",
+            rect,
+            vec![json!({"height": -1.0}), json!({"step": 0.0}), json!({"direction": "sideways"}), json!({"width": 1.0})],
+        ),
+        (
+            "routing.toolpath.quick_engrave",
+            "V90",
+            rect,
+            vec![
+                json!({"depth": 0.0}),
+                json!({"fill": "spiral"}),
+                // The fill's own bounds check only with a fill on (as a pocket's tabs do).
+                json!({"fill": "offset", "fill_stepover": 0.0}),
+                json!({"fill": "offset", "fill_stepover": 2.0}),
+                json!({"fill": "raster", "step": 0.0}),
+                json!({"raster_angle_deg": "north"}),
+                json!({"fill": "raster", "fill_stepover": 0.05, "depth": 1e-6}),
+                json!({"ramp": "start"}),
+            ],
+        ),
+        (
+            "routing.toolpath.fluting",
+            "Ball",
+            line,
+            vec![
+                json!({"depth": 0.0}),
+                json!({"ramp": "middle"}),
+                json!({"ramp_length": -1.0}),
+                json!({"smooth": "very"}),
+                json!({"step": 0.0}),
+                json!({"step": 1e-9}),
+                json!({"fill": "none"}),
+            ],
+        ),
+    ];
+    for (cmd, tool, sketch, bad) in cases {
+        for p in bad {
+            let mut q = p.clone();
+            let obj = q.as_object_mut().unwrap();
+            obj.entry("tool").or_insert(json!(tool));
+            obj.entry("sources").or_insert(all_profiles(sketch));
+            refuse(&mut s, cmd, q);
+        }
+        // The shared fields, for every kind.
+        for p in
+            [json!({"tool": 5}), json!({"tool": "Missing"}), json!({"sources": []}), json!({"name": ""}), json!({"id": 1.5}), json!({"bogus": 1})]
+        {
+            let mut q = p.clone();
+            let obj = q.as_object_mut().unwrap();
+            obj.entry("tool").or_insert(json!(tool));
+            obj.entry("sources").or_insert(all_profiles(sketch));
+            refuse(&mut s, cmd, q);
+        }
+    }
+}
+
+#[test]
+fn paths_takes_the_toolpath_as_a_number_or_a_string() {
+    let (mut s, holes, _, _) = shapes_session();
+    let made = run(&mut s, "routing.toolpath.drill", json!({"tool": "Drill3", "sources": all_profiles(holes), "depth": 2.0, "name": "Holes"}));
+    let id = made["toolpath"]["id"].as_u64().unwrap();
+    for key in [json!(id), json!(id.to_string()), json!("holes")] {
+        let r = run(&mut s, "routing.toolpath.paths", json!({"toolpath": key}));
+        assert_eq!(r["ops"][0]["name"], "Holes", "{key}");
     }
 }
