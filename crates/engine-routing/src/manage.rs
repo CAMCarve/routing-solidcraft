@@ -1,6 +1,7 @@
-//! The toolpath list's own commands: `routing.toolpath.rename`, `.move` and `.delete`. A toolpath's
-//! parameters, tool and sources change through its kind's command with its `id`; these change its
-//! name, its place in the cutting order, or whether it is in the job at all. Each is one undo step
+//! The toolpath list's own commands: `routing.toolpath.rename`, `.move`, `.delete` and `.enable`. A
+//! toolpath's parameters, tool and sources change through its kind's command with its `id`; these
+//! change its name, its place in the cutting order, whether it is in the job at all, or whether the
+//! export takes it. Each is one undo step
 //! and refuses without changing the design.
 
 use std::sync::Arc;
@@ -12,14 +13,16 @@ use solidcraft_engine::schema::routing::{ToolpathList, ToolpathSaved};
 use solidcraft_engine::{Result, Session};
 
 use crate::toolpaths::{checked_name, entry_of, find_toolpath};
-use crate::{opt_count, opt_str, reject_unknown_fields, value_of};
+use crate::{opt_bool, opt_count, opt_str, reject_unknown_fields, value_of};
 
 pub(crate) const RENAME: &str = "routing.toolpath.rename";
 pub(crate) const MOVE: &str = "routing.toolpath.move";
 pub(crate) const DELETE: &str = "routing.toolpath.delete";
+pub(crate) const ENABLE: &str = "routing.toolpath.enable";
 const RENAME_KEYS: &[&str] = &["toolpath", "name"];
 const MOVE_KEYS: &[&str] = &["toolpath", "to"];
 const DELETE_KEYS: &[&str] = &["toolpath"];
+const ENABLE_KEYS: &[&str] = &["toolpath", "enabled"];
 
 /// The design's routing job, or a refusal naming the command: these act on a toolpath, so a
 /// design without a job has none to act on.
@@ -79,6 +82,22 @@ pub(crate) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
     let left: Vec<_> = job.toolpaths.iter().map(|t| t.id).collect();
     s.routing_paths.retain_toolpaths(&left);
     listed(s, DELETE)
+}
+
+pub(crate) fn run_enable(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, ENABLE, ENABLE_KEYS)?;
+    let routing = job_of(s, ENABLE)?;
+    let key = key_of(p, ENABLE)?;
+    let tp = find_toolpath(&routing.job.toolpaths, &key, ENABLE)?.clone();
+    let Some(enabled) = opt_bool(p, "enabled", ENABLE)? else {
+        return Err(bad(ENABLE, "`enabled` is required: true to export the toolpath, false to leave it out"));
+    };
+    let mut changed = tp;
+    changed.enabled = enabled;
+    let doc = Arc::make_mut(&mut s.doc);
+    doc.routing.get_or_insert_with(RoutingJob::default).job.upsert(changed.clone());
+    let entry = entry_of(s, &changed, ENABLE)?;
+    value_of(&ToolpathSaved { toolpath: entry }, ENABLE)
 }
 
 /// The job's toolpaths as `routing.list` reports them, in cutting order.

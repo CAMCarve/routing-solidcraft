@@ -72,7 +72,8 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
 /// refused with the names it has.
 fn chosen<'a>(all: &'a [ToolpathDef], p: &Value, cmd: &str) -> Result<Vec<&'a ToolpathDef>> {
     let keys = match p.get("toolpaths") {
-        None | Some(Value::Null) => return Ok(all.iter().collect()),
+        // Every toolpath that is on; an off one stays in the design but out of the export.
+        None | Some(Value::Null) => return Ok(all.iter().filter(|t| t.enabled).collect()),
         Some(Value::Array(keys)) => keys,
         Some(_) => return Err(bad(cmd, "`toolpaths` must be a list of toolpath ids or names")),
     };
@@ -84,7 +85,11 @@ fn chosen<'a>(all: &'a [ToolpathDef], p: &Value, cmd: &str) -> Result<Vec<&'a To
     }
     let mut ids = Vec::with_capacity(keys.len());
     for key in keys {
-        ids.push(find_toolpath(all, key, cmd)?.id);
+        let tp = find_toolpath(all, key, cmd)?;
+        if !tp.enabled {
+            return Err(bad(cmd, format!("toolpath `{}` is off: turn it on (routing.toolpath.enable) to export it", tp.name)));
+        }
+        ids.push(tp.id);
     }
     Ok(all.iter().filter(|t| ids.contains(&t.id)).collect())
 }
