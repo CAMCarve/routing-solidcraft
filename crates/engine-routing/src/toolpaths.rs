@@ -598,7 +598,7 @@ fn tool_kind_name(kind: ToolKind) -> &'static str {
 }
 
 /// A name as given: trimmed, not empty, not too long, and no other toolpath's (any case).
-fn checked_name(name: &str, job: &Job, except: Option<ToolpathId>, cmd: &str) -> Result<String> {
+pub(crate) fn checked_name(name: &str, job: &Job, except: Option<ToolpathId>, cmd: &str) -> Result<String> {
     if name.is_empty() {
         return Err(bad(cmd, "`name` must not be empty"));
     }
@@ -787,7 +787,7 @@ fn sketch_profile(p: &solidcraft_sketch::Profile) -> SketchProfile {
 
 /// The toolpath's entry as `routing.list` reports it, with the state the design's sources and
 /// setups leave it in (P3.3).
-fn entry_of(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<ToolpathEntry> {
+pub(crate) fn entry_of(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<ToolpathEntry> {
     let model = s.model.state();
     let Some(routing) = s.doc.routing.as_ref() else {
         return Err(EngineError::Internal(cmd.to_string(), "the toolpath's routing section is missing".into()));

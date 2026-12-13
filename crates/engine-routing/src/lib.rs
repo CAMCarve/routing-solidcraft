@@ -17,6 +17,7 @@
 
 mod export;
 pub mod libraries;
+mod manage;
 mod toolpaths;
 mod tools;
 
@@ -62,6 +63,9 @@ const LIBRARY_LIST_CONTRACT: TypedContract<LibraryListParams> = TypedContract::n
 const TOOLPATH_PROFILE_CONTRACT: TypedContract<ToolpathProfileParams> = TypedContract::new();
 const TOOLPATH_POCKET_CONTRACT: TypedContract<ToolpathPocketParams> = TypedContract::new();
 const TOOLPATH_PATHS_CONTRACT: TypedContract<ToolpathPathsParams> = TypedContract::new();
+const RENAME_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathRenameParams> = TypedContract::new();
+const MOVE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathMoveParams> = TypedContract::new();
+const DELETE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathDeleteParams> = TypedContract::new();
 const EXPORT_GCODE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ExportGcodeParams> = TypedContract::new();
 const TOOLPATH_DRILL_CONTRACT: TypedContract<ToolpathDrillParams> = TypedContract::new();
 const TOOLPATH_THREAD_MILL_CONTRACT: TypedContract<ToolpathThreadMillParams> = TypedContract::new();
@@ -198,6 +202,18 @@ pub static COMMANDS: &[CommandSpec] = &[
              as they are now, its tool at the job material's feeds, placed at the Job Setup's X0 Y0 and Z0, written for the \
              Machine Setup's controller; needs a Job Setup; a double-sided job is refused for now; the design is unchanged",
         ),
+    CommandSpec::new(manage::RENAME, "Rename Toolpath", solidcraft_engine::checked!("routing.toolpath.rename", manage::run_rename))
+        .contract(&RENAME_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params("toolpath (id or name), name (no other toolpath's, any case) -> toolpath: its entry as routing.list gives it"),
+    CommandSpec::new(manage::MOVE, "Move Toolpath", solidcraft_engine::checked!("routing.toolpath.move", manage::run_move))
+        .contract(&MOVE_CONTRACT)
+        .output(output_schema_for::<solidcraft_engine::schema::routing::ToolpathList>)
+        .params("toolpath (id or name), to (its new place in the cutting order: 0 is first) -> toolpaths: the job's, in cutting order"),
+    CommandSpec::new(manage::DELETE, "Delete Toolpath", solidcraft_engine::checked!("routing.toolpath.delete", manage::run_delete))
+        .contract(&DELETE_CONTRACT)
+        .output(output_schema_for::<solidcraft_engine::schema::routing::ToolpathList>)
+        .params("toolpath (id or name) -> toolpaths: the job's left, in cutting order; the sketches it cut stay"),
     CommandSpec::new(toolpaths::PATHS, "Toolpath Paths", solidcraft_engine::checked!("routing.toolpath.paths", toolpaths::run_paths))
         .contract(&TOOLPATH_PATHS_CONTRACT)
         .output(output_schema_for::<ToolpathPaths>)
