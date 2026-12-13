@@ -1357,6 +1357,31 @@ fn a_toolpath_would_not_ask_for_endless_passes() {
 }
 
 #[test]
+fn a_tiny_tool_does_not_grow_the_work_without_end() {
+    let (mut s, sketch) = routed_session();
+    // Review P4.3's re-review, finding 2: the tool's diameter is only "above 0", and a pocket's
+    // rings are spaced by stepover × diameter, so a tiny diameter multiplies the ring count —
+    // Ø 0.01 over 100 passes computed 3.7 million moves, minutes of work and gigabytes of memory,
+    // before the result was refused. The work budget refuses it after one pass's work instead:
+    // the probe computes a single pass and reads its count times the pass count against the bound
+    // before the rest is computed.
+    run(&mut s, "routing.tool.add", json!({"name": "Hair", "kind": "end_mill", "diameter": 0.01, "pass_depth": 0.06}));
+    let created =
+        run(&mut s, "routing.toolpath.pocket", json!({"tool": "Hair", "sources": all_profiles(sketch), "depth": 6.0, "ramp_angle_deg": 0.0}));
+    let id = created["toolpath"]["id"].as_u64().unwrap();
+    let before = s.doc.to_json();
+    let err = s.execute("routing.toolpath.paths", &json!({"toolpath": id})).expect_err("3.7 million moves");
+    let crate::EngineError::BadParams { msg, .. } = &err else {
+        panic!("{err}");
+    };
+    // The work budget's refusal, not the report cap's: it names the bound, the passes, and that
+    // the count is one pass times them — "in all" is the budget's, which fires before the
+    // computation; the cap's ("computes ... reports") fires after it.
+    assert!(msg.contains("250000") && msg.contains("100 passes") && msg.contains("in all"), "{msg}");
+    assert_eq!(s.doc.to_json(), before, "the refusal changed the design");
+}
+
+#[test]
 fn a_job_refuses_toolpaths_past_the_most_it_keeps() {
     let (mut s, sketch) = routed_session();
     {

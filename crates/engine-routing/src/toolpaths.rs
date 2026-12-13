@@ -51,10 +51,11 @@ const MAX_NAME: usize = 100;
 /// The most holding tabs one profile may ask for: past it a pick is a mistake, not a cut.
 const MAX_TABS: u32 = 10_000;
 /// The most moves `paths` computes and reports in one call (review P4.3's finding 1, the last
-/// line of defence): the bounds in `compute::check` keep ordinary jobs far below it, and a result
-/// past it would be tens of megabytes of JSON in one synchronous call. The input bounds are what
-/// keep the computation itself inside memory; this refuses the remainder rather than serialise it.
-const MAX_REPORTED_MOVES: usize = 250_000;
+/// line of defence). Deliberately the same number as the work budget `compute` refuses a cut
+/// against before it computes the rest (review P4.3's re-review, finding 2): the budget's one-pass
+/// estimate moves a few moves either way (tabs, ramps, the links between depth passes), so this
+/// refuses the remainder rather than serialise it. Ordinary jobs stay far below it.
+const MAX_REPORTED_MOVES: usize = solidcraft_feature_routing::compute::MAX_MOVES;
 
 /// Every key `routing.toolpath.profile` knows.
 const PROFILE_KEYS: &[&str] = &[
@@ -356,9 +357,10 @@ pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
     let regions = regions_of(s, tp, PATHS)?;
     let ops: Vec<Op> = compute(&tp.kind, &tp.name, &Geometry::Regions(&regions)).map_err(|e| bad(PATHS, e.0))?;
 
-    // The last line of defence (review P4.3's finding 1): the bounds in `compute::check` keep
-    // ordinary jobs far below this, and a result past it would be tens of megabytes of JSON in
-    // one synchronous call, so it is refused rather than serialised.
+    // The last line of defence (review P4.3's finding 1): the bounds in `compute::check` and the
+    // work budget in `compute` (the re-review's finding 2) keep ordinary jobs far below this, and
+    // a result past it would be tens of megabytes of JSON in one synchronous call, so it is
+    // refused rather than serialised.
     let moves: usize = ops.iter().map(|o| o.toolpath.passes.iter().map(|pass| pass.moves.len()).sum::<usize>()).sum();
     if moves > MAX_REPORTED_MOVES {
         return Err(bad(
