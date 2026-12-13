@@ -1,0 +1,32 @@
+{
+  "en": {
+    "ui.heading_routing": "ROUTING",
+    "ui.heading_toolpaths": "TOOLPATHS",
+    "ui.tab_routing": "Routing"
+  },
+  "ar": {
+    "ui.heading_routing": "التوجيه",
+    "ui.heading_toolpaths": "مسارات الأداة",
+    "ui.tab_routing": "التوجيه"
+  },
+  "he": {
+    "ui.heading_routing": "ניתוב",
+    "ui.heading_toolpaths": "מסלולי כלי",
+    "ui.tab_routing": "ניתוב"
+  },
+  "ja": {
+    "ui.heading_routing": "ルーティング",
+    "ui.heading_toolpaths": "ツールパス",
+    "ui.tab_routing": "ルーティング"
+  },
+  "vi": {
+    "ui.heading_routing": "PHAY CNC",
+    "ui.heading_toolpaths": "ĐƯỜNG CHẠY DAO",
+    "ui.tab_routing": "Phay CNC"
+  },
+  "zh": {
+    "ui.heading_routing": "数控铣削",
+    "ui.heading_toolpaths": "刀具路径",
+    "ui.tab_routing": "数控铣削"
+  }
+}
