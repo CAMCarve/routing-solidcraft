@@ -19,6 +19,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use cad_values::Vec3;
 use solidcore_toolpath::{Path, Region, SketchProfile, chain_paths, inked_regions};
 use solidcraft_doc::ModelState;
 use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
@@ -26,14 +27,15 @@ use solidcraft_doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_s
 use solidcraft_doc::routing_follow::{SourceStatus, source_status};
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{
-    ComputedMove, ComputedOp, ComputedPass, RoutingDirection, RoutingFill, RoutingFluteRamp, RoutingInlayPart, RoutingPocketStyle, RoutingSide,
-    RoutingSourceRef, RoutingTabShape, RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
+    ComputedMove, ComputedOp, ComputedPass, RoutingDirection, RoutingFill, RoutingFluteRamp, RoutingInlayPart, RoutingPocketStyle, RoutingRasterDir,
+    RoutingSide, RoutingSourceRef, RoutingTabShape, RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
-use solidcraft_feature_routing::compute::{Geometry, Needs, check, compute, needs};
+use solidcraft_feature_routing::compute::{Geometry, ModelSamples, Needs, check, compute, model_grid, needs};
+use solidcraft_feature_routing::setup::Setup;
 use solidcraft_feature_routing::{
-    Direction, Fill, FluteRamp, InlayPart, Job, Kind, Op, PocketStyle, Side, SourceRef, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef,
-    ToolpathId,
+    Direction, Fill, FinishParams, FluteRamp, InlayPart, Job, Kind, Op, PocketStyle, RasterDir, ReliefSource, RoughParams, Side, SourceRef, TabShape,
+    Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
 };
 use solidcraft_sketch::profile_by_curves;
 
@@ -46,6 +48,8 @@ pub(crate) const PATHS: &str = "routing.toolpath.paths";
 pub(crate) const DRILL: &str = "routing.toolpath.drill";
 pub(crate) const THREAD_MILL: &str = "routing.toolpath.thread_mill";
 pub(crate) const CHAMFER: &str = "routing.toolpath.chamfer";
+pub(crate) const ROUGHING_3D: &str = "routing.toolpath.roughing_3d";
+pub(crate) const FINISHING_3D: &str = "routing.toolpath.finishing_3d";
 pub(crate) const VCARVE: &str = "routing.toolpath.vcarve";
 pub(crate) const INLAY: &str = "routing.toolpath.inlay";
 pub(crate) const PRISM: &str = "routing.toolpath.prism";
@@ -105,6 +109,10 @@ const INLAY_KEYS: &[&str] =
 const PRISM_KEYS: &[&str] = &["height", "direction", "step"];
 const QUICK_ENGRAVE_KEYS: &[&str] = &["depth", "fill", "fill_stepover", "raster_angle_deg", "step"];
 const FLUTING_KEYS: &[&str] = &["depth", "ramp", "ramp_length", "smooth", "step"];
+const ROUGHING_3D_KEYS: &[&str] = &["allowance", "ramp_angle_deg", "scale", "z_scale", "top_offset", "resolution"];
+const FINISHING_3D_KEYS: &[&str] = &["direction", "allowance", "tolerance", "scale", "z_scale", "top_offset", "resolution"];
+/// Above the body's top, each sampling ray starts this far up, mm: clear of the body.
+const RAY_START_MM: f64 = 1.0;
 /// The most radial passes one thread may ask for.
 const MAX_RADIAL_PASSES: u32 = 100;
 
@@ -206,6 +214,59 @@ fn set_bool(p: &Value, key: &str, cmd: &str, field: &mut bool) -> Result<()> {
 /// The kind a field writer was handed was not its own: a programming error, never the caller's.
 fn wrong_kind(cmd: &str) -> EngineError {
     EngineError::Internal(cmd.to_string(), "the kind does not match the command".into())
+}
+
+pub(crate) fn run_roughing_3d(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown(p, ROUGHING_3D, ROUGHING_3D_KEYS)?;
+    toolpath_write(s, p, ROUGHING_3D, Kind::Roughing3d(RoughParams::default()), roughing_3d_fields)
+}
+
+pub(crate) fn run_finishing_3d(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown(p, FINISHING_3D, FINISHING_3D_KEYS)?;
+    toolpath_write(s, p, FINISHING_3D, Kind::Finishing3d(FinishParams::default()), finishing_3d_fields)
+}
+
+fn roughing_3d_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::Roughing3d(params) = kind else { return Err(wrong_kind(cmd)) };
+    set_num(p, "allowance", cmd, &mut params.allowance)?;
+    set_num(p, "ramp_angle_deg", cmd, &mut params.ramp_angle_deg)?;
+    source_fields(p, cmd, &mut params.source)
+}
+
+fn finishing_3d_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::Finishing3d(params) = kind else { return Err(wrong_kind(cmd)) };
+    if let Some(v) = opt_enum::<RoutingRasterDir>(p, "direction", cmd)? {
+        params.direction = match v {
+            RoutingRasterDir::X => RasterDir::X,
+            RoutingRasterDir::Y => RasterDir::Y,
+            RoutingRasterDir::Xy => RasterDir::Xy,
+        };
+    }
+    set_num(p, "allowance", cmd, &mut params.allowance)?;
+    set_num(p, "tolerance", cmd, &mut params.tolerance)?;
+    source_fields(p, cmd, &mut params.source)
+}
+
+/// How a 3D toolpath places and samples its model.
+fn source_fields(p: &Value, cmd: &str, source: &mut ReliefSource) -> Result<()> {
+    set_num(p, "scale", cmd, &mut source.scale)?;
+    set_num(p, "z_scale", cmd, &mut source.z_scale)?;
+    set_num(p, "top_offset", cmd, &mut source.top_offset)?;
+    set_num(p, "resolution", cmd, &mut source.resolution)
+}
+
+/// A 3D toolpath cuts one body, and only a 3D toolpath cuts a body: the sources a write gives
+/// are refused here when they are not what the kind cuts, before anything is saved.
+fn sources_fit(kind: &Kind, sources: &[SourceRef], cmd: &str) -> Result<()> {
+    let bodies = sources.iter().filter(|s| matches!(s, SourceRef::Body { .. })).count();
+    match needs(kind) {
+        Some(Needs::Model) if bodies != 1 || sources.len() != 1 => {
+            Err(bad(cmd, format!("a {} cuts one body: give one `body` source, by the body's name", kind.label())))
+        }
+        Some(Needs::Model) => Ok(()),
+        _ if bodies > 0 => Err(bad(cmd, format!("a {} cuts sketch geometry; a `body` source is for the 3D toolpaths", kind.label()))),
+        _ => Ok(()),
+    }
 }
 
 fn drill_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
@@ -481,8 +542,10 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
     };
 
     // The sources' statuses: every one found, the way the list's rule is (P3.2) — a lost or
-    // ambiguous source is refused here, never computed from a guess.
+    // ambiguous source is refused here, never computed from a guess — and of the kind the
+    // toolpath cuts.
     if let Some(sources) = &sources {
+        sources_fit(&kind, sources, cmd)?;
         check_found(s, sources, cmd)?;
     }
 
@@ -721,11 +784,12 @@ pub(crate) fn check_found(s: &Session, sources: &[SourceRef], cmd: &str) -> Resu
 /// The toolpath's operations computed now from its sources, each resolved to the geometry its
 /// kind cuts (`compute::needs`): regions, circles, or chained lines with the regions they bound.
 pub(crate) fn computed(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
-    computed_in(&s.model.state(), tp, cmd)
+    let setup = s.doc.routing.as_ref().map(|r| r.setup.clone()).unwrap_or_default();
+    computed_in(&s.model.state(), &setup, tp, cmd)
 }
 
 /// [`computed`] from a snapshot of the model (the regeneration's worker computes from one).
-pub(crate) fn computed_in(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
+pub(crate) fn computed_in(model: &ModelState, setup: &Setup, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
     let Some(need) = needs(&tp.kind) else {
         return Err(bad(cmd, format!("the `{}` toolpath kind is not computed yet", tp.kind.label())));
     };
@@ -742,7 +806,40 @@ pub(crate) fn computed_in(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Re
             let (paths, regions) = lines_of(model, tp, cmd)?;
             compute(&tp.kind, &tp.name, &Geometry::Lines { paths: &paths, regions: &regions }).map_err(|e| bad(cmd, e.0))
         }
+        Needs::Model => {
+            let samples = model_of(model, setup, tp, cmd)?;
+            compute(&tp.kind, &tp.name, &Geometry::Model(&samples)).map_err(|e| bad(cmd, e.0))
+        }
     }
+}
+
+/// A 3D toolpath's body, read where [`model_grid`] says: a ray straight down at each grid point,
+/// from above the body, and the first face it meets is the body's top there (decision #2: the
+/// exact shape, no mesh). A ray that meets nothing leaves the point empty; one the kernel cannot
+/// answer refuses the whole, rather than cut where nothing is known.
+fn model_of(model: &ModelState, setup: &Setup, tp: &ToolpathDef, cmd: &str) -> Result<ModelSamples> {
+    let [SourceRef::Body { name, .. }] = tp.sources.as_slice() else {
+        return Err(bad(cmd, format!("a {} cuts one body: its source is the body, by name", tp.kind.label())));
+    };
+    let body = model.body(name).ok_or_else(|| bad(cmd, format!("body `{name}` is gone (it was renamed or deleted): pick it again")))?;
+    let measure = solidcraft_engine::kernel::measure_mass(&body.body).map_err(|e| bad(cmd, format!("body `{name}` could not be measured: {e}")))?;
+    let (lo, hi) = (measure.bbox.min, measure.bbox.max);
+    let (min, max) = ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]);
+    let grid = model_grid(&tp.kind, min, max, setup).map_err(|e| bad(cmd, format!("body `{name}`: {}", e.0)))?;
+    let start = hi.z + RAY_START_MM;
+    let down = Vec3::new(0.0, 0.0, -1.0);
+    let rays: Vec<(Vec3, Vec3)> = (0..grid.count())
+        .map(|k| {
+            let at = grid.point(k);
+            (Vec3::new(at.x, at.y, start), down)
+        })
+        .collect();
+    let mut samples = Vec::with_capacity(rays.len());
+    for hit in body.body.fire_rays(&rays) {
+        let hit = hit.map_err(|e| bad(cmd, format!("body `{name}` could not be read: {e}")))?;
+        samples.push(hit.map(|h| h.point.z));
+    }
+    Ok(ModelSamples { grid, min, max, samples, setup: setup.clone() })
 }
 
 /// The curves a sketch source picks, by index into the sketch's curve list, construction curves

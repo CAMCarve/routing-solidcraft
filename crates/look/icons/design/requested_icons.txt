@@ -334,6 +334,7 @@ rotate_member	false
 routing_chamfer	false
 routing_drill	false
 routing_export_gcode	false
+routing_finishing_3d	false
 routing_fluting	false
 routing_inlay	false
 routing_job_setup	false
@@ -349,6 +350,7 @@ routing_prism	false
 routing_profile	false
 routing_quick_engrave	false
 routing_regenerate	false
+routing_roughing_3d	false
 routing_thread_mill	false
 routing_tool_add	false
 routing_tool_copy	false
