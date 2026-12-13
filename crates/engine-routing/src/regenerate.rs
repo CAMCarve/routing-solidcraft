@@ -15,6 +15,7 @@
 use std::sync::Arc;
 
 use serde_json::Value;
+use solidcraft_doc::canvas::Canvas;
 use solidcraft_doc::routing::RoutingJob;
 use solidcraft_doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_state};
 use solidcraft_doc::{Document, ModelState};
@@ -76,7 +77,7 @@ pub(crate) fn run_regenerate(s: &mut Session, p: &Value) -> Result<Value> {
         match toolpath_state(&doc, &model, &setup, tp) {
             ToolpathState::NeedsAttention(why) => reply.skipped.push(entry(Some(why))),
             state => {
-                let Ok(inputs) = fingerprint(&model, &setup, tp) else {
+                let Ok(inputs) = fingerprint(&model, &doc.canvases, &setup, tp) else {
                     reply.skipped.push(entry(Some("its inputs could not be read".into())));
                     continue;
                 };
@@ -107,7 +108,7 @@ pub(crate) fn run_regenerate(s: &mut Session, p: &Value) -> Result<Value> {
     let work = move || {
         job.run(&queue, |tp| {
             paths.counted();
-            computed_in(&model, &setup, tp, REGENERATE).map_err(|e| e.to_string())
+            computed_in(&model, &doc.canvases, &setup, tp, REGENERATE).map_err(|e| e.to_string())
         })
     };
     if wait || !spawn(work.clone()) {
@@ -147,6 +148,8 @@ fn adopt_finished(s: &mut Session, reply: &mut RegenerateResult) {
     let Some(routing) = s.doc.routing.clone() else {
         return;
     };
+    // The canvases' pictures are shared, not copied: a clone is a handful of reference counts.
+    let canvases = s.doc.canvases.clone();
     let mut writes: Vec<(ToolpathId, Fingerprint)> = Vec::new();
     for Regenerated { id, inputs, outcome } in job.results() {
         let Some(tp) = routing.job.toolpaths.iter().find(|t| t.id == id) else {
@@ -156,7 +159,7 @@ fn adopt_finished(s: &mut Session, reply: &mut RegenerateResult) {
         match outcome {
             Err(why) => reply.failed.push(entry(Some(why))),
             Ok(ops) => {
-                if current(&model, &routing, tp).as_ref() != Some(&inputs) {
+                if current(&model, &canvases, &routing, tp).as_ref() != Some(&inputs) {
                     reply.discarded.push(entry(Some("its inputs changed while it was computed".into())));
                     continue;
                 }
@@ -187,6 +190,6 @@ fn write_inputs(s: &mut Session, writes: Vec<(ToolpathId, Fingerprint)>) {
 }
 
 /// The toolpath's inputs' fingerprint now.
-fn current(model: &ModelState, routing: &RoutingJob, tp: &ToolpathDef) -> Option<Fingerprint> {
-    fingerprint(model, &routing.setup, tp).ok()
+fn current(model: &ModelState, canvases: &[Canvas], routing: &RoutingJob, tp: &ToolpathDef) -> Option<Fingerprint> {
+    fingerprint(model, canvases, &routing.setup, tp).ok()
 }

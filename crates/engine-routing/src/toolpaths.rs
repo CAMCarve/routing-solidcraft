@@ -20,22 +20,24 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use cad_values::Vec3;
-use solidcore_toolpath::{Path, Region, SketchProfile, chain_paths, inked_regions};
+use solidcore_toolpath::{Gray, Path, Region, SketchProfile, TurnOver, chain_paths, inked_regions};
 use solidcraft_doc::ModelState;
+use solidcraft_doc::canvas::Canvas;
 use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
 use solidcraft_doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_state};
 use solidcraft_doc::routing_follow::{SourceStatus, source_status};
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{
-    ComputedMove, ComputedOp, ComputedPass, RoutingDirection, RoutingFill, RoutingFluteRamp, RoutingInlayPart, RoutingPocketStyle, RoutingRasterDir,
-    RoutingSide, RoutingSourceRef, RoutingTabShape, RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
+    ComputedMove, ComputedOp, ComputedPass, RoutingDirection, RoutingFill, RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart, RoutingLineDir,
+    RoutingPocketStyle, RoutingRasterDir, RoutingSide, RoutingSourceRef, RoutingTabShape, RoutingToolpathState, ToolpathEntry, ToolpathPaths,
+    ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
-use solidcraft_feature_routing::compute::{Geometry, ModelSamples, Needs, check, compute, model_grid, needs};
-use solidcraft_feature_routing::setup::Setup;
+use solidcraft_feature_routing::compute::{Geometry, ModelSamples, Needs, check, compute, model_grid, needs, turned_picture};
+use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
-    Direction, Fill, FinishParams, FluteRamp, InlayPart, Job, Kind, Op, PocketStyle, RasterDir, ReliefSource, RoughParams, Side, SourceRef, TabShape,
-    Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
+    Direction, Fill, FinishParams, FluteRamp, ImageRelief, InlayPart, Job, Kind, LineDir, Op, PhotoParams, PocketStyle, RasterDir, ReliefSource,
+    RoughParams, Side, SourceRef, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
 };
 use solidcraft_sketch::profile_by_curves;
 
@@ -50,6 +52,7 @@ pub(crate) const THREAD_MILL: &str = "routing.toolpath.thread_mill";
 pub(crate) const CHAMFER: &str = "routing.toolpath.chamfer";
 pub(crate) const ROUGHING_3D: &str = "routing.toolpath.roughing_3d";
 pub(crate) const FINISHING_3D: &str = "routing.toolpath.finishing_3d";
+pub(crate) const PHOTO_VCARVE: &str = "routing.toolpath.photo_vcarve";
 pub(crate) const VCARVE: &str = "routing.toolpath.vcarve";
 pub(crate) const INLAY: &str = "routing.toolpath.inlay";
 pub(crate) const PRISM: &str = "routing.toolpath.prism";
@@ -77,6 +80,7 @@ const PROFILE_KEYS: &[&str] = &[
     "name",
     "tool",
     "sources",
+    "material_side",
     "depth",
     "side",
     "direction",
@@ -93,11 +97,11 @@ const PROFILE_KEYS: &[&str] = &[
 ];
 /// Every key `routing.toolpath.pocket` knows.
 const POCKET_KEYS: &[&str] =
-    &["id", "name", "tool", "sources", "depth", "style", "raster_angle_deg", "allowance", "ramp_angle_deg", "final_pass", "step"];
+    &["id", "name", "tool", "sources", "material_side", "depth", "style", "raster_angle_deg", "allowance", "ramp_angle_deg", "final_pass", "step"];
 /// Every key `routing.toolpath.paths` knows.
 const PATHS_KEYS: &[&str] = &["toolpath"];
 /// The keys every create-or-update command knows, before its kind's own.
-const COMMON_KEYS: &[&str] = &["id", "name", "tool", "sources"];
+const COMMON_KEYS: &[&str] = &["id", "name", "tool", "sources", "material_side"];
 /// Each kind's own keys.
 const DRILL_KEYS: &[&str] = &["depth", "peck", "full_retract", "dwell_s", "min_diameter", "max_diameter"];
 const THREAD_MILL_KEYS: &[&str] =
@@ -109,8 +113,9 @@ const INLAY_KEYS: &[&str] =
 const PRISM_KEYS: &[&str] = &["height", "direction", "step"];
 const QUICK_ENGRAVE_KEYS: &[&str] = &["depth", "fill", "fill_stepover", "raster_angle_deg", "step"];
 const FLUTING_KEYS: &[&str] = &["depth", "ramp", "ramp_length", "smooth", "step"];
-const ROUGHING_3D_KEYS: &[&str] = &["allowance", "ramp_angle_deg", "scale", "z_scale", "top_offset", "resolution"];
-const FINISHING_3D_KEYS: &[&str] = &["direction", "allowance", "tolerance", "scale", "z_scale", "top_offset", "resolution"];
+const ROUGHING_3D_KEYS: &[&str] = &["image", "allowance", "ramp_angle_deg", "scale", "z_scale", "top_offset", "resolution"];
+const FINISHING_3D_KEYS: &[&str] = &["image", "direction", "allowance", "tolerance", "scale", "z_scale", "top_offset", "resolution"];
+const PHOTO_VCARVE_KEYS: &[&str] = &["width", "x", "y", "invert", "line_spacing", "max_depth", "min_depth", "direction", "lift_length"];
 /// Above the body's top, each sampling ray starts this far up, mm: clear of the body.
 const RAY_START_MM: f64 = 1.0;
 /// The most radial passes one thread may ask for.
@@ -226,8 +231,75 @@ pub(crate) fn run_finishing_3d(s: &mut Session, p: &Value) -> Result<Value> {
     toolpath_write(s, p, FINISHING_3D, Kind::Finishing3d(FinishParams::default()), finishing_3d_fields)
 }
 
+pub(crate) fn run_photo_vcarve(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown(p, PHOTO_VCARVE, PHOTO_VCARVE_KEYS)?;
+    toolpath_write(s, p, PHOTO_VCARVE, Kind::PhotoVcarve(PhotoParams::default()), photo_vcarve_fields)
+}
+
+fn photo_vcarve_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::PhotoVcarve(params) = kind else { return Err(wrong_kind(cmd)) };
+    set_num(p, "width", cmd, &mut params.place.width)?;
+    set_num(p, "x", cmd, &mut params.place.x)?;
+    set_num(p, "y", cmd, &mut params.place.y)?;
+    set_bool(p, "invert", cmd, &mut params.place.invert)?;
+    set_num(p, "line_spacing", cmd, &mut params.line_spacing)?;
+    set_num(p, "max_depth", cmd, &mut params.max_depth)?;
+    set_num(p, "min_depth", cmd, &mut params.min_depth)?;
+    if let Some(v) = opt_enum::<RoutingLineDir>(p, "direction", cmd)? {
+        params.direction = match v {
+            RoutingLineDir::X => LineDir::X,
+            RoutingLineDir::Y => LineDir::Y,
+        };
+    }
+    set_num(p, "lift_length", cmd, &mut params.lift_length)
+}
+
+/// A 3D toolpath's picture placement as the call gives it, written over the toolpath's own (a
+/// new one: the defaults). Whether the toolpath has a picture at all is its source's
+/// ([`image_fit`]).
+fn image_fields(p: &Value, cmd: &str, image: &mut Option<ImageRelief>) -> Result<()> {
+    let Some(v) = p.get("image") else { return Ok(()) };
+    let given: RoutingImageRelief = serde_json::from_value(v.clone()).map_err(|e| bad(cmd, format!("`image`: {e}")))?;
+    let img = image.get_or_insert_with(ImageRelief::default);
+    for (value, field) in
+        [(given.width, &mut img.place.width), (given.x, &mut img.place.x), (given.y, &mut img.place.y), (given.depth, &mut img.depth)]
+    {
+        if let Some(v) = value {
+            if !v.is_finite() {
+                return Err(bad(cmd, "`image`'s numbers must be finite"));
+            }
+            *field = v;
+        }
+    }
+    if let Some(invert) = given.invert {
+        img.place.invert = invert;
+    }
+    Ok(())
+}
+
+/// A 3D toolpath's picture goes with its source: made from a canvas it has one (the defaults
+/// until a call places it), cut from a body it has none, and a placement given for a body is
+/// refused rather than kept unused.
+fn image_fit(kind: &mut Kind, sources: &[SourceRef], placed: bool, cmd: &str) -> Result<()> {
+    let label = kind.label();
+    let image = match kind {
+        Kind::Roughing3d(p) => &mut p.image,
+        Kind::Finishing3d(p) => &mut p.image,
+        _ => return Ok(()),
+    };
+    if sources.iter().any(|s| matches!(s, SourceRef::Canvas { .. })) {
+        image.get_or_insert_with(ImageRelief::default);
+    } else if placed {
+        return Err(bad(cmd, format!("`image` places a canvas's picture; this {label} is cut from a body")));
+    } else {
+        *image = None;
+    }
+    Ok(())
+}
+
 fn roughing_3d_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     let Kind::Roughing3d(params) = kind else { return Err(wrong_kind(cmd)) };
+    image_fields(p, cmd, &mut params.image)?;
     set_num(p, "allowance", cmd, &mut params.allowance)?;
     set_num(p, "ramp_angle_deg", cmd, &mut params.ramp_angle_deg)?;
     source_fields(p, cmd, &mut params.source)
@@ -242,6 +314,7 @@ fn finishing_3d_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
             RoutingRasterDir::Xy => RasterDir::Xy,
         };
     }
+    image_fields(p, cmd, &mut params.image)?;
     set_num(p, "allowance", cmd, &mut params.allowance)?;
     set_num(p, "tolerance", cmd, &mut params.tolerance)?;
     source_fields(p, cmd, &mut params.source)
@@ -255,16 +328,22 @@ fn source_fields(p: &Value, cmd: &str, source: &mut ReliefSource) -> Result<()> 
     set_num(p, "resolution", cmd, &mut source.resolution)
 }
 
-/// A 3D toolpath cuts one body, and only a 3D toolpath cuts a body: the sources a write gives
-/// are refused here when they are not what the kind cuts, before anything is saved.
+/// A 3D toolpath cuts one body or one canvas's picture, Photo V-carve one picture, and only
+/// they cut those: the sources a write gives are refused here when they are not what the kind
+/// cuts, before anything is saved.
 fn sources_fit(kind: &Kind, sources: &[SourceRef], cmd: &str) -> Result<()> {
     let bodies = sources.iter().filter(|s| matches!(s, SourceRef::Body { .. })).count();
+    let canvases = sources.iter().filter(|s| matches!(s, SourceRef::Canvas { .. })).count();
     match needs(kind) {
-        Some(Needs::Model) if bodies != 1 || sources.len() != 1 => {
+        Needs::Model if bodies != 1 || sources.len() != 1 => {
             Err(bad(cmd, format!("a {} cuts one body: give one `body` source, by the body's name", kind.label())))
         }
-        Some(Needs::Model) => Ok(()),
+        Needs::Image if canvases != 1 || sources.len() != 1 => {
+            Err(bad(cmd, format!("a {} made from a picture cuts one canvas: give one `canvas` source, by the canvas's id", kind.label())))
+        }
+        Needs::Model | Needs::Image => Ok(()),
         _ if bodies > 0 => Err(bad(cmd, format!("a {} cuts sketch geometry; a `body` source is for the 3D toolpaths", kind.label()))),
+        _ if canvases > 0 => Err(bad(cmd, format!("a {} cuts sketch geometry; a `canvas` source is for the picture toolpaths", kind.label()))),
         _ => Ok(()),
     }
 }
@@ -522,6 +601,8 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
         }
     };
     fields(&mut kind, p, cmd)?;
+    let held_sources = existing.as_ref().map(|t| t.sources.as_slice()).unwrap_or_default();
+    image_fit(&mut kind, sources.as_deref().unwrap_or(held_sources), p.get("image").is_some(), cmd)?;
     if let Some(tool) = picked {
         if !kind.accepts().contains(&tool.kind) {
             let names: Vec<&str> = kind.accepts().iter().map(|k| tool_kind_name(*k)).collect();
@@ -532,6 +613,16 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
 
     // The model's own checks on the parameters and the tool, before anything is saved.
     check(&kind).map_err(|e| bad(cmd, e.0))?;
+
+    // The side: given, 1 or 2; absent, the toolpath's own (a create: side 1).
+    let side = match p.get("material_side") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_u64() {
+            Some(1) => Some(JobSide::One),
+            Some(2) => Some(JobSide::Two),
+            _ => return Err(bad(cmd, "`material_side` must be 1 or 2: the face of the material the toolpath cuts")),
+        },
+    };
 
     // The name: given, it is this toolpath's alone; absent, a fresh one of the kind's label.
     let name_given = opt_str(p, "name", cmd)?;
@@ -574,7 +665,9 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
     let existing_sources = existing.as_ref().map(|t| t.sources.clone());
     let existing_inputs = existing.as_ref().and_then(|t| t.inputs.clone());
     let def = ToolpathDef {
-        enabled: true,
+        // An update keeps whether the toolpath is on; a create is on.
+        enabled: existing.as_ref().is_none_or(|t| t.enabled),
+        side: side.or(existing.as_ref().map(|t| t.side)).unwrap_or_default(),
         id: new_id,
         name: name.or(existing_name).unwrap_or_default(),
         sources: sources.or(existing_sources).unwrap_or_default(),
@@ -644,7 +737,7 @@ pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
     // A kept result from these very inputs answers without computing (an undo back to it, a
     // regeneration that adopted it); a new one is kept for the next call.
     let model = s.model.state();
-    let inputs = fingerprint(&model, &routing.setup, tp).ok();
+    let inputs = fingerprint(&model, &s.doc.canvases, &routing.setup, tp).ok();
     let kept = inputs.as_ref().and_then(|f| s.routing_paths.get(tp.id, f));
     let fresh = kept.is_none();
     let ops: Arc<Vec<Op>> = match kept {
@@ -672,6 +765,8 @@ pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
         s.routing_paths.keep(tp.id, inputs, Arc::clone(&ops));
     }
 
+    // Side 2 is computed turned over: shown back where it was drawn.
+    let ops = shown(&routing.setup, tp, &ops);
     let deepest = ops.iter().map(|o| o.toolpath.deepest()).fold(0.0, f64::max);
     let cut_length = ops.iter().map(|o| o.toolpath.cut_length()).sum();
     // The tool's own checks and the operations' warnings (the writer's `check_tools`); the
@@ -785,39 +880,95 @@ pub(crate) fn check_found(s: &Session, sources: &[SourceRef], cmd: &str) -> Resu
 /// kind cuts (`compute::needs`): regions, circles, or chained lines with the regions they bound.
 pub(crate) fn computed(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
     let setup = s.doc.routing.as_ref().map(|r| r.setup.clone()).unwrap_or_default();
-    computed_in(&s.model.state(), &setup, tp, cmd)
+    computed_in(&s.model.state(), &s.doc.canvases, &setup, tp, cmd)
 }
 
-/// [`computed`] from a snapshot of the model (the regeneration's worker computes from one).
-pub(crate) fn computed_in(model: &ModelState, setup: &Setup, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
-    let Some(need) = needs(&tp.kind) else {
-        return Err(bad(cmd, format!("the `{}` toolpath kind is not computed yet", tp.kind.label())));
-    };
-    match need {
+/// [`computed`] from a snapshot of the model and the design's canvases (the regeneration's
+/// worker computes from one).
+///
+/// A side-2 toolpath of a double-sided job is computed turned over (the decision of
+/// 2026-12-13): its sources, drawn as seen from above with side 1 up, are mirrored across the
+/// material first, so the operation cuts what the machine sees and climb stays climb, pockets
+/// clear climb and threads stay right-handed. Its operations are in that turned frame; [`shown`]
+/// turns them back for showing on the design.
+pub(crate) fn computed_in(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
+    let turn = turn_of(setup, tp);
+    match needs(&tp.kind) {
         Needs::Regions => {
-            let regions = regions_of(model, tp, cmd)?;
+            let mut regions = regions_of(model, tp, cmd)?;
+            if let Some(t) = turn {
+                regions = regions.iter().map(|r| t.region(r)).collect();
+            }
             compute(&tp.kind, &tp.name, &Geometry::Regions(&regions)).map_err(|e| bad(cmd, e.0))
         }
         Needs::Circles => {
-            let circles = circles_of(model, tp, cmd)?;
+            let mut circles = circles_of(model, tp, cmd)?;
+            if let Some(t) = turn {
+                circles = circles.into_iter().map(|c| t.circle(c)).collect();
+            }
             compute(&tp.kind, &tp.name, &Geometry::Circles(&circles)).map_err(|e| bad(cmd, e.0))
         }
         Needs::Lines => {
-            let (paths, regions) = lines_of(model, tp, cmd)?;
+            let (mut paths, mut regions) = lines_of(model, tp, cmd)?;
+            if let Some(t) = turn {
+                paths = paths.iter().map(|p| t.path(p)).collect();
+                regions = regions.iter().map(|r| t.region(r)).collect();
+            }
             compute(&tp.kind, &tp.name, &Geometry::Lines { paths: &paths, regions: &regions }).map_err(|e| bad(cmd, e.0))
         }
         Needs::Model => {
-            let samples = model_of(model, setup, tp, cmd)?;
+            let samples = model_of(model, setup, tp, turn, cmd)?;
             compute(&tp.kind, &tp.name, &Geometry::Model(&samples)).map_err(|e| bad(cmd, e.0))
         }
+        Needs::Image => {
+            let gray = image_of(canvases, tp, cmd)?;
+            match turn {
+                None => compute(&tp.kind, &tp.name, &Geometry::Image { gray: &gray, setup }),
+                Some(t) => {
+                    let (kind, gray) = turned_picture(&tp.kind, &gray, t);
+                    compute(&kind, &tp.name, &Geometry::Image { gray: &gray, setup })
+                }
+            }
+            .map_err(|e| bad(cmd, e.0))
+        }
     }
+}
+
+/// How `tp` is turned over before it is computed: side 2 of a double-sided job, by the Job
+/// Setup's flip; anything else is not.
+fn turn_of(setup: &Setup, tp: &ToolpathDef) -> Option<TurnOver> {
+    setup.job.as_ref().and_then(|j| j.turn_for(tp.side))
+}
+
+/// `tp`'s operations as the design shows them: a side-2 toolpath, computed turned over, turned
+/// back onto where it was drawn (the machine's view is the one whose hand must be right);
+/// anything else as it was computed.
+pub(crate) fn shown(setup: &Setup, tp: &ToolpathDef, ops: &[Op]) -> Vec<Op> {
+    match turn_of(setup, tp) {
+        None => ops.to_vec(),
+        Some(t) => ops.iter().map(|o| Op { toolpath: t.toolpath(&o.toolpath), ..o.clone() }).collect(),
+    }
+}
+
+/// An image toolpath's picture: its canvas's, in gray as the canvas shows it (the engine's
+/// `canvas_gray`), read where compute runs — on the regeneration's worker, never the window.
+fn image_of(canvases: &[Canvas], tp: &ToolpathDef, cmd: &str) -> Result<Gray> {
+    let [SourceRef::Canvas { canvas }] = tp.sources.as_slice() else {
+        return Err(bad(cmd, format!("a {} made from a picture cuts one canvas: its source is the canvas, by id", tp.kind.label())));
+    };
+    let c = canvases.iter().find(|c| c.id == *canvas).ok_or_else(|| bad(cmd, format!("canvas {canvas} is gone (it was deleted): pick it again")))?;
+    let (w, h, px) = solidcraft_engine::cmd::canvas_gray(c).map_err(|e| bad(cmd, format!("canvas `{}`: {e}", c.name)))?;
+    Ok(Gray { w, h, px })
 }
 
 /// A 3D toolpath's body, read where [`model_grid`] says: a ray straight down at each grid point,
 /// from above the body, and the first face it meets is the body's top there (decision #2: the
 /// exact shape, no mesh). A ray that meets nothing leaves the point empty; one the kernel cannot
 /// answer refuses the whole, rather than cut where nothing is known.
-fn model_of(model: &ModelState, setup: &Setup, tp: &ToolpathDef, cmd: &str) -> Result<ModelSamples> {
+///
+/// Turned over (side 2), the grid covers the turned-over box and each point reads the body at
+/// the point it turns back to, so the samples are the body as the machine sees it.
+fn model_of(model: &ModelState, setup: &Setup, tp: &ToolpathDef, turn: Option<TurnOver>, cmd: &str) -> Result<ModelSamples> {
     let [SourceRef::Body { name, .. }] = tp.sources.as_slice() else {
         return Err(bad(cmd, format!("a {} cuts one body: its source is the body, by name", tp.kind.label())));
     };
@@ -825,12 +976,14 @@ fn model_of(model: &ModelState, setup: &Setup, tp: &ToolpathDef, cmd: &str) -> R
     let measure = solidcraft_engine::kernel::measure_mass(&body.body).map_err(|e| bad(cmd, format!("body `{name}` could not be measured: {e}")))?;
     let (lo, hi) = (measure.bbox.min, measure.bbox.max);
     let (min, max) = ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]);
+    let (min, max) = turn.map_or((min, max), |t| t.bounds(min, max));
     let grid = model_grid(&tp.kind, min, max, setup).map_err(|e| bad(cmd, format!("body `{name}`: {}", e.0)))?;
     let start = hi.z + RAY_START_MM;
     let down = Vec3::new(0.0, 0.0, -1.0);
     let rays: Vec<(Vec3, Vec3)> = (0..grid.count())
         .map(|k| {
             let at = grid.point(k);
+            let at = turn.map_or(at, |t| t.point(at));
             (Vec3::new(at.x, at.y, start), down)
         })
         .collect();
@@ -851,7 +1004,7 @@ fn picked_curves(ss: &solidcraft_doc::SolvedSketch, source: &SourceRef) -> Vec<u
         SourceRef::Profiles { loops, .. } if loops.is_empty() => None,
         SourceRef::Profiles { loops, .. } => Some(loops.iter().flatten().collect()),
         SourceRef::Curves { curves, .. } => Some(curves.iter().collect()),
-        SourceRef::Body { .. } => Some(Vec::new()),
+        SourceRef::Body { .. } | SourceRef::Canvas { .. } => Some(Vec::new()),
     };
     ss.sketch
         .curves
@@ -868,6 +1021,7 @@ fn sketch_of<'m>(model: &'m solidcraft_doc::ModelState, tp: &ToolpathDef, source
     let sketch = match source {
         SourceRef::Profiles { sketch, .. } | SourceRef::Curves { sketch, .. } => *sketch,
         SourceRef::Body { .. } => return Err(bad(cmd, format!("a {} cuts sketch geometry; this source is a body", tp.kind.label()))),
+        SourceRef::Canvas { .. } => return Err(bad(cmd, format!("a {} cuts sketch geometry; this source is a canvas", tp.kind.label()))),
     };
     model.sketch(sketch).ok_or_else(|| bad(cmd, format!("sketch feature {sketch} is gone (it was deleted): pick it again")))
 }
@@ -939,6 +1093,9 @@ fn regions_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Reg
             SourceRef::Body { .. } => {
                 return Err(bad(cmd, format!("a {} cuts sketch profiles; this source is a body", tp.kind.label())));
             }
+            SourceRef::Canvas { .. } => {
+                return Err(bad(cmd, format!("a {} cuts sketch profiles; this source is a canvas", tp.kind.label())));
+            }
         };
         let Some(ss) = model.sketch(*sketch) else {
             // The status check ran on the same design and model and said found; the sketch is
@@ -999,6 +1156,7 @@ pub(crate) fn entry_of(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Toolp
         state,
         why,
         enabled: tp.enabled,
+        material_side: if tp.side == JobSide::Two { 2 } else { 1 },
     })
 }
 
@@ -1060,5 +1218,6 @@ fn source_model(r: &RoutingSourceRef) -> SourceRef {
         RoutingSourceRef::Profiles { sketch, loops } => SourceRef::Profiles { sketch: *sketch, loops: loops.clone() },
         RoutingSourceRef::Curves { sketch, curves } => SourceRef::Curves { sketch: *sketch, curves: curves.clone() },
         RoutingSourceRef::Body { name, seen_pieces } => SourceRef::Body { name: name.clone(), seen_pieces: seen_pieces.clone() },
+        RoutingSourceRef::Canvas { canvas } => SourceRef::Canvas { canvas: *canvas },
     }
 }

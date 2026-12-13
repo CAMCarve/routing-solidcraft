@@ -63,6 +63,7 @@ mod relief;
 mod tabs;
 mod thread;
 mod toolpath;
+mod turn;
 mod vcarve;
 
 pub use arcs::{arc_offsets, fit_arc, ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM};
@@ -104,4 +105,5 @@ pub use tabs::{
 };
 pub use thread::{thread_mill, ThreadError, ThreadSpec};
 pub use toolpath::{straight_down, Move, Pass, Toolpath};
+pub use turn::TurnOver;
 pub use vcarve::{vcarve_regions, VCarveError, VCarveResult, VCarveSpec, VCarveStats};

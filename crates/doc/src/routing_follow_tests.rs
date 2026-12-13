@@ -360,6 +360,7 @@ fn a_toolpath_works_out_its_sources_in_order() {
     let (doc, sketch) = two_circles();
     let toolpath = ToolpathDef {
         enabled: true,
+        side: Default::default(),
         id: ToolpathId(1),
         name: "Profile 1".into(),
         sources: vec![
@@ -382,6 +383,7 @@ fn a_toolpath_works_out_its_sources_in_order() {
     // A toolpath with no sources works out to no statuses.
     let bare = ToolpathDef {
         enabled: true,
+        side: Default::default(),
         id: ToolpathId(2),
         name: "Bare".into(),
         sources: vec![],
@@ -389,4 +391,39 @@ fn a_toolpath_works_out_its_sources_in_order() {
         kind: Kind::Profile(ProfileParams::default()),
     };
     assert!(source_statuses(&doc, &model.state(), &bare).is_empty());
+}
+
+/// A canvas source is found while the design holds the canvas and lost once it is deleted,
+/// never moved onto the canvas left behind.
+#[test]
+fn a_canvas_source_is_lost_when_its_canvas_is_deleted() {
+    let (mut doc, _) = two_circles();
+    let canvas = |id: u64| crate::canvas::Canvas {
+        id,
+        name: format!("Picture{id}"),
+        format: "png".into(),
+        data: b"bytes".into(),
+        pixels: [2, 1],
+        orientation: 1,
+        plane: PlaneRef::Origin { name: "XY".into() },
+        center: Vec2::new(0.0, 0.0),
+        width: 10.0,
+        angle: 0.0,
+        opacity: 1.0,
+        flip: false,
+        visible: true,
+        locked: false,
+        component: 0,
+        anchor: None,
+    };
+    doc.canvases.push(canvas(5));
+    doc.canvases.push(canvas(6));
+    let model = evaluated(&doc);
+    let source = SourceRef::Canvas { canvas: 5 };
+    assert_eq!(source_status(&doc, &model.state(), &source), SourceStatus::Found);
+    doc.canvases.retain(|c| c.id != 5);
+    let SourceStatus::Lost(why) = source_status(&doc, &model.state(), &source) else {
+        panic!("a deleted canvas is lost");
+    };
+    assert!(why.contains("canvas 5"), "{why}");
 }

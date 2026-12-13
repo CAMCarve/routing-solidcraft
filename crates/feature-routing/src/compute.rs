@@ -18,10 +18,12 @@ use solidcore_toolpath::{
 };
 
 use solidcore_toolpath::{
-    Cutter, CutterShape, FinishSpec, GridSpec, Heightmap, RasterDir as SpecRasterDir, ReliefOpError, ReliefSource as SpecSource, RoughSpec,
-    finishing, roughing,
+    Cutter, CutterShape, FinishSpec, Gray, GridSpec, Heightmap, ImageError, ImagePlace as SpecPlace, ImageRelief as SpecRelief,
+    LineDir as SpecLineDir, PhotoSpec, RasterDir as SpecRasterDir, ReliefOpError, ReliefSource as SpecSource, RoughSpec, TurnOver, finishing,
+    photo_vcarve, roughing,
 };
 
+use crate::image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
 use crate::job::InlayPart;
 use crate::ops::{
     ChamferParams, Direction, DrillParams, EngraveParams, Fill, FluteParams, FluteRamp, InlayParams, PocketParams, PocketStyle, PrismParams,
@@ -50,6 +52,9 @@ pub enum Geometry<'a> {
     },
     /// A body's top surface, sampled where [`model_grid`] says: what the 3D kinds cut.
     Model(&'a ModelSamples),
+    /// A canvas's picture in gray, as the canvas shows it: what an image relief and Photo
+    /// V-carve cut. The setup's Job Setup sets the relief's sampling, as it does a body's.
+    Image { gray: &'a Gray, setup: &'a Setup },
 }
 
 /// A body's top surface as the caller read it on the grid [`model_grid`] gave, and the setup
@@ -81,21 +86,29 @@ pub enum Needs {
     Lines,
     /// A body's top surface ([`ModelSamples`]).
     Model,
+    /// A canvas's picture ([`Geometry::Image`]).
+    Image,
 }
 
-/// The geometry a kind cuts; `None` for the kinds this crate does not compute yet.
-pub fn needs(kind: &Kind) -> Option<Needs> {
+/// The geometry a kind cuts.
+pub fn needs(kind: &Kind) -> Needs {
     match kind {
-        Kind::Profile(_) | Kind::Pocket(_) | Kind::Chamfer(_) | Kind::Prism(_) | Kind::Vcarve { .. } | Kind::Inlay { .. } => Some(Needs::Regions),
-        Kind::Drill(_) | Kind::ThreadMill(_) => Some(Needs::Circles),
-        Kind::QuickEngrave(_) | Kind::Fluting(_) => Some(Needs::Lines),
-        // A 3D toolpath made from an image reads the image, not a body: not computed yet.
-        Kind::Roughing3d(RoughParams { image: None, .. }) | Kind::Finishing3d(FinishParams { image: None, .. }) => Some(Needs::Model),
-        _ => None,
+        Kind::Profile(_) | Kind::Pocket(_) | Kind::Chamfer(_) | Kind::Prism(_) | Kind::Vcarve { .. } | Kind::Inlay { .. } => Needs::Regions,
+        Kind::Drill(_) | Kind::ThreadMill(_) => Needs::Circles,
+        Kind::QuickEngrave(_) | Kind::Fluting(_) => Needs::Lines,
+        // A 3D toolpath made from an image reads the image, not a body.
+        Kind::Roughing3d(RoughParams { image: None, .. }) | Kind::Finishing3d(FinishParams { image: None, .. }) => Needs::Model,
+        Kind::Roughing3d(_) | Kind::Finishing3d(_) | Kind::PhotoVcarve(_) => Needs::Image,
     }
 }
 
 impl Geometry<'_> {
+    fn image(&self, what: &str) -> Result<(&Gray, &Setup), RoutingError> {
+        match self {
+            Geometry::Image { gray, setup } => Ok((gray, setup)),
+            _ => err(format!("{what} cuts a canvas's picture")),
+        }
+    }
     fn model(&self, what: &str) -> Result<&ModelSamples, RoutingError> {
         match self {
             Geometry::Model(m) => Ok(m),
@@ -194,8 +207,8 @@ fn bounded(depth: f64, pass_depth: f64, ramp_angle_deg: f64, allowance: f64) -> 
 
 /// The kind's parameters checked before anything is saved, as the operation would check them:
 /// the tool under the operation's name, the spec, and the bounds on what a cut may ask for
-/// ([`bounded`]). A design file can hold a kind this crate does not compute yet; it is refused
-/// here, never panicked on.
+/// ([`bounded`]). A design file is hostile input: a kind it holds is refused here, never
+/// panicked on.
 pub fn check(kind: &Kind) -> Result<(), RoutingError> {
     match kind {
         Kind::Profile(p) => {
@@ -282,7 +295,7 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
             }
             check_vcarve(params, v_tool, clear_tool.as_ref(), ip.pocket_depth.max(ip.male_depth))?;
         }
-        Kind::Roughing3d(p @ RoughParams { image: None, .. }) => {
+        Kind::Roughing3d(p) => {
             p.tool.validate("3D roughing")?;
             cutter(&p.tool).validate("3D roughing").map_err(|e| RoutingError(e.to_string()))?;
             spec_source(&p.source, &Setup::default()).check().map_err(|e| RoutingError(e.to_string()))?;
@@ -294,8 +307,13 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
             // The pass count is the model's depth over the step-down, known once it is read
             // ([`compute`]); the ramp and the allowance are bounded here, as the 2D kinds' are.
             bounded(p.tool.pass_depth, p.tool.pass_depth, p.ramp_angle_deg, p.allowance)?;
+            if let Some(img) = &p.image {
+                check_relief(img, p.source.top_offset)?;
+                // An image's depth is known before it is read: its levels are bounded here.
+                bounded(img.depth + p.source.top_offset, p.tool.pass_depth, p.ramp_angle_deg, p.allowance)?;
+            }
         }
-        Kind::Finishing3d(p @ FinishParams { image: None, .. }) => {
+        Kind::Finishing3d(p) => {
             p.tool.validate("3D finishing")?;
             cutter(&p.tool).validate("3D finishing").map_err(|e| RoutingError(e.to_string()))?;
             spec_source(&p.source, &Setup::default()).check().map_err(|e| RoutingError(e.to_string()))?;
@@ -305,10 +323,106 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
                 return err(format!("the tolerance is {} mm: it must be 0 or more", p.tolerance));
             }
             bounded(1.0, 1.0, 0.0, p.allowance)?;
+            if let Some(img) = &p.image {
+                check_relief(img, p.source.top_offset)?;
+            }
         }
-        other => return err(format!("the `{}` toolpath kind is not computed yet", other.label())),
+        Kind::PhotoVcarve(p) => {
+            p.tool.validate("Photo V-carve")?;
+            check_photo(p)?;
+        }
     }
     Ok(())
+}
+
+/// An image's placement, checked before the picture is read: the operation's own checks
+/// (`ImagePlace::check`) need the picture's proportions, so a one-pixel stand-in, square, checks
+/// the numbers it reads — the width above 0, every number finite — with its messages; the
+/// picture itself is checked when it is read.
+fn check_place(place: &ImagePlace) -> Result<(), RoutingError> {
+    let square = Gray { w: 1, h: 1, px: vec![0] };
+    spec_place(place).check(&square).map_err(|e| RoutingError(e.to_string()))
+}
+
+/// An image relief's placement and depth, and the top offset it is cut under, with the
+/// operation's messages (`ImageRelief::heightmap`'s checks that need no picture).
+fn check_relief(img: &ImageRelief, top_offset: f64) -> Result<(), RoutingError> {
+    check_place(&img.place)?;
+    if !(img.depth > 0.0) {
+        return Err(RoutingError(ImageError::DepthNotPositive.to_string()));
+    }
+    if !(img.depth.is_finite() && top_offset.is_finite()) {
+        return Err(RoutingError(ImageError::NotFinite.to_string()));
+    }
+    if top_offset < 0.0 {
+        return Err(RoutingError(ImageError::TopOffsetNegative.to_string()));
+    }
+    Ok(())
+}
+
+/// Photo V-carve's numbers, checked before the picture is read with the operation's messages
+/// (`photo_vcarve`'s checks that need no picture; the line count and the sample cap need its
+/// size, and are checked as it is cut).
+fn check_photo(p: &PhotoParams) -> Result<(), RoutingError> {
+    check_place(&p.place)?;
+    let spec = spec_photo(p);
+    if !(spec.angle_deg > 0.0 && spec.angle_deg < 180.0) {
+        return Err(RoutingError(ImageError::NotAVBit.to_string()));
+    }
+    if !(spec.line_spacing > 0.0) {
+        return Err(RoutingError(ImageError::SpacingNotPositive.to_string()));
+    }
+    if ![spec.line_spacing, spec.max_depth, spec.min_depth, spec.lift_length, spec.black_depth()].iter().all(|v| v.is_finite()) {
+        return Err(RoutingError(ImageError::NotFinite.to_string()));
+    }
+    if spec.min_depth < 0.0 || spec.min_depth > spec.black_depth() {
+        return Err(RoutingError(ImageError::MinDepthOutOfRange.to_string()));
+    }
+    Ok(())
+}
+
+fn spec_place(p: &ImagePlace) -> SpecPlace {
+    SpecPlace { width: p.width, x: p.x, y: p.y, invert: p.invert }
+}
+
+fn spec_photo(p: &PhotoParams) -> PhotoSpec {
+    let direction = match p.direction {
+        LineDir::X => SpecLineDir::X,
+        LineDir::Y => SpecLineDir::Y,
+    };
+    PhotoSpec {
+        angle_deg: p.tool.angle_deg,
+        place: spec_place(&p.place),
+        line_spacing: p.line_spacing,
+        max_depth: p.max_depth,
+        min_depth: p.min_depth,
+        direction,
+        lift_length: p.lift_length,
+    }
+}
+
+/// A picture toolpath turned over for side 2: the picture mirrored and its place moved to the
+/// turned-over rectangle (solidcore's `TurnOver::picture`), so the cut lands where the machine
+/// sees the drawn picture once the material is turned. Any other kind comes back as it was.
+pub fn turned_picture(kind: &Kind, gray: &Gray, turn: TurnOver) -> (Kind, Gray) {
+    let mut kind = kind.clone();
+    let place = match &mut kind {
+        Kind::Roughing3d(RoughParams { image: Some(img), .. }) | Kind::Finishing3d(FinishParams { image: Some(img), .. }) => &mut img.place,
+        Kind::PhotoVcarve(p) => &mut p.place,
+        _ => return (kind, gray.clone()),
+    };
+    let (turned, at) = turn.picture(gray, &spec_place(place));
+    place.x = at.x;
+    place.y = at.y;
+    (kind, turned)
+}
+
+/// An image relief as the cut sees it (upstream's `compute_image`): the picture's height map at
+/// the toolpath's sampling and the Job Setup's resolution, white at the material top (less the
+/// top offset) and black the relief's depth below it, the stock around it at that depth.
+fn image_map(img: &ImageRelief, source: &ReliefSource, gray: &Gray, setup: &Setup, diameter: f64) -> Result<Heightmap, RoutingError> {
+    let relief = SpecRelief { place: spec_place(&img.place), depth: img.depth };
+    relief.heightmap(gray, source.resolution, spec_source(source, setup).detail, source.top_offset, diameter).map_err(|e| RoutingError(e.to_string()))
 }
 
 /// A 3D toolpath's own sampling spacing: 0 (automatic) or no finer than [`MIN_STEP_MM`], as a
@@ -593,9 +707,14 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
             })
         }
         Kind::Roughing3d(p) => {
-            let m = geometry.model(kind.label())?;
             let spec = spec_rough(p);
-            let map = relief_map(&p.source, m, &spec.tool, p.allowance)?;
+            let map = match &p.image {
+                None => relief_map(&p.source, geometry.model(kind.label())?, &spec.tool, p.allowance)?,
+                Some(img) => {
+                    let (gray, setup) = geometry.image(kind.label())?;
+                    image_map(img, &p.source, gray, setup, p.tool.diameter)?
+                }
+            };
             // The levels are the model's depth over the step-down: bounded as the 2D kinds' passes
             // are, now that the depth is known.
             passes_within(pass_count(map.model_depth(), p.tool.pass_depth), "levels", "give the tool a deeper pass")?;
@@ -604,16 +723,24 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
             Ok(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }])
         }
         Kind::Finishing3d(p) => {
-            let m = geometry.model(kind.label())?;
             let spec = spec_finish(p);
-            let map = relief_map(&p.source, m, &spec.tool, p.allowance)?;
+            let map = match &p.image {
+                None => relief_map(&p.source, geometry.model(kind.label())?, &spec.tool, p.allowance)?,
+                Some(img) => {
+                    let (gray, setup) = geometry.image(kind.label())?;
+                    image_map(img, &p.source, gray, setup, p.tool.diameter)?
+                }
+            };
             let toolpath = finishing(&map, &spec).map_err(|e| RoutingError(e.to_string()))?;
             result_within(&toolpath)?;
             Ok(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }])
         }
-        // Unreachable after `check`, which refuses every other kind; the match still has to be
-        // exhaustive, and this is the honest answer for a kind that slips through.
-        other => err(format!("the `{}` toolpath kind is not computed yet", other.label())),
+        Kind::PhotoVcarve(p) => {
+            let (gray, _) = geometry.image(kind.label())?;
+            let toolpath = photo_vcarve(gray, &spec_photo(p)).map_err(|e| RoutingError(e.to_string()))?;
+            result_within(&toolpath)?;
+            Ok(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }])
+        }
     }
 }
 
@@ -879,7 +1006,7 @@ mod relief_tests {
     fn a_dome_is_roughed_in_levels_and_finished_over_its_top() {
         let setup = Setup::default();
         let kind = rough();
-        assert_eq!(needs(&kind), Some(Needs::Model));
+        assert_eq!(needs(&kind), Needs::Model);
         let ops = compute(&kind, "Roughing", &Geometry::Model(&dome(&kind, &setup))).unwrap();
         assert_eq!((ops.len(), ops[0].name.as_str()), (1, "Roughing"));
         let (lo, _) = zs(&ops);
@@ -956,7 +1083,7 @@ mod relief_tests {
         let profile = Kind::Profile(Default::default());
         assert!(model_grid(&profile, [0.0; 3], [1.0; 3], &Setup::default()).is_err());
         let imaged = RoughParams { image: Some(Default::default()), ..RoughParams::default() };
-        assert_eq!(needs(&Kind::Roughing3d(imaged)), None);
+        assert_eq!(needs(&Kind::Roughing3d(imaged)), Needs::Image);
         // A body's map that reads nothing: refused, not cut from nothing.
         let kind = rough();
         let mut empty = dome(&kind, &Setup::default());
@@ -964,5 +1091,128 @@ mod relief_tests {
         assert!(compute(&kind, "R", &Geometry::Model(&empty)).is_err());
         // Regions handed to a 3D kind: refused with what it cuts.
         assert!(compute(&kind, "R", &Geometry::Regions(&[])).unwrap_err().0.contains("body"));
+    }
+}
+
+#[cfg(test)]
+mod image_tests {
+    use super::*;
+    use crate::image::{ImagePlace, ImageRelief, PhotoParams};
+
+    /// 40 × 20 pixels, the left half black and the right half white.
+    fn half_black() -> Gray {
+        let px = (0..20).flat_map(|_| (0..40).map(|x| if x < 20 { 0 } else { u16::MAX })).collect();
+        Gray { w: 40, h: 20, px }
+    }
+
+    fn relief() -> ImageRelief {
+        ImageRelief { place: ImagePlace { width: 40.0, x: 0.0, y: 0.0, invert: false }, depth: 3.0 }
+    }
+
+    fn zs(ops: &[Op]) -> Vec<[f64; 3]> {
+        ops.iter()
+            .flat_map(|o| o.toolpath.passes.iter())
+            .flat_map(|p| p.moves.iter())
+            .filter(|m| !m.rapid)
+            .map(|m| [m.to.x, m.to.y, m.to.z])
+            .collect()
+    }
+
+    /// The picture 40 mm wide is 20 mm tall: finishing rides white at the top (less the top
+    /// offset) and black the relief's depth below it; inverted, the halves swap.
+    #[test]
+    fn an_image_relief_is_white_at_the_top_and_black_its_depth_down() {
+        let gray = half_black();
+        let setup = Setup::default();
+        let finish = |img: ImageRelief, top_offset: f64| {
+            let mut p = FinishParams { image: Some(img), ..FinishParams::default() };
+            p.source.resolution = 0.25;
+            p.source.top_offset = top_offset;
+            let kind = Kind::Finishing3d(p);
+            check(&kind).unwrap();
+            zs(&compute(&kind, "F", &Geometry::Image { gray: &gray, setup: &setup }).unwrap())
+        };
+        let at = |pts: &[[f64; 3]], x0: f64, x1: f64| -> Vec<f64> {
+            pts.iter().filter(|p| (x0..x1).contains(&p[0]) && (4.0..16.0).contains(&p[1])).map(|p| p[2]).collect()
+        };
+        let pts = finish(relief(), 0.0);
+        assert!(at(&pts, 26.0, 38.0).iter().all(|z| z.abs() < 1e-6));
+        assert!(at(&pts, 2.0, 17.0).iter().all(|z| (z + 3.0).abs() < 1e-6));
+        let pts = finish(relief(), 1.0);
+        assert!(at(&pts, 26.0, 38.0).iter().all(|z| (z + 1.0).abs() < 1e-6), "the top offset lowers white");
+        assert!(at(&pts, 2.0, 17.0).iter().all(|z| (z + 4.0).abs() < 1e-6), "and black with it");
+        let inverted = ImageRelief { place: ImagePlace { invert: true, ..relief().place }, ..relief() };
+        let pts = finish(inverted, 0.0);
+        assert!(at(&pts, 26.0, 38.0).iter().all(|z| (z + 3.0).abs() < 1e-6), "inverted: white carves deepest");
+    }
+
+    /// Photo V-carve: 20 grooves across 20 mm at 1 mm spacing; with no black depth given, black
+    /// carves to where neighbouring grooves meet (spacing / (2 tan 30°) for a 60° bit).
+    #[test]
+    fn photo_vcarve_carves_black_where_grooves_meet() {
+        let gray = half_black();
+        let setup = Setup::default();
+        let mut p = PhotoParams { place: ImagePlace { width: 40.0, ..ImagePlace::default() }, line_spacing: 1.0, ..PhotoParams::default() };
+        p.tool.angle_deg = 60.0;
+        let kind = Kind::PhotoVcarve(p);
+        check(&kind).unwrap();
+        let pts = zs(&compute(&kind, "P", &Geometry::Image { gray: &gray, setup: &setup }).unwrap());
+        // tan 30° = 1 / √3, so the grooves meet √3 / 2 mm down.
+        let meet = 3.0_f64.sqrt() / 2.0;
+        let lowest = pts.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+        assert!((lowest + meet).abs() < 1e-6, "{lowest} vs {meet}");
+        let mut ys: Vec<i64> = pts.iter().filter(|p| p[2] < -0.5).map(|p| (p[1] * 1000.0).round() as i64).collect();
+        ys.sort_unstable();
+        ys.dedup();
+        assert_eq!(ys.len(), 20);
+        // White throughout: nothing to carve, said.
+        let white = Gray { w: 4, h: 4, px: vec![u16::MAX; 16] };
+        assert!(compute(&kind, "P", &Geometry::Image { gray: &white, setup: &setup }).is_err());
+    }
+
+    /// The numbers are checked before the picture is read, with the operations' messages; a
+    /// picture handed to a body's toolpath, or a body to a picture's, is refused with what it
+    /// cuts.
+    #[test]
+    fn an_image_toolpaths_numbers_are_checked_before_the_picture_is_read() {
+        let rough = |f: &dyn Fn(&mut ImageRelief)| {
+            let mut img = relief();
+            f(&mut img);
+            check(&Kind::Roughing3d(RoughParams { image: Some(img), ..RoughParams::default() })).map_err(|e| e.0)
+        };
+        assert!(rough(&|_| ()).is_ok());
+        assert_eq!(rough(&|i| i.place.width = 0.0).unwrap_err(), "image width must be above 0");
+        assert!(rough(&|i| i.place.x = f64::NAN).is_err());
+        assert_eq!(rough(&|i| i.depth = 0.0).unwrap_err(), "relief depth must be above 0");
+        assert!(rough(&|i| i.depth = 1e9).unwrap_err().contains("passes"), "levels bounded");
+        let photo = |f: &dyn Fn(&mut PhotoParams)| {
+            let mut p = PhotoParams::default();
+            f(&mut p);
+            check(&Kind::PhotoVcarve(p)).map_err(|e| e.0)
+        };
+        assert!(photo(&|_| ()).is_ok());
+        assert_eq!(photo(&|p| p.line_spacing = 0.0).unwrap_err(), "line spacing must be above 0");
+        assert_eq!(
+            photo(&|p| {
+                p.max_depth = 1.0;
+                p.min_depth = 2.0
+            })
+            .unwrap_err(),
+            "min_depth must be between 0 and the black depth"
+        );
+        assert!(photo(&|p| p.lift_length = f64::INFINITY).is_err());
+        let imaged = Kind::Finishing3d(FinishParams { image: Some(relief()), ..FinishParams::default() });
+        let samples = ModelSamples {
+            grid: model_grid(&Kind::Finishing3d(FinishParams::default()), [0.0; 3], [1.0; 3], &Setup::default()).unwrap(),
+            min: [0.0; 3],
+            max: [1.0; 3],
+            samples: vec![],
+            setup: Setup::default(),
+        };
+        assert!(compute(&imaged, "F", &Geometry::Model(&samples)).unwrap_err().0.contains("canvas's picture"));
+        let gray = half_black();
+        let setup = Setup::default();
+        let bodied = Kind::Finishing3d(FinishParams::default());
+        assert!(compute(&bodied, "F", &Geometry::Image { gray: &gray, setup: &setup }).unwrap_err().0.contains("cuts a body"));
     }
 }

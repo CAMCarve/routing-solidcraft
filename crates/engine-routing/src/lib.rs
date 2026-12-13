@@ -37,8 +37,8 @@ use solidcraft_engine::schema::routing::{
     RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingJobType, RoutingJobUnits, RoutingModelPosition, RoutingResolution, RoutingSpindleStart,
     RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams,
     ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams,
-    ToolpathPaths, ToolpathPathsParams, ToolpathPocketParams, ToolpathPrismParams, ToolpathProfileParams, ToolpathQuickEngraveParams,
-    ToolpathRoughing3dParams, ToolpathSaved, ToolpathThreadMillParams, ToolpathVcarveParams,
+    ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams, ToolpathPrismParams, ToolpathProfileParams,
+    ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathThreadMillParams, ToolpathVcarveParams,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
 use solidcraft_engine::{EngineError, Result, Session};
@@ -79,6 +79,7 @@ const TOOLPATH_INLAY_CONTRACT: TypedContract<ToolpathInlayParams> = TypedContrac
 const TOOLPATH_PRISM_CONTRACT: TypedContract<ToolpathPrismParams> = TypedContract::new();
 const TOOLPATH_ROUGHING_3D_CONTRACT: TypedContract<ToolpathRoughing3dParams> = TypedContract::new();
 const TOOLPATH_FINISHING_3D_CONTRACT: TypedContract<ToolpathFinishing3dParams> = TypedContract::new();
+const TOOLPATH_PHOTO_VCARVE_CONTRACT: TypedContract<ToolpathPhotoVcarveParams> = TypedContract::new();
 const TOOLPATH_QUICK_ENGRAVE_CONTRACT: TypedContract<ToolpathQuickEngraveParams> = TypedContract::new();
 const TOOLPATH_FLUTING_CONTRACT: TypedContract<ToolpathFlutingParams> = TypedContract::new();
 
@@ -203,9 +204,10 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&TOOLPATH_ROUGHING_3D_CONTRACT)
         .output(output_schema_for::<ToolpathSaved>)
         .params(
-            "a 3D roughing toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); one `body` source; an end \
-             mill, ball nose, bull nose or tapered ball nose (its pass depth steps down, its step-over steps across); kind fields: \
-             allowance? (mm >= 0), ramp_angle_deg? (0: plunge), scale? (> 0), z_scale? (> 0), top_offset? (mm), resolution? (mm >= 0; \
+            "a 3D roughing toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); one `body` source, or one \
+             `canvas` source (its picture as a relief); an end mill, ball nose, bull nose or tapered ball nose (its pass depth steps \
+             down, its step-over steps across); kind fields: image? ({width?, x?, y?, invert?, depth?}, a canvas's only: where the \
+             picture lies, mm, and how deep black carves), allowance? (mm >= 0), ramp_angle_deg? (0: plunge), scale? (> 0), z_scale? (> 0), top_offset? (mm), resolution? (mm >= 0; \
              0: automatic, finer with the Job Setup's resolution)",
         ),
     CommandSpec::new(
@@ -217,9 +219,23 @@ pub static COMMANDS: &[CommandSpec] = &[
     .contract(&TOOLPATH_FINISHING_3D_CONTRACT)
     .output(output_schema_for::<ToolpathSaved>)
     .params(
-        "a 3D finishing toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); one `body` source; usually a \
-         ball nose (its step-over is the line spacing); kind fields: direction? (x|y|xy), allowance? (mm >= 0), tolerance? (mm >= 0), \
+        "a 3D finishing toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); one `body` source, or one \
+         `canvas` source (its picture as a relief); usually a ball nose (its step-over is the line spacing); kind fields: image? \
+         ({width?, x?, y?, invert?, depth?}, a canvas's only), direction? (x|y|xy), allowance? (mm >= 0), tolerance? (mm >= 0), \
          scale? (> 0), z_scale? (> 0), top_offset? (mm), resolution? (mm >= 0; 0: automatic)",
+    ),
+    CommandSpec::new(
+        toolpaths::PHOTO_VCARVE,
+        "Photo V-Carve",
+        solidcraft_engine::checked!("routing.toolpath.photo_vcarve", toolpaths::run_photo_vcarve),
+    )
+    .icon("routing_photo_vcarve")
+    .contract(&TOOLPATH_PHOTO_VCARVE_CONTRACT)
+    .output(output_schema_for::<ToolpathSaved>)
+    .params(
+        "a Photo V-carve toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); one `canvas` source; a \
+         V-bit; kind fields: width? (mm > 0), x?, y? (the picture's lower-left corner, mm), invert?, line_spacing? (mm > 0), \
+         max_depth? (mm >= 0; 0: where grooves meet), min_depth? (mm >= 0), direction? (x|y), lift_length? (mm >= 0)",
     ),
     CommandSpec::new(toolpaths::PRISM, "Prism", solidcraft_engine::checked!("routing.toolpath.prism", toolpaths::run_prism))
         .icon("routing_prism")
@@ -311,8 +327,8 @@ pub static COMMANDS: &[CommandSpec] = &[
             "toolpath (the toolpath's id or name) -> toolpath, name, ops: [{name, tool, tool_kind, diameter, passes: [{moves: \
              [{to: [x, y, z], rapid}]}], dwell_s, warnings}], deepest (mm below Z0), cut_length (mm), checks; computed now \
              from the toolpath's sources in the sketch's own coordinates (Z0 on the material's top face); nothing is saved, \
-             the design is unchanged after the call; refused when a source is not found, the kind is not computed yet, or \
-             the cut computes more than 250,000 moves in all",
+             the design is unchanged after the call; refused when a source is not found or the cut computes more than \
+             250,000 moves in all",
         )
         .read_only(),
     CommandSpec::new(tools::ADD, "New Tool", solidcraft_engine::checked!("routing.tool.add", tools::run_add))
@@ -726,6 +742,7 @@ fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
             state,
             why,
             enabled: tp.enabled,
+            material_side: if tp.side == solidcraft_feature_routing::setup::Side::Two { 2 } else { 1 },
         });
     }
     value_of(&ListResult { toolpaths, tools: tools::tool_states(s), library: routing.tools.library.clone() }, LIST)

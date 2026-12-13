@@ -23,8 +23,10 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use solidcraft_feature_routing::setup::Side;
 use solidcraft_feature_routing::{Fingerprint, Setup, SourceRef, ToolpathDef};
 
+use crate::canvas::Canvas;
 use crate::routing_follow::{SourceStatus, source_statuses};
 use crate::{Document, ModelState};
 
@@ -63,14 +65,14 @@ pub enum ToolpathState {
 /// With why, when a source could not be measured: a sketch that did not solve, a body that is
 /// gone, or the kernel refusing a measure. [`toolpath_state`] checks the sources' statuses first
 /// and turns this into [`ToolpathState::NeedsAttention`].
-pub fn fingerprint(state: &ModelState, setup: &Setup, toolpath: &ToolpathDef) -> Result<Fingerprint, String> {
+pub fn fingerprint(state: &ModelState, canvases: &[Canvas], setup: &Setup, toolpath: &ToolpathDef) -> Result<Fingerprint, String> {
     let mut seen: BTreeMap<u64, Value> = BTreeMap::new();
     let mut sources = Vec::with_capacity(toolpath.sources.len());
     for source in &toolpath.sources {
-        sources.push(source_input(state, source, &mut seen)?);
+        sources.push(source_input(state, canvases, source, &mut seen)?);
     }
     let kind = serde_json::to_value(&toolpath.kind).map_err(|e| format!("a toolpath's parameters did not serialize: {e}"))?;
-    let value = json!({
+    let mut value = json!({
         // The payload's version: a change to what goes in is a new fingerprint for every
         // toolpath, which is what it should be.
         "v": 1,
@@ -82,6 +84,11 @@ pub fn fingerprint(state: &ModelState, setup: &Setup, toolpath: &ToolpathDef) ->
         "kind": kind,
         "sources": sources,
     });
+    // A side-2 toolpath is computed turned over: its side is an input. Side 1 adds nothing, so a
+    // toolpath fingerprinted before sides existed is still up to date.
+    if toolpath.side == Side::Two {
+        value["side"] = json!(2);
+    }
     let text = settled(&value, &FLAGS).to_string();
     let digest = Sha256::digest(text.as_bytes());
     let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
@@ -101,7 +108,7 @@ pub fn toolpath_state(doc: &Document, state: &ModelState, setup: &Setup, toolpat
             return ToolpathState::NeedsAttention(attention(&status));
         }
     }
-    match fingerprint(state, setup, toolpath) {
+    match fingerprint(state, &doc.canvases, setup, toolpath) {
         Err(why) => ToolpathState::NeedsAttention(why),
         Ok(now) => match &toolpath.inputs {
             None => ToolpathState::NeverComputed,
@@ -120,8 +127,22 @@ fn attention(status: &SourceStatus) -> String {
 }
 
 /// One source's part of the fingerprint: the pick itself and the geometry it names.
-fn source_input(state: &ModelState, source: &SourceRef, seen: &mut BTreeMap<u64, Value>) -> Result<Value, String> {
+fn source_input(state: &ModelState, canvases: &[Canvas], source: &SourceRef, seen: &mut BTreeMap<u64, Value>) -> Result<Value, String> {
     match source {
+        // A canvas through the picture as it shows: its bytes' digest and the orientation it
+        // is turned by. Its place, size and look on the screen are the view's, not the cut's
+        // (the toolpath places the picture itself), so moving or fading it leaves the toolpath
+        // up to date.
+        SourceRef::Canvas { canvas } => {
+            let c = canvases.iter().find(|c| c.id == *canvas).ok_or_else(|| format!("canvas {canvas} is gone (it was deleted)"))?;
+            let digest: String = Sha256::digest(c.data.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+            Ok(json!({
+                "type": "canvas",
+                "canvas": canvas,
+                "picture": digest,
+                "orientation": c.orientation,
+            }))
+        }
         SourceRef::Profiles { sketch, loops } => Ok(json!({
             "type": "profiles",
             "sketch": sketch_input(state, *sketch, seen)?,

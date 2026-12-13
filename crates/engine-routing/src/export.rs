@@ -43,13 +43,13 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
     // The Job Setup first: without one nothing is computed for an export that cannot be written.
     require_job(&routing.setup).map_err(|e| bad(cmd, e.0))?;
     let chosen = chosen(&routing.job.toolpaths, p, cmd)?;
-    let mut ops: Vec<(String, Op)> = Vec::new();
+    let mut ops: Vec<(String, Op, solidcraft_feature_routing::setup::Side)> = Vec::new();
     for def in chosen {
         check_found(s, &def.sources, cmd)?;
         let mut def = def.clone();
         routing.tools.feeds_for_job(def.kind.tool_mut(), &routing.setup);
         for op in computed(s, &def, cmd)? {
-            ops.push((def.name.clone(), op));
+            ops.push((def.name.clone(), op, def.side));
         }
     }
     let (files, warnings) = export_files(ops, &routing.setup, split, &job_name, numbered).map_err(|e| bad(cmd, e.0))?;
@@ -73,7 +73,13 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
 fn chosen<'a>(all: &'a [ToolpathDef], p: &Value, cmd: &str) -> Result<Vec<&'a ToolpathDef>> {
     let keys = match p.get("toolpaths") {
         // Every toolpath that is on; an off one stays in the design but out of the export.
-        None | Some(Value::Null) => return Ok(all.iter().filter(|t| t.enabled).collect()),
+        None | Some(Value::Null) => {
+            let on: Vec<&ToolpathDef> = all.iter().filter(|t| t.enabled).collect();
+            if on.is_empty() && !all.is_empty() {
+                return Err(bad(cmd, "nothing to write: every toolpath is off: turn one on (routing.toolpath.enable) to export it"));
+            }
+            return Ok(on);
+        }
         Some(Value::Array(keys)) => keys,
         Some(_) => return Err(bad(cmd, "`toolpaths` must be a list of toolpath ids or names")),
     };
