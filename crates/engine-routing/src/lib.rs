@@ -15,6 +15,7 @@
 //! tools ([`tools`]); `routing.library.*` keep tool libraries in the per-user data folder and copy
 //! one's tools into the design ([`libraries`]).
 
+mod export;
 pub mod libraries;
 mod toolpaths;
 mod tools;
@@ -61,6 +62,7 @@ const LIBRARY_LIST_CONTRACT: TypedContract<LibraryListParams> = TypedContract::n
 const TOOLPATH_PROFILE_CONTRACT: TypedContract<ToolpathProfileParams> = TypedContract::new();
 const TOOLPATH_POCKET_CONTRACT: TypedContract<ToolpathPocketParams> = TypedContract::new();
 const TOOLPATH_PATHS_CONTRACT: TypedContract<ToolpathPathsParams> = TypedContract::new();
+const EXPORT_GCODE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ExportGcodeParams> = TypedContract::new();
 const TOOLPATH_DRILL_CONTRACT: TypedContract<ToolpathDrillParams> = TypedContract::new();
 const TOOLPATH_THREAD_MILL_CONTRACT: TypedContract<ToolpathThreadMillParams> = TypedContract::new();
 const TOOLPATH_CHAMFER_CONTRACT: TypedContract<ToolpathChamferParams> = TypedContract::new();
@@ -184,6 +186,17 @@ pub static COMMANDS: &[CommandSpec] = &[
             "a fluting toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); sources picking lines as \
              for quick engrave (only open lines are fluted), a ball nose, V-bit or end mill; kind fields: depth? (mm > 0), ramp? \
              (full|start|end|both), ramp_length? (mm >= 0; 0: half the line), smooth?, step? (mm >= 0.01)",
+        ),
+    CommandSpec::new(export::EXPORT_GCODE, "Export G-code", solidcraft_engine::checked!("routing.export_gcode", export::run_export_gcode))
+        .noundo()
+        .contract(&EXPORT_GCODE_CONTRACT)
+        .output(output_schema_for::<solidcraft_engine::schema::routing::GcodeExport>)
+        .params(
+            "path? (a folder, or a path ending .zip; absent: the files' text is returned), toolpaths? ([ids or names]; absent: \
+             all), files? (toolpath|tool|job; default toolpath), numbered? (default true), name? (the job file's name; default \
+             the design's) -> {path?, files: [{name, holds, bytes, gcode?}], warnings}: each toolpath computed from its sources \
+             as they are now, its tool at the job material's feeds, placed at the Job Setup's X0 Y0 and Z0, written for the \
+             Machine Setup's controller; needs a Job Setup; a double-sided job is refused for now; the design is unchanged",
         ),
     CommandSpec::new(toolpaths::PATHS, "Toolpath Paths", solidcraft_engine::checked!("routing.toolpath.paths", toolpaths::run_paths))
         .contract(&TOOLPATH_PATHS_CONTRACT)

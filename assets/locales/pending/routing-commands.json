@@ -1,5 +1,6 @@
 {
   "en": {
+    "cmd.routing.export_gcode": "Export G-code",
     "cmd.routing.job_setup": "Job Setup",
     "cmd.routing.library.import": "Import Tool Library",
     "cmd.routing.library.list": "Tool Libraries",
@@ -23,6 +24,7 @@
     "cmd.routing.toolpath.thread_mill": "Thread Milling"
   },
   "ar": {
+    "cmd.routing.export_gcode": "تصدير G-code",
     "cmd.routing.job_setup": "إعداد المهمة",
     "cmd.routing.library.import": "استيراد مكتبة أدوات",
     "cmd.routing.library.list": "مكتبات الأدوات",
@@ -46,6 +48,7 @@
     "cmd.routing.toolpath.thread_mill": "تفريز اللولب"
   },
   "he": {
+    "cmd.routing.export_gcode": "ייצוא G-code",
     "cmd.routing.job_setup": "הגדרת עבודה",
     "cmd.routing.library.import": "ייבוא ספריית כלים",
     "cmd.routing.library.list": "ספריות כלים",
@@ -69,6 +72,7 @@
     "cmd.routing.toolpath.thread_mill": "כרסום תבריג"
   },
   "ja": {
+    "cmd.routing.export_gcode": "Gコードを書き出し",
     "cmd.routing.job_setup": "ジョブ設定",
     "cmd.routing.library.import": "工具ライブラリをインポート",
     "cmd.routing.library.list": "工具ライブラリ",
@@ -92,6 +96,7 @@
     "cmd.routing.toolpath.thread_mill": "ねじ切りフライス"
   },
   "vi": {
+    "cmd.routing.export_gcode": "Xuất G-code",
     "cmd.routing.job_setup": "Thiết lập công việc",
     "cmd.routing.library.import": "Nhập thư viện dao",
     "cmd.routing.library.list": "Thư viện dao",
@@ -115,6 +120,7 @@
     "cmd.routing.toolpath.thread_mill": "Phay ren"
   },
   "zh": {
+    "cmd.routing.export_gcode": "导出 G 代码",
     "cmd.routing.job_setup": "作业设置",
     "cmd.routing.library.import": "导入刀具库",
     "cmd.routing.library.list": "刀具库",
