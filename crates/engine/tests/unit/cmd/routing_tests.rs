@@ -1300,7 +1300,11 @@ fn toolpath_sources_are_checked_before_anything_is_saved() {
             name: "Rough".into(),
             sources: vec![SourceRef::Profiles { sketch, loops: vec![] }],
             inputs: None,
-            kind: Kind::Roughing3d(solidcraft_feature_routing::RoughParams::default()),
+            // Made from an image: the image kinds are not computed yet (a body's 3D roughing is).
+            kind: Kind::Roughing3d(solidcraft_feature_routing::RoughParams {
+                image: Some(Default::default()),
+                ..solidcraft_feature_routing::RoughParams::default()
+            }),
         });
     }
     let err = s.execute("routing.toolpath.paths", &json!({"toolpath": "Rough"})).expect_err("the kind is refused");
@@ -2329,5 +2333,124 @@ fn hostile_enable_params_never_panic() {
         json!({"toolpath": "Hole", "enabled": false, "bogus": 1}),
     ] {
         refuse(&mut s, "routing.toolpath.enable", p);
+    }
+}
+
+/// A block 40 × 30 × 10 mm, its foot at Z 0, with a round pocket Ø 10 and 6 deep cut into its
+/// top at (20, 15), and two tools for it: what the 3D toolpaths cut.
+fn block_session() -> Session {
+    let mut s = crate::session();
+    run(&mut s, "solid.box", json!({"length": 40, "width": 30, "height": 10, "corner": [0, 0, 0], "body_name": "Block"}));
+    run(&mut s, "solid.cylinder", json!({"radius": 5, "height": 7, "base": [20, 15, 4], "operation": "cut", "targets": ["Block"]}));
+    run(&mut s, "routing.tool.add", json!({"name": "Flat", "kind": "end_mill", "diameter": 3.175, "pass_depth": 2.0, "stepover": 0.4}));
+    run(&mut s, "routing.tool.add", json!({"name": "Ball", "kind": "ball_nose", "diameter": 3.175, "pass_depth": 10.0, "stepover": 0.1}));
+    s
+}
+
+fn block() -> Value {
+    json!([{"type": "body", "name": "Block"}])
+}
+
+/// Finishing reads the block's exact shape: the ball's tip rides the top at the material top,
+/// drops into the pocket to its floor 6 mm down, and comes down beside the block to its foot.
+/// Roughing clears in levels of the tool's pass depth, never below the foot, and leaves its
+/// allowance over the pocket's floor.
+#[test]
+fn the_3d_toolpaths_cut_the_bodys_exact_shape() {
+    let mut s = block_session();
+    let op = computed_op(&mut s, "routing.toolpath.finishing_3d", json!({"tool": "Ball", "sources": block(), "resolution": 0.25}));
+    let (x0, x1, y0, y1, lo, hi) = extents(&op);
+    assert!(hi.abs() < 0.02, "the top is the material top: {hi}");
+    assert!((lo + 10.0).abs() < 0.02, "beside the block, down to its foot: {lo}");
+    assert!(x0 < 0.0 && x1 > 40.0 && y0 < 0.0 && y1 > 30.0, "the lines run past the block: {x0}..{x1}, {y0}..{y1}");
+    // In the pocket the ball reaches its floor. The lines are simplified, so a flat stretch of
+    // floor is one segment: its ends are where the tip first touches the floor, up to the
+    // pocket's radius less the ball's (5 - 1.59 mm) from the centre.
+    let floor = cut_points(&op)
+        .into_iter()
+        .filter(|p| (p[0] - 20.0) * (p[0] - 20.0) + (p[1] - 15.0) * (p[1] - 15.0) < 4.5 * 4.5)
+        .map(|p| p[2])
+        .fold(f64::MAX, f64::min);
+    assert!((floor + 6.0).abs() < 0.05, "the pocket's floor, 6 mm down: {floor}");
+
+    let op = computed_op(&mut s, "routing.toolpath.roughing_3d", json!({"tool": "Flat", "sources": block(), "resolution": 0.25}));
+    let (_, _, _, _, lo, _) = extents(&op);
+    assert!((-10.0 - 1e-6..=-9.0).contains(&lo), "roughing reaches the foot and no further: {lo}");
+    let in_pocket = cut_points(&op)
+        .into_iter()
+        .filter(|p| (p[0] - 20.0) * (p[0] - 20.0) + (p[1] - 15.0) * (p[1] - 15.0) < 2.0 * 2.0)
+        .map(|p| p[2])
+        .fold(f64::MAX, f64::min);
+    assert!(in_pocket >= -6.0 + 0.3 - 0.05, "the allowance stays over the pocket's floor: {in_pocket}");
+}
+
+/// The Job Setup places the model in the material: a 10 mm block in 25 mm material 5 mm off
+/// the bed sits 10 mm down, and the whole cut goes with it. The toolpath is out of date once the
+/// setup changes, and computes again from the new one.
+#[test]
+fn the_job_setup_lowers_the_3d_cut() {
+    let mut s = block_session();
+    let made = run(&mut s, "routing.toolpath.finishing_3d", json!({"tool": "Ball", "sources": block(), "resolution": 0.5}));
+    let id = made["toolpath"]["id"].clone();
+    run(&mut s, "routing.job_setup", json!({"thickness": 25.0}));
+    run(&mut s, "routing.machine_setup", json!({"model_position": "gap_below", "model_gap": 5.0}));
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": id}));
+    let (_, _, _, _, lo, hi) = extents(&paths["ops"][0]);
+    assert!((hi + 10.0).abs() < 0.02 && (lo + 20.0).abs() < 0.02, "10 mm down: {hi} to {lo}");
+}
+
+/// A 3D toolpath cuts one body, and only a 3D toolpath cuts a body; a body that is gone is
+/// refused by name. Each refusal leaves the design as it was.
+#[test]
+fn a_3d_toolpath_cuts_one_body_and_only_it_does() {
+    let mut s = block_session();
+    let made = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Field"}));
+    let sketch = made["sketch"].as_u64().expect("a sketch");
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [10, 10]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let before = serde_json::to_string(&*s.doc).expect("the design serializes");
+    for (cmd, p) in [
+        ("routing.toolpath.roughing_3d", json!({"tool": "Flat", "sources": all_profiles(sketch)})),
+        ("routing.toolpath.roughing_3d", json!({"tool": "Flat", "sources": [{"type": "body", "name": "Block"}, {"type": "body", "name": "Block"}]})),
+        ("routing.toolpath.finishing_3d", json!({"tool": "Ball", "sources": [{"type": "body", "name": "Nothing"}]})),
+        ("routing.toolpath.profile", json!({"tool": "Flat", "sources": block(), "depth": 1.0})),
+    ] {
+        refuse(&mut s, cmd, p);
+        assert_eq!(serde_json::to_string(&*s.doc).expect("the design serializes"), before, "{cmd} changed the design");
+    }
+}
+
+/// Hostile parameters for the 3D toolpaths: refused, never a panic, the design unchanged.
+#[test]
+fn hostile_3d_params_never_panic() {
+    let mut s = block_session();
+    for (cmd, tool) in [("routing.toolpath.roughing_3d", "Flat"), ("routing.toolpath.finishing_3d", "Ball")] {
+        let before = serde_json::to_string(&*s.doc).expect("the design serializes");
+        for bad in [
+            json!({"allowance": -1.0}),
+            json!({"allowance": "lots"}),
+            json!({"scale": 0.0}),
+            json!({"z_scale": -2.0}),
+            json!({"scale": 1e300}),
+            json!({"top_offset": "deep"}),
+            json!({"resolution": -0.5}),
+            json!({"resolution": 1e-300}),
+            json!({"depth": 2.0}),
+            json!({"direction": "diagonal"}),
+            json!({"ramp_angle_deg": 95.0}),
+            json!({"tolerance": -1.0}),
+        ] {
+            let mut p = json!({"tool": tool, "sources": block()});
+            for (k, v) in bad.as_object().expect("an object") {
+                p[k] = v.clone();
+            }
+            let made = s.execute(cmd, &p);
+            if made.is_ok() {
+                // Taken (a field the other 3D kind has, in range): undone, so each value starts
+                // from the same design.
+                s.execute("edit.undo", &json!({})).expect("undo");
+            }
+            assert_eq!(serde_json::to_string(&*s.doc).expect("the design serializes"), before, "{cmd} {bad}");
+        }
     }
 }
