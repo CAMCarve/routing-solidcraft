@@ -67,6 +67,7 @@ const TOOLPATH_POCKET_CONTRACT: TypedContract<ToolpathPocketParams> = TypedContr
 const TOOLPATH_PATHS_CONTRACT: TypedContract<ToolpathPathsParams> = TypedContract::new();
 const REGENERATE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::RegenerateParams> = TypedContract::new();
 const RENAME_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathRenameParams> = TypedContract::new();
+const ENABLE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathEnableParams> = TypedContract::new();
 const MOVE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathMoveParams> = TypedContract::new();
 const DELETE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathDeleteParams> = TypedContract::new();
 const EXPORT_GCODE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ExportGcodeParams> = TypedContract::new();
@@ -242,6 +243,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&RENAME_CONTRACT)
         .output(output_schema_for::<ToolpathSaved>)
         .params("toolpath (id or name), name (no other toolpath's, any case) -> toolpath: its entry as routing.list gives it"),
+    CommandSpec::new(manage::ENABLE, "Turn Toolpath On or Off", solidcraft_engine::checked!("routing.toolpath.enable", manage::run_enable))
+        .contract(&ENABLE_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "toolpath (id or name), enabled (true: exported; false: left out of the export, still in the design and computed) \
+             -> toolpath: its entry as routing.list gives it",
+        ),
     CommandSpec::new(manage::MOVE, "Move Toolpath", solidcraft_engine::checked!("routing.toolpath.move", manage::run_move))
         .contract(&MOVE_CONTRACT)
         .output(output_schema_for::<solidcraft_engine::schema::routing::ToolpathList>)
@@ -677,6 +685,7 @@ fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
             sources: tp.sources.len(),
             state,
             why,
+            enabled: tp.enabled,
         });
     }
     value_of(&ListResult { toolpaths, tools: tools::tool_states(s), library: routing.tools.library.clone() }, LIST)
