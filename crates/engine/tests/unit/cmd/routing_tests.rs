@@ -2718,8 +2718,16 @@ fn a_toolpaths_side_is_one_or_two_and_needs_a_double_sided_job() {
     assert_eq!(state(&mut s), "stale", "moved to side 2: computed again, turned over");
     // An update that does not name the side keeps it, and a toolpath turned off stays off.
     run(&mut s, "routing.toolpath.enable", json!({"toolpath": id, "enabled": false}));
+    let saved = |s: &Session| serde_json::to_value(&s.doc.routing.as_ref().expect("a routing job").job.toolpaths[0]).expect("a toolpath saves");
+    let before = saved(&s);
     let kept = run(&mut s, "routing.toolpath.profile", json!({"id": id, "depth": 4.0}));
     assert_eq!((kept["toolpath"]["material_side"].clone(), kept["toolpath"]["enabled"].clone()), (json!(2), json!(false)));
+    // Only the depth changed in what the design saves, and the toolpath stays out of the export.
+    let mut expected = before;
+    expected["depth"] = json!(4.0);
+    assert_eq!(saved(&s), expected);
+    let why = s.execute("routing.export_gcode", &json!({})).err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(why.contains("every toolpath is off"), "{why}");
     run(&mut s, "routing.toolpath.enable", json!({"toolpath": id, "enabled": true}));
     run(&mut s, "routing.job_setup", json!({"job_type": "single_sided"}));
     let why = s.execute("routing.export_gcode", &json!({})).err().map(|e| e.to_string()).unwrap_or_default();
