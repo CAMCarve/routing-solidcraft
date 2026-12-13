@@ -110,6 +110,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              dialect? (grbl|mach|masso|linux_cnc|marlin), machine_name? (empty clears)",
         ),
     CommandSpec::new(LIST, "Toolpaths", solidcraft_engine::checked!("routing.list", run_list))
+        .icon("routing_list")
         .contract(&LIST_CONTRACT)
         .output(output_schema_for::<ListResult>)
         .params(
@@ -240,10 +241,12 @@ pub static COMMANDS: &[CommandSpec] = &[
              Machine Setup's controller; needs a Job Setup; a double-sided job is refused for now; the design is unchanged",
         ),
     CommandSpec::new(manage::RENAME, "Rename Toolpath", solidcraft_engine::checked!("routing.toolpath.rename", manage::run_rename))
+        .icon("routing_toolpath_rename")
         .contract(&RENAME_CONTRACT)
         .output(output_schema_for::<ToolpathSaved>)
         .params("toolpath (id or name), name (no other toolpath's, any case) -> toolpath: its entry as routing.list gives it"),
     CommandSpec::new(manage::ENABLE, "Turn Toolpath On or Off", solidcraft_engine::checked!("routing.toolpath.enable", manage::run_enable))
+        .icon("routing_toolpath_enable")
         .contract(&ENABLE_CONTRACT)
         .output(output_schema_for::<ToolpathSaved>)
         .params(
@@ -251,10 +254,12 @@ pub static COMMANDS: &[CommandSpec] = &[
              -> toolpath: its entry as routing.list gives it",
         ),
     CommandSpec::new(manage::MOVE, "Move Toolpath", solidcraft_engine::checked!("routing.toolpath.move", manage::run_move))
+        .icon("routing_toolpath_move")
         .contract(&MOVE_CONTRACT)
         .output(output_schema_for::<solidcraft_engine::schema::routing::ToolpathList>)
         .params("toolpath (id or name), to (its new place in the cutting order: 0 is first) -> toolpaths: the job's, in cutting order"),
     CommandSpec::new(manage::DELETE, "Delete Toolpath", solidcraft_engine::checked!("routing.toolpath.delete", manage::run_delete))
+        .icon("routing_toolpath_delete")
         .contract(&DELETE_CONTRACT)
         .output(output_schema_for::<solidcraft_engine::schema::routing::ToolpathList>)
         .params("toolpath (id or name) -> toolpaths: the job's left, in cutting order; the sketches it cut stay"),
@@ -274,6 +279,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              snapshot of the design; skips those that need attention; with wait, computes in place and adopts in the same call",
     ),
     CommandSpec::new(toolpaths::PATHS, "Toolpath Paths", solidcraft_engine::checked!("routing.toolpath.paths", toolpaths::run_paths))
+        .icon("routing_toolpath_paths")
         .contract(&TOOLPATH_PATHS_CONTRACT)
         .output(output_schema_for::<ToolpathPaths>)
         .params(
@@ -285,10 +291,12 @@ pub static COMMANDS: &[CommandSpec] = &[
         )
         .read_only(),
     CommandSpec::new(tools::ADD, "New Tool", solidcraft_engine::checked!("routing.tool.add", tools::run_add))
+        .icon("routing_tool_add")
         .contract(&TOOL_ADD_CONTRACT)
         .output(output_schema_for::<ToolResult>)
         .params(TOOL_FIELDS_HELP),
     CommandSpec::new(tools::EDIT, "Edit Tool", solidcraft_engine::checked!("routing.tool.edit", tools::run_edit))
+        .icon("routing_tool_edit")
         .contract(&TOOL_EDIT_CONTRACT)
         .output(output_schema_for::<ToolResult>)
         .params(
@@ -296,6 +304,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              the rest stay -> tool (its id), tools",
         ),
     CommandSpec::new(tools::COPY, "Copy Tool", solidcraft_engine::checked!("routing.tool.copy", tools::run_copy))
+        .icon("routing_tool_copy")
         .contract(&TOOL_COPY_CONTRACT)
         .output(output_schema_for::<ToolResult>)
         .params(
@@ -304,10 +313,12 @@ pub static COMMANDS: &[CommandSpec] = &[
              is placed after the tool",
         ),
     CommandSpec::new(tools::DELETE, "Delete Tool", solidcraft_engine::checked!("routing.tool.delete", tools::run_delete))
+        .icon("routing_tool_delete")
         .contract(&TOOL_DELETE_CONTRACT)
         .output(output_schema_for::<ToolResult>)
         .params("tool (id, name or number) -> tool: null, tools; toolpaths keep their own copy of the tool they cut with"),
     CommandSpec::new(libraries::OPEN, "Open Tool Library", solidcraft_engine::checked!("routing.library.open", libraries::run_open))
+        .icon("routing_library_open")
         .contract(&LIBRARY_OPEN_CONTRACT)
         .output(output_schema_for::<LibraryOpened>)
         .params(
@@ -316,6 +327,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              replaced) and makes it the design's library",
         ),
     CommandSpec::new(libraries::SAVE, "Save Tool Library", solidcraft_engine::checked!("routing.library.save", libraries::run_save))
+        .icon("routing_library_save")
         .contract(&LIBRARY_SAVE_CONTRACT)
         .output(output_schema_for::<LibrarySaved>)
         .params(
@@ -325,6 +337,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         )
         .noundo(),
     CommandSpec::new(libraries::NEW, "New Tool Library", solidcraft_engine::checked!("routing.library.new", libraries::run_new))
+        .icon("routing_library_new")
         .contract(&LIBRARY_NEW_CONTRACT)
         .output(output_schema_for::<LibraryOpened>)
         .params(
@@ -332,6 +345,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              cutting data; false: empty) -> as routing.library.open; the design then uses it",
         ),
     CommandSpec::new(libraries::IMPORT, "Import Tool Library", solidcraft_engine::checked!("routing.library.import", libraries::run_import))
+        .icon("routing_library_import")
         .contract(&LIBRARY_IMPORT_CONTRACT)
         .output(output_schema_for::<LibraryOpened>)
         .params(
@@ -339,6 +353,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              the tool library folder (refused when a different library of that name is there) and the design then uses it",
         ),
     CommandSpec::new(libraries::LIST, "Tool Libraries", solidcraft_engine::checked!("routing.library.list", libraries::run_list))
+        .icon("routing_library_list")
         .contract(&LIBRARY_LIST_CONTRACT)
         .output(output_schema_for::<LibraryListed>)
         .params("no parameters -> folder, libraries: [{name, tools (count, null when unreadable), error?}], design_library")
