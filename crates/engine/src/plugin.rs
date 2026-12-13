@@ -415,6 +415,8 @@ const FILE_COMMANDS: &[&str] = &[
     "pointcloud.insert",
     "pointcloud.reload",
     "render.export",
+    // Writes the job's G-code files where it is told.
+    "routing.export_gcode",
     "sheet.export_bend_table",
     "sheet.export_dxf",
     "sketch.export_dxf",
