@@ -253,6 +253,9 @@ pub struct ViewportState {
     /// Feature ids and lower-cased names of one document, cached so `points_2d` and highlight
     /// passes do not rebuild two sets over every feature on every frame.
     feature_names: std::sync::Mutex<Option<(std::sync::Arc<solidcraft_engine::doc::Document>, std::sync::Arc<FeatureNames>)>>,
+    /// The Routing overlay's toolpath lines for one design and set of computed results
+    /// ([`crate::routing_overlay::drawn`]): built when either changes, projected every frame.
+    pub(crate) routing_overlay: std::sync::Mutex<Option<crate::routing_overlay::Cache>>,
     /// Cached origin-point occlusion for the current view and model state, reused on still frames
     /// and while navigating so orbiting does not raycast bodies along the origin ray every frame.
     origin_hidden: std::sync::Mutex<Option<OriginHiddenCache>>,
@@ -14384,6 +14387,8 @@ fn points_2d(app: &SolveApp, painter: &egui::Painter, proj: &Proj, navigating: b
     }
     // The Frame Member being made: its centrelines, for Remove Tube (#15705).
     crate::dialogs_frame::draw_tubes(app, painter, proj);
+    // The design's computed toolpaths (Routing, P6.1).
+    crate::routing_overlay::draw(app, painter, proj);
     // The names of a Boundary Surface's curves while their list is open (#24168).
     crate::boundary_curves::draw_tags(app, painter, proj);
     // The centreline ends of the members Frame Member ghosts, to pick as points (#15705).

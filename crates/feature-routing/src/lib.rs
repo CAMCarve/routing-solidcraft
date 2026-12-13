@@ -21,6 +21,7 @@
 #![forbid(unsafe_code)]
 
 pub mod compute;
+pub mod display;
 mod export;
 mod fingerprint;
 mod gcode;
@@ -57,7 +58,7 @@ pub use source::{MAX_CURVES_PER_LOOP, MAX_LOOPS, SourceRef};
 pub use tool::{Tool, ToolKind};
 // The toolpath types the writer's API is made of (Op carries a Toolpath, Syntax a DwellWord,
 // estimate_ops an Estimate): re-exported so a caller can build one without naming solidcore.
-pub use solidcore_toolpath::{DwellWord, Estimate, Move, Pass, Toolpath};
+pub use solidcore_toolpath::{DwellWord, Estimate, Move, Pass, Segment, Stroke, Toolpath};
 
 /// Why the model refused a value: upstream's message, verbatim.
 #[derive(Debug, Clone, PartialEq, Eq)]

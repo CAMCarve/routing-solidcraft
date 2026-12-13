@@ -129,6 +129,9 @@ pub use edit_start::SketchDomain;
 pub use edit_start::SketchFinishEvent;
 pub use solidcraft_doc as doc;
 pub use solidcraft_doc::Visibility;
+/// The routing model (jobs, toolpaths, their computed results and how they are drawn), for the
+/// window's Routing overlay and panels.
+pub use solidcraft_feature_routing as feature_routing;
 pub use solidcraft_geom as geom;
 pub use solidcraft_geom::note;
 pub use solidcraft_io as io;

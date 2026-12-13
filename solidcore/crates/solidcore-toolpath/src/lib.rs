@@ -48,6 +48,7 @@ mod chamfer;
 mod curve;
 mod cutter;
 mod depth;
+mod display;
 mod drill;
 mod engrave;
 mod estimate;
@@ -78,6 +79,7 @@ pub use curve::{
 };
 pub use cutter::{Cutter, CutterError, CutterShape};
 pub use depth::pass_depths;
+pub use display::{display_segments, Segment, Stroke};
 pub use drill::{drill, DrillError, DrillSpec};
 pub use engrave::{cut_width, quick_engrave, EngraveError, EngraveSpec, Fill};
 pub use estimate::{duration_text, estimate, DwellWord, Estimate, EstimateError, RAPID};
