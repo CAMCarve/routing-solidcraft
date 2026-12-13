@@ -155,16 +155,25 @@ fn flute_factor(s: f64, total: f64, p: &FluteSpec) -> f64 {
     start.min(end)
 }
 
-/// Flute every open line: the tool runs along it, its depth following the ramp profile.
-// The check below is upstream's negated comparison: `!(x > tol)` refuses NaN too (`x <= tol`
-// would not), as in solidcore-kernel's sheet.rs.
-#[allow(clippy::neg_cmp_op_on_partial_ord)]
-pub fn flute(paths: &[Path], p: &FluteSpec) -> Result<Toolpath, FluteError> {
-    p.tool.validate("fluting").map_err(FluteError::Tool)?;
-    // The finiteness check is the crate's addition (the review's finding).
-    if !(p.depth > 0.0 && p.depth.is_finite()) || p.ramp_length < 0.0 {
-        return Err(FluteError::DepthOrRampLengthInvalid);
+impl FluteSpec {
+    /// The spec's checks, apart from the operation (P4.3): a command validates before it saves,
+    /// the operation validates again on every call. Upstream's checks, in upstream's order; the
+    /// negated comparisons are upstream's, because `!(x > tol)` refuses NaN too (`x <= tol` would
+    /// not), as in solidcore-kernel's sheet.rs.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    pub fn validate(&self) -> Result<(), FluteError> {
+        self.tool.validate("fluting").map_err(FluteError::Tool)?;
+        // The finiteness check is the crate's addition (the review's finding).
+        if !(self.depth > 0.0 && self.depth.is_finite()) || self.ramp_length < 0.0 {
+            return Err(FluteError::DepthOrRampLengthInvalid);
+        }
+        Ok(())
     }
+}
+
+/// Flute every open line: the tool runs along it, its depth following the ramp profile.
+pub fn flute(paths: &[Path], p: &FluteSpec) -> Result<Toolpath, FluteError> {
+    p.validate()?;
     let open: Vec<&Path> = paths.iter().filter(|q| !q.closed).collect();
     if open.is_empty() {
         return Err(FluteError::NoOpenLines);

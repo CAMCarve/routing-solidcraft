@@ -17,6 +17,8 @@ default = ["solidcore"]
 solidcore = ["solidcraft-engine/solidcore", "solidcraft-doc/solidcore"]
 
 [dependencies]
+# The plain points and segments a toolpath's circles and lines resolve to.
+cad-values = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 solidcraft-doc = { workspace = true }
