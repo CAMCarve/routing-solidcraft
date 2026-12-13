@@ -6645,6 +6645,7 @@ dependencies = [
  "solidcraft-doc",
  "solidcraft-engine",
  "solidcraft-feature-routing",
+ "solidcraft-io",
  "solidcraft-sketch",
 ]
 

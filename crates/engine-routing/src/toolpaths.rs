@@ -455,6 +455,40 @@ enum ToolpathKey {
     Text(String),
 }
 
+/// The toolpath `key` names among `all`: a whole number is its id; a string is its id first,
+/// then its name in any case (review P4.3's nit 2). A key naming none is refused with the job's
+/// names, capped.
+pub(crate) fn find_toolpath<'a>(all: &'a [ToolpathDef], key: &Value, cmd: &str) -> Result<&'a ToolpathDef> {
+    let key = match key {
+        Value::Null => return Err(bad(cmd, "`toolpath` is required: its id or name")),
+        Value::Number(n) => ToolpathKey::Id(n.as_u64().ok_or_else(|| bad(cmd, "`toolpath` must be a whole number or a name"))?),
+        Value::String(s) if !s.trim().is_empty() => ToolpathKey::Text(s.trim().to_string()),
+        Value::String(_) => return Err(bad(cmd, "`toolpath` is required: its id or name")),
+        _ => return Err(bad(cmd, "`toolpath` must be a whole number (its id) or a string (its id or name)")),
+    };
+    let shown_key = match &key {
+        ToolpathKey::Id(id) => id.to_string(),
+        ToolpathKey::Text(s) => s.clone(),
+    };
+    match &key {
+        ToolpathKey::Id(id) => all.iter().find(|t| t.id == ToolpathId(*id)),
+        ToolpathKey::Text(s) => all.iter().find(|t| t.id.0.to_string() == *s).or_else(|| all.iter().find(|t| t.name.trim().eq_ignore_ascii_case(s))),
+    }
+    .ok_or_else(|| {
+        let names: Vec<&str> = all.iter().map(|t| t.name.as_str()).collect();
+        if names.is_empty() {
+            bad(cmd, format!("no toolpath `{shown_key}`: the job has no toolpaths yet"))
+        } else {
+            // The list is capped as the tool commands' lists are (review P4.3's nit 3): a job
+            // at the most it keeps would otherwise join every name into the refusal.
+            let more = names.len().saturating_sub(NAMED_IN_ERRORS);
+            let shown = names.iter().take(NAMED_IN_ERRORS).copied().collect::<Vec<_>>().join(", ");
+            let tail = if more > 0 { format!(" and {more} more") } else { String::new() };
+            bad(cmd, format!("no toolpath `{shown_key}`; its toolpaths: {shown}{tail}"))
+        }
+    })
+}
+
 /// `routing.toolpath.paths`: the toolpath's operations computed now from its sources as the
 /// design holds them. Read-only: nothing is saved, the design is unchanged after the call.
 pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
@@ -462,39 +496,8 @@ pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
     let Some(routing) = s.doc.routing.as_ref() else {
         return Err(bad(PATHS, "the design has no routing job yet: no toolpath to compute"));
     };
-    let key = match p.get("toolpath") {
-        None | Some(Value::Null) => return Err(bad(PATHS, "`toolpath` is required: its id or name")),
-        Some(Value::Number(n)) => ToolpathKey::Id(n.as_u64().ok_or_else(|| bad(PATHS, "`toolpath` must be a whole number or a name"))?),
-        Some(Value::String(s)) if !s.trim().is_empty() => ToolpathKey::Text(s.trim().to_string()),
-        Some(Value::String(_)) => return Err(bad(PATHS, "`toolpath` is required: its id or name")),
-        Some(_) => return Err(bad(PATHS, "`toolpath` must be a whole number (its id) or a string (its id or name)")),
-    };
-    let shown_key = match &key {
-        ToolpathKey::Id(id) => id.to_string(),
-        ToolpathKey::Text(s) => s.clone(),
-    };
-    let tp = match &key {
-        ToolpathKey::Id(id) => routing.job.toolpaths.iter().find(|t| t.id == ToolpathId(*id)),
-        ToolpathKey::Text(s) => routing
-            .job
-            .toolpaths
-            .iter()
-            .find(|t| t.id.0.to_string() == *s)
-            .or_else(|| routing.job.toolpaths.iter().find(|t| t.name.trim().eq_ignore_ascii_case(s))),
-    }
-    .ok_or_else(|| {
-        let names: Vec<&str> = routing.job.toolpaths.iter().map(|t| t.name.as_str()).collect();
-        if names.is_empty() {
-            bad(PATHS, format!("no toolpath `{shown_key}`: the job has no toolpaths yet"))
-        } else {
-            // The list is capped as the tool commands' lists are (review P4.3's nit 3): a job
-            // at the most it keeps would otherwise join every name into the refusal.
-            let more = names.len().saturating_sub(NAMED_IN_ERRORS);
-            let shown = names.iter().take(NAMED_IN_ERRORS).copied().collect::<Vec<_>>().join(", ");
-            let tail = if more > 0 { format!(" and {more} more") } else { String::new() };
-            bad(PATHS, format!("no toolpath `{shown_key}`; its toolpaths: {shown}{tail}"))
-        }
-    })?;
+    let key = p.get("toolpath").cloned().unwrap_or(Value::Null);
+    let tp = find_toolpath(&routing.job.toolpaths, &key, PATHS)?;
 
     check_found(s, &tp.sources, PATHS)?;
     let ops: Vec<Op> = computed(s, tp, PATHS)?;
@@ -610,7 +613,7 @@ fn checked_name(name: &str, job: &Job, except: Option<ToolpathId>, cmd: &str) ->
 
 /// Every source found, the list's rule (P3.2): a lost, ambiguous, suppressed or failed source is
 /// refused with the status's why, never computed from a guess.
-fn check_found(s: &Session, sources: &[SourceRef], cmd: &str) -> Result<()> {
+pub(crate) fn check_found(s: &Session, sources: &[SourceRef], cmd: &str) -> Result<()> {
     let model = s.model.state();
     for source in sources {
         match source_status(&s.doc, &model, source) {
