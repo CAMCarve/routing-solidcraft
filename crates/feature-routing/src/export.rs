@@ -20,11 +20,18 @@
 //!   collapses to the message, as every earlier port's did.
 //! - The hand-written stored-only zip encoder is not ported: writing files and zips lives in
 //!   `crates/io` (D3) and lands with P4.5's command.
-//! - `export_files`, `job_ops`, `stored_job`, `side_ops` and the file titles stay for P4.5
-//!   (plugin metadata reads and host recompute); `program`'s laser branch, `material_note` and
-//!   `lasers_within` stay for P8 (the laser writer).
+//! - `stored_job` and `job_ops` (plugin metadata reads and the host recompute) are not ported:
+//!   the export command reads the design's toolpaths and computes them itself (P4.5).
+//!   [`export_files`] is upstream's `export_files` and `side_ops` for a single-sided job; a
+//!   double-sided job is refused until its second side's placement is ported. Its file titles
+//!   drop upstream's "Carvepath: " prefix (the writer's header already names the program that
+//!   made the file). `program`'s laser branch, `material_note` and `lasers_within` stay for P8
+//!   (the laser writer).
 
-use crate::setup::{Setup, Side};
+use cad_values::Vec3;
+
+use crate::gcode::{Op, check_against, check_tools, job_gcode_notes};
+use crate::setup::{JobSetup, MachineSetup, Post, Setup, Side};
 use crate::{RoutingError, err};
 
 /// A laser program's file extension.
@@ -145,10 +152,124 @@ fn file_safe(s: &str) -> String {
     if t.is_empty() { "toolpath".into() } else { t.chars().take(120).collect() }
 }
 
+/// Moves operations from design coordinates to the machine's: X0 Y0 at the Job Setup's datum,
+/// Z0 on the face it names (upstream's `place_side` for side 1). The shift is solidcore's.
+pub fn place(ops: &mut [Op], job: &JobSetup) {
+    let origin = job.origin();
+    let by = Vec3::new(-origin.x, -origin.y, job.z_shift_for(Side::One));
+    for op in ops {
+        op.toolpath.shift(by);
+    }
+}
+
+/// One G-code file of an export: its name, what it holds (its toolpaths' names, or the job's)
+/// and the program.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExportFile {
+    /// The file's name, with the controller's extension.
+    pub name: String,
+    /// What it holds, as its title says.
+    pub holds: String,
+    /// The program.
+    pub gcode: String,
+}
+
+/// A job's G-code files: `ops` (each with its toolpath's name, in cutting order, in design
+/// coordinates) checked against the tools and the material, placed on the machine, split into
+/// files as `split` says and written for the Machine Setup's controller. Returns the files and
+/// the warnings, which also open the first file as comments (upstream's `export_files` and
+/// `side_ops`, single-sided).
+pub fn export_files(
+    ops: Vec<(String, Op)>,
+    setup: &Setup,
+    split: Split,
+    job_name: &str,
+    numbered: bool,
+) -> Result<(Vec<ExportFile>, Vec<String>), RoutingError> {
+    require_job(setup)?;
+    let Some(job) = &setup.job else {
+        return err("this design has no Job Setup: set the material's size and where X0 Y0 is (Job Setup), then export");
+    };
+    if job.double_sided() {
+        return err("exporting a double-sided job is not available yet: set the Job Setup's job type to single sided to export its toolpaths");
+    }
+    if ops.is_empty() {
+        return err("nothing to write: no toolpaths to export");
+    }
+    let (names, mut ops): (Vec<String>, Vec<Op>) = ops.into_iter().unzip();
+    let mut warnings = check_tools(&ops);
+    warnings.extend(check_against(&ops, job));
+    place(&mut ops, job);
+    let post = Post::for_side(setup, MachineSetup::default().safe_z, Side::One);
+    let extension = setup.machine_or_default().dialect.syntax().extension;
+    let keyed: Vec<(&str, String, bool)> = ops.iter().zip(&names).map(|(o, n)| (n.as_str(), o.tool.name(), false)).collect();
+    let plan = file_plan(&keyed, split, job_name, numbered && split != Split::Job, None, extension);
+    let count = plan.len();
+    let notes: Vec<String> = warnings.iter().map(|w| format!("WARNING: {w}")).collect();
+    let mut files = Vec::with_capacity(count);
+    for (k, (name, holds, run)) in plan.into_iter().enumerate() {
+        let part: Vec<Op> = run.iter().filter_map(|&i| ops.get(i).cloned()).collect();
+        let title = if count > 1 { format!("{holds}, file {} of {count}", k + 1) } else { holds.clone() };
+        // The warnings go in the first file.
+        let these: &[String] = if k == 0 { &notes } else { &[] };
+        let gcode = job_gcode_notes(&part, &title, &post, None, these)?;
+        files.push(ExportFile { name, holds, gcode });
+    }
+    Ok((files, warnings))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::setup::JobSetup;
+    use crate::setup::{Datum, JobType, ZZero};
+    use crate::{Move, Pass, Tool, Toolpath};
+
+    /// One cutting move at `at`, as an operation of `name`.
+    fn op_at(name: &str, at: Vec3) -> Op {
+        Op {
+            name: name.into(),
+            tool: Tool::default(),
+            toolpath: Toolpath { passes: vec![Pass { moves: vec![Move { to: at, rapid: false }] }], ..Toolpath::default() },
+        }
+    }
+
+    #[test]
+    fn placing_moves_the_job_to_its_datum_and_z_zero() {
+        // 100 × 50 × 18 material from (10, 20): its centre is (60, 45); Z0 on the bed is 18 below
+        // the top.
+        let job = JobSetup {
+            x: 10.0,
+            y: 20.0,
+            width: 100.0,
+            height: 50.0,
+            thickness: 18.0,
+            datum: Datum::Center,
+            z_zero: ZZero::Bed,
+            ..JobSetup::default()
+        };
+        let mut ops = vec![op_at("A", Vec3::new(60.0, 45.0, -6.0))];
+        place(&mut ops, &job);
+        assert_eq!(ops[0].toolpath.passes[0].moves[0].to, Vec3::new(0.0, 0.0, 12.0));
+        // Lower left, Z0 on top: only the material's corner moves it.
+        let job = JobSetup { datum: Datum::LowerLeft, z_zero: ZZero::Surface, ..job };
+        let mut ops = vec![op_at("A", Vec3::new(60.0, 45.0, -6.0))];
+        place(&mut ops, &job);
+        assert_eq!(ops[0].toolpath.passes[0].moves[0].to, Vec3::new(50.0, 25.0, -6.0));
+    }
+
+    #[test]
+    fn export_files_needs_a_single_sided_job_and_something_to_cut() {
+        let job = JobSetup { width: 100.0, height: 50.0, thickness: 18.0, ..JobSetup::default() };
+        let setup = Setup { job: Some(job.clone()), ..Setup::default() };
+        let one = || vec![("A".to_string(), op_at("A", Vec3::new(5.0, 5.0, -1.0)))];
+        let (files, warnings) = export_files(one(), &setup, Split::Toolpath, "Job", true).unwrap();
+        assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["A.nc"]);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(export_files(Vec::new(), &setup, Split::Toolpath, "Job", true).is_err());
+        assert!(export_files(one(), &Setup::default(), Split::Toolpath, "Job", true).is_err());
+        let double = Setup { job: Some(JobSetup { job_type: JobType::DoubleSided, ..job }), ..Setup::default() };
+        assert!(export_files(one(), &double, Split::Toolpath, "Job", true).is_err());
+    }
 
     #[test]
     fn export_needs_a_valid_job_setup() {

@@ -1776,3 +1776,161 @@ fn paths_takes_the_toolpath_as_a_number_or_a_string() {
         assert_eq!(r["ops"][0]["name"], "Holes", "{key}");
     }
 }
+
+/// A job built by commands for the export: 100 × 50 × 18 mm material from the origin, a Ø3.175
+/// end mill (3 mm passes) and a Ø3 drill, a 40 × 20 rectangle from (10, 10) profiled outside 6 mm
+/// deep (two passes, no ramp), and a Ø6 hole at (30, 20) drilled 3 mm. Returns the session.
+fn export_session() -> Session {
+    let mut s = crate::session();
+    run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 3.175, "pass_depth": 3.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "Drill3", "kind": "drill", "diameter": 3.0}));
+    let part = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Part"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [10, 10], "p1": [50, 30]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let hole = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Hole"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.circle.center", json!({"center": [30, 20], "radius": 3}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(
+        &mut s,
+        "routing.toolpath.profile",
+        json!({"name": "Outline", "tool": "Bit", "sources": all_profiles(part), "depth": 6.0, "ramp_angle_deg": 0.0}),
+    );
+    run(&mut s, "routing.toolpath.drill", json!({"name": "Hole", "tool": "Drill3", "sources": all_profiles(hole), "depth": 3.0}));
+    s
+}
+
+/// Every cutting move's point in a G-code program's G1 lines (X, Y, Z as the line gives them,
+/// the last given when a word is left out).
+fn g1_points(gcode: &str) -> Vec<[f64; 3]> {
+    let mut at = [0.0f64; 3];
+    let mut out = Vec::new();
+    for line in gcode.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let moving = words.first().is_some_and(|w| *w == "G1" || *w == "G01" || *w == "G0" || *w == "G00");
+        if !moving {
+            continue;
+        }
+        for w in &words[1..] {
+            let (axis, v) = w.split_at(1);
+            let Ok(v) = v.parse::<f64>() else { continue };
+            match axis {
+                "X" => at[0] = v,
+                "Y" => at[1] = v,
+                "Z" => at[2] = v,
+                _ => {}
+            }
+        }
+        if words[0] == "G1" || words[0] == "G01" {
+            out.push(at);
+        }
+    }
+    out
+}
+
+#[test]
+fn export_gcode_writes_the_job_as_the_golden_program() {
+    let mut s = export_session();
+    let before = s.doc.to_json();
+    let r = run(&mut s, "routing.export_gcode", json!({"files": "job", "name": "Panel"}));
+    assert_eq!(s.doc.to_json(), before, "an export changes nothing");
+    let files = r["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{r}");
+    assert_eq!(files[0]["name"], "Panel.nc");
+    let gcode = files[0]["gcode"].as_str().unwrap();
+    assert_eq!(files[0]["bytes"].as_u64().unwrap() as usize, gcode.len());
+    // The whole program, against the file generated once from this design and checked by hand:
+    // the profile's two 3 mm passes 1.5875 mm outside the 40 × 20 rectangle, then the tool change
+    // and the hole at X30 Y20 to Z-3.
+    let golden = include_str!("routing_export_panel.nc");
+    if gcode != golden {
+        let line = gcode.lines().zip(golden.lines()).position(|(a, b)| a != b).unwrap_or(gcode.lines().count().min(golden.lines().count()));
+        panic!("the program differs from the golden at line {}:\n{gcode}", line + 1);
+    }
+}
+
+#[test]
+fn export_gcode_places_the_job_at_its_datum_and_z_zero() {
+    let mut s = export_session();
+    let at_origin = run(&mut s, "routing.export_gcode", json!({"toolpaths": ["Outline"]}));
+    let base = g1_points(at_origin["files"][0]["gcode"].as_str().unwrap());
+    // The profile's outside offset: X 8.4125..51.5875, down to Z-6.
+    let lo = |i: usize| base.iter().map(|p| p[i]).fold(f64::INFINITY, f64::min);
+    let hi = |i: usize| base.iter().map(|p| p[i]).fold(f64::NEG_INFINITY, f64::max);
+    assert!((lo(0) - 8.4125).abs() < 1e-3 && (hi(0) - 51.5875).abs() < 1e-3, "x {}..{}", lo(0), hi(0));
+    assert!((lo(2) + 6.0).abs() < 1e-3, "z {}", lo(2));
+    // X0 Y0 at the material's centre (50, 25), Z0 on the bed (18 mm below the top): every cut
+    // moves by (-50, -25, +18).
+    run(&mut s, "routing.job_setup", json!({"datum": "center", "z_zero": "bed"}));
+    let moved = run(&mut s, "routing.export_gcode", json!({"toolpaths": ["Outline"]}));
+    let placed = g1_points(moved["files"][0]["gcode"].as_str().unwrap());
+    assert_eq!(placed.len(), base.len());
+    for (a, b) in base.iter().zip(&placed) {
+        assert!((b[0] - (a[0] - 50.0)).abs() < 1e-3 && (b[1] - (a[1] - 25.0)).abs() < 1e-3 && (b[2] - (a[2] + 18.0)).abs() < 1e-3, "{a:?} -> {b:?}");
+    }
+}
+
+#[test]
+fn export_gcode_splits_names_and_writes_files() {
+    let mut s = export_session();
+    // A file per toolpath, numbered in cutting order.
+    let r = run(&mut s, "routing.export_gcode", json!({}));
+    let names: Vec<&str> = r["files"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["1 Outline.nc", "2 Hole.nc"]);
+    let listed = run(&mut s, "routing.list", json!({}));
+    let hole = listed["toolpaths"][1]["id"].as_u64().unwrap();
+    let r = run(&mut s, "routing.export_gcode", json!({"numbered": false, "toolpaths": [hole, "outline"]}));
+    let names: Vec<&str> = r["files"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Outline.nc", "Hole.nc"], "cutting order, whatever order they were named in");
+    // Into a folder, and into a zip: the same programs as the reply's text.
+    let text = run(&mut s, "routing.export_gcode", json!({}));
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("out");
+    let written = run(&mut s, "routing.export_gcode", json!({"path": folder.to_string_lossy()}));
+    assert!(written["files"][0].get("gcode").is_none(), "a written export carries no text");
+    for f in text["files"].as_array().unwrap() {
+        let on_disk = std::fs::read_to_string(folder.join(f["name"].as_str().unwrap())).unwrap();
+        assert_eq!(on_disk, f["gcode"].as_str().unwrap());
+    }
+    let zip_path = dir.path().join("job.zip");
+    run(&mut s, "routing.export_gcode", json!({"path": zip_path.to_string_lossy()}));
+    let zipped = solidcraft_io::safe_zip::read(
+        &std::fs::read(&zip_path).unwrap(),
+        solidcraft_io::safe_zip::Limits { max_entries: 16, max_entry_bytes: 1 << 20, max_total_bytes: 1 << 22 },
+    )
+    .unwrap();
+    let in_zip: Vec<(&str, &[u8])> = zipped.iter().map(|f| (f.path.as_str(), f.bytes.as_slice())).collect();
+    let expected: Vec<(&str, &[u8])> =
+        text["files"].as_array().unwrap().iter().map(|f| (f["name"].as_str().unwrap(), f["gcode"].as_str().unwrap().as_bytes())).collect();
+    assert_eq!(in_zip, expected);
+}
+
+#[test]
+fn export_gcode_refuses_what_it_cannot_write() {
+    // No Job Setup: nothing to place the job on.
+    let (mut s, sketch) = routed_session();
+    run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 3.0}));
+    refuse(&mut s, "routing.export_gcode", json!({}));
+    // A double-sided job, until its second side is placed.
+    let mut s = export_session();
+    run(&mut s, "routing.job_setup", json!({"job_type": "double_sided"}));
+    refuse(&mut s, "routing.export_gcode", json!({}));
+    run(&mut s, "routing.job_setup", json!({"job_type": "single_sided"}));
+    for p in [
+        json!({"toolpaths": []}),
+        json!({"toolpaths": ["Missing"]}),
+        json!({"toolpaths": [99]}),
+        json!({"toolpaths": "Outline"}),
+        json!({"toolpaths": [1.5]}),
+        json!({"toolpaths": [true]}),
+        json!({"files": "sheet"}),
+        json!({"files": 1}),
+        json!({"numbered": "yes"}),
+        json!({"name": ""}),
+        json!({"name": 5}),
+        json!({"path": 5}),
+        json!({"bogus": 1}),
+    ] {
+        refuse(&mut s, "routing.export_gcode", p);
+    }
+}

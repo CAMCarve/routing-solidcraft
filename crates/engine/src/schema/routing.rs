@@ -1376,6 +1376,82 @@ pub struct ToolpathFlutingParams {
     pub step: Option<f64>,
 }
 
+/// How `routing.export_gcode` splits the toolpaths into files.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingExportSplit {
+    /// A file for each toolpath, named after it.
+    Toolpath,
+    /// A file for each run of one tool in cutting order, named after the toolpaths in it.
+    Tool,
+    /// One file for the whole job, pausing at each tool change.
+    Job,
+}
+
+/// Parameters for `routing.export_gcode`: the design's toolpaths as G-code files for the job's
+/// machine. Nothing in the design changes.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ExportGcodeParams {
+    /// Where to write: a path ending `.zip` writes one zip of the files, any other path is a
+    /// folder (made when missing) the files are written into. Absent: nothing is written and the
+    /// reply carries each file's text.
+    #[serde(default)]
+    pub path: Option<String>,
+    /// The toolpaths to export, by id or name (at most 1,000), exported in cutting order. Absent:
+    /// every toolpath.
+    #[serde(default)]
+    #[schemars(schema_with = "toolpath_keys_schema")]
+    pub toolpaths: Option<Vec<serde_json::Value>>,
+    /// How the toolpaths split into files. Absent: a file for each toolpath.
+    #[serde(default)]
+    pub files: Option<RoutingExportSplit>,
+    /// Number the files in cutting order when there is more than one ("1 Profile.nc"). Absent:
+    /// true. A single file for the job is never numbered.
+    #[serde(default)]
+    pub numbered: Option<bool>,
+    /// The job's name, for a single job file. Absent: the design's name.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+fn toolpath_keys_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "Toolpath ids (whole numbers) or ids or names as strings.",
+        "type": ["array", "null"],
+        "items": {"type": ["integer", "string"], "minimum": 0},
+        "minItems": 1,
+        "maxItems": 1000
+    })
+}
+
+/// One file `routing.export_gcode` made.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct GcodeFile {
+    /// The file's name, with the controller's extension.
+    pub name: String,
+    /// What it holds: its toolpaths' names, or the job's name.
+    pub holds: String,
+    /// The program's size, bytes.
+    pub bytes: usize,
+    /// The program, when no path was given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gcode: Option<String>,
+}
+
+/// What `routing.export_gcode` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct GcodeExport {
+    /// Where the files were written, when a path was given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The files, in cutting order.
+    pub files: Vec<GcodeFile>,
+    /// What the job does that the tools or the material may not allow (cuts deeper than a tool
+    /// reaches, into the bed, or off the material); also the first file's opening comments.
+    pub warnings: Vec<String>,
+}
+
 /// Parameters for `routing.toolpath.paths`: the toolpath to compute now.
 #[derive(Debug, Deserialize, JsonSchema, Default)]
 #[schemars(deny_unknown_fields)]

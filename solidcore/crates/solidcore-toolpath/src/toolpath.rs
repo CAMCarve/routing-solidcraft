@@ -74,6 +74,17 @@ pub struct Toolpath {
 }
 
 impl Toolpath {
+    /// Moves every point of every pass by `by`, rapids included: a job's operations placed in
+    /// the machine's coordinates, X0 Y0 at the Job Setup's datum and Z0 on its chosen face
+    /// (upstream's `place_side`, for the side facing up).
+    pub fn shift(&mut self, by: Vec3) {
+        for pass in &mut self.passes {
+            for m in &mut pass.moves {
+                m.to = Vec3::new(m.to.x + by.x, m.to.y + by.y, m.to.z + by.z);
+            }
+        }
+    }
+
     /// The deepest point of any pass, mm below the top (upstream's `Operation::deepest`; it
     /// counts every move, rapids included, as upstream's does).
     pub fn deepest(&self) -> f64 {
