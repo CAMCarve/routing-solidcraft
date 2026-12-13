@@ -89,3 +89,7 @@ routing_toolpath_enable = "activate"
 routing_toolpath_move = "reorder"
 routing_toolpath_paths = "trace"
 routing_toolpath_rename = "rename"
+
+# Routing 3D toolpaths: the shapes of the surfaces they cut. Owner review remains Open.
+routing_finishing_3d = "emboss"
+routing_roughing_3d = "dome"

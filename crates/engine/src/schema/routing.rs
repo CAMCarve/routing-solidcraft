@@ -1797,3 +1797,114 @@ fn optional_finite_degrees_schema(_: &mut SchemaGenerator) -> Schema {
         "type": ["number", "null"]
     })
 }
+
+/// Which way 3D finishing's raster lines run.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingRasterDir {
+    /// Lines along X.
+    X,
+    /// Lines along Y.
+    Y,
+    /// Along X, then again along Y.
+    Xy,
+}
+
+/// Parameters for `routing.toolpath.roughing_3d`: a 3D roughing toolpath created or updated, as
+/// `routing.toolpath.profile` takes its own (the same create-or-update shape). It cuts one body:
+/// contours down in levels of the tool's pass depth, leaving the allowance over the model.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathRoughing3dParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "3D Roughing N"; taken on update:
+    /// must be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The tool it cuts with: a design tool's id, name or number on the job's machine (an end
+    /// mill, ball nose, bull nose or tapered ball nose). Its pass depth is the step-down and its
+    /// step-over the step between rings. Required on create; absent on update: kept.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// What it cuts: one `body` source. Required on create; absent on update: kept.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// Material left over the model for finishing, mm (0 or more).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub allowance: Option<f64>,
+    /// The ramp into each level, degrees from horizontal (0: plunge).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_degrees_schema")]
+    pub ramp_angle_deg: Option<f64>,
+    /// Scale applied to the model in X, Y and Z, about its lowest corner (more than 0).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_rate_schema")]
+    pub scale: Option<f64>,
+    /// Extra scale on Z only (more than 0): a flatter or deeper relief.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_rate_schema")]
+    pub z_scale: Option<f64>,
+    /// How far below the material top the model's highest point sits, mm, before the Job
+    /// Setup's model position.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_mm_schema")]
+    pub top_offset: Option<f64>,
+    /// The sampling spacing, mm (0: from the model's size, the tool and the Job Setup's
+    /// resolution).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub resolution: Option<f64>,
+}
+
+/// Parameters for `routing.toolpath.finishing_3d`: a 3D finishing toolpath created or updated,
+/// the same create-or-update shape. Raster lines with the tool's tip on the model, leaving the
+/// allowance.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathFinishing3dParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "3D Finishing N"; taken on update:
+    /// must be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The tool it cuts with, usually a ball nose: its step-over is the line spacing. Required
+    /// on create; absent on update: kept.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// What it cuts: one `body` source. Required on create; absent on update: kept.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// Which way the lines run.
+    #[serde(default)]
+    pub direction: Option<RoutingRasterDir>,
+    /// Material left on the model, mm (0 or more).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub allowance: Option<f64>,
+    /// How far the path may stray from the sampled surface when points are merged, mm (0 or
+    /// more).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub tolerance: Option<f64>,
+    /// Scale applied to the model in X, Y and Z, about its lowest corner (more than 0).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_rate_schema")]
+    pub scale: Option<f64>,
+    /// Extra scale on Z only (more than 0).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_rate_schema")]
+    pub z_scale: Option<f64>,
+    /// How far below the material top the model's highest point sits, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_mm_schema")]
+    pub top_offset: Option<f64>,
+    /// The sampling spacing, mm (0: automatic).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub resolution: Option<f64>,
+}
