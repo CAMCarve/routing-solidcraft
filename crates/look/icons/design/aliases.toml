@@ -93,3 +93,5 @@ routing_toolpath_rename = "rename"
 # Routing 3D toolpaths: the shapes of the surfaces they cut. Owner review remains Open.
 routing_finishing_3d = "emboss"
 routing_roughing_3d = "dome"
+# Photo V-carve cuts a canvas's picture. Owner review remains Open.
+routing_photo_vcarve = "canvas"

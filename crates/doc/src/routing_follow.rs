@@ -124,6 +124,15 @@ pub fn source_status(doc: &Document, state: &ModelState, source: &SourceRef) -> 
             }
             SourceStatus::Found
         }
+        // A canvas is the design's own (its picture is kept with it): found while the design
+        // holds it, lost for good once it is deleted, never retargeted onto another canvas.
+        SourceRef::Canvas { canvas } => {
+            if doc.canvases.iter().any(|c| c.id == *canvas) {
+                SourceStatus::Found
+            } else {
+                SourceStatus::Lost(format!("canvas {canvas} is gone (it was deleted): pick it again"))
+            }
+        }
     }
 }
 

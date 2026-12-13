@@ -107,6 +107,7 @@ pub(crate) use browser::find_kinds;
 pub(crate) use browser::find_text;
 pub use canvas_sketch::PreparedTrace;
 pub use canvas_sketch::TracePlacement;
+pub use canvas_sketch::canvas_gray;
 pub(crate) use component::follow_expressed_moves;
 pub(crate) use component::path_ids;
 pub(crate) use component::refuse_filled_virtual;

@@ -50,6 +50,10 @@ pub enum SourceRef {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         seen_pieces: Vec<String>,
     },
+    /// A canvas, by its id in the design: the picture an image toolpath cuts (an image relief,
+    /// Photo V-carve), kept with the design (decision D2's image source, 2026-12-13). A deleted
+    /// canvas is lost, never retargeted onto another.
+    Canvas { canvas: u64 },
 }
 
 impl SourceRef {
@@ -78,6 +82,7 @@ impl SourceRef {
                     return err(format!("a source answers for {} split pieces; the most is {MAX_LOOPS}", seen_pieces.len()));
                 }
             }
+            SourceRef::Canvas { .. } => {}
         }
         Ok(())
     }
@@ -96,6 +101,7 @@ mod tests {
             SourceRef::Profiles { sketch: 7, loops: vec![vec!["c1".to_string(), "c2".into()], vec![]] },
             SourceRef::Curves { sketch: 7, curves: vec!["l1".into()] },
             SourceRef::Body { name: "Body1".into(), seen_pieces: vec![] },
+            SourceRef::Canvas { canvas: 7 },
         ];
         let text = serde_json::to_string(&sources).unwrap();
         // The tag says the variant; the ids and names ride as they are. An empty seen_pieces
