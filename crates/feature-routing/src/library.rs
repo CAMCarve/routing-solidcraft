@@ -670,6 +670,14 @@ pub struct ToolSnapshot {
 }
 
 impl ToolSnapshot {
+    /// [`feeds_for_job`] from the design's copy of its tools: the job's material and machine are
+    /// the Setup's names (the design carries no library's lists to default them from), so a
+    /// toolpath made before the material changed cuts at the new material's feeds when exported.
+    pub fn feeds_for_job(&self, tool: &mut Tool, setup: &crate::setup::Setup) -> bool {
+        let material = setup.material_name.clone().unwrap_or_default();
+        let machine = setup.machine_name.clone().unwrap_or_default();
+        feeds_from(tool, &material, &machine, |k| self.find(k, &machine))
+    }
     /// A tool by id, by name (any case), or by its number on `machine`: the same lookup as
     /// [`Library::find`], so code that reads either finds a tool the same way.
     pub fn find(&self, key: &str, machine: &str) -> Option<&LibTool> {
@@ -701,20 +709,26 @@ pub fn job_context(lib: &Library, setup: &crate::setup::Setup) -> (String, Strin
 /// in the toolpath's form stays). Returns whether it changed.
 pub fn feeds_for_job(tool: &mut Tool, lib: &Library, setup: &crate::setup::Setup) -> bool {
     let (material, machine) = job_context(lib, setup);
+    feeds_from(tool, &material, &machine, |k| lib.find(k, &machine))
+}
+
+/// [`feeds_for_job`]'s rule with the tool looked up by `find` (a library's tools or the
+/// design's copy of them, [`ToolSnapshot::feeds_for_job`]).
+fn feeds_from<'a>(tool: &mut Tool, material: &str, machine: &str, find: impl Fn(&str) -> Option<&'a LibTool>) -> bool {
     let Some(made_for) = tool.material.as_deref() else { return false };
-    if material.is_empty() || made_for.eq_ignore_ascii_case(&material) {
+    if material.is_empty() || made_for.eq_ignore_ascii_case(material) {
         return false;
     }
     let key = tool.library_name.clone().or_else(|| tool.number.map(|n| format!("T{n}")));
-    let Some(lt) = key.and_then(|k| lib.find(&k, &machine)) else { return false };
-    let c = lt.cutting_for(&material, &machine);
+    let Some(lt) = key.and_then(|k| find(&k)) else { return false };
+    let c = lt.cutting_for(material, machine);
     tool.feed = c.feed;
     tool.plunge_feed = c.plunge_feed;
     tool.rpm = c.rpm;
     if tool.kind == ToolKind::Laser {
         tool.power_pct = c.power_pct;
     }
-    tool.material = Some(material);
+    tool.material = Some(material.to_string());
     true
 }
 
@@ -885,6 +899,17 @@ mod tests {
         own.material = None;
         assert!(!feeds_for_job(&mut own, &lib, &setup("Hardwood")));
         assert_eq!(own.feed, made.feed);
+
+        // The same rule from the design's copy of its tools (the export's, which has no library
+        // file to read): the copied tool's Hardwood feeds.
+        let snapshot = ToolSnapshot { library: Some("shop".into()), tools: vec![lt.clone()] };
+        let machine_setup = |m: &str| Setup { machine_name: Some(machine.clone()), ..setup(m) };
+        let mut t = made.clone();
+        assert!(snapshot.feeds_for_job(&mut t, &machine_setup("Hardwood")));
+        assert_eq!((t.feed, t.plunge_feed, t.rpm), (hard.feed, hard.plunge_feed, hard.rpm));
+        let mut same = made.clone();
+        assert!(!snapshot.feeds_for_job(&mut same, &machine_setup("MDF")));
+        assert_eq!(same, made);
     }
 
     /// The design's copy of its tools round-trips through the document data, and finds a tool

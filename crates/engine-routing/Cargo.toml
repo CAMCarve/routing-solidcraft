@@ -24,6 +24,8 @@ serde_json = { workspace = true }
 solidcraft-doc = { workspace = true }
 solidcraft-engine = { workspace = true }
 solidcraft-feature-routing = { workspace = true }
+# Writing the exported G-code files and their zip, through the app's file access (D3).
+solidcraft-io = { workspace = true }
 # The sketch model a toolpath's sources resolve through (solved profiles, curve picks).
 solidcraft-sketch = { workspace = true }
 # The toolpath maths the commands call: the layer rule puts every geometric quantity here, the
