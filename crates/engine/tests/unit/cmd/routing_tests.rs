@@ -1950,3 +1950,64 @@ fn export_gcode_refuses_what_it_cannot_write() {
         refuse(&mut s, "routing.export_gcode", p);
     }
 }
+
+/// The job's toolpath names in cutting order.
+fn order(s: &mut Session) -> Vec<String> {
+    let listed = run(s, "routing.list", json!({}));
+    listed["toolpaths"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
+}
+
+#[test]
+fn toolpaths_are_renamed_moved_and_deleted_one_undo_step_each() {
+    let (mut s, sketch) = routed_session();
+    for name in ["A", "B", "C"] {
+        run(&mut s, "routing.toolpath.profile", json!({"name": name, "tool": "Bit", "sources": all_profiles(sketch), "depth": 3.0}));
+    }
+    let r = run(&mut s, "routing.toolpath.rename", json!({"toolpath": "b", "name": "  Middle  "}));
+    assert_eq!(r["toolpath"]["name"], "Middle");
+    assert_eq!(order(&mut s), ["A", "Middle", "C"]);
+    let r = run(&mut s, "routing.toolpath.move", json!({"toolpath": "C", "to": 0}));
+    let names: Vec<&str> = r["toolpaths"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["C", "A", "Middle"]);
+    let r = run(&mut s, "routing.toolpath.delete", json!({"toolpath": "A"}));
+    assert_eq!(r["toolpaths"].as_array().unwrap().len(), 2);
+    assert_eq!(order(&mut s), ["C", "Middle"]);
+    // Each is one undo step.
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(order(&mut s), ["C", "A", "Middle"]);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(order(&mut s), ["A", "Middle", "C"]);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(order(&mut s), ["A", "B", "C"]);
+}
+
+#[test]
+fn hostile_toolpath_list_params_never_panic() {
+    let mut s = crate::session();
+    // No routing job: nothing to act on.
+    refuse(&mut s, "routing.toolpath.delete", json!({"toolpath": "A"}));
+    let (mut s, sketch) = routed_session();
+    for name in ["A", "B"] {
+        run(&mut s, "routing.toolpath.profile", json!({"name": name, "tool": "Bit", "sources": all_profiles(sketch), "depth": 3.0}));
+    }
+    for (cmd, p) in [
+        ("routing.toolpath.rename", json!({"toolpath": "A"})),
+        ("routing.toolpath.rename", json!({"toolpath": "A", "name": "b"})),
+        ("routing.toolpath.rename", json!({"toolpath": "A", "name": ""})),
+        ("routing.toolpath.rename", json!({"toolpath": "A", "name": "x".repeat(101)})),
+        ("routing.toolpath.rename", json!({"toolpath": "Missing", "name": "C"})),
+        ("routing.toolpath.rename", json!({"name": "C"})),
+        ("routing.toolpath.rename", json!({"toolpath": "A", "name": 5})),
+        ("routing.toolpath.move", json!({"toolpath": "A"})),
+        ("routing.toolpath.move", json!({"toolpath": "A", "to": 2})),
+        ("routing.toolpath.move", json!({"toolpath": "A", "to": -1})),
+        ("routing.toolpath.move", json!({"toolpath": "A", "to": 0.5})),
+        ("routing.toolpath.move", json!({"toolpath": "A", "to": "first"})),
+        ("routing.toolpath.delete", json!({})),
+        ("routing.toolpath.delete", json!({"toolpath": [1]})),
+        ("routing.toolpath.delete", json!({"toolpath": 99999})),
+        ("routing.toolpath.delete", json!({"toolpath": "A", "bogus": 1})),
+    ] {
+        refuse(&mut s, cmd, p);
+    }
+}

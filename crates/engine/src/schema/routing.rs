@@ -1452,6 +1452,44 @@ pub struct GcodeExport {
     pub warnings: Vec<String>,
 }
 
+/// Parameters for `routing.toolpath.rename`.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathRenameParams {
+    /// The toolpath: its id, or its id or name as a string.
+    #[schemars(schema_with = "toolpath_key_schema")]
+    pub toolpath: serde_json::Value,
+    /// Its new name: no other toolpath's, in any case; at most 100 characters.
+    pub name: String,
+}
+
+/// Parameters for `routing.toolpath.move`.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathMoveParams {
+    /// The toolpath: its id, or its id or name as a string.
+    #[schemars(schema_with = "toolpath_key_schema")]
+    pub toolpath: serde_json::Value,
+    /// Its new place in the cutting order, from 0 (first) to the number of toolpaths less one.
+    pub to: u32,
+}
+
+/// Parameters for `routing.toolpath.delete`.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathDeleteParams {
+    /// The toolpath: its id, or its id or name as a string.
+    #[schemars(schema_with = "toolpath_key_schema")]
+    pub toolpath: serde_json::Value,
+}
+
+/// The job's toolpaths after a move or a delete.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ToolpathList {
+    /// The toolpaths, in cutting order, as `routing.list` gives them.
+    pub toolpaths: Vec<ToolpathEntry>,
+}
+
 /// Parameters for `routing.toolpath.paths`: the toolpath to compute now.
 #[derive(Debug, Deserialize, JsonSchema, Default)]
 #[schemars(deny_unknown_fields)]
