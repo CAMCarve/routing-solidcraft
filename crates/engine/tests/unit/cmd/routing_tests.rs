@@ -356,6 +356,7 @@ fn list_reports_toolpaths_in_order_with_their_state() {
     let setup = Setup { material_name: Some("MDF".into()), ..Default::default() };
     let mk = |id: u64, name: &str, sources: Vec<SourceRef>| ToolpathDef {
         enabled: true,
+        side: Default::default(),
         id: ToolpathId(id),
         name: name.into(),
         sources,
@@ -366,11 +367,11 @@ fn list_reports_toolpaths_in_order_with_their_state() {
     let fresh = mk(1, "Fresh profile", vec![]);
     // Up to date: the fingerprint saved is of exactly these inputs.
     let mut done = mk(2, "Computed profile", vec![]);
-    done.inputs = Some(fingerprint(&solidcraft_doc::ModelState::default(), &setup, &done).unwrap());
+    done.inputs = Some(fingerprint(&solidcraft_doc::ModelState::default(), &[], &setup, &done).unwrap());
     // Stale: its fingerprint was taken from a setup this design no longer holds.
     let mut stale = mk(3, "Stale profile", vec![]);
     let other = Setup { material_name: Some("Ply".into()), ..Default::default() };
-    stale.inputs = Some(fingerprint(&solidcraft_doc::ModelState::default(), &other, &stale).unwrap());
+    stale.inputs = Some(fingerprint(&solidcraft_doc::ModelState::default(), &[], &other, &stale).unwrap());
     // A lost source: needs attention, with why.
     let lost = mk(4, "Lost body", vec![SourceRef::Body { name: "gone".into(), seen_pieces: Vec::new() }]);
 
@@ -1278,6 +1279,7 @@ fn toolpath_sources_are_checked_before_anything_is_saved() {
         let doc = Arc::make_mut(&mut s.doc);
         doc.routing.as_mut().unwrap().job.toolpaths.push(ToolpathDef {
             enabled: true,
+            side: Default::default(),
             id: ToolpathId(78),
             name: "Ghost".into(),
             sources: vec![SourceRef::Profiles { sketch: 999999, loops: vec![] }],
@@ -1291,16 +1293,17 @@ fn toolpath_sources_are_checked_before_anything_is_saved() {
     };
     assert!(msg.contains("gone"), "{msg}");
 
-    // A kind not computed yet: refused by name, never a panic (a design file can hold one).
+    // A file's toolpath whose source is not what its kind cuts (a picture's relief naming a
+    // sketch): refused with what it cuts, never a panic.
     {
         let doc = Arc::make_mut(&mut s.doc);
         doc.routing.as_mut().unwrap().job.toolpaths.push(ToolpathDef {
             enabled: true,
+            side: Default::default(),
             id: ToolpathId(77),
             name: "Rough".into(),
             sources: vec![SourceRef::Profiles { sketch, loops: vec![] }],
             inputs: None,
-            // Made from an image: the image kinds are not computed yet (a body's 3D roughing is).
             kind: Kind::Roughing3d(solidcraft_feature_routing::RoughParams {
                 image: Some(Default::default()),
                 ..solidcraft_feature_routing::RoughParams::default()
@@ -1311,7 +1314,7 @@ fn toolpath_sources_are_checked_before_anything_is_saved() {
     let crate::EngineError::BadParams { msg, .. } = &err else {
         panic!("{err}");
     };
-    assert!(msg.contains("3D Roughing") && msg.contains("not computed yet"), "{msg}");
+    assert!(msg.contains("3D Roughing") && msg.contains("one canvas"), "{msg}");
 }
 
 #[test]
@@ -1413,6 +1416,7 @@ fn a_job_refuses_toolpaths_past_the_most_it_keeps() {
         for k in 0..MAX_TOOLPATHS {
             routing.job.toolpaths.push(ToolpathDef {
                 enabled: true,
+                side: Default::default(),
                 id: ToolpathId((k + 1) as u64),
                 name: format!("Filled {}", k + 1),
                 sources: vec![],
@@ -1935,11 +1939,12 @@ fn export_gcode_refuses_what_it_cannot_write() {
     let (mut s, sketch) = routed_session();
     run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 3.0}));
     refuse(&mut s, "routing.export_gcode", json!({}));
-    // A double-sided job, until its second side is placed.
+    // A toolpath on side 2 of a single-sided job: it would be cut on the wrong face.
     let mut s = export_session();
-    run(&mut s, "routing.job_setup", json!({"job_type": "double_sided"}));
+    let outline = outline_id(&mut s);
+    run(&mut s, "routing.toolpath.profile", json!({"id": outline, "material_side": 2}));
     refuse(&mut s, "routing.export_gcode", json!({}));
-    run(&mut s, "routing.job_setup", json!({"job_type": "single_sided"}));
+    run(&mut s, "routing.toolpath.profile", json!({"id": outline, "material_side": 1}));
     for p in [
         json!({"toolpaths": []}),
         json!({"toolpaths": ["Missing"]}),
@@ -2123,6 +2128,7 @@ fn regenerate_skips_a_toolpath_whose_source_needs_attention() {
         let doc = Arc::make_mut(&mut s.doc);
         doc.routing.as_mut().unwrap().job.toolpaths.push(ToolpathDef {
             enabled: true,
+            side: Default::default(),
             id: ToolpathId(78),
             name: "Ghost".into(),
             sources: vec![SourceRef::Profiles { sketch: 999999, loops: vec![] }],
@@ -2453,4 +2459,277 @@ fn hostile_3d_params_never_panic() {
             assert_eq!(serde_json::to_string(&*s.doc).expect("the design serializes"), before, "{cmd} {bad}");
         }
     }
+}
+
+/// A picture for the image toolpaths: 40 × 20 pixels, its left half black and its right half
+/// white, as a PNG file for `canvas.insert`.
+fn half_black() -> String {
+    let img = image::RgbaImage::from_fn(40, 20, |x, _| if x < 20 { image::Rgba([0, 0, 0, 255]) } else { image::Rgba([255, 255, 255, 255]) });
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    crate::tests::image_file(&out.into_inner())
+}
+
+/// The block session with the half-black picture as a canvas and a 60° V-bit; the canvas's id
+/// comes back with it.
+fn picture_session() -> (Session, u64) {
+    let mut s = block_session();
+    run(&mut s, "routing.tool.add", json!({"name": "V", "kind": "v_bit", "diameter": 12.0, "angle_deg": 60.0, "pass_depth": 10.0}));
+    let placed = run(&mut s, "canvas.insert", json!({"path": half_black(), "plane": "XY", "width": 40, "name": "Picture"}));
+    let id = placed["canvas"].as_u64().unwrap_or_else(|| panic!("canvas.insert gives the canvas's id: {placed}"));
+    (s, id)
+}
+
+fn picture(id: u64) -> Value {
+    json!([{"type": "canvas", "canvas": id}])
+}
+
+/// The picture as a 3 mm relief, 40 mm wide at the origin (so 20 mm tall): the ball finishes the
+/// white half at the material top and the black half 3 mm down, the stock round it at the
+/// relief's floor; roughing clears the black half in levels and leaves the white half uncut.
+/// Regeneration computes it on its worker from the same picture.
+#[test]
+fn an_image_relief_carves_black_deep_and_leaves_white_at_the_top() {
+    let (mut s, id) = picture_session();
+    let image = json!({"width": 40, "x": 0, "y": 0, "depth": 3});
+    let op =
+        computed_op(&mut s, "routing.toolpath.finishing_3d", json!({"tool": "Ball", "sources": picture(id), "image": image, "resolution": 0.25}));
+    let (_, _, _, _, lo, hi) = extents(&op);
+    assert!(hi.abs() < 0.02, "white is the material top: {hi}");
+    assert!((lo + 3.0).abs() < 0.02, "black is the relief's depth down: {lo}");
+    let points = cut_points(&op);
+    let inside = |p: &[f64; 3], x0: f64, x1: f64| (x0..=x1).contains(&p[0]) && (4.0..16.0).contains(&p[1]);
+    // The lines are simplified, so a flat stretch is one segment, from the picture's edge (the
+    // lines end there, as upstream's did: an image's map has no border) to the step between the
+    // halves. The step is the ball's way up: white reaches a pixel into black (the relief keeps
+    // the brightest pixel within reach, so thin ridges stay) and the ball's edge meets it first.
+    let white: Vec<f64> = points.iter().filter(|p| inside(p, 18.7, 40.0)).map(|p| p[2]).collect();
+    let black: Vec<f64> = points.iter().filter(|p| inside(p, 0.0, 17.0)).map(|p| p[2]).collect();
+    assert!(!white.is_empty() && white.iter().all(|z| z.abs() < 0.02), "the white half at the top: {white:?}");
+    assert!(!black.is_empty() && black.iter().all(|z| (z + 3.0).abs() < 0.02), "the black half 3 mm down: {black:?}");
+
+    let op = computed_op(&mut s, "routing.toolpath.roughing_3d", json!({"tool": "Flat", "sources": picture(id), "image": image, "resolution": 0.25}));
+    let points = cut_points(&op);
+    let lowest = points.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+    assert!((-3.0 - 1e-6..-2.0).contains(&lowest), "levels down to the relief's floor, its allowance kept: {lowest}");
+    assert!(points.iter().filter(|p| inside(p, 24.0, 38.0)).all(|p| p[2] > -0.01), "the white half is left uncut");
+
+    let r = run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!(r["adopted"].as_array().map(Vec::len), Some(2), "both computed on the worker: {r}");
+    assert!(r["failed"].as_array().is_some_and(Vec::is_empty), "{r}");
+}
+
+/// Photo V-carve cuts one groove a millimetre, each as deep as the picture is dark: 20 grooves
+/// across the 20 mm picture, 1.5 mm deep over the black half, lifting over the white half.
+#[test]
+fn photo_vcarve_grooves_follow_the_dark() {
+    let (mut s, id) = picture_session();
+    let op = computed_op(
+        &mut s,
+        "routing.toolpath.photo_vcarve",
+        json!({"tool": "V", "sources": picture(id), "width": 40, "line_spacing": 1.0, "max_depth": 1.5}),
+    );
+    let points = cut_points(&op);
+    let lowest = points.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+    assert!((lowest + 1.5).abs() < 1e-6, "black carves the full depth: {lowest}");
+    let mut grooves: Vec<i64> = points.iter().filter(|p| p[2] < -1.4).map(|p| (p[1] * 1000.0).round() as i64).collect();
+    grooves.sort_unstable();
+    grooves.dedup();
+    assert_eq!(grooves.len(), 20, "one groove a millimetre: {grooves:?}");
+    assert!(points.iter().filter(|p| p[0] > 22.0).all(|p| p[2] > -0.01), "nothing cut over the white half");
+}
+
+/// An image toolpath cuts one canvas, and only an image toolpath cuts one; a placement is for a
+/// picture, not a body; a canvas deleted afterwards makes the toolpath need its source again.
+#[test]
+fn an_image_toolpath_cuts_one_canvas_and_only_it_does() {
+    let (mut s, id) = picture_session();
+    let refused =
+        |s: &mut Session, cmd: &str, p: Value| s.execute(cmd, &p).err().map(|e| e.to_string()).unwrap_or_else(|| panic!("{cmd} {p} is refused"));
+    let why = refused(&mut s, "routing.toolpath.photo_vcarve", json!({"tool": "V", "sources": block()}));
+    assert!(why.contains("`canvas` source"), "{why}");
+    let why = refused(&mut s, "routing.toolpath.profile", json!({"tool": "Flat", "sources": picture(id)}));
+    assert!(why.contains("canvas"), "{why}");
+    let why = refused(&mut s, "routing.toolpath.roughing_3d", json!({"tool": "Flat", "sources": block(), "image": {"depth": 2}}));
+    assert!(why.contains("`image`"), "{why}");
+    let why = refused(&mut s, "routing.toolpath.photo_vcarve", json!({"tool": "V", "sources": picture(id + 1000)}));
+    assert!(why.contains(&format!("canvas {}", id + 1000)), "{why}");
+    let why = refused(
+        &mut s,
+        "routing.toolpath.finishing_3d",
+        json!({"tool": "Ball", "sources": [{"type": "canvas", "canvas": id}, {"type": "body", "name": "Block"}]}),
+    );
+    assert!(why.contains("one `canvas` source"), "{why}");
+
+    // A 3D toolpath moved from its picture to a body drops the picture and cuts the body.
+    let made = run(&mut s, "routing.toolpath.finishing_3d", json!({"tool": "Ball", "sources": picture(id), "resolution": 0.5}));
+    let tp = made["toolpath"]["id"].clone();
+    run(&mut s, "routing.toolpath.finishing_3d", json!({"id": tp, "sources": block()}));
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": tp}));
+    let (x0, x1, ..) = extents(&paths["ops"][0]);
+    assert!(x0 < 0.0 && x1 > 40.0, "the block's raster: {x0}..{x1}");
+
+    let photo = run(&mut s, "routing.toolpath.photo_vcarve", json!({"tool": "V", "sources": picture(id)}));
+    run(&mut s, "canvas.delete", json!({"canvas": id}));
+    let why = refused(&mut s, "routing.toolpath.paths", json!({"toolpath": photo["toolpath"]["id"]}));
+    assert!(why.contains(&format!("canvas {id}")) && why.contains("gone"), "{why}");
+}
+
+#[test]
+fn hostile_image_params_never_panic() {
+    let (mut s, id) = picture_session();
+    for (cmd, tool, bad) in [
+        ("routing.toolpath.roughing_3d", "Flat", json!({"image": {"width": 0}})),
+        ("routing.toolpath.roughing_3d", "Flat", json!({"image": {"width": -5}})),
+        ("routing.toolpath.roughing_3d", "Flat", json!({"image": {"depth": 0}})),
+        ("routing.toolpath.roughing_3d", "Flat", json!({"image": {"depth": 1e9}})),
+        ("routing.toolpath.roughing_3d", "Flat", json!({"image": {"x": 1e308, "width": 1e308}})),
+        ("routing.toolpath.roughing_3d", "Flat", json!({"image": {"widht": 10}})),
+        ("routing.toolpath.roughing_3d", "Flat", json!({"image": "big"})),
+        ("routing.toolpath.finishing_3d", "Ball", json!({"image": {"invert": "yes"}})),
+        ("routing.toolpath.finishing_3d", "Ball", json!({"image": null})),
+        ("routing.toolpath.finishing_3d", "Ball", json!({"top_offset": -1.0})),
+        ("routing.toolpath.photo_vcarve", "V", json!({"line_spacing": 0.0})),
+        ("routing.toolpath.photo_vcarve", "V", json!({"line_spacing": 1e-9})),
+        ("routing.toolpath.photo_vcarve", "V", json!({"min_depth": 5.0, "max_depth": 1.0})),
+        ("routing.toolpath.photo_vcarve", "V", json!({"lift_length": "far"})),
+        ("routing.toolpath.photo_vcarve", "V", json!({"direction": "z"})),
+        ("routing.toolpath.photo_vcarve", "V", json!({"width": 1e308})),
+        ("routing.toolpath.photo_vcarve", "Flat", json!({})),
+    ] {
+        let before = serde_json::to_string(&*s.doc).expect("the design serializes");
+        let mut p = json!({"tool": tool, "sources": picture(id)});
+        for (k, v) in bad.as_object().expect("an object") {
+            p[k] = v.clone();
+        }
+        // Taken: computing it answers or refuses, never panics; then undone.
+        if let Ok(made) = s.execute(cmd, &p) {
+            let _ = s.execute("routing.toolpath.paths", &json!({"toolpath": made["toolpath"]["id"]}));
+            s.execute("edit.undo", &json!({})).expect("undo");
+        }
+        assert_eq!(serde_json::to_string(&*s.doc).expect("the design serializes"), before, "{cmd} {bad}");
+    }
+}
+
+/// A double-sided 100 × 50 × 18 sheet (turned end over end): a Bit and a thread mill, a 40 × 10
+/// rectangle at (10, 10) and a Ø10 hole at (75, 25).
+fn two_sided_session() -> (Session, u64, u64) {
+    let mut s = crate::session();
+    run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "job_type": "double_sided"}));
+    run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 3.175, "pass_depth": 3.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "TM", "kind": "thread_mill", "diameter": 4.0}));
+    let part = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Part"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [10, 10], "p1": [50, 20]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let hole = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Hole"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.circle.center", json!({"center": [75, 25], "radius": 5}));
+    run(&mut s, "sketch.finish", json!({}));
+    (s, part, hole)
+}
+
+/// Twice the signed area the cut's XY points sweep (the shoelace sum): positive when the cut
+/// goes anticlockwise seen from above the face being cut.
+fn turning(points: &[[f64; 3]]) -> f64 {
+    points.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum()
+}
+
+/// The export session's profile toolpath's id.
+fn outline_id(s: &mut Session) -> Value {
+    let list = run(s, "routing.list", json!({}));
+    list["toolpaths"].as_array().and_then(|t| t.iter().find(|t| t["name"] == "Outline")).map(|t| t["id"].clone()).expect("the Outline toolpath")
+}
+
+/// The arc words a program cuts with, in order: G2 (clockwise) or G3 (anticlockwise).
+fn arc_words(gcode: &str) -> Vec<&str> {
+    gcode.lines().filter_map(|l| l.split_whitespace().next()).filter(|w| matches!(*w, "G2" | "G02" | "G3" | "G03")).collect()
+}
+
+/// The G-code of the exported file whose name starts with `prefix`.
+fn file_gcode(r: &Value, prefix: &str) -> String {
+    let files = r["files"].as_array().unwrap_or_else(|| panic!("files: {r}"));
+    let f = files.iter().find(|f| f["name"].as_str().is_some_and(|n| n.starts_with(prefix))).unwrap_or_else(|| panic!("no {prefix} file: {r}"));
+    f["gcode"].as_str().unwrap().to_string()
+}
+
+/// The same outside profile on side 1 and on side 2: side 2 shows where it was drawn, and is
+/// cut where the machine sees it once the sheet is turned end over end — Y mirrored about the
+/// sheet's middle (25), X kept — going round the same way as side 1's, so a climb cut stays
+/// climb on the turned sheet. A thread milled on side 2 keeps its hand the same way.
+#[test]
+fn a_side_2_toolpath_is_cut_turned_over_and_keeps_its_direction() {
+    let (mut s, part, hole) = two_sided_session();
+    let profile = |side: u8, name: &str| json!({"name": name, "tool": "Bit", "sources": all_profiles(part), "depth": 3.0, "ramp_angle_deg": 0.0, "material_side": side});
+    let top = run(&mut s, "routing.toolpath.profile", profile(1, "Top"));
+    let bottom = run(&mut s, "routing.toolpath.profile", profile(2, "Bottom"));
+    assert_eq!(bottom["toolpath"]["material_side"], 2, "{bottom}");
+    let shown = |s: &mut Session, made: &Value| {
+        let paths = run(s, "routing.toolpath.paths", json!({"toolpath": made["toolpath"]["id"]}));
+        extents(&paths["ops"][0])
+    };
+    let (a, b) = (shown(&mut s, &top), shown(&mut s, &bottom));
+    assert!([a.0 - b.0, a.1 - b.1, a.2 - b.2, a.3 - b.3].iter().all(|d| d.abs() < 1e-9), "side 2 is shown where it was drawn: {a:?} vs {b:?}");
+
+    let r = run(&mut s, "routing.export_gcode", json!({}));
+    let one: Vec<[f64; 3]> = g1_points(&file_gcode(&r, "side 1 - ")).into_iter().filter(|p| p[2] < -2.9).collect();
+    let two: Vec<[f64; 3]> = g1_points(&file_gcode(&r, "side 2 - ")).into_iter().filter(|p| p[2] < -2.9).collect();
+    let span = |pts: &[[f64; 3]], i: usize| pts.iter().map(|p| p[i]).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    let r_tool = 3.175 / 2.0;
+    let ((y0, y1), (v0, v1)) = (span(&one, 1), span(&two, 1));
+    assert!((y0 - (10.0 - r_tool)).abs() < 1e-3 && (y1 - (20.0 + r_tool)).abs() < 1e-3, "side 1 as drawn: {y0}..{y1}");
+    assert!((v0 - (30.0 - r_tool)).abs() < 1e-3 && (v1 - (40.0 + r_tool)).abs() < 1e-3, "side 2 mirrored about Y 25: {v0}..{v1}");
+    assert_eq!(span(&one, 0), span(&two, 0), "X kept");
+    let (t1, t2) = (turning(&one), turning(&two));
+    assert!(t1.abs() > 1.0 && t1.signum() == t2.signum(), "both sides go round the same way: {t1} and {t2}");
+
+    // A thread: side 2's helix turns the same way as side 1's on the machine, so it is the
+    // same hand.
+    let mut s = two_sided_session().0;
+    let thread = |side: u8, name: &str| json!({"name": name, "tool": "TM", "sources": all_profiles(hole), "pitch": 1.0, "length": 3.0, "radial_passes": 1, "material_side": side});
+    run(&mut s, "routing.toolpath.thread_mill", thread(1, "Thread up"));
+    run(&mut s, "routing.toolpath.thread_mill", thread(2, "Thread down"));
+    let r = run(&mut s, "routing.export_gcode", json!({}));
+    let (g1, g2) = (file_gcode(&r, "side 1 - "), file_gcode(&r, "side 2 - "));
+    let (one, two) = (g1_points(&g1), g1_points(&g2));
+    // The hole's centre is on the line the sheet turns about (Y 25): the same place on both
+    // sides, so only the hand can tell them apart.
+    let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6;
+    assert!(near(span(&one, 1), span(&two, 1)) && near(span(&one, 0), span(&two, 0)), "the same hole");
+    // The helix is written as arcs: the same arc words, so the same way round, at the same
+    // depths: the same hand.
+    let (a1, a2) = (arc_words(&g1), arc_words(&g2));
+    assert!(!a1.is_empty() && a1 == a2, "the same hand: {a1:?} and {a2:?}");
+}
+
+/// The side is checked as it is written, shown in the list, an input of the fingerprint, and a
+/// side-2 toolpath is refused by an export that has only side 1.
+#[test]
+fn a_toolpaths_side_is_one_or_two_and_needs_a_double_sided_job() {
+    let (mut s, part, _) = two_sided_session();
+    for bad in [json!(0), json!(3), json!("two"), json!(1.5), json!(-1)] {
+        refuse(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(part), "material_side": bad}));
+    }
+    let made = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(part), "depth": 3.0}));
+    assert_eq!(made["toolpath"]["material_side"], 1, "side 1 unless put on side 2");
+    let id = made["toolpath"]["id"].clone();
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    let state = |s: &mut Session| run(s, "routing.list", json!({}))["toolpaths"][0]["state"].clone();
+    assert_eq!(state(&mut s), "up_to_date");
+    run(&mut s, "routing.toolpath.profile", json!({"id": id, "material_side": 2}));
+    assert_eq!(state(&mut s), "stale", "moved to side 2: computed again, turned over");
+    // An update that does not name the side keeps it, and a toolpath turned off stays off.
+    run(&mut s, "routing.toolpath.enable", json!({"toolpath": id, "enabled": false}));
+    let saved = |s: &Session| serde_json::to_value(&s.doc.routing.as_ref().expect("a routing job").job.toolpaths[0]).expect("a toolpath saves");
+    let before = saved(&s);
+    let kept = run(&mut s, "routing.toolpath.profile", json!({"id": id, "depth": 4.0}));
+    assert_eq!((kept["toolpath"]["material_side"].clone(), kept["toolpath"]["enabled"].clone()), (json!(2), json!(false)));
+    // Only the depth changed in what the design saves, and the toolpath stays out of the export.
+    let mut expected = before;
+    expected["depth"] = json!(4.0);
+    assert_eq!(saved(&s), expected);
+    let why = s.execute("routing.export_gcode", &json!({})).err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(why.contains("every toolpath is off"), "{why}");
+    run(&mut s, "routing.toolpath.enable", json!({"toolpath": id, "enabled": true}));
+    run(&mut s, "routing.job_setup", json!({"job_type": "single_sided"}));
+    let why = s.execute("routing.export_gcode", &json!({})).err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(why.contains("cuts side 2"), "{why}");
 }

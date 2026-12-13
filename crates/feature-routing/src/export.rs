@@ -22,8 +22,10 @@
 //!   `crates/io` (D3) and lands with P4.5's command.
 //! - `stored_job` and `job_ops` (plugin metadata reads and the host recompute) are not ported:
 //!   the export command reads the design's toolpaths and computes them itself (P4.5).
-//!   [`export_files`] is upstream's `export_files` and `side_ops` for a single-sided job; a
-//!   double-sided job is refused until its second side's placement is ported. Its file titles
+//!   [`export_files`] is upstream's `export_files` and `side_ops`, both sides: a side-2
+//!   toolpath arrives already turned over (its sources are mirrored before it is computed, the
+//!   decision of 2026-12-13), so [`place_side`] only moves it, where upstream's mirrored it
+//!   there. Its file titles
 //!   drop upstream's "Carvepath: " prefix (the writer's header already names the program that
 //!   made the file). `program`'s laser branch, `material_note` and `lasers_within` stay for P8
 //!   (the laser writer).
@@ -152,11 +154,18 @@ fn file_safe(s: &str) -> String {
     if t.is_empty() { "toolpath".into() } else { t.chars().take(120).collect() }
 }
 
-/// Moves operations from design coordinates to the machine's: X0 Y0 at the Job Setup's datum,
-/// Z0 on the face it names (upstream's `place_side` for side 1). The shift is solidcore's.
+/// Moves side-1 operations from design coordinates to the machine's (upstream's `place`).
 pub fn place(ops: &mut [Op], job: &JobSetup) {
+    place_side(ops, job, Side::One);
+}
+
+/// Moves one side's operations from design coordinates to the machine's: X0 Y0 at the Job
+/// Setup's datum, Z0 on the face it names for that side (upstream's `place_side`). Side 2's
+/// operations were computed turned over, so they are moved here, not mirrored. The shift is
+/// solidcore's.
+pub fn place_side(ops: &mut [Op], job: &JobSetup, side: Side) {
     let origin = job.origin();
-    let by = Vec3::new(-origin.x, -origin.y, job.z_shift_for(Side::One));
+    let by = Vec3::new(-origin.x, -origin.y, job.z_shift_for(side));
     for op in ops {
         op.toolpath.shift(by);
     }
@@ -174,13 +183,15 @@ pub struct ExportFile {
     pub gcode: String,
 }
 
-/// A job's G-code files: `ops` (each with its toolpath's name, in cutting order, in design
-/// coordinates) checked against the tools and the material, placed on the machine, split into
-/// files as `split` says and written for the Machine Setup's controller. Returns the files and
-/// the warnings, which also open the first file as comments (upstream's `export_files` and
-/// `side_ops`, single-sided).
+/// A job's G-code files: `ops` (each with its toolpath's name and side, in cutting order, in
+/// design coordinates, side 2's turned over) checked against the tools and the material, placed
+/// on the machine, split into files as `split` says and written for the Machine Setup's
+/// controller, side 1's files then side 2's on a double-sided job. Returns the files and the
+/// warnings, each side's also opening its first file as comments (upstream's `export_files` and
+/// `side_ops`). A side-2 toolpath in a single-sided job is refused: it would be cut on the wrong
+/// face.
 pub fn export_files(
-    ops: Vec<(String, Op)>,
+    ops: Vec<(String, Op, Side)>,
     setup: &Setup,
     split: Split,
     job_name: &str,
@@ -190,30 +201,44 @@ pub fn export_files(
     let Some(job) = &setup.job else {
         return err("this design has no Job Setup: set the material's size and where X0 Y0 is (Job Setup), then export");
     };
-    if job.double_sided() {
-        return err("exporting a double-sided job is not available yet: set the Job Setup's job type to single sided to export its toolpaths");
-    }
     if ops.is_empty() {
         return err("nothing to write: no toolpaths to export");
     }
-    let (names, mut ops): (Vec<String>, Vec<Op>) = ops.into_iter().unzip();
-    let mut warnings = check_tools(&ops);
-    warnings.extend(check_against(&ops, job));
-    place(&mut ops, job);
-    let post = Post::for_side(setup, MachineSetup::default().safe_z, Side::One);
+    let double = job.double_sided();
+    if !double && let Some((name, ..)) = ops.iter().find(|(_, _, side)| *side == Side::Two) {
+        return err(format!(
+            "{name} cuts side 2, but the job is single sided: make the Job Setup's job type double sided, or put the toolpath on side 1"
+        ));
+    }
+    let sides: &[Side] = if double { &[Side::One, Side::Two] } else { &[Side::One] };
     let extension = setup.machine_or_default().dialect.syntax().extension;
-    let keyed: Vec<(&str, String, bool)> = ops.iter().zip(&names).map(|(o, n)| (n.as_str(), o.tool.name(), false)).collect();
-    let plan = file_plan(&keyed, split, job_name, numbered && split != Split::Job, None, extension);
-    let count = plan.len();
-    let notes: Vec<String> = warnings.iter().map(|w| format!("WARNING: {w}")).collect();
-    let mut files = Vec::with_capacity(count);
-    for (k, (name, holds, run)) in plan.into_iter().enumerate() {
-        let part: Vec<Op> = run.iter().filter_map(|&i| ops.get(i).cloned()).collect();
-        let title = if count > 1 { format!("{holds}, file {} of {count}", k + 1) } else { holds.clone() };
-        // The warnings go in the first file.
-        let these: &[String] = if k == 0 { &notes } else { &[] };
-        let gcode = job_gcode_notes(&part, &title, &post, None, these)?;
-        files.push(ExportFile { name, holds, gcode });
+    let mut files = Vec::new();
+    let mut warnings = Vec::new();
+    for &side in sides {
+        let (names, mut mine): (Vec<String>, Vec<Op>) = ops.iter().filter(|(_, _, s)| *s == side).map(|(n, o, _)| (n.clone(), o.clone())).unzip();
+        let mut these = check_tools(&mine);
+        these.extend(check_against(&mine, job));
+        place_side(&mut mine, job, side);
+        let post = Post::for_side(setup, MachineSetup::default().safe_z, side);
+        let keyed: Vec<(&str, String, bool)> = mine.iter().zip(&names).map(|(o, n)| (n.as_str(), o.tool.name(), false)).collect();
+        let plan = file_plan(&keyed, split, job_name, numbered && split != Split::Job, double.then_some(side), extension);
+        let count = plan.len();
+        let notes: Vec<String> = these.iter().map(|w| format!("WARNING: {w}")).collect();
+        for (k, (name, holds, run)) in plan.into_iter().enumerate() {
+            let part: Vec<Op> = run.iter().filter_map(|&i| mine.get(i).cloned()).collect();
+            let mut title = holds.clone();
+            if double {
+                title.push_str(if side == Side::Two { ", side 2 (turned over)" } else { ", side 1" });
+            }
+            if count > 1 {
+                title.push_str(&format!(", file {} of {count}", k + 1));
+            }
+            // The side's warnings go in its first file.
+            let notes: &[String] = if k == 0 { &notes } else { &[] };
+            let gcode = job_gcode_notes(&part, &title, &post, None, notes)?;
+            files.push(ExportFile { name, holds, gcode });
+        }
+        warnings.extend(these);
     }
     Ok((files, warnings))
 }
@@ -258,17 +283,44 @@ mod tests {
     }
 
     #[test]
-    fn export_files_needs_a_single_sided_job_and_something_to_cut() {
+    fn export_files_needs_a_job_and_something_to_cut() {
         let job = JobSetup { width: 100.0, height: 50.0, thickness: 18.0, ..JobSetup::default() };
         let setup = Setup { job: Some(job), ..Setup::default() };
-        let one = || vec![("A".to_string(), op_at("A", Vec3::new(5.0, 5.0, -1.0)))];
+        let one = || vec![("A".to_string(), op_at("A", Vec3::new(5.0, 5.0, -1.0)), Side::One)];
         let (files, warnings) = export_files(one(), &setup, Split::Toolpath, "Job", true).unwrap();
         assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["A.nc"]);
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!(export_files(Vec::new(), &setup, Split::Toolpath, "Job", true).is_err());
         assert!(export_files(one(), &Setup::default(), Split::Toolpath, "Job", true).is_err());
-        let double = Setup { job: Some(JobSetup { job_type: JobType::DoubleSided, ..job }), ..Setup::default() };
-        assert!(export_files(one(), &double, Split::Toolpath, "Job", true).is_err());
+        // A side-2 toolpath in a single-sided job would be cut on the wrong face: refused by name.
+        let two = vec![("B".to_string(), op_at("B", Vec3::new(5.0, 5.0, -1.0)), Side::Two)];
+        let why = export_files(two, &setup, Split::Toolpath, "Job", true).unwrap_err().0;
+        assert!(why.contains("B cuts side 2"), "{why}");
+    }
+
+    /// A double-sided job writes side 1's files, then side 2's, each named and titled for its
+    /// side. With Z0 kept on side 1's face (on the surface), side 2's Z is measured from the face
+    /// now underneath: 18 mm up. Its XY are only moved, never mirrored again: the sources were
+    /// turned over before it was computed.
+    #[test]
+    fn a_double_sided_job_writes_each_side_in_turn() {
+        let job =
+            JobSetup { job_type: JobType::DoubleSided, width: 100.0, height: 50.0, thickness: 18.0, zero_same_side: true, ..JobSetup::default() };
+        let setup = Setup { job: Some(job), ..Setup::default() };
+        let ops = vec![
+            ("Top".to_string(), op_at("Top", Vec3::new(5.0, 5.0, -1.0)), Side::One),
+            ("Bottom".to_string(), op_at("Bottom", Vec3::new(5.0, 45.0, -2.0)), Side::Two),
+        ];
+        let (files, _) = export_files(ops, &setup, Split::Toolpath, "Job", true).unwrap();
+        assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["side 1 - Top.nc", "side 2 - Bottom.nc"]);
+        // Comments lose their brackets: "side 2 (turned over)" reads "side 2 turned over".
+        assert!(files[0].gcode.contains("Top, side 1") && files[1].gcode.contains("Bottom, side 2 turned over"), "{files:?}");
+        assert!(files[0].gcode.contains("X5") && files[0].gcode.contains("Z-1"), "{}", files[0].gcode);
+        assert!(files[1].gcode.contains("Y45") && files[1].gcode.contains("Z16"), "{}", files[1].gcode);
+        // Only side 2 has toolpaths: only its file.
+        let ops = vec![("Bottom".to_string(), op_at("Bottom", Vec3::new(5.0, 45.0, -2.0)), Side::Two)];
+        let (files, _) = export_files(ops, &setup, Split::Toolpath, "Job", true).unwrap();
+        assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["side 2 - Bottom.nc"]);
     }
 
     #[test]

@@ -190,6 +190,35 @@ pub(crate) fn shown_picture(bytes: &[u8], orientation: u8, limits: image::Limits
     Ok(img)
 }
 
+/// A canvas's picture in gray, as the canvas shows it ([`shown_picture`]), for the routing image
+/// toolpaths: width, height, and the pixels row by row from the top, each its luminance (0.299
+/// red, 0.587 green, 0.114 blue) times its opacity on 0 to 65535, so a transparent pixel is black,
+/// the background (Carvepath's `Gray::decode`, `crates/engine/src/image.rs` at `78e6a0c`). A
+/// 16-bit picture keeps its depth. At most [`MAX_PIXELS`] are read, as tracing reads; the error
+/// says why a picture could not be.
+pub fn canvas_gray(canvas: &Canvas) -> std::result::Result<(usize, usize, Vec<u16>), String> {
+    let bytes = canvas.bytes();
+    let (_, [iw, ih]) = image_info(bytes).ok_or("only a PNG or JPEG canvas can be cut")?;
+    if u64::from(iw) * u64::from(ih) > MAX_PIXELS {
+        return Err(format!("the canvas picture is {iw} x {ih} pixels; at most 40 megapixels are read, so scale the picture down first"));
+    }
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_PIXELS * 8 + (1 << 20));
+    let img = shown_picture(bytes, canvas.orientation, limits).map_err(|e| format!("the canvas picture could not be read: {e}"))?;
+    let gray = |[r, g, b, a]: [f64; 4]| ((0.299 * r + 0.587 * g + 0.114 * b) * a * 65535.0).round().clamp(0.0, 65535.0) as u16;
+    let sixteen = img.color().bytes_per_pixel() > img.color().channel_count();
+    let (w, h, px): (u32, u32, Vec<u16>) = if sixteen {
+        let rgba = img.to_rgba16();
+        let px = rgba.pixels().map(|p| gray(p.0.map(|v| f64::from(v) / 65535.0))).collect();
+        (rgba.width(), rgba.height(), px)
+    } else {
+        let rgba = img.to_rgba8();
+        let px = rgba.pixels().map(|p| gray(p.0.map(|v| f64::from(v) / 255.0))).collect();
+        (rgba.width(), rgba.height(), px)
+    };
+    Ok((w as usize, h as usize, px))
+}
+
 fn resolution_params(p: &Value, cmd: &str) -> Result<u32> {
     match p.get("resolution") {
         None | Some(Value::Null) => Ok(WORK_RES),

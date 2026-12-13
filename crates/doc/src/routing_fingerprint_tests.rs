@@ -86,6 +86,7 @@ fn plate(doc: &mut Document) -> u64 {
 fn profile_toolpath(sketch: u64) -> ToolpathDef {
     ToolpathDef {
         enabled: true,
+        side: Default::default(),
         id: ToolpathId(1),
         name: "Profile 1".into(),
         sources: vec![SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]] }],
@@ -98,6 +99,7 @@ fn profile_toolpath(sketch: u64) -> ToolpathDef {
 fn rough_toolpath() -> ToolpathDef {
     ToolpathDef {
         enabled: true,
+        side: Default::default(),
         id: ToolpathId(2),
         name: "Roughing".into(),
         sources: vec![SourceRef::Body { name: "Plate".into(), seen_pieces: vec![] }],
@@ -113,7 +115,7 @@ fn setup() -> Setup {
 
 /// The toolpath's fingerprint as it stands now — what P4.4 saves when a computation finishes.
 fn computed(state: &ModelState, setup: &Setup, def: &ToolpathDef) -> Fingerprint {
-    fingerprint(state, setup, def).unwrap_or_else(|why| panic!("the fingerprint should compute: {why}"))
+    fingerprint(state, &[], setup, def).unwrap_or_else(|why| panic!("the fingerprint should compute: {why}"))
 }
 
 /// The toolpath with its fingerprint saved, as a computed toolpath is.
@@ -365,6 +367,7 @@ fn a_toolpath_without_sources_still_fingerprints_its_parameters() {
     // parameters, tool and the setups — and an edit to any of them stales it.
     let def = ToolpathDef {
         enabled: true,
+        side: Default::default(),
         id: ToolpathId(3),
         name: "Drill".into(),
         sources: vec![],
@@ -458,4 +461,42 @@ fn a_pocket_moved_to_its_mirror_position_makes_it_stale() {
     move_box_x(&mut doc, pockets[0], 75.0);
     let model = evaluated(&doc);
     assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &def), ToolpathState::Stale);
+}
+
+/// A canvas source counts through its picture: new bytes or a new orientation make the toolpath
+/// stale; moving, resizing or fading the canvas on the screen leaves it up to date (the toolpath
+/// places the picture itself). A deleted canvas cannot be fingerprinted, and says why.
+#[test]
+fn a_canvas_source_rides_the_fingerprint_by_its_picture() {
+    let (doc, _) = two_sketches();
+    let model = evaluated(&doc);
+    let picture = crate::canvas::Canvas {
+        id: 9,
+        name: "Picture".into(),
+        format: "png".into(),
+        data: b"first picture".into(),
+        pixels: [2, 1],
+        orientation: 1,
+        plane: PlaneRef::Origin { name: "XY".into() },
+        center: Vec2::new(0.0, 0.0),
+        width: 10.0,
+        angle: 0.0,
+        opacity: 1.0,
+        flip: false,
+        visible: true,
+        locked: false,
+        component: 0,
+        anchor: None,
+    };
+    let def = ToolpathDef { sources: vec![SourceRef::Canvas { canvas: 9 }], ..rough_toolpath() };
+    let at = |c: &crate::canvas::Canvas| fingerprint(&model.state(), std::slice::from_ref(c), &setup(), &def).unwrap();
+    let before = at(&picture);
+    let shown_elsewhere = crate::canvas::Canvas { center: Vec2::new(50.0, 20.0), width: 30.0, opacity: 0.2, ..picture.clone() };
+    assert_eq!(at(&shown_elsewhere), before, "where the canvas shows is the view's");
+    let new_bytes = crate::canvas::Canvas { data: b"second picture".into(), ..picture.clone() };
+    assert_ne!(at(&new_bytes), before, "a new picture is a new cut");
+    let turned = crate::canvas::Canvas { orientation: 6, ..picture.clone() };
+    assert_ne!(at(&turned), before, "a turned picture is a new cut");
+    let why = fingerprint(&model.state(), &[], &setup(), &def).unwrap_err();
+    assert!(why.contains("canvas 9"), "{why}");
 }

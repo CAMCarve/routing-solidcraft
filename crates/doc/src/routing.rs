@@ -104,6 +104,7 @@ mod tests {
         vec![
             ToolpathDef {
                 enabled: true,
+                side: Default::default(),
                 id: ToolpathId(1),
                 name: "Profile 1".into(),
                 sources: vec![],
@@ -112,6 +113,7 @@ mod tests {
             },
             ToolpathDef {
                 enabled: true,
+                side: Default::default(),
                 id: ToolpathId(2),
                 name: "Pocket 2".into(),
                 sources: vec![],
@@ -120,6 +122,7 @@ mod tests {
             },
             ToolpathDef {
                 enabled: true,
+                side: Default::default(),
                 id: ToolpathId(3),
                 name: "Drill 3".into(),
                 sources: vec![],
@@ -128,6 +131,7 @@ mod tests {
             },
             ToolpathDef {
                 enabled: true,
+                side: Default::default(),
                 id: ToolpathId(4),
                 name: "Chamfer 4".into(),
                 sources: vec![],
@@ -136,6 +140,7 @@ mod tests {
             },
             ToolpathDef {
                 enabled: true,
+                side: Default::default(),
                 id: ToolpathId(5),
                 name: "Inlay 5".into(),
                 sources: vec![],
@@ -150,6 +155,7 @@ mod tests {
             },
             ToolpathDef {
                 enabled: true,
+                side: Default::default(),
                 id: ToolpathId(6),
                 name: "Quick engrave 6".into(),
                 sources: vec![],
@@ -158,6 +164,7 @@ mod tests {
             },
             ToolpathDef {
                 enabled: true,
+                side: Default::default(),
                 id: ToolpathId(7),
                 name: "Fluting 7".into(),
                 sources: vec![],
@@ -166,6 +173,7 @@ mod tests {
             },
             ToolpathDef {
                 enabled: true,
+                side: Default::default(),
                 id: ToolpathId(8),
                 name: "Prism 8".into(),
                 sources: vec![],
@@ -174,6 +182,7 @@ mod tests {
             },
             ToolpathDef {
                 enabled: true,
+                side: Default::default(),
                 id: ToolpathId(9),
                 name: "Thread mill 9".into(),
                 sources: vec![],
@@ -182,6 +191,7 @@ mod tests {
             },
             ToolpathDef {
                 enabled: true,
+                side: Default::default(),
                 id: ToolpathId(10),
                 name: "V-carve 10".into(),
                 sources: vec![],
@@ -190,6 +200,7 @@ mod tests {
             },
             ToolpathDef {
                 enabled: true,
+                side: Default::default(),
                 id: ToolpathId(11),
                 name: "Roughing 11".into(),
                 sources: vec![],
@@ -198,6 +209,7 @@ mod tests {
             },
             ToolpathDef {
                 enabled: true,
+                side: Default::default(),
                 id: ToolpathId(12),
                 name: "Finishing 12".into(),
                 sources: vec![],
@@ -206,6 +218,7 @@ mod tests {
             },
             ToolpathDef {
                 enabled: true,
+                side: Default::default(),
                 id: ToolpathId(13),
                 name: "PhotoV-carve 13".into(),
                 sources: vec![],
@@ -273,6 +286,7 @@ mod tests {
                 toolpaths: vec![
                     ToolpathDef {
                         enabled: true,
+                        side: Default::default(),
                         id: ToolpathId(7),
                         name: "First".into(),
                         sources: vec![],
@@ -281,6 +295,7 @@ mod tests {
                     },
                     ToolpathDef {
                         enabled: true,
+                        side: Default::default(),
                         id: ToolpathId(3),
                         name: "Second".into(),
                         sources: vec![],
@@ -289,6 +304,7 @@ mod tests {
                     },
                     ToolpathDef {
                         enabled: true,
+                        side: Default::default(),
                         id: ToolpathId(7),
                         name: "Third".into(),
                         sources: vec![],
@@ -337,6 +353,7 @@ mod tests {
                 toolpaths: (0..=MAX_TOOLPATHS)
                     .map(|i| ToolpathDef {
                         enabled: true,
+                        side: Default::default(),
                         id: ToolpathId(i as u64 + 1),
                         name: format!("Toolpath {}", i + 1),
                         sources: vec![],
@@ -443,6 +460,7 @@ mod tests {
             job: Job {
                 toolpaths: vec![ToolpathDef {
                     enabled: true,
+                    side: Default::default(),
                     id: ToolpathId(1),
                     name: "Profile 1".into(),
                     sources: vec![SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into(); MAX_CURVES_PER_LOOP + 1]] }],
@@ -516,6 +534,7 @@ mod tests {
                 toolpaths: vec![
                     ToolpathDef {
                         enabled: true,
+                        side: Default::default(),
                         id: ToolpathId(7),
                         name: "First".into(),
                         sources: vec![],
@@ -524,6 +543,7 @@ mod tests {
                     },
                     ToolpathDef {
                         enabled: true,
+                        side: Default::default(),
                         id: ToolpathId(3),
                         name: "Second".into(),
                         sources: vec![],
@@ -532,6 +552,7 @@ mod tests {
                     },
                     ToolpathDef {
                         enabled: true,
+                        side: Default::default(),
                         id: ToolpathId(7),
                         name: "Third".into(),
                         sources: vec![],
