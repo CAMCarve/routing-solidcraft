@@ -1,0 +1,11 @@
+| File | Author | Source | Licence |
+|---|---|---|---|
+| crates/look/icons/design/svg/model/routing_profile.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |
+| crates/look/icons/design/svg/model/routing_pocket.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |
+| crates/look/icons/design/svg/model/routing_vcarve.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |
+| crates/look/icons/design/svg/model/routing_inlay.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |
+| crates/look/icons/design/svg/model/routing_quick_engrave.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |
+| crates/look/icons/design/svg/model/routing_fluting.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |
+| crates/look/icons/design/svg/model/routing_prism.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |
+| crates/look/icons/design/svg/model/routing_job_setup.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |
+| crates/look/icons/design/svg/model/routing_machine_setup.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |

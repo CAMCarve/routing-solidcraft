@@ -63,3 +63,11 @@ drawing_detail_rect = "rect"
 # Render workspace drafts: shared meanings; owner review remains Open.
 # Removing a look override returns the body to its material look.
 render_remove_override = "render_from_material"
+
+# Routing tab: the same shapes as the modelling operations they make or export; owner review
+# remains Open.
+routing_chamfer = "chamfer"
+routing_drill = "hole"
+routing_export_gcode = "export"
+routing_regenerate = "update"
+routing_thread_mill = "thread"
