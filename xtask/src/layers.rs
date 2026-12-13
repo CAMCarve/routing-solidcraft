@@ -653,11 +653,12 @@ pub fn from_metadata(meta: &Value, root: Option<&std::path::Path>) -> Result<Vec
 /// Crates kept in the solidcore subtree that any crate may depend on (docs/design/kernel-layer.md;
 /// solidcore/docs/layers.md): plain values and the display mesh a kernel and the app both name, and
 /// solidcore's open maths crates, the maths on plain numbers that app crates use instead of keeping
-/// their own (`solidcore-numerics`, `solidcore-nurbs` and `solidcore-toolpath`, and `solidcore-geom`
-/// once it is cut out of the kernel; `cad-geom` until it folds into it), and `solidcore-failure`,
-/// the plain data of a failure (its kinds, codes and classes) that a kernel interface names and
-/// `cad-refusals` folds into (RFC 0024 §14.2). They hold no body, topology, record or kernel error,
-/// so they are not solidcore dependencies for the seam, adapter or coupling rules.
+/// their own (`solidcore-numerics`, `solidcore-nurbs` and `solidcore-toolpath`, and `solidcore-geom` once it
+/// is cut out of the kernel; `cad-geom` until it folds into it), and `solidcore-failure`, the plain data of a
+/// failure (its kinds, codes and classes) that a kernel interface names and `cad-refusals` folds
+/// into (RFC 0024 §14.2), and `solidcore-par`, the one way threads that a call waits for are started
+/// (a browser build can install its worker pool there). They hold no body, topology, record or kernel
+/// error, so they are not solidcore dependencies for the seam, adapter or coupling rules.
 pub const NEUTRAL_CRATES: &[&str] = &[
     "cad-values",
     "cad-mesh",
@@ -667,6 +668,7 @@ pub const NEUTRAL_CRATES: &[&str] = &[
     "solidcore-numerics",
     "solidcore-geom",
     "solidcore-nurbs",
+    "solidcore-par",
     "solidcore-toolpath",
 ];
 
