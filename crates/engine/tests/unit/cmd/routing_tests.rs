@@ -2149,3 +2149,133 @@ fn hostile_regenerate_params_never_panic() {
         refuse(&mut s, "routing.toolpath.regenerate", p);
     }
 }
+
+/// Every operation `cmd` with `p` computes, through `routing.toolpath.paths`.
+fn computed_ops(s: &mut Session, cmd: &str, p: Value) -> Vec<Value> {
+    let made = run(s, cmd, p);
+    let id = made["toolpath"]["id"].clone();
+    let paths = run(s, "routing.toolpath.paths", json!({"toolpath": id}));
+    paths["ops"].as_array().unwrap_or_else(|| panic!("paths has ops: {paths}")).clone()
+}
+
+#[test]
+fn vcarving_follows_the_centre_line_as_deep_as_the_shape_is_wide() {
+    let (mut s, _, rect, _) = shapes_session();
+    run(&mut s, "routing.tool.add", json!({"name": "Flat6", "kind": "end_mill", "diameter": 6.0, "pass_depth": 10.0}));
+    // A 90° V-bit cuts as deep as it is half wide: in the 20 × 10 rectangle the deepest point is
+    // the centre line y = 5, 5 mm from both long sides, so 5 mm deep.
+    let ops = computed_ops(&mut s, "routing.toolpath.vcarve", json!({"tool": "V90", "sources": all_profiles(rect), "max_depth": 10.0}));
+    assert_eq!(ops.len(), 1, "no clearing tool: the V-bit alone");
+    let (x0, x1, y0, y1, z0, z1) = extents(&ops[0]);
+    assert!((z0 + 5.0).abs() < 0.05, "the deepest cut: {z0}");
+    assert!(z1 <= 1e-9, "never above the surface: {z1}");
+    assert!(x0 >= -1e-6 && x1 <= 20.0 + 1e-6 && y0 >= -1e-6 && y1 <= 10.0 + 1e-6, "inside the shape: {x0}..{x1}, {y0}..{y1}");
+    for p in cut_points(&ops[0]).iter().filter(|p| p[2] < -4.9) {
+        assert!((p[1] - 5.0).abs() < 0.1, "the deepest cuts lie on the centre line: {p:?}");
+    }
+    // Capped at 1 mm, the V-bit's floor is flat; the end mill clears it first. The floor is the
+    // rectangle inset by 1 mm, [1, 19] × [1, 9]; the Ø6 mill's centre keeps 3 mm inside that,
+    // [4, 16] × [4, 6], and the clearing goes no deeper than the cap.
+    let ops = computed_ops(
+        &mut s,
+        "routing.toolpath.vcarve",
+        json!({"tool": "V90", "sources": all_profiles(rect), "max_depth": 1.0, "clear_tool": "Flat6", "name": "Sign"}),
+    );
+    assert_eq!(ops.len(), 2, "the clearing, then the V-bit");
+    assert_eq!(ops[0]["name"], "Sign (clearing)");
+    assert_eq!(ops[0]["tool"], "Flat6");
+    assert_eq!(ops[1]["name"], "Sign");
+    let (x0, x1, y0, y1, z0, _) = extents(&ops[0]);
+    assert!((z0 + 1.0).abs() < 1e-9, "the clearing's floor: {z0}");
+    assert!(x0 >= 4.0 - 0.01 && x1 <= 16.0 + 0.01 && y0 >= 4.0 - 0.01 && y1 <= 6.0 + 0.01, "the mill's centre: {x0}..{x1}, {y0}..{y1}");
+    let (_, _, _, _, z0, _) = extents(&ops[1]);
+    assert!((-1.0 - 1e-9..-1.0 + 1e-6).contains(&z0), "the V-bit stops at the cap: {z0}");
+}
+
+#[test]
+fn an_inlay_cuts_the_pocket_and_the_mirrored_plug_beside_it() {
+    let (mut s, _, rect, _) = shapes_session();
+    run(&mut s, "routing.tool.add", json!({"name": "Flat3", "kind": "end_mill", "diameter": 3.0, "pass_depth": 10.0}));
+    let shape = json!({"tool": "V90", "sources": all_profiles(rect), "pocket_depth": 2.0, "start_depth": 1.0, "male_depth": 2.0, "margin": 10.0});
+    let with = |extra: Value| {
+        let mut p = shape.clone();
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        p
+    };
+    // The pocket alone: the rectangle V-carved, capped at its 2 mm depth (the shape is 5 mm
+    // half wide).
+    let ops = computed_ops(&mut s, "routing.toolpath.inlay", with(json!({"part": "female", "name": "Star"})));
+    assert_eq!(ops.len(), 1);
+    assert_eq!(ops[0]["name"], "Star - pocket");
+    let (x0, x1, _, _, z0, _) = extents(&ops[0]);
+    assert!((z0 + 2.0).abs() < 1e-6, "the pocket's depth: {z0}");
+    assert!(x0 >= -1e-6 && x1 <= 20.0 + 1e-6);
+    // A plug needs a clearing tool for its background.
+    refuse(&mut s, "routing.toolpath.inlay", with(json!({"part": "male"})));
+    // Both: the plug carved from a block 10 mm round the mirrored shape, [-10, 30], moved along
+    // X by the shape's width, the margin and the 10 mm gap (20 + 10 + 10 = 40) to [30, 70]; its
+    // carve starts 1 mm down and goes 2 mm further. The Ø3 mill fits both floors: the pocket's
+    // is the shape inset by its 2 mm depth (6 mm wide), the plug's the 10 mm block's frame inset
+    // by 2 mm from each side (6 mm wide).
+    let ops = computed_ops(&mut s, "routing.toolpath.inlay", with(json!({"part": "both", "clear_tool": "Flat3", "name": "Both"})));
+    let names: Vec<&str> = ops.iter().map(|o| o["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Both - pocket (clearing)", "Both - pocket", "Both - plug (clearing)", "Both - plug"]);
+    for op in &ops[..2] {
+        let (_, x1, _, _, _, _) = extents(op);
+        assert!(x1 <= 20.0 + 1e-6, "the pocket stays on the shape: {x1}");
+    }
+    for op in &ops[2..] {
+        let (x0, x1, _, _, _, _) = extents(op);
+        assert!(x0 >= 30.0 - 0.01 && x1 <= 70.0 + 0.01, "the plug beside the pocket: {x0}..{x1}");
+    }
+    let (_, _, _, _, z0, z1) = extents(&ops[3]);
+    assert!(z1 <= -1.0 + 1e-9 && z0 >= -3.0 - 1e-9, "the plug's carve from 1 to 3 mm down: {z0}..{z1}");
+}
+
+#[test]
+fn hostile_vcarve_and_inlay_params_never_panic() {
+    let (mut s, _, rect, _) = shapes_session();
+    run(&mut s, "routing.tool.add", json!({"name": "Flat6", "kind": "end_mill", "diameter": 6.0, "pass_depth": 10.0}));
+    let carve = [
+        json!({"max_depth": 0.0}),
+        json!({"max_depth": -1.0}),
+        json!({"max_depth": "x"}),
+        json!({"clear_tool": "V90"}),
+        json!({"clear_tool": "Missing"}),
+        json!({"clear_tool": 5}),
+        json!({"clear_tool": "Flat6", "stepover": 0.0}),
+        json!({"clear_tool": "Flat6", "stepover": 2.0}),
+        json!({"stepdown": -1.0}),
+        json!({"clear_tool": "Flat6", "max_depth": 1000.0, "stepdown": 0.001}),
+        json!({"floor_ridge": -1.0}),
+        json!({"clear_tool": "Flat6", "floor_ridge": 1e-12}),
+        json!({"ramp_angle_deg": 90.0}),
+        json!({"step": 0.0}),
+        json!({"step": 1e-9}),
+        json!({"tool": "Ball"}),
+    ];
+    let inlay = [
+        json!({"pocket_depth": 0.0}),
+        json!({"start_depth": 5.0, "pocket_depth": 5.0}),
+        json!({"start_depth": -1.0}),
+        json!({"male_depth": 0.0}),
+        json!({"margin": -1.0}),
+        json!({"part": "both"}),
+        json!({"part": "middle"}),
+        json!({"max_depth": 3.0}),
+    ];
+    for (cmd, cases) in [("routing.toolpath.vcarve", &carve[..]), ("routing.toolpath.inlay", &inlay[..])] {
+        // Each inlay case cuts the pocket alone unless it names a part, so it is refused for its
+        // own reason and not for the plug's missing clearing tool.
+        for p in cases.iter().chain(&carve) {
+            let mut q = p.clone();
+            let obj = q.as_object_mut().unwrap();
+            if cmd == "routing.toolpath.inlay" {
+                obj.entry("part").or_insert(json!("female"));
+            }
+            obj.entry("tool").or_insert(json!("V90"));
+            obj.entry("sources").or_insert(all_profiles(rect));
+            refuse(&mut s, cmd, q);
+        }
+    }
+}

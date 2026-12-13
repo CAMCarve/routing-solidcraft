@@ -1226,6 +1226,149 @@ pub struct ToolpathThreadMillParams {
     pub max_diameter: Option<f64>,
 }
 
+/// Parameters for `routing.toolpath.vcarve`: a V-carve toolpath created or updated, as
+/// `routing.toolpath.profile` takes its own. The V-bit follows each shape's centre line, as deep
+/// as the shape is wide, down to `max_depth`; deeper, the floor is flat.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathVcarveParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "V-carve N"; taken on update: must
+    /// be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The V-bit it carves with: a design tool's id, name or number on the job's machine; its
+    /// angle is the carve's. Required on create; absent on update: the toolpath keeps its tool.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// What it carves, by persistent reference: `profiles` sources (closed shapes). Required on
+    /// create (at least one); absent on update: the toolpath keeps its sources.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The deepest the V-bit goes, mm; where a shape is wider, its floor is flat at this depth.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub max_depth: Option<f64>,
+    /// The flat end mill (or bull nose) that clears the floor where the carve is capped: a
+    /// design tool's id, name or number on the job's machine; null: the V-bit alone (the floor
+    /// left as the V-bit's ridges). Absent on update: the toolpath keeps its own.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_tool_key_or_null_schema")]
+    pub clear_tool: Option<serde_json::Value>,
+    /// The clearing tool's step-over, 0.05..0.95 of its diameter.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_fraction_schema")]
+    pub stepover: Option<f64>,
+    /// The clearing's depth per layer, mm; 0: the whole depth in one layer.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub stepdown: Option<f64>,
+    /// The highest ridge the V-bit may leave on floor the clearing tool can't reach, mm; sets
+    /// the spacing of the V-bit's extra floor passes. 0: no extra passes.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub floor_ridge: Option<f64>,
+    /// The clearing tool's entry: ramps down along each loop at this angle from horizontal,
+    /// 0..45 degrees; 0 plunges.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_degrees_schema")]
+    pub ramp_angle_deg: Option<f64>,
+    /// The shapes' sampling step, mm, at least 0.01.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub step: Option<f64>,
+}
+
+/// Which part of a V-carve inlay a toolpath cuts.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingInlayPart {
+    /// The pocket and the plug, the plug beside the pocket.
+    Both,
+    /// The pocket (female) alone.
+    Female,
+    /// The plug (male) alone: the shapes mirrored, carved from a block around them.
+    Male,
+}
+
+/// Parameters for `routing.toolpath.inlay`: a V-carve inlay toolpath created or updated, as
+/// `routing.toolpath.profile` takes its own. The pocket is the shapes V-carved; the plug is
+/// their mirror image V-carved from a block, starting `start_depth` down, so it seats in the
+/// pocket with a gap of `pocket_depth - start_depth` under it.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathInlayParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "V-carve inlay N"; taken on update: must
+    /// be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The V-bit it carves with: a design tool's id, name or number on the job's machine; its
+    /// angle is the carve's. Required on create; absent on update: the toolpath keeps its tool.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// What it carves, by persistent reference: `profiles` sources (closed shapes). Required on
+    /// create (at least one); absent on update: the toolpath keeps its sources.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The pocket's depth, mm; more than `start_depth`.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub pocket_depth: Option<f64>,
+    /// How far below the surface the plug's carve starts, mm; less than `pocket_depth`.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_depth: Option<f64>,
+    /// How far below its start the plug's carve goes, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub male_depth: Option<f64>,
+    /// The block around the plug, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub margin: Option<f64>,
+    /// Which part it cuts; a plug needs a `clear_tool` for its background.
+    #[serde(default)]
+    pub part: Option<RoutingInlayPart>,
+    /// The flat end mill (or bull nose) that clears the floor where the carve is capped: a
+    /// design tool's id, name or number on the job's machine; null: the V-bit alone (the floor
+    /// left as the V-bit's ridges). Absent on update: the toolpath keeps its own.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_tool_key_or_null_schema")]
+    pub clear_tool: Option<serde_json::Value>,
+    /// The clearing tool's step-over, 0.05..0.95 of its diameter.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_fraction_schema")]
+    pub stepover: Option<f64>,
+    /// The clearing's depth per layer, mm; 0: the whole depth in one layer.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub stepdown: Option<f64>,
+    /// The highest ridge the V-bit may leave on floor the clearing tool can't reach, mm; sets
+    /// the spacing of the V-bit's extra floor passes. 0: no extra passes.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub floor_ridge: Option<f64>,
+    /// The clearing tool's entry: ramps down along each loop at this angle from horizontal,
+    /// 0..45 degrees; 0 plunges.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_degrees_schema")]
+    pub ramp_angle_deg: Option<f64>,
+    /// The shapes' sampling step, mm, at least 0.01.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub step: Option<f64>,
+}
+
+/// A design tool's id, name or number as text, or null, optional: `clear_tool`'s schema.
+fn optional_tool_key_or_null_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({"type": ["string", "null"], "minLength": 1})
+}
+
 /// Parameters for `routing.toolpath.chamfer`: a chamfer toolpath created or updated, as
 /// `routing.toolpath.profile` takes its own (the same create-or-update shape).
 #[derive(Debug, Deserialize, JsonSchema, Default)]
