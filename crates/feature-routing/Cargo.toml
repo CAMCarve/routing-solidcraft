@@ -21,3 +21,7 @@ solidcore-toolpath = { workspace = true }
 # The tool library file is JSON (Carvepath's and tooldb's format, read and written unchanged).
 serde = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+# The OB lettering fixture the V-carve G-code oracles cut (routing DECISIONS, 2026-12-13).
+solidcore-toolpath = { workspace = true, features = ["test-support"] }

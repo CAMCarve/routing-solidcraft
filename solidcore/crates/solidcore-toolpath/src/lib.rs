@@ -36,8 +36,12 @@
 //! [`duration_text`] (how long a G-code program runs), with [`Toolpath::cut_length`].
 #![forbid(unsafe_code)]
 
-#[cfg(test)]
-mod ob;
+// The OB lettering fixture: the crate's own tests use it, and the applications' tests reach it
+// through the `test-support` feature (never a release build), so the V-carve programs they write
+// are checked on the same lettering as the maths.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod ob;
 
 mod arcs;
 mod chamfer;
@@ -53,6 +57,7 @@ mod image;
 mod inlay;
 mod medial;
 mod offset;
+mod on_top;
 mod passes;
 mod pocket;
 mod prism;
@@ -86,6 +91,7 @@ pub use inlay::{
 };
 pub use medial::{max_inscribed_radius, TriangulationError};
 pub use offset::{concentric_loops, inset, side_loops, Side, ToolSpec};
+pub use on_top::OnTop;
 pub use passes::{joined_by_travel, with_direction_ticks};
 pub use pocket::{
     link_stays_in, pocket, raster_paths, region_loops_contain, start_nearest, stay_down, Piece,
