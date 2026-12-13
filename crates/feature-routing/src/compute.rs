@@ -10,7 +10,7 @@
 //! CAMCarve. The references a toolpath cuts are resolved by the caller (the app crate, which has
 //! the design); this module computes from what they resolve to and nothing else.
 
-use solidcore_toolpath::{PocketSpec, ProfileSpec, Region, ToolSpec, pocket, profile};
+use solidcore_toolpath::{PocketSpec, ProfileSpec, Region, ToolSpec, Toolpath, pocket, profile};
 
 use crate::ops::{Direction, PocketParams, PocketStyle, ProfileParams, Side, TabShape};
 use crate::{Kind, Op, RoutingError, Tool, err};
@@ -47,18 +47,34 @@ const MAX_RAMP_ANGLE_DEG: f64 = 90.0;
 /// An allowance no larger in size than something physical: the ring's length grows with it, and
 /// the spec checks bound only what the maths needs.
 const MAX_ALLOWANCE_MM: f64 = 1_000.0;
+/// The most moves one toolpath may compute in all (review P4.3's re-review, finding 2). The input
+/// bounds keep every parameter finite, but the work is the region's size over the tool's diameter
+/// times the pass count: a tiny diameter multiplies a pocket's rings without end (a Ø 0.01 tool
+/// over 100 passes computed 3.7 million moves — minutes of work and gigabytes of memory — before
+/// the result was refused). Every depth pass of a profile or a pocket cuts the same XY paths, so
+/// one pass answers for the whole: its move count times the pass count is what the cut asks for,
+/// and past this bound it is refused before the rest is computed ([`within_budget`]). The count
+/// is an estimate — tabs, ramps and the links between depth passes move a few moves either way —
+/// so `paths` keeps its report cap, the same number, as the last line of defence.
+pub const MAX_MOVES: usize = 250_000;
+
+/// The count `pass_depths` makes: the depth over the tool's pass depth, at least one — the same
+/// formula the maths splits the depth by, so the bounds and the budget count the same passes.
+fn pass_count(depth: f64, pass_depth: f64) -> usize {
+    (depth / pass_depth - 1e-9).ceil().max(1.0) as usize
+}
 
 /// The bounds on what a cut may ask for (review P4.3's finding 1). They run where the spec checks
 /// run — before the write and before every compute — so a design file holding an out-of-bound
 /// value is refused on the path that would use it, and P4.4's background regeneration inherits
 /// the same bounds. The maths itself stays in solidcore: these are the model's choices about what
-/// a toolpath may ask a machine for.
+/// a toolpath may ask a machine for. The work the bounds cannot see — the region's size over the
+/// tool's diameter — is bounded at compute time instead ([`MAX_MOVES`], the re-review's finding 2).
 ///
 /// The inputs are the ones the checks that ran before refuse otherwise: `depth` and `pass_depth`
 /// finite and above 0 (the tool's and the spec's own checks), so the count below is finite.
 fn bounded(depth: f64, pass_depth: f64, ramp_angle_deg: f64, allowance: f64) -> Result<(), RoutingError> {
-    // The count `pass_depths` makes: the depth over the tool's pass depth, at least one.
-    let passes = (depth / pass_depth - 1e-9).ceil().max(1.0) as usize;
+    let passes = pass_count(depth, pass_depth);
     if passes > MAX_PASSES {
         return err(format!(
             "the cut is {depth} mm deep and the tool takes {pass_depth} mm a pass: that is {passes} passes, more than the {MAX_PASSES} a toolpath may ask for; give the tool a deeper pass or cut shallower"
@@ -98,6 +114,26 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
     Ok(())
 }
 
+/// The work budget ([`MAX_MOVES`], review P4.3's re-review, finding 2): `probe` is the same cut
+/// for a single pass, and every depth pass cuts the same XY paths, so its move count times the
+/// pass count is what the cut asks for — refused past the bound, before the rest is computed.
+fn within_budget(probe: &Toolpath, passes: usize) -> Result<(), RoutingError> {
+    let per_pass: usize = probe.passes.iter().map(|pass| pass.moves.len()).sum();
+    let total = per_pass.saturating_mul(passes);
+    if total > MAX_MOVES {
+        let (asked, way_out) = if passes == 1 {
+            (format!("the cut is {total} moves in one pass"), "cut with a larger tool or a wider step-over")
+        } else {
+            (
+                format!("the cut is {per_pass} moves a pass over {passes} passes, {total} in all"),
+                "cut with a larger tool, a wider step-over, or fewer passes",
+            )
+        };
+        return err(format!("{asked}, more than the {MAX_MOVES} a toolpath may ask for; {way_out}"));
+    }
+    Ok(())
+}
+
 /// The kind's operations over the geometry its sources resolve to: one [`Op`] per operation the
 /// kind makes, named as upstream's `compute` names them (a single-operation kind takes the
 /// toolpath's name), each carrying the tool the kind cuts with.
@@ -106,12 +142,28 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
     match kind {
         Kind::Profile(p) => {
             let regions = geometry.regions();
-            let toolpath = profile(regions, &spec_profile(p)).map_err(|e| RoutingError(e.to_string()))?;
+            let passes = pass_count(p.depth, p.tool.pass_depth);
+            // The work budget ([`MAX_MOVES`]): one pass answers for the whole, so the probe — the
+            // same cut at a single pass, the tool's pass depth lifted to the full depth — is
+            // computed first and its count read against the bound before the rest is. With a
+            // single pass asked, the probe is the computation itself and its result is the answer.
+            let mut probe = spec_profile(p);
+            probe.tool.pass_depth = p.depth;
+            let toolpath = profile(regions, &probe).map_err(|e| RoutingError(e.to_string()))?;
+            within_budget(&toolpath, passes)?;
+            let toolpath = if passes == 1 { toolpath } else { profile(regions, &spec_profile(p)).map_err(|e| RoutingError(e.to_string()))? };
             Ok(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }])
         }
         Kind::Pocket(p) => {
             let regions = geometry.regions();
-            let toolpath = pocket(regions, &spec_pocket(p)).map_err(|e| RoutingError(e.to_string()))?;
+            let passes = pass_count(p.depth, p.tool.pass_depth);
+            // The work budget ([`MAX_MOVES`]), as for a profile: the probe first, the bound read
+            // against it before the rest is computed.
+            let mut probe = spec_pocket(p);
+            probe.tool.pass_depth = p.depth;
+            let toolpath = pocket(regions, &probe).map_err(|e| RoutingError(e.to_string()))?;
+            within_budget(&toolpath, passes)?;
+            let toolpath = if passes == 1 { toolpath } else { pocket(regions, &spec_pocket(p)).map_err(|e| RoutingError(e.to_string()))? };
             Ok(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }])
         }
         // Unreachable after `check`, which refuses every other kind; the match still has to be

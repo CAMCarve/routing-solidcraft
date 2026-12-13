@@ -126,7 +126,8 @@ pub static COMMANDS: &[CommandSpec] = &[
             "toolpath (the toolpath's id or name) -> toolpath, name, ops: [{name, tool, tool_kind, diameter, passes: [{moves: \
              [{to: [x, y, z], rapid}]}], dwell_s, warnings}], deepest (mm below Z0), cut_length (mm), checks; computed now \
              from the toolpath's sources in the sketch's own coordinates (Z0 on the material's top face); nothing is saved, \
-             the design is unchanged after the call; refused when a source is not found or the kind is not computed yet",
+             the design is unchanged after the call; refused when a source is not found, the kind is not computed yet, or \
+             the cut computes more than 250,000 moves in all",
         )
         .read_only(),
     CommandSpec::new(tools::ADD, "New Tool", solidcraft_engine::checked!("routing.tool.add", tools::run_add))
