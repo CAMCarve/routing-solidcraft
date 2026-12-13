@@ -2146,6 +2146,37 @@ fn regenerate_skips_a_toolpath_whose_source_needs_attention() {
     assert_eq!(state_of(&mut s, id), "stale", "only the toolpath asked for");
 }
 
+/// A toolpath whose source is gone is repaired by picking its sources again through its kind
+/// command: the reason goes, the rest of its settings stay, and it is computed as any other.
+#[test]
+fn picking_sources_again_repairs_a_toolpath_that_needs_attention() {
+    let (mut s, sketch) = routed_session();
+    {
+        let doc = Arc::make_mut(&mut s.doc);
+        doc.routing.get_or_insert_with(Default::default).job.toolpaths.push(ToolpathDef {
+            enabled: true,
+            side: Default::default(),
+            id: ToolpathId(78),
+            name: "Ghost".into(),
+            sources: vec![SourceRef::Profiles { sketch: 999999, loops: vec![] }],
+            inputs: None,
+            kind: Kind::Profile(ProfileParams { depth: 4.5, ..ProfileParams::default() }),
+        });
+    }
+    let entry = |s: &mut Session| run(s, "routing.list", json!({}))["toolpaths"][0].clone();
+    assert_eq!(entry(&mut s)["state"], "needs_attention", "{}", entry(&mut s));
+    let fixed = run(&mut s, "routing.toolpath.profile", json!({"id": 78, "sources": all_profiles(sketch)}));
+    assert_eq!(fixed["toolpath"]["name"], "Ghost", "{fixed}");
+    let now = entry(&mut s);
+    assert!(now["state"] != "needs_attention" && now["why"].is_null(), "{now}");
+    let r = run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!(ids(&r, "adopted"), vec![78], "{r}");
+    // The depth it had is the depth it cuts: the 100 x 50 field profiled to -4.5.
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": "78"}));
+    let (.., z0, _) = extents(&paths["ops"][0]);
+    assert!((z0 + 4.5).abs() < 1e-9, "{z0}");
+}
+
 #[test]
 fn hostile_regenerate_params_never_panic() {
     let (mut s, sketch) = routed_session();
