@@ -10,15 +10,17 @@
 //! CAMCarve. The references a toolpath cuts are resolved by the caller (the app crate, which has
 //! the design); this module computes from what they resolve to and nothing else.
 
-use cad_values::Vec2;
+use cad_values::{Vec2, Vec3};
 use solidcore_toolpath::{
-    ChamferSpec, DrillSpec, EngraveSpec, FluteSpec, Path, PocketSpec, PrismSpec, ProfileSpec, Region, ThreadSpec, ToolSpec, Toolpath, VBitSpec,
-    chamfer, chamfer_depth, drill, flute, pocket, prism, profile, quick_engrave, thread_mill,
+    ChamferSpec, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, Pass, Path, PocketSpec, PrismSpec, ProfileSpec, Region, ThreadSpec, ToolSpec,
+    Toolpath, VBitSpec, VCarveResult, VCarveSpec, chamfer, chamfer_depth, drill, flute, inlay, inlay_plug_shift, layer_step, pocket, prism, profile,
+    quick_engrave, ramp_loop, thread_mill, vcarve_regions,
 };
 
+use crate::job::InlayPart;
 use crate::ops::{
-    ChamferParams, Direction, DrillParams, EngraveParams, Fill, FluteParams, FluteRamp, PocketParams, PocketStyle, PrismParams, ProfileParams, Side,
-    TabShape, ThreadParams,
+    ChamferParams, Direction, DrillParams, EngraveParams, Fill, FluteParams, FluteRamp, InlayParams, PocketParams, PocketStyle, PrismParams,
+    ProfileParams, Side, TabShape, ThreadParams, VCarveParams,
 };
 use crate::{Kind, Op, RoutingError, Tool, err};
 
@@ -54,7 +56,7 @@ pub enum Needs {
 /// The geometry a kind cuts; `None` for the kinds this crate does not compute yet.
 pub fn needs(kind: &Kind) -> Option<Needs> {
     match kind {
-        Kind::Profile(_) | Kind::Pocket(_) | Kind::Chamfer(_) | Kind::Prism(_) => Some(Needs::Regions),
+        Kind::Profile(_) | Kind::Pocket(_) | Kind::Chamfer(_) | Kind::Prism(_) | Kind::Vcarve { .. } | Kind::Inlay { .. } => Some(Needs::Regions),
         Kind::Drill(_) | Kind::ThreadMill(_) => Some(Needs::Circles),
         Kind::QuickEngrave(_) | Kind::Fluting(_) => Some(Needs::Lines),
         _ => None,
@@ -229,7 +231,40 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
                 ));
             }
         }
+        Kind::Vcarve { params, v_tool, clear_tool } => check_vcarve(params, v_tool, clear_tool.as_ref(), params.max_depth)?,
+        Kind::Inlay { inlay: ip, params, v_tool, clear_tool, part } => {
+            // The inlay's own parameter check, before any shape (no shapes: nothing is carved).
+            inlay(&[], &spec_inlay(ip), &spec_vcarve(params, v_tool, clear_tool.as_ref())).map_err(|e| RoutingError(e.to_string()))?;
+            // The plug's background must be cleared flat around it: an uncut background keeps the
+            // plug from seating in the pocket (upstream's rule and wording).
+            if *part != InlayPart::Female && clear_tool.is_none() {
+                return err(
+                    "the plug (male) needs a flat end mill to clear its background (a clearing tool); without it the uncut background keeps the plug from seating",
+                );
+            }
+            check_vcarve(params, v_tool, clear_tool.as_ref(), ip.pocket_depth.max(ip.male_depth))?;
+        }
         other => return err(format!("the `{}` toolpath kind is not computed yet", other.label())),
+    }
+    Ok(())
+}
+
+/// A V-carve's (or an inlay's) tools and parameters, and the passes its clearing may ask for
+/// down to `depth`.
+fn check_vcarve(params: &VCarveParams, v_tool: &Tool, clear_tool: Option<&Tool>, depth: f64) -> Result<(), RoutingError> {
+    v_tool.validate("V-carve")?;
+    if let Some(clear) = clear_tool {
+        clear.validate("V-carve clearing")?;
+    }
+    let spec = spec_vcarve(params, v_tool, clear_tool);
+    spec.validate().map_err(|e| RoutingError(e.to_string()))?;
+    step_within(params.step)?;
+    if !(params.floor_ridge >= 0.0 && params.floor_ridge.is_finite()) {
+        return err("floor_ridge must be 0 (no extra floor passes) or more");
+    }
+    passes_within(spec.floor_passes(), "floor passes", "allow a higher floor_ridge")?;
+    if params.stepdown > 0.0 {
+        passes_within(pass_count(depth, params.stepdown), "clearing layers", "clear in deeper layers")?;
     }
     Ok(())
 }
@@ -377,6 +412,37 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
             let (paths, _) = geometry.lines(kind.label())?;
             single(name, &p.tool, flute(paths, &spec_flute(p)).map_err(|e| RoutingError(e.to_string()))?)
         }
+        Kind::Vcarve { params, v_tool, clear_tool } => {
+            let regions = geometry.regions(kind.label())?;
+            let result = vcarve_regions(regions, &spec_vcarve(params, v_tool, clear_tool.as_ref())).map_err(|e| RoutingError(e.to_string()))?;
+            within(vcarve_ops(&result, params, params.max_depth, v_tool, clear_tool.as_ref(), name)?)
+        }
+        Kind::Inlay { inlay: ip, params, v_tool, clear_tool, part } => {
+            let regions = geometry.regions(kind.label())?;
+            let (female, male) =
+                inlay(regions, &spec_inlay(ip), &spec_vcarve(params, v_tool, clear_tool.as_ref())).map_err(|e| RoutingError(e.to_string()))?;
+            let pocket = || vcarve_ops(&female, params, ip.pocket_depth, v_tool, clear_tool.as_ref(), &format!("{name} - pocket"));
+            let plug = || -> Result<Vec<Op>, RoutingError> {
+                let mut ops = vcarve_ops(&male, params, ip.male_depth, v_tool, clear_tool.as_ref(), &format!("{name} - plug"))?;
+                if *part == InlayPart::Both {
+                    // Cut in one place, the plug would cut away its own pocket: it goes beside it.
+                    let dx = inlay_plug_shift(regions, ip.margin);
+                    for op in &mut ops {
+                        op.toolpath.shift(Vec3::new(dx, 0.0, 0.0));
+                    }
+                }
+                Ok(ops)
+            };
+            within(match part {
+                InlayPart::Female => pocket()?,
+                InlayPart::Male => plug()?,
+                InlayPart::Both => {
+                    let mut ops = pocket()?;
+                    ops.extend(plug()?);
+                    ops
+                }
+            })
+        }
         // Unreachable after `check`, which refuses every other kind; the match still has to be
         // exhaustive, and this is the honest answer for a kind that slips through.
         other => err(format!("the `{}` toolpath kind is not computed yet", other.label())),
@@ -436,6 +502,66 @@ fn spec_pocket(p: &PocketParams) -> PocketSpec {
         final_pass: p.final_pass,
         step: p.step,
     }
+}
+
+/// Several operations within the work budget, all together.
+fn within(ops: Vec<Op>) -> Result<Vec<Op>, RoutingError> {
+    let all = Toolpath { passes: ops.iter().flat_map(|o| o.toolpath.passes.iter().cloned()).collect(), ..Toolpath::default() };
+    result_within(&all)?;
+    Ok(ops)
+}
+
+/// A V-carve result as operations (upstream's `vcarve_operations`): the clearing tool's, when
+/// there is one and something to clear, each loop entered by a ramp down from the layer above
+/// (or the surface); then the V-bit's, at the bit angle the carve was computed for. The clearing
+/// is named "<name> (clearing)" and comes first. `depth` is the carve's deepest, for the layers.
+fn vcarve_ops(
+    result: &VCarveResult,
+    params: &VCarveParams,
+    depth: f64,
+    v_tool: &Tool,
+    clear_tool: Option<&Tool>,
+    name: &str,
+) -> Result<Vec<Op>, RoutingError> {
+    let mut ops = Vec::new();
+    if let (Some(clear), false) = (clear_tool, result.clearing.is_empty()) {
+        let step = layer_step(depth, params.stepdown);
+        let mut passes = Vec::with_capacity(result.clearing.len());
+        for pass in &result.clearing {
+            let z = pass.first().map_or(0.0, |q| q.z);
+            let Some((start, moves)) = ramp_loop(pass, (z + step).min(0.0), params.ramp_angle_deg) else {
+                return err(format!("{name}: a clearing loop's ramp could not be made"));
+            };
+            passes.push(Pass::cut(std::iter::once(start).chain(moves)));
+        }
+        ops.push(Op { name: format!("{name} (clearing)"), tool: clear.clone(), toolpath: Toolpath { passes, ..Toolpath::default() } });
+    }
+    let passes = result.passes.iter().map(|q| Pass::cut(q.iter().copied())).collect();
+    ops.push(Op { name: name.to_string(), tool: v_tool.clone(), toolpath: Toolpath { passes, ..Toolpath::default() } });
+    Ok(ops)
+}
+
+/// The V-carve parameters as the operation's spec: the clearing tool's diameter is the flat
+/// tool's (none: 0, the V-bit alone), and the bit angle the V-bit's own (upstream kept a copy in
+/// the parameters, which a tool change could leave behind).
+fn spec_vcarve(p: &VCarveParams, v_tool: &Tool, clear_tool: Option<&Tool>) -> VCarveSpec {
+    VCarveSpec {
+        bit_angle_deg: v_tool.angle_deg,
+        max_depth: p.max_depth,
+        step: p.step,
+        spur_len: p.spur_len,
+        simplify_tol: p.simplify_tol,
+        flat_tool_diameter: clear_tool.map_or(0.0, |t| t.diameter),
+        stepover: p.stepover,
+        stepdown: p.stepdown,
+        floor_ridge: p.floor_ridge,
+        ramp_angle_deg: p.ramp_angle_deg,
+    }
+}
+
+/// The inlay parameters as the operation's spec.
+fn spec_inlay(p: &InlayParams) -> InlaySpec {
+    InlaySpec { pocket_depth: p.pocket_depth, start_depth: p.start_depth, male_depth: p.male_depth, margin: p.margin }
 }
 
 /// A single-operation kind's result as its one [`Op`], named after the toolpath, once it is within
