@@ -29,7 +29,7 @@ pub(crate) const DELETE: &str = "routing.tool.delete";
 /// on what a script can grow the design to.
 pub(crate) const MAX_TOOLS: usize = 10_000;
 /// The most tool names a refusal lists.
-const NAMED_IN_ERRORS: usize = 20;
+pub(crate) const NAMED_IN_ERRORS: usize = 20;
 /// The highest tool number.
 const MAX_NUMBER: u32 = 9_999;
 /// The longest tool name, in characters.

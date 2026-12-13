@@ -1311,8 +1311,49 @@ fn paths_look_up_by_id_and_name_and_change_nothing() {
     assert!(msg.contains("Edge"), "{msg}");
     refuse(&mut s, "routing.toolpath.paths", json!({}));
     refuse(&mut s, "routing.toolpath.paths", json!({"toolpath": ""}));
-    refuse(&mut s, "routing.toolpath.paths", json!({"toolpath": 5}));
+    // A whole number is an id (review P4.3's nit 2): one the job does not have is refused.
+    refuse(&mut s, "routing.toolpath.paths", json!({"toolpath": id + 1000}));
     refuse(&mut s, "routing.toolpath.paths", json!({"toolpath": "Edge", "x": 1}));
+}
+
+#[test]
+fn paths_lookup_matches_the_id_before_the_name() {
+    let (mut s, sketch) = routed_session();
+    let first = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0}));
+    let first_id = first["toolpath"]["id"].as_u64().unwrap();
+    let second = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0}));
+    let second_id = second["toolpath"]["id"].as_u64().unwrap();
+    // Name the first toolpath after the second's id: a lookup that matched names and ids in one
+    // pass would take the first toolpath's name, shadowing the id (review P4.3's nit 2).
+    run(&mut s, "routing.toolpath.profile", json!({"id": first_id, "name": second_id.to_string()}));
+    // The id wins over the name, and a bare number is an id.
+    let by_name = run(&mut s, "routing.toolpath.paths", json!({"toolpath": second_id.to_string()}));
+    assert_eq!(by_name["toolpath"], json!(second_id), "the name shadowed the id");
+    let by_number = run(&mut s, "routing.toolpath.paths", json!({"toolpath": second_id}));
+    assert_eq!(by_number["toolpath"], json!(second_id));
+    assert_eq!(by_number["name"], second["toolpath"]["name"]);
+}
+
+#[test]
+fn a_toolpath_would_not_ask_for_endless_passes() {
+    let (mut s, sketch) = routed_session();
+    // 6 mm at 0.001 mm a pass is 6,000 passes: the tool itself is fine (any positive pass depth
+    // is a valid tool — review P4.3's finding 1 records `routing.tool.edit`'s gap), but no
+    // toolpath may ask for more than 1,000 passes, and `paths` computes and serialises the whole
+    // result in one synchronous call.
+    run(&mut s, "routing.tool.add", json!({"name": "Creep", "kind": "end_mill", "diameter": 3.175, "pass_depth": 0.001}));
+    let before = s.doc.to_json();
+    let err =
+        s.execute("routing.toolpath.profile", &json!({"tool": "Creep", "sources": all_profiles(sketch), "depth": 6.0})).expect_err("6,000 passes");
+    let crate::EngineError::BadParams { msg, .. } = &err else {
+        panic!("{err}");
+    };
+    assert!(msg.contains("6000") && msg.contains("1000"), "{msg}");
+    assert_eq!(s.doc.to_json(), before, "the refusal changed the design");
+    refuse(&mut s, "routing.toolpath.pocket", json!({"tool": "Creep", "sources": all_profiles(sketch), "depth": 6.0}));
+    // Below the bound the same tool cuts: 0.5 mm is 500 passes, inside the 1,000.
+    let ok = run(&mut s, "routing.toolpath.profile", json!({"tool": "Creep", "sources": all_profiles(sketch), "depth": 0.5}));
+    assert_eq!(ok["toolpath"]["name"], "Profile 1");
 }
 
 #[test]
@@ -1331,12 +1372,14 @@ fn a_job_refuses_toolpaths_past_the_most_it_keeps() {
             });
         }
     }
+    let before = s.doc.to_json();
     let err =
         s.execute("routing.toolpath.profile", &json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0})).expect_err("the job is full");
     let crate::EngineError::BadParams { msg, .. } = &err else {
         panic!("{err}");
     };
     assert!(msg.contains(&MAX_TOOLPATHS.to_string()), "{msg}");
+    assert_eq!(s.doc.to_json(), before, "the refusal changed the design");
 }
 
 #[test]
@@ -1405,6 +1448,25 @@ fn hostile_toolpath_params_never_panic() {
         obj.entry("sources").or_insert(all_profiles(sketch));
         // Both write commands: a field one of them does not take is an unknown field there, and
         // a bad value is bad in both — every one of these is a refusal, never a write.
+        refuse(&mut s, "routing.toolpath.profile", q.clone());
+        refuse(&mut s, "routing.toolpath.pocket", q);
+    }
+    // The bounds on what a cut may ask for (review P4.3's finding 1), on an otherwise valid
+    // call: a ramp outside 0 or 0.5–90 cuts something other than asked, and an allowance past
+    // 1,000 mm in size grows the ring without end. (The pass-count bound needs a tool's pass
+    // depth; a dedicated test seeds one.)
+    for p in [
+        json!({"ramp_angle_deg": 0.001}),
+        json!({"ramp_angle_deg": -5.0}),
+        json!({"ramp_angle_deg": 95.0}),
+        json!({"allowance": 1e6}),
+        json!({"allowance": -1e6}),
+    ] {
+        let mut q = p.clone();
+        let obj = q.as_object_mut().unwrap();
+        obj.insert("tool".into(), json!("Bit"));
+        obj.insert("sources".into(), all_profiles(sketch));
+        obj.insert("depth".into(), json!(6.0));
         refuse(&mut s, "routing.toolpath.profile", q.clone());
         refuse(&mut s, "routing.toolpath.pocket", q);
     }

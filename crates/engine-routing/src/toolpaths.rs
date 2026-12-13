@@ -30,10 +30,12 @@ use solidcraft_engine::schema::routing::{
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{Geometry, check, compute};
-use solidcraft_feature_routing::{Direction, Job, Kind, Op, PocketStyle, Side, SourceRef, TabShape, Tool, ToolSnapshot, ToolpathDef, ToolpathId};
+use solidcraft_feature_routing::{
+    Direction, Job, Kind, Op, PocketStyle, Side, SourceRef, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
+};
 use solidcraft_sketch::profile_by_curves;
 
-use crate::tools::{JobPair, index_of, on_machine, snapshot};
+use crate::tools::{JobPair, NAMED_IN_ERRORS, index_of, on_machine, snapshot};
 use crate::{opt_bool, opt_count, opt_enum, opt_num, opt_str, reject_unknown_fields, tool_kind_out, value_of};
 
 pub(crate) const PROFILE: &str = "routing.toolpath.profile";
@@ -48,6 +50,11 @@ const SOURCE_STEP: f64 = 0.15;
 const MAX_NAME: usize = 100;
 /// The most holding tabs one profile may ask for: past it a pick is a mistake, not a cut.
 const MAX_TABS: u32 = 10_000;
+/// The most moves `paths` computes and reports in one call (review P4.3's finding 1, the last
+/// line of defence): the bounds in `compute::check` keep ordinary jobs far below it, and a result
+/// past it would be tens of megabytes of JSON in one synchronous call. The input bounds are what
+/// keep the computation itself inside memory; this refuses the remainder rather than serialise it.
+const MAX_REPORTED_MOVES: usize = 250_000;
 
 /// Every key `routing.toolpath.profile` knows.
 const PROFILE_KEYS: &[&str] = &[
@@ -235,8 +242,8 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: fn
     fields(&mut kind, p, cmd)?;
     if let Some(tool) = picked {
         if !kind.accepts().contains(&tool.kind) {
-            let names: Vec<String> = kind.accepts().iter().map(|k| format!("{k:?}")).collect();
-            return Err(bad(cmd, format!("{} is a {:?}; {} needs {}", tool.name(), tool.kind, kind.label(), names.join(" or "))));
+            let names: Vec<&str> = kind.accepts().iter().map(|k| tool_kind_name(*k)).collect();
+            return Err(bad(cmd, format!("{} is a {}; {} needs {}", tool.name(), tool_kind_name(tool.kind), kind.label(), names.join(" or "))));
         }
         *kind.tool_mut() = tool;
     }
@@ -258,20 +265,27 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: fn
         check_found(s, sources, cmd)?;
     }
 
-    // The write: one undo step, the id from the design's shared counter.
-    let doc = Arc::make_mut(&mut s.doc);
-    let routing = doc.routing.get_or_insert_with(RoutingJob::default);
-    let new_id = match id {
+    // The job's room for a new toolpath and the counter's next value, both read and checked
+    // before the write begins (review P4.3's nit 4): a refusal leaves the design untouched, not
+    // leaning on the engine's rollback of a half-made change.
+    let (new_id, next_id) = match id {
+        Some(id) => (ToolpathId(id), s.doc.next_id),
         None => {
             if routing.job.toolpaths.len() >= MAX_TOOLPATHS {
                 return Err(bad(cmd, format!("the job already has {MAX_TOOLPATHS} toolpaths, the most it keeps")));
             }
-            let fresh = doc.next_id;
-            doc.next_id = fresh.checked_add(1).ok_or_else(|| bad(cmd, "the design's identifier space is exhausted"))?;
-            ToolpathId(fresh)
+            let fresh = s.doc.next_id;
+            let next = fresh.checked_add(1).ok_or_else(|| bad(cmd, "the design's identifier space is exhausted"))?;
+            (ToolpathId(fresh), next)
         }
-        Some(id) => ToolpathId(id),
     };
+
+    // The write: one undo step, the id from the design's shared counter.
+    let doc = Arc::make_mut(&mut s.doc);
+    let routing = doc.routing.get_or_insert_with(RoutingJob::default);
+    if !updating {
+        doc.next_id = next_id;
+    }
     let existing_name = existing.as_ref().map(|t| t.name.clone());
     let existing_sources = existing.as_ref().map(|t| t.sources.clone());
     let existing_inputs = existing.as_ref().and_then(|t| t.inputs.clone());
@@ -289,6 +303,14 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: fn
     value_of(&ToolpathSaved { toolpath: entry }, cmd)
 }
 
+/// The toolpath `paths` computes, as its `toolpath` parameter gave it: a whole number is its id;
+/// a string is its id first, then its name, so a toolpath named "7" never shadows toolpath 7
+/// (review P4.3's nit 2).
+enum ToolpathKey {
+    Id(u64),
+    Text(String),
+}
+
 /// `routing.toolpath.paths`: the toolpath's operations computed now from its sources as the
 /// design holds them. Read-only: nothing is saved, the design is unchanged after the call.
 pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
@@ -296,21 +318,56 @@ pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
     let Some(routing) = s.doc.routing.as_ref() else {
         return Err(bad(PATHS, "the design has no routing job yet: no toolpath to compute"));
     };
-    let key = opt_str(p, "toolpath", PATHS)?.filter(|k| !k.trim().is_empty()).ok_or_else(|| bad(PATHS, "`toolpath` is required: its id or name"))?;
-    let key = key.trim();
-    let tp = routing.job.toolpaths.iter().find(|t| t.id.0.to_string() == key || t.name.trim().eq_ignore_ascii_case(key)).ok_or_else(|| {
+    let key = match p.get("toolpath") {
+        None | Some(Value::Null) => return Err(bad(PATHS, "`toolpath` is required: its id or name")),
+        Some(Value::Number(n)) => ToolpathKey::Id(n.as_u64().ok_or_else(|| bad(PATHS, "`toolpath` must be a whole number or a name"))?),
+        Some(Value::String(s)) if !s.trim().is_empty() => ToolpathKey::Text(s.trim().to_string()),
+        Some(Value::String(_)) => return Err(bad(PATHS, "`toolpath` is required: its id or name")),
+        Some(_) => return Err(bad(PATHS, "`toolpath` must be a whole number (its id) or a string (its id or name)")),
+    };
+    let shown_key = match &key {
+        ToolpathKey::Id(id) => id.to_string(),
+        ToolpathKey::Text(s) => s.clone(),
+    };
+    let tp = match &key {
+        ToolpathKey::Id(id) => routing.job.toolpaths.iter().find(|t| t.id == ToolpathId(*id)),
+        ToolpathKey::Text(s) => routing
+            .job
+            .toolpaths
+            .iter()
+            .find(|t| t.id.0.to_string() == *s)
+            .or_else(|| routing.job.toolpaths.iter().find(|t| t.name.trim().eq_ignore_ascii_case(s))),
+    }
+    .ok_or_else(|| {
         let names: Vec<&str> = routing.job.toolpaths.iter().map(|t| t.name.as_str()).collect();
         if names.is_empty() {
-            bad(PATHS, format!("no toolpath `{key}`: the job has no toolpaths yet"))
+            bad(PATHS, format!("no toolpath `{shown_key}`: the job has no toolpaths yet"))
         } else {
-            let shown = names.join(", ");
-            bad(PATHS, format!("no toolpath `{key}`; its toolpaths: {shown}"))
+            // The list is capped as the tool commands' lists are (review P4.3's nit 3): a job
+            // at the most it keeps would otherwise join every name into the refusal.
+            let more = names.len().saturating_sub(NAMED_IN_ERRORS);
+            let shown = names.iter().take(NAMED_IN_ERRORS).copied().collect::<Vec<_>>().join(", ");
+            let tail = if more > 0 { format!(" and {more} more") } else { String::new() };
+            bad(PATHS, format!("no toolpath `{shown_key}`; its toolpaths: {shown}{tail}"))
         }
     })?;
 
     check_found(s, &tp.sources, PATHS)?;
     let regions = regions_of(s, tp, PATHS)?;
     let ops: Vec<Op> = compute(&tp.kind, &tp.name, &Geometry::Regions(&regions)).map_err(|e| bad(PATHS, e.0))?;
+
+    // The last line of defence (review P4.3's finding 1): the bounds in `compute::check` keep
+    // ordinary jobs far below this, and a result past it would be tens of megabytes of JSON in
+    // one synchronous call, so it is refused rather than serialised.
+    let moves: usize = ops.iter().map(|o| o.toolpath.passes.iter().map(|pass| pass.moves.len()).sum::<usize>()).sum();
+    if moves > MAX_REPORTED_MOVES {
+        return Err(bad(
+            PATHS,
+            format!(
+                "the toolpath computes {moves} moves, more than the {MAX_REPORTED_MOVES} `paths` reports in one call: give the tool a deeper pass or cut shallower"
+            ),
+        ));
+    }
 
     let deepest = ops.iter().map(|o| o.toolpath.deepest()).fold(0.0, f64::max);
     let cut_length = ops.iter().map(|o| o.toolpath.cut_length()).sum();
@@ -356,14 +413,18 @@ fn opt_id(p: &Value, key: &str, cmd: &str) -> Result<Option<u64>> {
 /// refused here, the way `routing.tool.edit` refuses a clashing number.
 fn picked_tool(tools: &ToolSnapshot, key: &str, pair: &JobPair, cmd: &str) -> Result<Tool> {
     let at = index_of(tools, key, pair, cmd)?;
-    let found = &tools.tools[at];
+    // The index came from a lookup on this slice, so it holds; `.get` is the crash-safety
+    // rule's form (review P4.3's nit 5).
+    let Some(found) = tools.tools.get(at) else {
+        return Err(bad(cmd, format!("the design's tools changed under the call: no tool `{key}`")));
+    };
     if let Some(n) = found.number_on(pair.machine())
         && let Some(other) = tools.tools.iter().find(|o| o.id != found.id && o.number_on(pair.machine()) == Some(n))
     {
         return Err(bad(
             cmd,
             format!(
-                "T{n} is {}'s and {}'s number{}: the design's tools clash; rename one before the toolpath cuts with it",
+                "T{n} is {}'s and {}'s number{}: the design's tools clash; give one of them another number before the toolpath cuts with it",
                 found.name,
                 other.name,
                 on_machine(pair.machine())
@@ -372,6 +433,21 @@ fn picked_tool(tools: &ToolSnapshot, key: &str, pair: &JobPair, cmd: &str) -> Re
     }
     let material = pair.material.clone().unwrap_or_default();
     Ok(found.tool_for(&material, pair.machine()))
+}
+
+/// The tool kind as a person reads it (review P4.3's nit 1: the P2.2 carry asks for "end mill"
+/// and "V-bit" in messages, never the Rust names).
+fn tool_kind_name(kind: ToolKind) -> &'static str {
+    match kind {
+        ToolKind::EndMill => "end mill",
+        ToolKind::BallNose => "ball nose",
+        ToolKind::BullNose => "bull nose",
+        ToolKind::TaperedBallNose => "tapered ball nose",
+        ToolKind::VBit => "V-bit",
+        ToolKind::Drill => "drill",
+        ToolKind::ThreadMill => "thread mill",
+        ToolKind::Laser => "laser",
+    }
 }
 
 /// A name as given: trimmed, not empty, not too long, and no other toolpath's (any case).
@@ -440,8 +516,13 @@ fn regions_of(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Region>> {
             for curves in loops {
                 let i = profile_by_curves(&ss.profiles, curves)
                     .map_err(|e| bad(cmd, format!("no profile of sketch `{}` is bounded by exactly the curves {curves:?} ({e:?})", ss.name)))?;
+                // The index came from a lookup on this slice, so it holds; `.get` is the
+                // crash-safety rule's form (review P4.3's nit 5).
+                let Some(picked) = ss.profiles.get(i) else {
+                    return Err(bad(cmd, format!("profile {i} of sketch `{}` is gone (it was deleted): pick it again", ss.name)));
+                };
                 let (regions, _skipped) =
-                    inked_regions(&[sketch_profile(&ss.profiles[i])], SOURCE_STEP).map_err(|e| bad(cmd, format!("sketch `{}`: {e}", ss.name)))?;
+                    inked_regions(&[sketch_profile(picked)], SOURCE_STEP).map_err(|e| bad(cmd, format!("sketch `{}`: {e}", ss.name)))?;
                 out.extend(regions);
             }
         }

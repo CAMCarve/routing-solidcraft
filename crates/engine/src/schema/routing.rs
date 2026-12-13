@@ -994,7 +994,8 @@ pub struct ToolpathProfileParams {
     /// update: the toolpath keeps its sources. A profile cuts `profiles` sources.
     #[serde(default)]
     pub sources: Option<Vec<RoutingSourceRef>>,
-    /// Cut depth, mm, more than 0 (to the bottom of the material for a cut-out).
+    /// Cut depth, mm, more than 0 (to the bottom of the material for a cut-out). The tool's pass
+    /// depth splits it into passes: a toolpath may not ask for more than 1,000.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub depth: Option<f64>,
@@ -1004,12 +1005,12 @@ pub struct ToolpathProfileParams {
     /// Which way round the cut the tool travels.
     #[serde(default)]
     pub direction: Option<RoutingDirection>,
-    /// Material left on the part, mm; negative cuts into it.
+    /// Material left on the part, mm; negative cuts into it; at most 1,000 mm in size.
     #[serde(default)]
     #[schemars(schema_with = "optional_finite_mm_schema")]
     pub allowance: Option<f64>,
-    /// Ramp-in angle along the path, degrees; 0: plunge. A ramp too shallow to reach the depth
-    /// is refused when the toolpath computes.
+    /// Ramp-in angle along the path, degrees; 0: plunge, or 0.5 to 90: a ramp. A ramp too shallow
+    /// to reach the depth is refused when the toolpath computes.
     #[serde(default)]
     #[schemars(schema_with = "optional_finite_degrees_schema")]
     pub ramp_angle_deg: Option<f64>,
@@ -1067,7 +1068,8 @@ pub struct ToolpathPocketParams {
     /// update: the toolpath keeps its sources. A pocket cuts `profiles` sources.
     #[serde(default)]
     pub sources: Option<Vec<RoutingSourceRef>>,
-    /// Cut depth, mm, more than 0.
+    /// Cut depth, mm, more than 0. The tool's pass depth splits it into passes: a toolpath may
+    /// not ask for more than 1,000.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub depth: Option<f64>,
@@ -1078,12 +1080,12 @@ pub struct ToolpathPocketParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_finite_degrees_schema")]
     pub raster_angle_deg: Option<f64>,
-    /// Material left on the walls, mm; negative cuts into them.
+    /// Material left on the walls, mm; negative cuts into them; at most 1,000 mm in size.
     #[serde(default)]
     #[schemars(schema_with = "optional_finite_mm_schema")]
     pub allowance: Option<f64>,
-    /// Ramp-in angle along the path, degrees; 0: plunge. A ramp too shallow to reach the depth
-    /// is refused when the toolpath computes.
+    /// Ramp-in angle along the path, degrees; 0: plunge, or 0.5 to 90: a ramp. A ramp too shallow
+    /// to reach the depth is refused when the toolpath computes.
     #[serde(default)]
     #[schemars(schema_with = "optional_finite_degrees_schema")]
     pub ramp_angle_deg: Option<f64>,
