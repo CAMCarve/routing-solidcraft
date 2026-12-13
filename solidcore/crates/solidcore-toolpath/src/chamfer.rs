@@ -231,30 +231,38 @@ impl std::fmt::Display for ChamferError {
 
 impl std::error::Error for ChamferError {}
 
+impl ChamferSpec {
+    /// The spec's checks, apart from the operation (P4.3): a command validates before it saves,
+    /// the operation validates again on every call. Upstream's checks, in upstream's order; the
+    /// negated comparisons are upstream's, because `!(x > tol)` refuses NaN too (`x <= tol` would
+    /// not), as in solidcore-kernel's sheet.rs.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    pub fn validate(&self) -> Result<(), ChamferError> {
+        self.tool.validate("chamfer").map_err(ChamferError::Tool)?;
+        if self.side == Side::On {
+            return Err(ChamferError::SideOn);
+        }
+        if !self.width.is_finite() {
+            return Err(ChamferError::WidthNotFinite);
+        }
+        if !(self.width > self.tool.tip_diameter / 2.0) {
+            return Err(ChamferError::WidthNotAboveTip);
+        }
+        // The review's probe: a 10 x 10 square, 90° bit, 1 mm tip, 2 mm wide — with step 0, -1, NaN
+        // or infinity the final pass's centre came 0.3536 mm from each corner instead of the 0.5 mm
+        // tip radius, cutting 0.146 mm into the wall at full depth (each offset arc a single chord).
+        if !(self.step > 0.0 && self.step.is_finite()) {
+            return Err(ChamferError::StepNotPositive);
+        }
+        Ok(())
+    }
+}
+
 /// Chamfer the regions: each edge cut from the top down, the tool centre out from the edge
 /// on the air side at depth `d` by `(depth - d) * tan(θ/2) + tip radius`, so the cone's flank
 /// lies on the chamfer face.
-// The negated comparisons below refuse NaN too (`x <= tol` would not), as in solidcore-kernel's
-// sheet.rs; the width's finiteness and the step are the crate's additions (the review's
-// findings), in the form `profile` and `pocket` use for the step.
-#[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn chamfer(regions: &[Region], p: &ChamferSpec) -> Result<Toolpath, ChamferError> {
-    p.tool.validate("chamfer").map_err(ChamferError::Tool)?;
-    if p.side == Side::On {
-        return Err(ChamferError::SideOn);
-    }
-    if !p.width.is_finite() {
-        return Err(ChamferError::WidthNotFinite);
-    }
-    if !(p.width > p.tool.tip_diameter / 2.0) {
-        return Err(ChamferError::WidthNotAboveTip);
-    }
-    // The review's probe: a 10 x 10 square, 90° bit, 1 mm tip, 2 mm wide — with step 0, -1, NaN
-    // or infinity the final pass's centre came 0.3536 mm from each corner instead of the 0.5 mm
-    // tip radius, cutting 0.146 mm into the wall at full depth (each offset arc a single chord).
-    if !(p.step > 0.0 && p.step.is_finite()) {
-        return Err(ChamferError::StepNotPositive);
-    }
+    p.validate()?;
     let t = p.tool.tan_half();
     let depth = chamfer_depth(p);
     let tip_r = p.tool.tip_diameter / 2.0;

@@ -158,43 +158,52 @@ pub fn cut_width(tool: &ToolSpec, v: Option<&VBitSpec>, depth: f64) -> f64 {
     }
 }
 
+impl EngraveSpec {
+    /// The spec's checks, apart from the operation (P4.3): a command validates before it saves,
+    /// the operation validates again on every call. Upstream's checks, in upstream's order; the
+    /// negated comparisons are upstream's, because `!(x > tol)` refuses NaN too (`x <= tol` would
+    /// not), as in solidcore-kernel's sheet.rs.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    pub fn validate(&self) -> Result<(), EngraveError> {
+        // The finiteness checks are the crate's addition (the review's finding).
+        if !(self.depth > 0.0 && self.depth.is_finite()) {
+            return Err(EngraveError::DepthNotPositive);
+        }
+        if !(self.tool.feed > 0.0 && self.tool.plunge_feed > 0.0) {
+            return Err(EngraveError::FeedsNotPositive);
+        }
+        if let Some(v) = &self.v {
+            if !(1.0..179.0).contains(&v.angle_deg) {
+                return Err(EngraveError::VBitAngleOutOfRange);
+            }
+            // The tip check P1.3 added to `VBitSpec::validate`, with its message (the review's
+            // finding: a negative tip put the fill's sizing for a cut narrower than any real bit
+            // makes; an infinite one made the width infinite and the fill nothing). Upstream checked
+            // only the angle here.
+            if !(v.tip_diameter >= 0.0 && v.tip_diameter.is_finite()) {
+                return Err(EngraveError::VBitTipDiameterNegative);
+            }
+        }
+        if self.fill != Fill::None && !(0.05..=1.0).contains(&self.fill_stepover) {
+            return Err(EngraveError::FillStepoverOutOfRange);
+        }
+        // The step check profile and pocket use for their offsets (the review's finding: a step of
+        // 0 or NaN turns each fill arc into a single chord, cutting 0.29 mm past the outline at an
+        // L-shape's reflex corner); it is read only when a fill is set.
+        if self.fill != Fill::None && !(self.step > 0.0 && self.step.is_finite()) {
+            return Err(EngraveError::StepNotPositive);
+        }
+        Ok(())
+    }
+}
+
 /// Quick engrave: follow every sketch line at a fixed depth, filling the closed shapes as asked.
-// The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
-// would not), as in solidcore-kernel's sheet.rs.
-#[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn quick_engrave(
     paths: &[Path],
     regions: &[Region],
     p: &EngraveSpec,
 ) -> Result<Toolpath, EngraveError> {
-    // The finiteness checks are the crate's addition (the review's finding).
-    if !(p.depth > 0.0 && p.depth.is_finite()) {
-        return Err(EngraveError::DepthNotPositive);
-    }
-    if !(p.tool.feed > 0.0 && p.tool.plunge_feed > 0.0) {
-        return Err(EngraveError::FeedsNotPositive);
-    }
-    if let Some(v) = &p.v {
-        if !(1.0..179.0).contains(&v.angle_deg) {
-            return Err(EngraveError::VBitAngleOutOfRange);
-        }
-        // The tip check P1.3 added to `VBitSpec::validate`, with its message (the review's
-        // finding: a negative tip put the fill's sizing for a cut narrower than any real bit
-        // makes; an infinite one made the width infinite and the fill nothing). Upstream checked
-        // only the angle here.
-        if !(v.tip_diameter >= 0.0 && v.tip_diameter.is_finite()) {
-            return Err(EngraveError::VBitTipDiameterNegative);
-        }
-    }
-    if p.fill != Fill::None && !(0.05..=1.0).contains(&p.fill_stepover) {
-        return Err(EngraveError::FillStepoverOutOfRange);
-    }
-    // The step check profile and pocket use for their offsets (the review's finding: a step of
-    // 0 or NaN turns each fill arc into a single chord, cutting 0.29 mm past the outline at an
-    // L-shape's reflex corner); it is read only when a fill is set.
-    if p.fill != Fill::None && !(p.step > 0.0 && p.step.is_finite()) {
-        return Err(EngraveError::StepNotPositive);
-    }
+    p.validate()?;
     let z = -p.depth;
     let mut passes = Vec::new();
     for path in paths {

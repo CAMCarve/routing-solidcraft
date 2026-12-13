@@ -145,28 +145,40 @@ impl std::fmt::Display for ThreadError {
 
 impl std::error::Error for ThreadError {}
 
+impl ThreadSpec {
+    /// The spec's checks, apart from the operation (P4.3): a command validates before it saves,
+    /// the operation validates again on every call. Upstream's checks, in upstream's order; the
+    /// negated comparisons are upstream's, because `!(x > tol)` refuses NaN too (`x <= tol` would
+    /// not), as in solidcore-kernel's sheet.rs.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    pub fn validate(&self) -> Result<(), ThreadError> {
+        // The finiteness checks are the crate's addition (the review's finding: `+∞` passed and
+        // made every move non-finite).
+        if !(self.pitch > 0.0
+            && self.pitch.is_finite()
+            && self.length > 0.0
+            && self.length.is_finite()
+            && self.tool.diameter > 0.0
+            && self.tool.diameter.is_finite()
+            && self.radial_passes >= 1)
+        {
+            return Err(ThreadError::BadParams);
+        }
+        if !(self.tool.feed > 0.0 && self.tool.plunge_feed > 0.0) {
+            return Err(ThreadError::FeedsNotPositive);
+        }
+        // 0 still means the default (0.6134 × pitch; the circle's radius), and a finite negative
+        // falls to the default as upstream's did.
+        if !(self.thread_depth.is_finite() && self.major_diameter.is_finite()) {
+            return Err(ThreadError::ThreadDepthOrMajorDiameterNotFinite);
+        }
+        Ok(())
+    }
+}
+
 /// Mill a thread in every circle: one helical pass per radial pass, climbing.
 pub fn thread_mill(circles: &[(Vec2, f64)], p: &ThreadSpec) -> Result<Toolpath, ThreadError> {
-    // The finiteness checks are the crate's addition (the review's finding: `+∞` passed and
-    // made every move non-finite).
-    if !(p.pitch > 0.0
-        && p.pitch.is_finite()
-        && p.length > 0.0
-        && p.length.is_finite()
-        && p.tool.diameter > 0.0
-        && p.tool.diameter.is_finite()
-        && p.radial_passes >= 1)
-    {
-        return Err(ThreadError::BadParams);
-    }
-    if !(p.tool.feed > 0.0 && p.tool.plunge_feed > 0.0) {
-        return Err(ThreadError::FeedsNotPositive);
-    }
-    // 0 still means the default (0.6134 × pitch; the circle's radius), and a finite negative
-    // falls to the default as upstream's did.
-    if !(p.thread_depth.is_finite() && p.major_diameter.is_finite()) {
-        return Err(ThreadError::ThreadDepthOrMajorDiameterNotFinite);
-    }
+    p.validate()?;
     let r_tool = p.tool.radius();
     let depth = if p.thread_depth > 0.0 {
         p.thread_depth

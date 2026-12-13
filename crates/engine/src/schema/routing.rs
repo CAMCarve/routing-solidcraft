@@ -937,6 +937,32 @@ pub enum RoutingPocketStyle {
     Raster,
 }
 
+/// How an engraving's closed shapes are filled.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingFill {
+    /// Along the lines only.
+    None,
+    /// Loops following each closed shape's outline.
+    Offset,
+    /// Back-and-forth lines at `raster_angle_deg`.
+    Raster,
+}
+
+/// Which ends of a fluted line ramp.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingFluteRamp {
+    /// Full depth along the whole line.
+    Full,
+    /// Ramp down from the start.
+    Start,
+    /// Ramp up to the end.
+    End,
+    /// Both ends ramp: a flute that tapers in and out.
+    Both,
+}
+
 /// One source a toolpath cuts, as `routing.toolpath.profile` and `.pocket` take them: the model's
 /// `SourceRef` repeated here the way this module repeats the model's other types (same field
 /// names, same `snake_case` tag). A profile or a pocket cuts `profiles` sources; the other
@@ -1100,12 +1126,272 @@ pub struct ToolpathPocketParams {
     pub step: Option<f64>,
 }
 
+/// Parameters for `routing.toolpath.drill`: a drilling toolpath created or updated, as
+/// `routing.toolpath.profile` takes its own (the same create-or-update shape).
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathDrillParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Drilling N"; taken on update: must
+    /// be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The tool it cuts with: a design tool's id, name or number on the job's machine. Required
+    /// on create; absent on update: the toolpath keeps its tool.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// What it cuts, by persistent reference. Required on create (at least one); absent on
+    /// update: the toolpath keeps its sources. Drilling cuts the circles its sources pick (a `profiles` source with no loops: every circle of the sketch).
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// Depth of each hole below the top, mm, more than 0.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub depth: Option<f64>,
+    /// Depth of each peck, mm, 0 or more (0: drill in one go). A hole may not ask for more than 1,000 pecks.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub peck: Option<f64>,
+    /// After each peck: true lifts clear of the hole, false lifts 0.5 mm to break the chip.
+    #[serde(default)]
+    pub full_retract: Option<bool>,
+    /// Pause at the bottom of each hole, seconds.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_seconds_schema")]
+    pub dwell_s: Option<f64>,
+    /// Only circles at least this diameter, mm (0: no limit).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub min_diameter: Option<f64>,
+    /// Only circles at most this diameter, mm (0: no limit).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub max_diameter: Option<f64>,
+}
+
+/// Parameters for `routing.toolpath.thread_mill`: a thread milling toolpath created or updated, as
+/// `routing.toolpath.profile` takes its own (the same create-or-update shape).
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathThreadMillParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Thread Milling N"; taken on update: must
+    /// be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The tool it cuts with: a design tool's id, name or number on the job's machine. Required
+    /// on create; absent on update: the toolpath keeps its tool.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// What it cuts, by persistent reference. Required on create (at least one); absent on
+    /// update: the toolpath keeps its sources. Thread milling cuts the circles its sources pick.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// Thread pitch, mm, more than 0.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub pitch: Option<f64>,
+    /// Length of thread down from the top, mm, more than 0. Its turns (length over pitch) times the radial passes may not pass 2,000.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub length: Option<f64>,
+    /// True: a threaded hole (the circle is the hole); false: a threaded boss.
+    #[serde(default)]
+    pub internal: Option<bool>,
+    /// True: a right-hand thread.
+    #[serde(default)]
+    pub right_hand: Option<bool>,
+    /// Major diameter, mm (0: the circle's diameter).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub major_diameter: Option<f64>,
+    /// Radial thread depth, mm (0: 0.6134 x pitch, ISO metric).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub thread_depth: Option<f64>,
+    /// Radial passes to reach the full thread depth, 1 to 100.
+    #[serde(default)]
+    pub radial_passes: Option<u32>,
+    /// Only circles at least this diameter, mm (0: no limit).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub min_diameter: Option<f64>,
+    /// Only circles at most this diameter, mm (0: no limit).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub max_diameter: Option<f64>,
+}
+
+/// Parameters for `routing.toolpath.chamfer`: a chamfer toolpath created or updated, as
+/// `routing.toolpath.profile` takes its own (the same create-or-update shape).
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathChamferParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Chamfer N"; taken on update: must
+    /// be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The tool it cuts with: a design tool's id, name or number on the job's machine. Required
+    /// on create; absent on update: the toolpath keeps its tool.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// What it cuts, by persistent reference. Required on create (at least one); absent on
+    /// update: the toolpath keeps its sources. A chamfer cuts `profiles` sources, with a V-bit.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// Width of the chamfer across the top face, mm; more than the V-bit's tip radius.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub width: Option<f64>,
+    /// Outside: the edges of a part; inside: the edges of a hole or pocket.
+    #[serde(default)]
+    pub side: Option<RoutingSide>,
+    /// Which way round the edge the tool travels.
+    #[serde(default)]
+    pub direction: Option<RoutingDirection>,
+    /// The offset's flattening step, mm, at least 0.01.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub step: Option<f64>,
+}
+
+/// Parameters for `routing.toolpath.prism`: a prism toolpath created or updated, as
+/// `routing.toolpath.profile` takes its own (the same create-or-update shape).
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathPrismParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Prism N"; taken on update: must
+    /// be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The tool it cuts with: a design tool's id, name or number on the job's machine. Required
+    /// on create; absent on update: the toolpath keeps its tool.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// What it cuts, by persistent reference. Required on create (at least one); absent on
+    /// update: the toolpath keeps its sources. A prism cuts `profiles` sources, with a V-bit.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// Depth of the bevel at the shape's edge, mm (0: deep enough that the widest part of each shape peaks at the surface).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub height: Option<f64>,
+    /// Which way round the shape the tool travels.
+    #[serde(default)]
+    pub direction: Option<RoutingDirection>,
+    /// The offset's flattening step, mm, at least 0.01.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub step: Option<f64>,
+}
+
+/// Parameters for `routing.toolpath.quick_engrave`: a quick engrave toolpath created or updated, as
+/// `routing.toolpath.profile` takes its own (the same create-or-update shape).
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathQuickEngraveParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Quick Engrave N"; taken on update: must
+    /// be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The tool it cuts with: a design tool's id, name or number on the job's machine. Required
+    /// on create; absent on update: the toolpath keeps its tool.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// What it cuts, by persistent reference. Required on create (at least one); absent on
+    /// update: the toolpath keeps its sources. Quick engrave follows every line its sources pick, and fills the closed shapes among them when asked.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// Engraving depth, mm, more than 0.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub depth: Option<f64>,
+    /// How closed shapes are filled.
+    #[serde(default)]
+    pub fill: Option<RoutingFill>,
+    /// Fill line spacing as a fraction of the cut's width at depth, 0.05 to 1.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_fraction_schema")]
+    pub fill_stepover: Option<f64>,
+    /// The raster fill's angle, degrees.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_degrees_schema")]
+    pub raster_angle_deg: Option<f64>,
+    /// The fill's flattening step, mm, at least 0.01.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub step: Option<f64>,
+}
+
+/// Parameters for `routing.toolpath.fluting`: a fluting toolpath created or updated, as
+/// `routing.toolpath.profile` takes its own (the same create-or-update shape).
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathFlutingParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Fluting N"; taken on update: must
+    /// be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The tool it cuts with: a design tool's id, name or number on the job's machine. Required
+    /// on create; absent on update: the toolpath keeps its tool.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// What it cuts, by persistent reference. Required on create (at least one); absent on
+    /// update: the toolpath keeps its sources. Fluting runs along the open lines its sources pick.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// Flute depth, mm, more than 0.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub depth: Option<f64>,
+    /// Which ends of each line ramp.
+    #[serde(default)]
+    pub ramp: Option<RoutingFluteRamp>,
+    /// Length of each ramp, mm (0: half the line, a full taper).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub ramp_length: Option<f64>,
+    /// Smooth (eased) ramps instead of straight ones.
+    #[serde(default)]
+    pub smooth: Option<bool>,
+    /// The sampling step along each line, mm, at least 0.01.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub step: Option<f64>,
+}
+
 /// Parameters for `routing.toolpath.paths`: the toolpath to compute now.
 #[derive(Debug, Deserialize, JsonSchema, Default)]
 #[schemars(deny_unknown_fields)]
 pub struct ToolpathPathsParams {
-    /// The toolpath to compute: its id or its name (any case).
-    pub toolpath: String,
+    /// The toolpath to compute: its id (a whole number, or the id written as a string) or its
+    /// name (any case). An id is matched before a name.
+    #[schemars(schema_with = "toolpath_key_schema")]
+    pub toolpath: serde_json::Value,
+}
+
+fn toolpath_key_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "The toolpath's id (a whole number) or its id or name as a string.",
+        "type": ["integer", "string"],
+        "minimum": 0
+    })
 }
 
 /// The result of `routing.toolpath.profile` and `.pocket`: the toolpath as the design now holds

@@ -83,21 +83,33 @@ impl std::fmt::Display for PrismError {
 
 impl std::error::Error for PrismError {}
 
+impl PrismSpec {
+    /// The spec's checks, apart from the operation (P4.3): a command validates before it saves,
+    /// the operation validates again on every call. Upstream's checks, in upstream's order; the
+    /// negated comparisons are upstream's, because `!(x > tol)` refuses NaN too (`x <= tol` would
+    /// not), as in solidcore-kernel's sheet.rs.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    pub fn validate(&self) -> Result<(), PrismError> {
+        self.tool.validate("prism").map_err(PrismError::Tool)?;
+        if self.height < 0.0 {
+            return Err(PrismError::HeightNegative);
+        }
+        if !self.height.is_finite() {
+            return Err(PrismError::HeightNotFinite);
+        }
+        Ok(())
+    }
+}
+
 /// Prism carve the regions: each shape becomes a raised bevelled prism. The V-bit's tip runs
 /// along the shape's edge at the bevel depth (stepping in from outside for shallower passes),
 /// so its flank cuts faces rising at the bit's angle from the edge to a ridge along the shape's
 /// centre line.
-// The check below is upstream's negated comparison: `!(x > tol)` refuses NaN too (`x <= tol`
-// would not), as in solidcore-kernel's sheet.rs.
+// The negated comparison below refuses NaN too (`x <= tol` would not), as in solidcore-kernel's
+// sheet.rs.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn prism(regions: &[Region], p: &PrismSpec) -> Result<Toolpath, PrismError> {
-    p.tool.validate("prism").map_err(PrismError::Tool)?;
-    if p.height < 0.0 {
-        return Err(PrismError::HeightNegative);
-    }
-    if !p.height.is_finite() {
-        return Err(PrismError::HeightNotFinite);
-    }
+    p.validate()?;
     let t = p.tool.tan_half();
     let mut passes = Vec::new();
     for region in regions {

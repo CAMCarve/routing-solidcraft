@@ -33,7 +33,8 @@ use solidcraft_engine::schema::routing::{
     LibraryOpened, LibrarySaveParams, LibrarySaved, ListParams, ListResult, MachineSetupParams, MachineSetupResult, MachineSetupState, RoutingDatum,
     RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingJobType, RoutingJobUnits, RoutingModelPosition, RoutingResolution, RoutingSpindleStart,
     RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams,
-    ToolResult, ToolpathEntry, ToolpathPaths, ToolpathPathsParams, ToolpathPocketParams, ToolpathProfileParams, ToolpathSaved,
+    ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry, ToolpathFlutingParams, ToolpathPaths, ToolpathPathsParams,
+    ToolpathPocketParams, ToolpathPrismParams, ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathSaved, ToolpathThreadMillParams,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
 use solidcraft_engine::{EngineError, Result, Session};
@@ -60,6 +61,12 @@ const LIBRARY_LIST_CONTRACT: TypedContract<LibraryListParams> = TypedContract::n
 const TOOLPATH_PROFILE_CONTRACT: TypedContract<ToolpathProfileParams> = TypedContract::new();
 const TOOLPATH_POCKET_CONTRACT: TypedContract<ToolpathPocketParams> = TypedContract::new();
 const TOOLPATH_PATHS_CONTRACT: TypedContract<ToolpathPathsParams> = TypedContract::new();
+const TOOLPATH_DRILL_CONTRACT: TypedContract<ToolpathDrillParams> = TypedContract::new();
+const TOOLPATH_THREAD_MILL_CONTRACT: TypedContract<ToolpathThreadMillParams> = TypedContract::new();
+const TOOLPATH_CHAMFER_CONTRACT: TypedContract<ToolpathChamferParams> = TypedContract::new();
+const TOOLPATH_PRISM_CONTRACT: TypedContract<ToolpathPrismParams> = TypedContract::new();
+const TOOLPATH_QUICK_ENGRAVE_CONTRACT: TypedContract<ToolpathQuickEngraveParams> = TypedContract::new();
+const TOOLPATH_FLUTING_CONTRACT: TypedContract<ToolpathFlutingParams> = TypedContract::new();
 
 pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new(JOB_SETUP, "Job Setup", solidcraft_engine::checked!("routing.job_setup", run_job_setup))
@@ -118,6 +125,65 @@ pub static COMMANDS: &[CommandSpec] = &[
             "a pocket toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); the same create/update \
              shape, the pocket's kind fields: depth? (mm > 0), style? (offset|raster), raster_angle_deg? (degrees), \
              allowance? (mm), ramp_angle_deg? (degrees; 0: plunge), final_pass? (mm >= 0), step? (mm > 0)",
+        ),
+    CommandSpec::new(toolpaths::DRILL, "Drilling", solidcraft_engine::checked!("routing.toolpath.drill", toolpaths::run_drill))
+        .contract(&TOOLPATH_DRILL_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "a drilling toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); the same create/update \
+             shape, sources picking circles (a `profiles` source with no loops: every circle of the sketch; loops or a `curves` \
+             source: the circles among those curves), a drill or end mill; kind fields: depth? (mm > 0), peck? (mm >= 0; 0: one \
+             go; at most 1,000 pecks a hole), full_retract?, dwell_s? (0..600), min_diameter?/max_diameter? (mm >= 0; 0: no limit)",
+        ),
+    CommandSpec::new(
+        toolpaths::THREAD_MILL,
+        "Thread Milling",
+        solidcraft_engine::checked!("routing.toolpath.thread_mill", toolpaths::run_thread_mill),
+    )
+    .contract(&TOOLPATH_THREAD_MILL_CONTRACT)
+    .output(output_schema_for::<ToolpathSaved>)
+    .params(
+        "a thread-milling toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); sources picking \
+             circles as for drilling, a thread mill; kind fields: pitch? (mm > 0), length? (mm > 0), internal?, right_hand?, \
+             major_diameter? (mm >= 0; 0: the circle's), thread_depth? (mm >= 0; 0: 0.6134 x pitch), radial_passes? (1..100; the \
+             turns, length over pitch, times the radial passes at most 2,000), min_diameter?/max_diameter? (mm >= 0)",
+    ),
+    CommandSpec::new(toolpaths::CHAMFER, "Chamfer", solidcraft_engine::checked!("routing.toolpath.chamfer", toolpaths::run_chamfer))
+        .contract(&TOOLPATH_CHAMFER_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "a chamfer toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); `profiles` sources, a \
+             V-bit; kind fields: width? (mm, more than the V-bit's tip radius), side? (outside|inside), direction? \
+             (climb|conventional), step? (mm >= 0.01); at most 1,000 passes of the V-bit's pass depth",
+        ),
+    CommandSpec::new(toolpaths::PRISM, "Prism", solidcraft_engine::checked!("routing.toolpath.prism", toolpaths::run_prism))
+        .contract(&TOOLPATH_PRISM_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "a prism toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); `profiles` sources, a V-bit; \
+             kind fields: height? (mm >= 0; 0: each shape peaks at the surface), direction? (climb|conventional), step? (mm >= 0.01)",
+        ),
+    CommandSpec::new(
+        toolpaths::QUICK_ENGRAVE,
+        "Quick Engrave",
+        solidcraft_engine::checked!("routing.toolpath.quick_engrave", toolpaths::run_quick_engrave),
+    )
+    .contract(&TOOLPATH_QUICK_ENGRAVE_CONTRACT)
+    .output(output_schema_for::<ToolpathSaved>)
+    .params(
+        "a quick-engrave toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); sources picking the \
+             lines to follow (a `profiles` source with no loops: every line of the sketch; loops or a `curves` source: those \
+             curves), a V-bit or end mill; kind fields: depth? (mm > 0), fill? (none|offset|raster: fills the closed shapes \
+             among the lines), fill_stepover? (0.05..1 of the cut's width; rows at least 0.01 mm apart), raster_angle_deg?, \
+             step? (mm >= 0.01)",
+    ),
+    CommandSpec::new(toolpaths::FLUTING, "Fluting", solidcraft_engine::checked!("routing.toolpath.fluting", toolpaths::run_fluting))
+        .contract(&TOOLPATH_FLUTING_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "a fluting toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); sources picking lines as \
+             for quick engrave (only open lines are fluted), a ball nose, V-bit or end mill; kind fields: depth? (mm > 0), ramp? \
+             (full|start|end|both), ramp_length? (mm >= 0; 0: half the line), smooth?, step? (mm >= 0.01)",
         ),
     CommandSpec::new(toolpaths::PATHS, "Toolpath Paths", solidcraft_engine::checked!("routing.toolpath.paths", toolpaths::run_paths))
         .contract(&TOOLPATH_PATHS_CONTRACT)
