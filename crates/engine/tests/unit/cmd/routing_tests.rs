@@ -2011,3 +2011,141 @@ fn hostile_toolpath_list_params_never_panic() {
         refuse(&mut s, cmd, p);
     }
 }
+
+/// The state `routing.list` reports for toolpath `id`.
+fn state_of(s: &mut Session, id: u64) -> String {
+    let listed = run(s, "routing.list", json!({}));
+    let tp = listed["toolpaths"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap_or_else(|| panic!("toolpath {id}: {listed}"));
+    tp["state"].as_str().unwrap().to_string()
+}
+
+/// The ids a regenerate reply lists under `key`.
+fn ids(reply: &Value, key: &str) -> Vec<u64> {
+    reply[key].as_array().unwrap_or_else(|| panic!("{key}: {reply}")).iter().map(|t| t["id"].as_u64().unwrap()).collect()
+}
+
+/// Waits for the session's background regeneration to finish (bounded: a few seconds at most for
+/// these toolpaths; the bound only stops a hung test).
+fn settle(s: &Session) {
+    let start = std::time::Instant::now();
+    while s.routing_paths.running().is_some_and(|job| !job.finished()) {
+        assert!(start.elapsed() < std::time::Duration::from_secs(60), "the regeneration did not finish");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn regenerate_adopts_and_undo_finds_the_earlier_result_without_computing() {
+    let (mut s, sketch) = routed_session();
+    let made = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0}));
+    let id = made["toolpath"]["id"].as_u64().unwrap();
+    assert_eq!(state_of(&mut s, id), "never_computed");
+    let r = run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!((ids(&r, "queued"), ids(&r, "adopted")), (vec![id], vec![id]), "{r}");
+    assert_eq!(state_of(&mut s, id), "up_to_date");
+    // Up to date and kept: `paths` answers from the kept result, and a second regenerate has
+    // nothing to do.
+    let counted = s.routing_paths.computations();
+    run(&mut s, "routing.toolpath.paths", json!({"toolpath": id}));
+    let r = run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!((ids(&r, "queued"), ids(&r, "up_to_date")), (vec![], vec![id]), "{r}");
+    assert_eq!(s.routing_paths.computations(), counted, "nothing computed again");
+    // An edit makes it stale; regenerating computes the new cut.
+    run(&mut s, "routing.toolpath.profile", json!({"id": id, "depth": 9.0}));
+    assert_eq!(state_of(&mut s, id), "stale");
+    let r = run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!(ids(&r, "adopted"), vec![id], "{r}");
+    assert_eq!(s.routing_paths.computations(), counted + 1);
+    let deep = run(&mut s, "routing.toolpath.paths", json!({"toolpath": id}));
+    assert_eq!(deep["deepest"], 9.0);
+    // Undo the adoption, then the edit: back at 6 mm with the first fingerprint, the toolpath is
+    // up to date again and its 6 mm cut comes back from the kept results, not computed.
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(state_of(&mut s, id), "stale");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(state_of(&mut s, id), "up_to_date");
+    let back = run(&mut s, "routing.toolpath.paths", json!({"toolpath": id}));
+    assert_eq!(back["deepest"], 6.0);
+    assert_eq!(s.routing_paths.computations(), counted + 1, "the earlier result was kept");
+}
+
+#[test]
+fn a_result_from_inputs_that_changed_meanwhile_is_discarded() {
+    let (mut s, sketch) = routed_session();
+    let made = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0}));
+    let id = made["toolpath"]["id"].as_u64().unwrap();
+    // In the background, from a snapshot; the design changes before the result is adopted.
+    let r = run(&mut s, "routing.toolpath.regenerate", json!({}));
+    assert_eq!(ids(&r, "queued"), vec![id], "{r}");
+    run(&mut s, "routing.toolpath.profile", json!({"id": id, "depth": 9.0}));
+    settle(&s);
+    assert_eq!(state_of(&mut s, id), "never_computed", "nothing is adopted until a call adopts it");
+    // The next call drops the 6 mm result and computes the 9 mm one.
+    let r = run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!((ids(&r, "discarded"), ids(&r, "adopted")), (vec![id], vec![id]), "{r}");
+    assert_eq!(state_of(&mut s, id), "up_to_date");
+    assert_eq!(run(&mut s, "routing.toolpath.paths", json!({"toolpath": id}))["deepest"], 9.0);
+}
+
+#[test]
+fn a_cancelled_regeneration_adopts_nothing() {
+    let (mut s, sketch) = routed_session();
+    let made = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0}));
+    let id = made["toolpath"]["id"].as_u64().unwrap();
+    run(&mut s, "routing.toolpath.regenerate", json!({}));
+    // Cancelled while it runs, or after it finished but before a call adopted it: either way its
+    // result is never adopted, and the call that takes it up says it was cancelled.
+    let first = run(&mut s, "routing.toolpath.regenerate", json!({"cancel": true}));
+    settle(&s);
+    let second = run(&mut s, "routing.toolpath.regenerate", json!({"cancel": true}));
+    assert!(first["cancelled"] == true || second["cancelled"] == true, "{first} {second}");
+    assert!(ids(&first, "adopted").is_empty() && ids(&second, "adopted").is_empty());
+    assert_eq!(state_of(&mut s, id), "never_computed");
+    // Asked again, it computes.
+    let r = run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!(ids(&r, "adopted"), vec![id], "{r}");
+}
+
+#[test]
+fn regenerate_skips_a_toolpath_whose_source_needs_attention() {
+    let (mut s, sketch) = routed_session();
+    let made = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0}));
+    let id = made["toolpath"]["id"].as_u64().unwrap();
+    {
+        let doc = Arc::make_mut(&mut s.doc);
+        doc.routing.as_mut().unwrap().job.toolpaths.push(ToolpathDef {
+            id: ToolpathId(78),
+            name: "Ghost".into(),
+            sources: vec![SourceRef::Profiles { sketch: 999999, loops: vec![] }],
+            inputs: None,
+            kind: Kind::Profile(ProfileParams::default()),
+        });
+    }
+    let r = run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!((ids(&r, "adopted"), ids(&r, "skipped")), (vec![id], vec![78]), "{r}");
+    assert!(r["skipped"][0]["why"].as_str().is_some_and(|w| !w.is_empty()), "{r}");
+    // One toolpath by name.
+    run(&mut s, "routing.toolpath.profile", json!({"id": id, "depth": 3.0}));
+    let r = run(&mut s, "routing.toolpath.regenerate", json!({"toolpath": "ghost", "wait": true}));
+    assert_eq!((ids(&r, "adopted"), ids(&r, "skipped")), (vec![], vec![78]), "{r}");
+    assert_eq!(state_of(&mut s, id), "stale", "only the toolpath asked for");
+}
+
+#[test]
+fn hostile_regenerate_params_never_panic() {
+    let (mut s, sketch) = routed_session();
+    run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0}));
+    for p in [
+        json!({"toolpath": "Missing"}),
+        json!({"toolpath": 99999}),
+        json!({"toolpath": 1.5}),
+        json!({"toolpath": [1]}),
+        json!({"toolpath": ""}),
+        json!({"wait": "yes"}),
+        json!({"cancel": 1}),
+        json!({"cancel": true, "wait": true}),
+        json!({"bogus": 1}),
+    ] {
+        refuse(&mut s, "routing.toolpath.regenerate", p);
+    }
+}

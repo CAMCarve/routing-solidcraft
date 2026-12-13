@@ -20,8 +20,9 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use solidcore_toolpath::{Path, Region, SketchProfile, chain_paths, inked_regions};
+use solidcraft_doc::ModelState;
 use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
-use solidcraft_doc::routing_fingerprint::{ToolpathState, toolpath_state};
+use solidcraft_doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_state};
 use solidcraft_doc::routing_follow::{SourceStatus, source_status};
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{
@@ -500,7 +501,19 @@ pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
     let tp = find_toolpath(&routing.job.toolpaths, &key, PATHS)?;
 
     check_found(s, &tp.sources, PATHS)?;
-    let ops: Vec<Op> = computed(s, tp, PATHS)?;
+    // A kept result from these very inputs answers without computing (an undo back to it, a
+    // regeneration that adopted it); a new one is kept for the next call.
+    let model = s.model.state();
+    let inputs = fingerprint(&model, &routing.setup, tp).ok();
+    let kept = inputs.as_ref().and_then(|f| s.routing_paths.get(tp.id, f));
+    let fresh = kept.is_none();
+    let ops: Arc<Vec<Op>> = match kept {
+        Some(ops) => ops,
+        None => {
+            s.routing_paths.counted();
+            Arc::new(computed(s, tp, PATHS)?)
+        }
+    };
 
     // The last line of defence (review P4.3's finding 1): the bounds in `compute::check` and the
     // work budget in `compute` (the re-review's finding 2) keep ordinary jobs far below this, and
@@ -514,6 +527,9 @@ pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
                 "the toolpath computes {moves} moves, more than the {MAX_REPORTED_MOVES} `paths` reports in one call: give the tool a deeper pass or cut shallower"
             ),
         ));
+    }
+    if fresh && let Some(inputs) = inputs {
+        s.routing_paths.keep(tp.id, inputs, Arc::clone(&ops));
     }
 
     let deepest = ops.iter().map(|o| o.toolpath.deepest()).fold(0.0, f64::max);
@@ -628,20 +644,25 @@ pub(crate) fn check_found(s: &Session, sources: &[SourceRef], cmd: &str) -> Resu
 /// The toolpath's operations computed now from its sources, each resolved to the geometry its
 /// kind cuts (`compute::needs`): regions, circles, or chained lines with the regions they bound.
 pub(crate) fn computed(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
+    computed_in(&s.model.state(), tp, cmd)
+}
+
+/// [`computed`] from a snapshot of the model (the regeneration's worker computes from one).
+pub(crate) fn computed_in(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
     let Some(need) = needs(&tp.kind) else {
         return Err(bad(cmd, format!("the `{}` toolpath kind is not computed yet", tp.kind.label())));
     };
     match need {
         Needs::Regions => {
-            let regions = regions_of(s, tp, cmd)?;
+            let regions = regions_of(model, tp, cmd)?;
             compute(&tp.kind, &tp.name, &Geometry::Regions(&regions)).map_err(|e| bad(cmd, e.0))
         }
         Needs::Circles => {
-            let circles = circles_of(s, tp, cmd)?;
+            let circles = circles_of(model, tp, cmd)?;
             compute(&tp.kind, &tp.name, &Geometry::Circles(&circles)).map_err(|e| bad(cmd, e.0))
         }
         Needs::Lines => {
-            let (paths, regions) = lines_of(s, tp, cmd)?;
+            let (paths, regions) = lines_of(model, tp, cmd)?;
             compute(&tp.kind, &tp.name, &Geometry::Lines { paths: &paths, regions: &regions }).map_err(|e| bad(cmd, e.0))
         }
     }
@@ -679,14 +700,13 @@ fn sketch_of<'m>(model: &'m solidcraft_doc::ModelState, tp: &ToolpathDef, source
 
 /// The circles the toolpath's sources pick, as (centre, radius): upstream's `sketch_circles`
 /// over the picked curves.
-fn circles_of(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Vec<(cad_values::Vec2, f64)>> {
+fn circles_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<(cad_values::Vec2, f64)>> {
     if tp.sources.is_empty() {
         return Err(bad(cmd, format!("{}: the toolpath has no sources: pick what it cuts", tp.name)));
     }
-    let model = s.model.state();
     let mut out = Vec::new();
     for source in &tp.sources {
-        let ss = sketch_of(&model, tp, source, cmd)?;
+        let ss = sketch_of(model, tp, source, cmd)?;
         for ci in picked_curves(ss, source) {
             let is_circle = ss.sketch.curves.get(ci).is_some_and(|c| matches!(c.kind, solidcraft_sketch::CurveKind::Circle { .. }));
             if let (true, Some(c), Some(r)) = (is_circle, ss.sketch.center(ci), ss.sketch.radius(ci)) {
@@ -703,15 +723,14 @@ fn circles_of(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Vec<(cad_value
 /// The lines the toolpath's sources pick, chained end to end (upstream's `sketch_paths`), with
 /// the closed regions among the sketch's profiles whose curves are all picked (what an
 /// engraving's fill fills).
-fn lines_of(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<Path>, Vec<Region>)> {
+fn lines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<Path>, Vec<Region>)> {
     if tp.sources.is_empty() {
         return Err(bad(cmd, format!("{}: the toolpath has no sources: pick what it cuts", tp.name)));
     }
-    let model = s.model.state();
     let mut paths = Vec::new();
     let mut regions = Vec::new();
     for source in &tp.sources {
-        let ss = sketch_of(&model, tp, source, cmd)?;
+        let ss = sketch_of(model, tp, source, cmd)?;
         let picked = picked_curves(ss, source);
         let segs: Vec<cad_values::Seg2> = picked.iter().flat_map(|ci| ss.sketch.segs(*ci)).collect();
         if segs.is_empty() {
@@ -732,11 +751,10 @@ fn lines_of(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<Path>, Vec<
 /// An empty pick is every closed profile of the sketch, nested ones left out as `inked_regions`
 /// leaves them (the counter of an "O"); a pick is the profiles its curves bound, as upstream's
 /// `picked_regions` took them. Upstream's messages: `job.rs`'s `compute`.
-fn regions_of(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Region>> {
+fn regions_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Region>> {
     if tp.sources.is_empty() {
         return Err(bad(cmd, format!("{}: the toolpath has no sources: pick what it cuts", tp.name)));
     }
-    let model = s.model.state();
     let mut out: Vec<Region> = Vec::new();
     for source in &tp.sources {
         let (sketch, loops) = match source {

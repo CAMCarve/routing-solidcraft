@@ -18,6 +18,7 @@
 mod export;
 pub mod libraries;
 mod manage;
+mod regenerate;
 mod toolpaths;
 mod tools;
 
@@ -63,6 +64,7 @@ const LIBRARY_LIST_CONTRACT: TypedContract<LibraryListParams> = TypedContract::n
 const TOOLPATH_PROFILE_CONTRACT: TypedContract<ToolpathProfileParams> = TypedContract::new();
 const TOOLPATH_POCKET_CONTRACT: TypedContract<ToolpathPocketParams> = TypedContract::new();
 const TOOLPATH_PATHS_CONTRACT: TypedContract<ToolpathPathsParams> = TypedContract::new();
+const REGENERATE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::RegenerateParams> = TypedContract::new();
 const RENAME_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathRenameParams> = TypedContract::new();
 const MOVE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathMoveParams> = TypedContract::new();
 const DELETE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathDeleteParams> = TypedContract::new();
@@ -214,6 +216,20 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&DELETE_CONTRACT)
         .output(output_schema_for::<solidcraft_engine::schema::routing::ToolpathList>)
         .params("toolpath (id or name) -> toolpaths: the job's left, in cutting order; the sketches it cut stay"),
+    CommandSpec::new(
+        regenerate::REGENERATE,
+        "Regenerate Toolpaths",
+        solidcraft_engine::checked!("routing.toolpath.regenerate", regenerate::run_regenerate),
+    )
+    .contract(&REGENERATE_CONTRACT)
+    .output(output_schema_for::<solidcraft_engine::schema::routing::RegenerateResult>)
+    .params(
+        "toolpath? (id or name; absent: all), wait? (default false: compute in the background), cancel? (stop the one \
+             under way) -> {queued, up_to_date, skipped, adopted, discarded, failed: [{id, name, why?}], running, cancelled}: first \
+             adopts the finished regeneration (a result whose toolpath's inputs still match is kept and its fingerprint written, \
+             one undo step; one from changed inputs is discarded), then computes the stale and never-computed toolpaths on a \
+             snapshot of the design; skips those that need attention; with wait, computes in place and adopts in the same call",
+    ),
     CommandSpec::new(toolpaths::PATHS, "Toolpath Paths", solidcraft_engine::checked!("routing.toolpath.paths", toolpaths::run_paths))
         .contract(&TOOLPATH_PATHS_CONTRACT)
         .output(output_schema_for::<ToolpathPaths>)

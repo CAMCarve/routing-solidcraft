@@ -66,6 +66,8 @@ name = "sketch_target_bench"
 required-features = ["solver-profiling"]
 
 [dependencies]
+# The Routing family's computed toolpaths, kept per session (`Session::routing_paths`).
+solidcraft-feature-routing = { workspace = true }
 # Security-scoped bookmarks of opened files and linked designs (Mac App Store build, #26091);
 # does nothing in any other build.
 solidcraft-bookmarks = { workspace = true }
