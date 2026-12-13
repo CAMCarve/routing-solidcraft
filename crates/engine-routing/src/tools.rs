@@ -64,28 +64,28 @@ const COPY_KEYS: &[&str] = &["tool", "name"];
 const DELETE_KEYS: &[&str] = &["tool"];
 
 /// The job's material and machine names, as the setup holds them.
-struct JobPair {
-    material: Option<String>,
-    machine: Option<String>,
+pub(crate) struct JobPair {
+    pub(crate) material: Option<String>,
+    pub(crate) machine: Option<String>,
 }
 
 impl JobPair {
-    fn of(s: &Session) -> Self {
+    pub(crate) fn of(s: &Session) -> Self {
         let setup = s.doc.routing.as_ref().map(|r| &r.setup);
         JobPair { material: setup.and_then(|s| s.material_name.clone()), machine: setup.and_then(|s| s.machine_name.clone()) }
     }
     /// The machine a tool number belongs to: the job's, else none named.
-    fn machine(&self) -> &str {
+    pub(crate) fn machine(&self) -> &str {
         self.machine.as_deref().unwrap_or_default()
     }
 }
 
-fn snapshot(s: &Session) -> ToolSnapshot {
+pub(crate) fn snapshot(s: &Session) -> ToolSnapshot {
     s.doc.routing.as_ref().map(|r| r.tools.clone()).unwrap_or_default()
 }
 
 /// The design's tool `key` names: by id, by name (any case), or by its number on the job's machine.
-fn index_of(tools: &ToolSnapshot, key: &str, pair: &JobPair, cmd: &str) -> Result<usize> {
+pub(crate) fn index_of(tools: &ToolSnapshot, key: &str, pair: &JobPair, cmd: &str) -> Result<usize> {
     let found = tools.find(key, pair.machine()).map(|t| t.id.clone());
     found.and_then(|id| tools.tools.iter().position(|t| t.id == id)).ok_or_else(|| {
         let names: Vec<&str> = tools.tools.iter().map(|t| t.name.as_str()).collect();
@@ -102,7 +102,7 @@ fn index_of(tools: &ToolSnapshot, key: &str, pair: &JobPair, cmd: &str) -> Resul
 }
 
 /// The tool `tool` names, read from the call.
-fn tool_key(p: &Value, cmd: &str) -> Result<String> {
+pub(crate) fn tool_key(p: &Value, cmd: &str) -> Result<String> {
     opt_str(p, "tool", cmd)?.filter(|k| !k.trim().is_empty()).ok_or_else(|| bad(cmd, "`tool` is required: a tool's id, name or number"))
 }
 
@@ -268,7 +268,7 @@ fn apply_fields(t: &mut LibTool, p: &Value, tools: &ToolSnapshot, pair: &JobPair
     Ok(())
 }
 
-fn on_machine(machine: &str) -> String {
+pub(crate) fn on_machine(machine: &str) -> String {
     if machine.is_empty() { String::new() } else { format!(" on {machine}") }
 }
 

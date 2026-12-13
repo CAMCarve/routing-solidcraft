@@ -187,57 +187,75 @@ impl Default for ProfileSpec {
     }
 }
 
+impl ProfileSpec {
+    /// The spec's checks, apart from the operation (P4.3): a command validates before it saves,
+    /// the operation validates again on every call. Upstream's checks, in upstream's order —
+    // The negated comparisons are upstream's: `!(x > tol)` refuses NaN too (`x <= tol` would
+    // not), as in solidcore-kernel's sheet.rs.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    pub fn validate(&self) -> Result<(), ProfileError> {
+        // Upstream called `p.tool.validate("profile")` first, and so does this; the tool-kind
+        // checks stay with the feature crate's tool (P2.1).
+        self.tool.validate("profile").map_err(ProfileError::Tool)?;
+        if !(self.depth > 0.0) {
+            return Err(ProfileError::DepthNotPositive);
+        }
+        if !(self.tab_spacing >= 0.0) {
+            return Err(ProfileError::TabSpacingNegative);
+        }
+        let tabs_on = self.tabs > 0 || self.tab_spacing > 0.0;
+        if tabs_on
+            && !(self.tab_thickness > 0.0
+                && self.tab_thickness < self.depth
+                && self.tab_length > 0.0)
+        {
+            return Err(ProfileError::TabsDoNotFit);
+        }
+        if !(self.final_pass >= 0.0) {
+            return Err(ProfileError::FinalPassNegative);
+        }
+        let last = if self.side == Side::On {
+            0.0
+        } else {
+            self.final_pass
+        };
+        if self.side == Side::On && self.final_pass > 0.0 {
+            return Err(ProfileError::FinalPassOnTheLine);
+        }
+        if last > 0.0 && last >= self.tool.radius() {
+            return Err(ProfileError::FinalPassTooWide);
+        }
+        // The two checks upstream had none of: the allowance and the step feed the offset. A
+        // non-finite distance has no offset (`inset` gives no loops for a non-finite distance, where
+        // cavalier's index panicked in a dev build and cut nothing in a release one), and a step of 0
+        // or less leaves every offset arc a single chord inside it, so the cut goes into the part at
+        // every corner (the re-review's probe, a 40 mm square with the default tool: the closest tool
+        // centre 1.1225 mm from the part instead of 1.5875); upstream divided by the step and hung.
+        if !self.allowance.is_finite() {
+            return Err(ProfileError::AllowanceNotFinite);
+        }
+        if !(self.step > 0.0 && self.step.is_finite()) {
+            return Err(ProfileError::StepNotPositive);
+        }
+        Ok(())
+    }
+}
+
 /// Profile the regions: each outline cut to full depth before the next, depth by depth, with
 /// tabs holding the part where asked and an optional final pass taking off the last skin. The
 /// result is the passes' points and the warnings about tabs that did not fit.
-// The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
-// would not), as in solidcore-kernel's sheet.rs.
-#[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn profile(regions: &[Region], p: &ProfileSpec) -> Result<Toolpath, ProfileError> {
-    // Upstream called `p.tool.validate("profile")` first, and so does this; the tool-kind
-    // checks stay with the feature crate's tool (P2.1).
-    p.tool.validate("profile").map_err(ProfileError::Tool)?;
-    if !(p.depth > 0.0) {
-        return Err(ProfileError::DepthNotPositive);
-    }
-    if !(p.tab_spacing >= 0.0) {
-        return Err(ProfileError::TabSpacingNegative);
-    }
-    let tabs_on = p.tabs > 0 || p.tab_spacing > 0.0;
-    if tabs_on && !(p.tab_thickness > 0.0 && p.tab_thickness < p.depth && p.tab_length > 0.0) {
-        return Err(ProfileError::TabsDoNotFit);
-    }
-    if !(p.final_pass >= 0.0) {
-        return Err(ProfileError::FinalPassNegative);
-    }
-    let last = if p.side == Side::On {
-        0.0
-    } else {
-        p.final_pass
-    };
-    if p.side == Side::On && p.final_pass > 0.0 {
-        return Err(ProfileError::FinalPassOnTheLine);
-    }
-    if last > 0.0 && last >= p.tool.radius() {
-        return Err(ProfileError::FinalPassTooWide);
-    }
-    // The two checks upstream had none of: the allowance and the step feed the offset. A
-    // non-finite distance has no offset (`inset` gives no loops for a non-finite distance, where
-    // cavalier's index panicked in a dev build and cut nothing in a release one), and a step of 0
-    // or less leaves every offset arc a single chord inside it, so the cut goes into the part at
-    // every corner (the re-review's probe, a 40 mm square with the default tool: the closest tool
-    // centre 1.1225 mm from the part instead of 1.5875); upstream divided by the step and hung.
-    if !p.allowance.is_finite() {
-        return Err(ProfileError::AllowanceNotFinite);
-    }
-    if !(p.step > 0.0 && p.step.is_finite()) {
-        return Err(ProfileError::StepNotPositive);
-    }
+    p.validate()?;
     let r = p.tool.radius();
     let d = if p.side == Side::On {
         0.0
     } else {
         r + p.allowance
+    };
+    let last = if p.side == Side::On {
+        0.0
+    } else {
+        p.final_pass
     };
     let depths = pass_depths(p.depth, p.tool.pass_depth);
     let tab_top = -(p.depth - p.tab_thickness);
