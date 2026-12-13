@@ -440,6 +440,8 @@ pub struct ToolpathEntry {
     pub state: RoutingToolpathState,
     /// For `needs_attention`: which source is not found, or could not be measured.
     pub why: Option<String>,
+    /// Off: the export leaves the toolpath out (`routing.toolpath.enable`).
+    pub enabled: bool,
 }
 
 /// The result of `routing.list`: the design's toolpaths, in cutting order, and its tools.
@@ -1604,6 +1606,17 @@ pub struct ToolpathRenameParams {
     pub toolpath: serde_json::Value,
     /// Its new name: no other toolpath's, in any case; at most 100 characters.
     pub name: String,
+}
+
+/// Parameters for `routing.toolpath.enable`.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathEnableParams {
+    /// The toolpath: its id, or its id or name as a string.
+    #[schemars(schema_with = "toolpath_key_schema")]
+    pub toolpath: serde_json::Value,
+    /// True: the export takes it; false: the export leaves it out (it stays in the design).
+    pub enabled: bool,
 }
 
 /// Parameters for `routing.toolpath.move`.

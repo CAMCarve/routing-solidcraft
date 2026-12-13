@@ -85,6 +85,7 @@ fn plate(doc: &mut Document) -> u64 {
 /// parameter or tool edit has something to change.
 fn profile_toolpath(sketch: u64) -> ToolpathDef {
     ToolpathDef {
+        enabled: true,
         id: ToolpathId(1),
         name: "Profile 1".into(),
         sources: vec![SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]] }],
@@ -96,6 +97,7 @@ fn profile_toolpath(sketch: u64) -> ToolpathDef {
 /// A 3D roughing toolpath cutting the body `Plate`.
 fn rough_toolpath() -> ToolpathDef {
     ToolpathDef {
+        enabled: true,
         id: ToolpathId(2),
         name: "Roughing".into(),
         sources: vec![SourceRef::Body { name: "Plate".into(), seen_pieces: vec![] }],
@@ -361,7 +363,14 @@ fn a_toolpath_without_sources_still_fingerprints_its_parameters() {
     let model = evaluated(&doc);
     // A toolpath with no sources (a design with none saves none): its fingerprint is its
     // parameters, tool and the setups — and an edit to any of them stales it.
-    let def = ToolpathDef { id: ToolpathId(3), name: "Drill".into(), sources: vec![], inputs: None, kind: Kind::Profile(ProfileParams::default()) };
+    let def = ToolpathDef {
+        enabled: true,
+        id: ToolpathId(3),
+        name: "Drill".into(),
+        sources: vec![],
+        inputs: None,
+        kind: Kind::Profile(ProfileParams::default()),
+    };
     let def = with_inputs(&model.state(), &setup(), &def);
     assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &def), ToolpathState::UpToDate);
     let mut deeper = def.clone();
