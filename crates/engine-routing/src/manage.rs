@@ -7,10 +7,11 @@
 use std::sync::Arc;
 
 use serde_json::Value;
-use solidcraft_doc::routing::RoutingJob;
+use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{ToolpathList, ToolpathSaved};
 use solidcraft_engine::{Result, Session};
+use solidcraft_feature_routing::{ToolpathDef, ToolpathId};
 
 use crate::toolpaths::{checked_name, entry_of, find_toolpath};
 use crate::{opt_bool, opt_count, opt_str, reject_unknown_fields, value_of};
@@ -19,10 +20,12 @@ pub(crate) const RENAME: &str = "routing.toolpath.rename";
 pub(crate) const MOVE: &str = "routing.toolpath.move";
 pub(crate) const DELETE: &str = "routing.toolpath.delete";
 pub(crate) const ENABLE: &str = "routing.toolpath.enable";
+pub(crate) const DUPLICATE: &str = "routing.toolpath.duplicate";
 const RENAME_KEYS: &[&str] = &["toolpath", "name"];
 const MOVE_KEYS: &[&str] = &["toolpath", "to"];
 const DELETE_KEYS: &[&str] = &["toolpath"];
 const ENABLE_KEYS: &[&str] = &["toolpath", "enabled"];
+const DUPLICATE_KEYS: &[&str] = &["toolpath", "name"];
 
 /// The design's routing job, or a refusal naming the command: these act on a toolpath, so a
 /// design without a job has none to act on.
@@ -98,6 +101,39 @@ pub(crate) fn run_enable(s: &mut Session, p: &Value) -> Result<Value> {
     doc.routing.get_or_insert_with(RoutingJob::default).job.upsert(changed.clone());
     let entry = entry_of(s, &changed, ENABLE)?;
     value_of(&ToolpathSaved { toolpath: entry }, ENABLE)
+}
+
+/// A copy of a toolpath (owner, 2026-12-13): its kind, parameters, sources and side, turned on,
+/// under the name given or the next free name of its kind, placed right after it in the cutting
+/// order, in one undo step. A result the original has kept for its inputs is kept for the copy
+/// too, so the copy is up to date and drawn at once; without one, the copy is never computed.
+pub(crate) fn run_duplicate(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, DUPLICATE, DUPLICATE_KEYS)?;
+    let routing = job_of(s, DUPLICATE)?;
+    let key = key_of(p, DUPLICATE)?;
+    let original = find_toolpath(&routing.job.toolpaths, &key, DUPLICATE)?.clone();
+    if routing.job.toolpaths.len() >= MAX_TOOLPATHS {
+        return Err(bad(DUPLICATE, format!("the job already has {MAX_TOOLPATHS} toolpaths, the most it keeps")));
+    }
+    let name = match opt_str(p, "name", DUPLICATE)? {
+        Some(given) => checked_name(given.trim(), &routing.job, None, DUPLICATE)?,
+        None => routing.job.fresh_name(original.kind.label()),
+    };
+    let id = ToolpathId(s.doc.next_id);
+    let next = s.doc.next_id.checked_add(1).ok_or_else(|| bad(DUPLICATE, "the design's identifier space is exhausted"))?;
+    let place = routing.job.toolpaths.iter().position(|t| t.id == original.id).map_or(routing.job.toolpaths.len(), |i| i + 1);
+    let kept = original.inputs.as_ref().and_then(|inputs| s.routing_paths.get(original.id, inputs).map(|ops| (inputs.clone(), ops)));
+    let copy = ToolpathDef { id, name, enabled: true, inputs: kept.as_ref().map(|(inputs, _)| inputs.clone()), ..original };
+    let doc = Arc::make_mut(&mut s.doc);
+    doc.next_id = next;
+    let job = &mut doc.routing.get_or_insert_with(RoutingJob::default).job;
+    job.upsert(copy.clone());
+    job.move_to(id, place);
+    if let Some((inputs, ops)) = kept {
+        s.routing_paths.keep(id, inputs, ops);
+    }
+    let entry = entry_of(s, &copy, DUPLICATE)?;
+    value_of(&ToolpathSaved { toolpath: entry }, DUPLICATE)
 }
 
 /// The job's toolpaths as `routing.list` reports them, in cutting order.

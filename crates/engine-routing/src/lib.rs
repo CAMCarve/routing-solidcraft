@@ -70,6 +70,7 @@ const RENAME_CONTRACT: TypedContract<solidcraft_engine::schema::routing::Toolpat
 const ENABLE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathEnableParams> = TypedContract::new();
 const MOVE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathMoveParams> = TypedContract::new();
 const DELETE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathDeleteParams> = TypedContract::new();
+const DUPLICATE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathDuplicateParams> = TypedContract::new();
 const EXPORT_GCODE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ExportGcodeParams> = TypedContract::new();
 const TOOLPATH_DRILL_CONTRACT: TypedContract<ToolpathDrillParams> = TypedContract::new();
 const TOOLPATH_THREAD_MILL_CONTRACT: TypedContract<ToolpathThreadMillParams> = TypedContract::new();
@@ -279,7 +280,8 @@ pub static COMMANDS: &[CommandSpec] = &[
              all), files? (toolpath|tool|job; default toolpath), numbered? (default true), name? (the job file's name; default \
              the design's) -> {path?, files: [{name, holds, bytes, gcode?}], warnings}: each toolpath computed from its sources \
              as they are now, its tool at the job material's feeds, placed at the Job Setup's X0 Y0 and Z0, written for the \
-             Machine Setup's controller; needs a Job Setup; a double-sided job is refused for now; the design is unchanged",
+             Machine Setup's controller; a double-sided job writes side 1's files, then side 2's (\"side 2 - \"); needs a Job \
+             Setup; the design is unchanged",
         ),
     CommandSpec::new(manage::RENAME, "Rename Toolpath", solidcraft_engine::checked!("routing.toolpath.rename", manage::run_rename))
         .icon("routing_toolpath_rename")
@@ -299,6 +301,15 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&MOVE_CONTRACT)
         .output(output_schema_for::<solidcraft_engine::schema::routing::ToolpathList>)
         .params("toolpath (id or name), to (its new place in the cutting order: 0 is first) -> toolpaths: the job's, in cutting order"),
+    CommandSpec::new(manage::DUPLICATE, "Duplicate Toolpath", solidcraft_engine::checked!("routing.toolpath.duplicate", manage::run_duplicate))
+        .icon("routing_toolpath_duplicate")
+        .contract(&DUPLICATE_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "toolpath (id or name), name? (no other toolpath's, any case; absent: the next free name of its kind) -> toolpath: \
+             the copy's entry as routing.list gives it: the same kind, parameters, sources and side, turned on, placed right \
+             after the original in the cutting order; up to date when the original's result is kept",
+        ),
     CommandSpec::new(manage::DELETE, "Delete Toolpath", solidcraft_engine::checked!("routing.toolpath.delete", manage::run_delete))
         .icon("routing_toolpath_delete")
         .contract(&DELETE_CONTRACT)
@@ -326,7 +337,8 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params(
             "toolpath (the toolpath's id or name) -> toolpath, name, ops: [{name, tool, tool_kind, diameter, passes: [{moves: \
              [{to: [x, y, z], rapid}]}], dwell_s, warnings}], deepest (mm below Z0), cut_length (mm), checks; computed now \
-             from the toolpath's sources in the sketch's own coordinates (Z0 on the material's top face); nothing is saved, \
+             from the toolpath's sources where they lie seen from above (Z0 on the material's top face; side 2 shown where \
+             it was drawn); nothing is saved, \
              the design is unchanged after the call; refused when a source is not found or the cut computes more than \
              250,000 moves in all",
         )
