@@ -74,7 +74,10 @@ pub(crate) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
     let key = key_of(p, DELETE)?;
     let id = find_toolpath(&routing.job.toolpaths, &key, DELETE)?.id;
     let doc = Arc::make_mut(&mut s.doc);
-    doc.routing.get_or_insert_with(RoutingJob::default).job.remove(id);
+    let job = &mut doc.routing.get_or_insert_with(RoutingJob::default).job;
+    job.remove(id);
+    let left: Vec<_> = job.toolpaths.iter().map(|t| t.id).collect();
+    s.routing_paths.retain_toolpaths(&left);
     listed(s, DELETE)
 }
 

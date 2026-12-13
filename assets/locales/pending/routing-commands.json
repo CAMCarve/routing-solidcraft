@@ -23,6 +23,7 @@
     "cmd.routing.toolpath.prism": "Prism",
     "cmd.routing.toolpath.profile": "Profile",
     "cmd.routing.toolpath.quick_engrave": "Quick Engrave",
+    "cmd.routing.toolpath.regenerate": "Regenerate Toolpaths",
     "cmd.routing.toolpath.rename": "Rename Toolpath",
     "cmd.routing.toolpath.thread_mill": "Thread Milling"
   },
@@ -50,6 +51,7 @@
     "cmd.routing.toolpath.prism": "نحت منشوري",
     "cmd.routing.toolpath.profile": "قطع محيطي",
     "cmd.routing.toolpath.quick_engrave": "نقش سريع",
+    "cmd.routing.toolpath.regenerate": "إعادة حساب المسارات",
     "cmd.routing.toolpath.rename": "إعادة تسمية المسار",
     "cmd.routing.toolpath.thread_mill": "تفريز اللولب"
   },
@@ -77,6 +79,7 @@
     "cmd.routing.toolpath.prism": "פריזמה",
     "cmd.routing.toolpath.profile": "חיתוך היקפי",
     "cmd.routing.toolpath.quick_engrave": "חריטה מהירה",
+    "cmd.routing.toolpath.regenerate": "חישוב מחדש של מסלולים",
     "cmd.routing.toolpath.rename": "שינוי שם מסלול",
     "cmd.routing.toolpath.thread_mill": "כרסום תבריג"
   },
@@ -104,6 +107,7 @@
     "cmd.routing.toolpath.prism": "プリズム彫り",
     "cmd.routing.toolpath.profile": "輪郭切削",
     "cmd.routing.toolpath.quick_engrave": "クイック彫刻",
+    "cmd.routing.toolpath.regenerate": "ツールパスを再計算",
     "cmd.routing.toolpath.rename": "ツールパス名を変更",
     "cmd.routing.toolpath.thread_mill": "ねじ切りフライス"
   },
@@ -131,6 +135,7 @@
     "cmd.routing.toolpath.prism": "Khắc lăng trụ",
     "cmd.routing.toolpath.profile": "Cắt biên dạng",
     "cmd.routing.toolpath.quick_engrave": "Khắc nhanh",
+    "cmd.routing.toolpath.regenerate": "Tính lại đường chạy dao",
     "cmd.routing.toolpath.rename": "Đổi tên đường chạy dao",
     "cmd.routing.toolpath.thread_mill": "Phay ren"
   },
@@ -158,6 +163,7 @@
     "cmd.routing.toolpath.prism": "棱柱雕刻",
     "cmd.routing.toolpath.profile": "轮廓切割",
     "cmd.routing.toolpath.quick_engrave": "快速雕刻",
+    "cmd.routing.toolpath.regenerate": "重新生成刀具路径",
     "cmd.routing.toolpath.rename": "重命名刀具路径",
     "cmd.routing.toolpath.thread_mill": "螺纹铣削"
   }

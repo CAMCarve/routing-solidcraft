@@ -1513,6 +1513,9 @@ pub struct Session {
     /// `Session::new` (so for each New, Open and Recover), the same for the life of the document.
     /// Not saved.
     pub uid: u64,
+    /// The Routing family's computed toolpaths and its background regeneration: derived from the
+    /// design, never saved, shared with this session's copies.
+    pub routing_paths: Arc<solidcraft_feature_routing::RoutingPaths>,
     /// The file as it was opened or last saved, for detecting another writer's changes.
     pub disk: Option<solidcraft_io::design_lock::FileStamp>,
     /// Opened read-only (`doc.open {read_only}`, the "open elsewhere" notice): saving to its own
@@ -2610,6 +2613,7 @@ impl Session {
             ids: solidcraft_doc::ids::IdSource::from_entropy(),
             issued_ids,
             uid: NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            routing_paths: Arc::default(),
             disk: None,
             read_only: false,
             provenance_chain: None,
@@ -6177,6 +6181,7 @@ impl Session {
             ids: self.ids.clone(),
             issued_ids: self.issued_ids,
             uid: self.uid,
+            routing_paths: Arc::clone(&self.routing_paths),
             disk: self.disk,
             read_only: self.read_only,
             provenance_chain: self.provenance_chain.clone(),
@@ -6420,6 +6425,7 @@ impl Session {
             ids: self.ids.clone(),
             issued_ids: self.issued_ids,
             uid: self.uid,
+            routing_paths: Arc::clone(&self.routing_paths),
             disk: None,
             read_only: self.read_only,
             provenance_chain: None,
