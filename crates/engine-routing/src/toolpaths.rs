@@ -20,7 +20,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use cad_values::Vec3;
-use solidcore_toolpath::{Gray, Path, Region, SketchProfile, TurnOver, chain_paths, inked_regions};
+use solidcore_toolpath::{Gray, OnTop, Path, Region, SketchProfile, TurnOver, chain_paths, inked_regions};
 use solidcraft_doc::ModelState;
 use solidcraft_doc::canvas::Canvas;
 use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
@@ -1035,10 +1035,11 @@ fn circles_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<(ca
     let mut out = Vec::new();
     for source in &tp.sources {
         let ss = sketch_of(model, tp, source, cmd)?;
+        let top = on_top(ss, tp, cmd)?;
         for ci in picked_curves(ss, source) {
             let is_circle = ss.sketch.curves.get(ci).is_some_and(|c| matches!(c.kind, solidcraft_sketch::CurveKind::Circle { .. }));
             if let (true, Some(c), Some(r)) = (is_circle, ss.sketch.center(ci), ss.sketch.radius(ci)) {
-                out.push((c, r));
+                out.push(top.circle((c, r)));
             }
         }
         if out.is_empty() {
@@ -1059,17 +1060,18 @@ fn lines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<Path
     let mut regions = Vec::new();
     for source in &tp.sources {
         let ss = sketch_of(model, tp, source, cmd)?;
+        let top = on_top(ss, tp, cmd)?;
         let picked = picked_curves(ss, source);
         let segs: Vec<cad_values::Seg2> = picked.iter().flat_map(|ci| ss.sketch.segs(*ci)).collect();
         if segs.is_empty() {
             return Err(bad(cmd, format!("{}: sketch '{}' has no lines to cut", tp.name, ss.name)));
         }
-        paths.extend(chain_paths(&segs, SOURCE_STEP));
+        paths.extend(chain_paths(&segs, SOURCE_STEP).iter().map(|p| top.path(p)));
         let ids: Vec<&str> = picked.iter().filter_map(|ci| ss.sketch.curves.get(*ci)).map(|c| c.id.as_str()).collect();
         let inside: Vec<SketchProfile> =
             ss.profiles.iter().filter(|pr| pr.outer_curves.iter().all(|id| ids.contains(&id.as_str()))).map(sketch_profile).collect();
         let (found, _skipped) = inked_regions(&inside, SOURCE_STEP).map_err(|e| bad(cmd, format!("sketch `{}`: {e}", ss.name)))?;
-        regions.extend(found);
+        regions.extend(found.iter().map(|r| top.region(r)));
     }
     Ok((paths, regions))
 }
@@ -1103,13 +1105,14 @@ fn regions_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Reg
             // answer, never a retarget.
             return Err(bad(cmd, format!("sketch feature {sketch} is gone (it was deleted): pick it again")));
         };
+        let top = on_top(ss, tp, cmd)?;
         if loops.is_empty() {
             let profiles: Vec<SketchProfile> = ss.profiles.iter().map(sketch_profile).collect();
             let (regions, _skipped) = inked_regions(&profiles, SOURCE_STEP).map_err(|e| bad(cmd, format!("sketch `{}`: {e}", ss.name)))?;
             if regions.is_empty() {
                 return Err(bad(cmd, format!("{}: sketch '{}' has no closed profiles", tp.name, ss.name)));
             }
-            out.extend(regions);
+            out.extend(regions.iter().map(|r| top.region(r)));
         } else {
             for curves in loops {
                 let i = profile_by_curves(&ss.profiles, curves)
@@ -1121,11 +1124,27 @@ fn regions_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Reg
                 };
                 let (regions, _skipped) =
                     inked_regions(&[sketch_profile(picked)], SOURCE_STEP).map_err(|e| bad(cmd, format!("sketch `{}`: {e}", ss.name)))?;
-                out.extend(regions);
+                out.extend(regions.iter().map(|r| top.region(r)));
             }
         }
     }
     Ok(out)
+}
+
+/// Where `ss`'s own coordinates lie on the material's top (solidcore's [`OnTop`]): a sketch on
+/// any plane parallel to the XY plane is cut where it lies seen from above, its plane's height
+/// not used (depths are measured from the material's top), and one facing down as the mirror
+/// image it is from above. A sketch on any other plane cannot be cut from above and is refused.
+fn on_top(ss: &solidcraft_doc::SolvedSketch, tp: &ToolpathDef, cmd: &str) -> Result<OnTop> {
+    OnTop::of(&ss.plane).ok_or_else(|| {
+        bad(
+            cmd,
+            format!(
+                "{}: sketch '{}' is not parallel to the XY plane, and a router cuts from above: draw it on a plane parallel to the material's top",
+                tp.name, ss.name
+            ),
+        )
+    })
 }
 
 /// One of a sketch's solved profiles as the maths' [`SketchProfile`]: its region's loops' exact

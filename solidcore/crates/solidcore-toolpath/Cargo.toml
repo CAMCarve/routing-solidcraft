@@ -30,5 +30,10 @@ cad-geom = { version = "0.1.0", path = "../cad-geom" }
 cavalier_contours = { workspace = true }
 spade = { version = "2.15", default-features = false, features = ["std"] }
 
+# `test-support`: the OB lettering fixture (`ob::ob_profiles`) for other crates' tests, as
+# `solidcore-kernel`'s `test-support` does for its samples. Only dev-dependencies turn it on.
+[features]
+test-support = []
+
 [lints]
 workspace = true
