@@ -11,7 +11,12 @@
 //! checks run before anything is saved, so a refusal leaves the design byte-identical; a write is
 //! one undo step, taken by the session like every other design edit. `routing.list` reports the design's
 //! toolpaths in cutting order, each with the state its sources and setups leave it in (P3.2's
-//! references, P3.3's fingerprint).
+//! references, P3.3's fingerprint), and the design's tools. `routing.tool.*` change the design's
+//! tools ([`tools`]); `routing.library.*` keep tool libraries in the per-user data folder and copy
+//! one's tools into the design ([`libraries`]).
+
+pub mod libraries;
+mod tools;
 
 use std::sync::Arc;
 
@@ -23,14 +28,16 @@ use solidcraft_doc::routing_fingerprint::{ToolpathState, toolpath_state};
 use solidcraft_engine::cmd::CommandSpec;
 use solidcraft_engine::params::{bad, bool_, num, str_};
 use solidcraft_engine::schema::routing::{
-    JobSetupParams, JobSetupResult, JobSetupState, ListParams, ListResult, MachineSetupParams, MachineSetupResult, MachineSetupState, RoutingDatum,
+    JobSetupParams, JobSetupResult, JobSetupState, LibraryImportParams, LibraryListParams, LibraryListed, LibraryNewParams, LibraryOpenParams,
+    LibraryOpened, LibrarySaveParams, LibrarySaved, ListParams, ListResult, MachineSetupParams, MachineSetupResult, MachineSetupState, RoutingDatum,
     RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingJobType, RoutingJobUnits, RoutingModelPosition, RoutingResolution, RoutingSpindleStart,
-    RoutingToolChange, RoutingToolpathState, RoutingZZero, ToolpathEntry,
+    RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams,
+    ToolResult, ToolpathEntry,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::{
-    Datum, Dialect, Flip, JobSetup, JobType, JobUnits, MachineSetup, ModelPosition, Resolution, SpindleStart, ToolChange, Units, ZZero,
+    Datum, Dialect, Flip, JobSetup, JobType, JobUnits, MachineSetup, ModelPosition, Resolution, SpindleStart, ToolChange, ToolKind, Units, ZZero,
 };
 
 const JOB_SETUP: &str = "routing.job_setup";
@@ -40,6 +47,15 @@ const LIST: &str = "routing.list";
 const JOB_SETUP_CONTRACT: TypedContract<JobSetupParams> = TypedContract::new();
 const MACHINE_SETUP_CONTRACT: TypedContract<MachineSetupParams> = TypedContract::new();
 const LIST_CONTRACT: TypedContract<ListParams> = TypedContract::new();
+const TOOL_ADD_CONTRACT: TypedContract<ToolAddParams> = TypedContract::new();
+const TOOL_EDIT_CONTRACT: TypedContract<ToolEditParams> = TypedContract::new();
+const TOOL_COPY_CONTRACT: TypedContract<ToolCopyParams> = TypedContract::new();
+const TOOL_DELETE_CONTRACT: TypedContract<ToolDeleteParams> = TypedContract::new();
+const LIBRARY_OPEN_CONTRACT: TypedContract<LibraryOpenParams> = TypedContract::new();
+const LIBRARY_SAVE_CONTRACT: TypedContract<LibrarySaveParams> = TypedContract::new();
+const LIBRARY_NEW_CONTRACT: TypedContract<LibraryNewParams> = TypedContract::new();
+const LIBRARY_IMPORT_CONTRACT: TypedContract<LibraryImportParams> = TypedContract::new();
+const LIBRARY_LIST_CONTRACT: TypedContract<LibraryListParams> = TypedContract::new();
 
 pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new(JOB_SETUP, "Job Setup", solidcraft_engine::checked!("routing.job_setup", run_job_setup))
@@ -73,10 +89,79 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<ListResult>)
         .params(
             "no parameters -> toolpaths: [{id, name, kind (an object tagged with type), sources (count), state \
-                 (up_to_date|stale|never_computed|needs_attention), why?}] in cutting order; empty when the design has no routing job yet",
+                 (up_to_date|stale|never_computed|needs_attention), why?}] in cutting order; empty when the design has no routing job yet; \
+                 tools: the design's tools (as routing.tool.add returns them); library: the tool library they came from, or null",
         )
         .read_only(),
+    CommandSpec::new(tools::ADD, "New Tool", solidcraft_engine::checked!("routing.tool.add", tools::run_add))
+        .contract(&TOOL_ADD_CONTRACT)
+        .output(output_schema_for::<ToolResult>)
+        .params(TOOL_FIELDS_HELP),
+    CommandSpec::new(tools::EDIT, "Edit Tool", solidcraft_engine::checked!("routing.tool.edit", tools::run_edit))
+        .contract(&TOOL_EDIT_CONTRACT)
+        .output(output_schema_for::<ToolResult>)
+        .params(
+            "tool (the design tool's id, name or number on the job's machine) and the fields to write, as routing.tool.add takes them; \
+             the rest stay -> tool (its id), tools",
+        ),
+    CommandSpec::new(tools::COPY, "Copy Tool", solidcraft_engine::checked!("routing.tool.copy", tools::run_copy))
+        .contract(&TOOL_COPY_CONTRACT)
+        .output(output_schema_for::<ToolResult>)
+        .params(
+            "tool (id, name or number), name? (default: the tool's name and \"copy\") -> tool (the copy's id), tools; the copy gets \
+             the next free number on the job's machine (its numbers on other machines are the original's and are not copied) and \
+             is placed after the tool",
+        ),
+    CommandSpec::new(tools::DELETE, "Delete Tool", solidcraft_engine::checked!("routing.tool.delete", tools::run_delete))
+        .contract(&TOOL_DELETE_CONTRACT)
+        .output(output_schema_for::<ToolResult>)
+        .params("tool (id, name or number) -> tool: null, tools; toolpaths keep their own copy of the tool they cut with"),
+    CommandSpec::new(libraries::OPEN, "Open Tool Library", solidcraft_engine::checked!("routing.library.open", libraries::run_open))
+        .contract(&LIBRARY_OPEN_CONTRACT)
+        .output(output_schema_for::<LibraryOpened>)
+        .params(
+            "name? (a library in the tool library folder; default: the design's) -> library, file, tools (copied), kept (the \
+             design's own tools the library does not hold), materials, machines; copies the library's tools into the design (same id: \
+             replaced) and makes it the design's library",
+        ),
+    CommandSpec::new(libraries::SAVE, "Save Tool Library", solidcraft_engine::checked!("routing.library.save", libraries::run_save))
+        .contract(&LIBRARY_SAVE_CONTRACT)
+        .output(output_schema_for::<LibrarySaved>)
+        .params(
+            "name? (default: the design's library; made when the folder has none) -> library, file, added, updated, tools; writes \
+             the design's tools to the library (same id: replaced where it stands; new ones in its \"My tools\" group) and leaves \
+             the design unchanged",
+        )
+        .noundo(),
+    CommandSpec::new(libraries::NEW, "New Tool Library", solidcraft_engine::checked!("routing.library.new", libraries::run_new))
+        .contract(&LIBRARY_NEW_CONTRACT)
+        .output(output_schema_for::<LibraryOpened>)
+        .params(
+            "name (1-64 letters, digits, spaces, - _ .; not one the folder has), starter? (default true: common router bits with \
+             cutting data; false: empty) -> as routing.library.open; the design then uses it",
+        ),
+    CommandSpec::new(libraries::IMPORT, "Import Tool Library", solidcraft_engine::checked!("routing.library.import", libraries::run_import))
+        .contract(&LIBRARY_IMPORT_CONTRACT)
+        .output(output_schema_for::<LibraryOpened>)
+        .params(
+            "path (a .json tool library file), name? (default: the file's name) -> as routing.library.open; copies the file into \
+             the tool library folder (refused when a different library of that name is there) and the design then uses it",
+        ),
+    CommandSpec::new(libraries::LIST, "Tool Libraries", solidcraft_engine::checked!("routing.library.list", libraries::run_list))
+        .contract(&LIBRARY_LIST_CONTRACT)
+        .output(output_schema_for::<LibraryListed>)
+        .params("no parameters -> folder, libraries: [{name, tools (count, null when unreadable), error?}], design_library")
+        .read_only(),
 ];
+
+/// What `routing.tool.add` takes; `.edit` takes the same.
+const TOOL_FIELDS_HELP: &str = "every field optional -> tool (the new tool's id), tools (the design's tools); name? (unique; \
+     default \"New tool\", \"New tool 2\", ...), notes?, kind? (end_mill|ball_nose|bull_nose|tapered_ball_nose|v_bit|drill|\
+     thread_mill|laser; default end_mill), units? (mm|in, display only), sizes in mm: diameter? (> 0), angle_deg? (0..180), \
+     tip_diameter?/tip_radius?/corner_radius?/flute_length? (>= 0), flutes? (1..64), number? (1..9999 on the job's machine, \
+     unique; default the next free); cutting data for the job's material and machine: pass_depth? (mm > 0), stepover? \
+     (fraction 0..1), rpm?, feed?, plunge_feed? (mm/min > 0), power_pct? (0..100), passes? (1..100), air_assist?; a new \
+     laser starts at power_pct 100 in 1 pass, but an edit that makes a cutter a laser must give power_pct";
 
 /// Every key `routing.job_setup` knows. `material_name` is in the list — the command reads it —
 /// but it is not a Job Setup field: it belongs to the setup beside the job, and a call that gives
@@ -190,6 +275,18 @@ fn opt_bool(p: &Value, key: &str, cmd: &str) -> Result<Option<bool>> {
         None | Some(Value::Null) => Ok(None),
         Some(_) => bool_(p, key).map(Some).ok_or_else(|| bad(cmd, format!("`{key}` must be true or false"))),
     }
+}
+
+/// A whole number from `min` to `max`, read like [`opt_num`].
+fn opt_count(p: &Value, key: &str, cmd: &str, min: u32, max: u32) -> Result<Option<u32>> {
+    let Some(v) = opt_num(p, key, cmd)? else {
+        return Ok(None);
+    };
+    if v.fract() != 0.0 || v < f64::from(min) || v > f64::from(max) {
+        return Err(bad(cmd, format!("`{key}` must be a whole number from {min} to {max}")));
+    }
+    // In range and whole, so the conversion is exact.
+    Ok(Some(v as u32))
 }
 
 /// A string parameter, read like [`opt_num`].
@@ -376,7 +473,7 @@ fn run_machine_setup(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
     let Some(routing) = s.doc.routing.as_ref() else {
-        return value_of(&ListResult { toolpaths: Vec::new() }, LIST);
+        return value_of(&ListResult { toolpaths: Vec::new(), tools: Vec::new(), library: None }, LIST);
     };
     let model = s.model.state();
     let mut toolpaths = Vec::with_capacity(routing.job.toolpaths.len());
@@ -399,7 +496,7 @@ fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
             why,
         });
     }
-    value_of(&ListResult { toolpaths }, LIST)
+    value_of(&ListResult { toolpaths, tools: tools::tool_states(s), library: routing.tools.library.clone() }, LIST)
 }
 
 /// The Job Setup as the design holds it, or nulls when it has none yet.
@@ -496,4 +593,5 @@ enum_pair!(model_position, model_position_out, RoutingModelPosition, ModelPositi
 enum_pair!(gcode_units, gcode_units_out, RoutingGcodeUnits, Units { Mm, Inch });
 enum_pair!(tool_change, tool_change_out, RoutingToolChange, ToolChange { Pause, M6 });
 enum_pair!(spindle_start, spindle_start_out, RoutingSpindleStart, SpindleStart { Pause, Wait, None });
+enum_pair!(tool_kind, tool_kind_out, RoutingToolKind, ToolKind { EndMill, BallNose, BullNose, TaperedBallNose, VBit, Drill, ThreadMill, Laser });
 enum_pair!(dialect, dialect_out, RoutingDialect, Dialect { Grbl, Mach, Masso, LinuxCnc, Marlin });

@@ -1,5 +1,6 @@
 //! Contracts and result types for crates/engine-routing (`routing.*`): the Routing command
-//! family — a design's Job Setup and Machine Setup halves, and its toolpath list.
+//! family — a design's Job Setup and Machine Setup halves, its toolpath list, its tools and the
+//! tool libraries they come from.
 //!
 //! The parameter and state types mirror `solidcraft-feature-routing`'s setup types the way
 //! `schema/cam.rs` mirrors the cam internals: the model crate carries no schema derives, so the
@@ -441,9 +442,455 @@ pub struct ToolpathEntry {
     pub why: Option<String>,
 }
 
-/// The result of `routing.list`: the design's toolpaths, in cutting order.
+/// The result of `routing.list`: the design's toolpaths, in cutting order, and its tools.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ListResult {
     /// The toolpaths, in cutting order; empty when the design has no routing job yet.
     pub toolpaths: Vec<ToolpathEntry>,
+    /// The design's tools, in their order; empty when it has none.
+    pub tools: Vec<ToolState>,
+    /// The tool library the design's tools came from, or `null`.
+    pub library: Option<String>,
+}
+
+/// The kinds of cutter a tool can be.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingToolKind {
+    /// Flat end mill.
+    EndMill,
+    /// Ball nose.
+    BallNose,
+    /// End mill with rounded corners (`corner_radius`).
+    BullNose,
+    /// Conical cutter with a ball tip (`tip_radius`; `angle_deg` is the included taper angle).
+    TaperedBallNose,
+    /// V-bit (`angle_deg`, `tip_diameter`).
+    VBit,
+    /// Drill.
+    Drill,
+    /// Thread mill.
+    ThreadMill,
+    /// Laser: `diameter` is its kerf; it cuts with `power_pct` in `passes` at `feed`.
+    Laser,
+}
+
+/// Parameters for `routing.tool.add`: a new tool in the design's tools, every field optional. The
+/// sizes are the tool's; the cutting data (`pass_depth` to `air_assist`) is for the job's material
+/// and machine; `number` is the tool's number on the job's machine. A field the command does not
+/// know is refused.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolAddParams {
+    /// The tool's name, unique among the design's tools (any case).
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Notes kept with the tool.
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// The kind of cutter.
+    #[serde(default)]
+    pub kind: Option<RoutingToolKind>,
+    /// The units its sizes and feeds are shown in (`mm` or `in`); the design stores millimetres
+    /// whatever this says, and every size given here is millimetres.
+    #[serde(default)]
+    pub units: Option<RoutingJobUnits>,
+    /// Cutting diameter (mm, more than 0): a V-bit's widest, a tapered ball nose's where the
+    /// taper ends, a laser's kerf.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub diameter: Option<f64>,
+    /// V-bit or tapered ball nose: the included angle (degrees, more than 0, less than 180).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_angle_schema")]
+    pub angle_deg: Option<f64>,
+    /// V-bit: the flat tip's diameter (mm, 0 or more, less than the diameter).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub tip_diameter: Option<f64>,
+    /// Tapered ball nose: the tip radius (mm, 0 or more, at most half the diameter).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub tip_radius: Option<f64>,
+    /// Bull nose: the corner radius (mm, 0 or more, at most half the diameter).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub corner_radius: Option<f64>,
+    /// Number of flutes, 1 to 64.
+    #[serde(default)]
+    #[schemars(range(min = 1, max = 64))]
+    pub flutes: Option<u32>,
+    /// Cutting length (mm, 0 or more; 0: not known).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub flute_length: Option<f64>,
+    /// The tool number on the job's machine, 1 to 9999, unique on that machine among the design's
+    /// tools.
+    #[serde(default)]
+    #[schemars(range(min = 1, max = 9999))]
+    pub number: Option<u32>,
+    /// Deepest cut per pass for the job's material and machine (mm, more than 0).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub pass_depth: Option<f64>,
+    /// Stepover for the job's material and machine: a fraction of the diameter, more than 0 and
+    /// at most 1.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_fraction_schema")]
+    pub stepover: Option<f64>,
+    /// Spindle speed for the job's material and machine (rpm, more than 0).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_rate_schema")]
+    pub rpm: Option<f64>,
+    /// Feed rate for the job's material and machine (mm/min, more than 0); a laser's speed.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_rate_schema")]
+    pub feed: Option<f64>,
+    /// Plunge rate for the job's material and machine (mm/min, more than 0).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_rate_schema")]
+    pub plunge_feed: Option<f64>,
+    /// Laser: power for the job's material and machine (% of full, more than 0, at most 100).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_percent_schema")]
+    pub power_pct: Option<f64>,
+    /// Laser: passes round each shape, 1 to 100.
+    #[serde(default)]
+    #[schemars(range(min = 1, max = 100))]
+    pub passes: Option<u32>,
+    /// Laser: air assist on.
+    #[serde(default)]
+    pub air_assist: Option<bool>,
+}
+
+/// Parameters for `routing.tool.edit`: the tool to change, and the fields to write; the rest are
+/// left as they are. The cutting data written is the job's material and machine's. A field the
+/// command does not know is refused.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolEditParams {
+    /// The design tool: its id, its name (any case) or its number on the job's machine (`T3`,
+    /// `3`).
+    pub tool: String,
+    /// The tool's name, unique among the design's tools (any case).
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Notes kept with the tool.
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// The kind of cutter.
+    #[serde(default)]
+    pub kind: Option<RoutingToolKind>,
+    /// The units its sizes and feeds are shown in (`mm` or `in`); the design stores millimetres
+    /// whatever this says, and every size given here is millimetres.
+    #[serde(default)]
+    pub units: Option<RoutingJobUnits>,
+    /// Cutting diameter (mm, more than 0): a V-bit's widest, a tapered ball nose's where the
+    /// taper ends, a laser's kerf.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub diameter: Option<f64>,
+    /// V-bit or tapered ball nose: the included angle (degrees, more than 0, less than 180).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_angle_schema")]
+    pub angle_deg: Option<f64>,
+    /// V-bit: the flat tip's diameter (mm, 0 or more, less than the diameter).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub tip_diameter: Option<f64>,
+    /// Tapered ball nose: the tip radius (mm, 0 or more, at most half the diameter).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub tip_radius: Option<f64>,
+    /// Bull nose: the corner radius (mm, 0 or more, at most half the diameter).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub corner_radius: Option<f64>,
+    /// Number of flutes, 1 to 64.
+    #[serde(default)]
+    #[schemars(range(min = 1, max = 64))]
+    pub flutes: Option<u32>,
+    /// Cutting length (mm, 0 or more; 0: not known).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub flute_length: Option<f64>,
+    /// The tool number on the job's machine, 1 to 9999, unique on that machine among the design's
+    /// tools.
+    #[serde(default)]
+    #[schemars(range(min = 1, max = 9999))]
+    pub number: Option<u32>,
+    /// Deepest cut per pass for the job's material and machine (mm, more than 0).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub pass_depth: Option<f64>,
+    /// Stepover for the job's material and machine: a fraction of the diameter, more than 0 and
+    /// at most 1.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_fraction_schema")]
+    pub stepover: Option<f64>,
+    /// Spindle speed for the job's material and machine (rpm, more than 0).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_rate_schema")]
+    pub rpm: Option<f64>,
+    /// Feed rate for the job's material and machine (mm/min, more than 0); a laser's speed.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_rate_schema")]
+    pub feed: Option<f64>,
+    /// Plunge rate for the job's material and machine (mm/min, more than 0).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_rate_schema")]
+    pub plunge_feed: Option<f64>,
+    /// Laser: power for the job's material and machine (% of full, more than 0, at most 100).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_percent_schema")]
+    pub power_pct: Option<f64>,
+    /// Laser: passes round each shape, 1 to 100.
+    #[serde(default)]
+    #[schemars(range(min = 1, max = 100))]
+    pub passes: Option<u32>,
+    /// Laser: air assist on.
+    #[serde(default)]
+    pub air_assist: Option<bool>,
+}
+
+/// Parameters for `routing.tool.copy`: the tool to copy, and the copy's name (default: the tool's
+/// name with "copy" after it).
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolCopyParams {
+    /// The design tool: its id, its name (any case) or its number on the job's machine (`T3`,
+    /// `3`).
+    pub tool: String,
+    /// The copy's name, unique among the design's tools (any case).
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// Parameters for `routing.tool.delete`: the tool to take out of the design's tools. Toolpaths
+/// keep their own copy of the tool they cut with, so none changes.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolDeleteParams {
+    /// The design tool: its id, its name (any case) or its number on the job's machine (`T3`,
+    /// `3`).
+    pub tool: String,
+}
+
+/// One material and machine's cutting data for a tool.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ToolCuttingState {
+    /// The material, as the library names it (empty: any).
+    pub material: String,
+    /// The machine, as the library names it (empty: any).
+    pub machine: String,
+    /// Deepest cut per pass (mm).
+    pub pass_depth: f64,
+    /// Stepover, a fraction of the diameter.
+    pub stepover: f64,
+    /// Spindle speed (rpm).
+    pub rpm: f64,
+    /// Feed rate (mm/min); a laser's speed.
+    pub feed: f64,
+    /// Plunge rate (mm/min).
+    pub plunge_feed: f64,
+    /// Laser: power (% of full; 0 for a cutter).
+    pub power_pct: f64,
+    /// Laser: passes round each shape (0 for a cutter).
+    pub passes: u32,
+    /// Laser: air assist on.
+    pub air_assist: bool,
+}
+
+/// A tool number on one machine.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ToolNumberState {
+    /// The machine, as the library names it (empty: any).
+    pub machine: String,
+    /// The tool number on it.
+    pub number: u32,
+}
+
+/// One of the design's tools, as the design holds it.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ToolState {
+    /// The tool's stable id.
+    pub id: String,
+    /// The tool's name.
+    pub name: String,
+    /// Notes kept with the tool.
+    pub notes: String,
+    /// The kind of cutter.
+    pub kind: RoutingToolKind,
+    /// The units its sizes and feeds are shown in: its own, else inches when its name says so.
+    pub units: RoutingJobUnits,
+    /// Cutting diameter (mm).
+    pub diameter: f64,
+    /// Included angle (degrees; V-bit and tapered ball nose).
+    pub angle_deg: f64,
+    /// Flat tip diameter (mm; V-bit).
+    pub tip_diameter: f64,
+    /// Tip radius (mm; tapered ball nose).
+    pub tip_radius: f64,
+    /// Corner radius (mm; bull nose).
+    pub corner_radius: f64,
+    /// Number of flutes.
+    pub flutes: u32,
+    /// Cutting length (mm; 0: not known).
+    pub flute_length: f64,
+    /// The tool's number on each machine.
+    pub numbers: Vec<ToolNumberState>,
+    /// The cutting data for each material and machine.
+    pub cutting: Vec<ToolCuttingState>,
+}
+
+/// The result of `routing.tool.add`, `.edit`, `.copy` and `.delete`: the tool the call added,
+/// changed or copied to (`null` for a delete), and the design's tools after it.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ToolResult {
+    /// The id of the tool added, changed or made by the copy; `null` for a delete.
+    pub tool: Option<String>,
+    /// The design's tools, in their order.
+    pub tools: Vec<ToolState>,
+}
+
+/// Parameters for `routing.library.open`: the tool library whose tools the design takes.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct LibraryOpenParams {
+    /// The library's name in the tool library folder (its file name without `.json`). Absent:
+    /// the library the design already uses.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// Parameters for `routing.library.new`: a new tool library in the tool library folder, which
+/// the design then uses.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct LibraryNewParams {
+    /// The new library's name: 1 to 64 letters, digits, spaces, `-`, `_` or `.`, not one the folder
+    /// already has.
+    pub name: String,
+    /// Start from the starter set of common router bits with researched cutting data (default),
+    /// or empty (`false`).
+    #[serde(default)]
+    pub starter: Option<bool>,
+}
+
+/// Parameters for `routing.library.import`: copy a tool library file into the tool library
+/// folder, and the design then uses it.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct LibraryImportParams {
+    /// The JSON tool library file to read.
+    pub path: String,
+    /// The name it is kept under in the tool library folder. Absent: the file's name without
+    /// `.json`.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// Parameters for `routing.library.save`: write the design's tools to a tool library.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct LibrarySaveParams {
+    /// The library to write to (made when the folder has none of that name). Absent: the
+    /// library the design uses.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// Parameters for `routing.library.list`: none. Any key is refused.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct LibraryListParams {}
+
+/// The result of `routing.library.open`, `.new` and `.import`: the library the design now uses
+/// and what was taken from it.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct LibraryOpened {
+    /// The library's name.
+    pub library: String,
+    /// Its file.
+    pub file: String,
+    /// How many of its tools the design took (a design tool with the same id is replaced).
+    pub tools: usize,
+    /// How many of the design's own tools, which the library does not hold, stay beside them.
+    pub kept: usize,
+    /// The materials the library has cutting data for.
+    pub materials: Vec<String>,
+    /// The machines the library has cutting data for.
+    pub machines: Vec<String>,
+}
+
+/// The result of `routing.library.save`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct LibrarySaved {
+    /// The library written.
+    pub library: String,
+    /// Its file.
+    pub file: String,
+    /// How many of the design's tools were new to the library (added to its "My tools" group).
+    pub added: usize,
+    /// How many replaced a library tool with the same id.
+    pub updated: usize,
+    /// How many tools the library holds now.
+    pub tools: usize,
+}
+
+/// One tool library in the tool library folder.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ListedToolLibrary {
+    /// The library's name (its file name without `.json`).
+    pub name: String,
+    /// How many tools it holds; `null` when it could not be read.
+    pub tools: Option<usize>,
+    /// Why it could not be read.
+    pub error: Option<String>,
+}
+
+/// The result of `routing.library.list`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct LibraryListed {
+    /// The tool library folder.
+    pub folder: String,
+    /// The libraries in it, by name.
+    pub libraries: Vec<ListedToolLibrary>,
+    /// The library the design uses, or `null`.
+    pub design_library: Option<String>,
+}
+
+fn optional_angle_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "Degrees, more than 0 and less than 180.",
+        "type": ["number", "null"],
+        "exclusiveMinimum": 0,
+        "exclusiveMaximum": 180
+    })
+}
+
+fn optional_fraction_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "A fraction, more than 0 and at most 1.",
+        "type": ["number", "null"],
+        "exclusiveMinimum": 0,
+        "maximum": 1
+    })
+}
+
+fn optional_positive_rate_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "A rate, more than 0.",
+        "type": ["number", "null"],
+        "exclusiveMinimum": 0
+    })
+}
+
+fn optional_percent_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "Percent, more than 0 and at most 100.",
+        "type": ["number", "null"],
+        "exclusiveMinimum": 0,
+        "maximum": 100
+    })
 }

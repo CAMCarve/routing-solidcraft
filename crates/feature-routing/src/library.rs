@@ -257,14 +257,7 @@ impl Library {
     }
     /// An id not yet used, from a name: "6-35-mm-end-mill", then "-2", ...
     pub fn fresh_id(&self, name: &str) -> String {
-        let base: String = name.to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-        let base = base.split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
-        let base = if base.is_empty() { "tool".to_string() } else { base };
-        let taken = |id: &str| self.tools().any(|(_, t)| t.id == id);
-        if !taken(&base) {
-            return base;
-        }
-        (2..).map(|k| format!("{base}-{k}")).find(|id| !taken(id)).unwrap_or(base)
+        fresh_id(self.tools().map(|(_, t)| t), name)
     }
     /// Read a library file; an empty or missing file is an empty library.
     pub fn parse(text: &str) -> Result<Library, RoutingError> {
@@ -282,40 +275,122 @@ impl Library {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
     pub fn check(&self) -> Result<(), RoutingError> {
-        let mut ids = BTreeSet::new();
-        for (_, t) in self.tools() {
-            if t.name.trim().is_empty() {
-                return err("every tool needs a name");
-            }
-            if !ids.insert(t.id.as_str()) {
-                return err(format!("two tools share the id '{}'", t.id));
-            }
-            let g = &t.geometry;
-            if !(g.diameter > 0.0) {
-                return err(format!("{}: the diameter must be above 0", t.name));
-            }
-            if g.kind == ToolKind::Laser {
-                for c in &t.cutting {
-                    if !(c.feed > 0.0 && c.power_pct > 0.0 && c.power_pct <= 100.0) {
-                        return err(format!(
-                            "{} ({}, {}): a laser needs a speed above 0 and a power above 0 and at most 100%",
-                            t.name, c.material, c.machine
-                        ));
-                    }
-                }
+        check_library_tools(self.tools().map(|(_, t)| t))
+    }
+    /// Write `tools` into the library: a tool whose id the library holds is replaced where it
+    /// stands (its group kept), and any other is added to the group `home`, made first in the
+    /// list when the library has none of that name. The library's other tools, its materials and
+    /// its machines stay as they are.
+    pub fn merge_tools(&mut self, tools: &[LibTool], home: &str) {
+        for t in tools {
+            if let Some(held) = self.find_mut(&t.id) {
+                *held = t.clone();
                 continue;
             }
-            if g.flutes == 0 {
-                return err(format!("{}: it needs at least one flute", t.name));
+            match self.groups.iter_mut().find(|g| g.name == home) {
+                Some(g) => g.tools.push(t.clone()),
+                None => self.groups.insert(0, Group { name: home.to_string(), tools: vec![t.clone()] }),
             }
-            for c in &t.cutting {
-                if !(c.feed > 0.0 && c.plunge_feed > 0.0 && c.rpm > 0.0 && c.pass_depth > 0.0) {
-                    return err(format!("{} ({}, {}): feeds, speed and pass depth must be above 0", t.name, c.material, c.machine));
+        }
+    }
+}
+
+/// An id none of `tools` has, from a name: "6-35-mm-end-mill", then "-2", ... One implementation
+/// for [`Library::fresh_id`] and [`ToolSnapshot::fresh_id`], so the library and the design make
+/// ids alike.
+fn fresh_id<'a>(tools: impl Iterator<Item = &'a LibTool>, name: &str) -> String {
+    let ids: BTreeSet<&str> = tools.map(|t| t.id.as_str()).collect();
+    let base: String = name.to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let base = base.split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
+    let base = if base.is_empty() { "tool".to_string() } else { base };
+    if !ids.contains(base.as_str()) {
+        return base;
+    }
+    (2..).map(|k| format!("{base}-{k}")).find(|id| !ids.contains(id.as_str())).unwrap_or(base)
+}
+
+/// The checks every tool must pass, wherever it is kept: a name, a diameter above 0, and the
+/// cutting data its kind runs with. The library's [`Library::check`] and the design's
+/// [`ToolSnapshot::check`] both run it.
+pub fn check_tool(t: &LibTool) -> Result<(), RoutingError> {
+    if t.name.trim().is_empty() {
+        return err("every tool needs a name");
+    }
+    let g = &t.geometry;
+    if !(g.diameter > 0.0) {
+        return err(format!("{}: the diameter must be above 0", t.name));
+    }
+    if g.kind == ToolKind::Laser {
+        for c in &t.cutting {
+            if !(c.feed > 0.0 && c.power_pct > 0.0 && c.power_pct <= 100.0) {
+                return err(format!(
+                    "{} ({}, {}): a laser needs a speed above 0 and a power above 0 and at most 100%",
+                    t.name, c.material, c.machine
+                ));
+            }
+        }
+        return Ok(());
+    }
+    if g.flutes == 0 {
+        return err(format!("{}: it needs at least one flute", t.name));
+    }
+    for c in &t.cutting {
+        if !(c.feed > 0.0 && c.plunge_feed > 0.0 && c.rpm > 0.0 && c.pass_depth > 0.0) {
+            return err(format!("{} ({}, {}): feeds, speed and pass depth must be above 0", t.name, c.material, c.machine));
+        }
+    }
+    Ok(())
+}
+
+/// Two tools sharing a tool number on one machine (machines matched in any case, as
+/// [`LibTool::number_on`] matches them): to the machine they would be one tool, so a program
+/// would cut with the wrong one. The first clash found, in the tools' order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NumberClash {
+    pub number: u32,
+    /// The machine, as the first tool spells it (empty: none named).
+    pub machine: String,
+    pub first: String,
+    pub second: String,
+}
+
+/// The first [`NumberClash`] among `tools`, or `None` when every number is one tool's.
+pub fn number_clash<'a>(tools: impl Iterator<Item = &'a LibTool>) -> Option<NumberClash> {
+    let mut held: std::collections::BTreeMap<(String, u32), (&str, &str)> = std::collections::BTreeMap::new();
+    for t in tools {
+        for n in &t.numbers {
+            let key = (n.machine.to_lowercase(), n.number);
+            match held.get(&key) {
+                Some((first, machine)) => {
+                    return Some(NumberClash {
+                        number: n.number,
+                        machine: (*machine).to_string(),
+                        first: (*first).to_string(),
+                        second: t.name.clone(),
+                    });
+                }
+                None => {
+                    held.insert(key, (t.name.as_str(), n.machine.as_str()));
                 }
             }
         }
-        Ok(())
     }
+    None
+}
+
+/// [`check_tool`] on each tool, and no two tools sharing an id.
+fn check_library_tools<'a>(tools: impl Iterator<Item = &'a LibTool>) -> Result<(), RoutingError> {
+    let mut ids = BTreeSet::new();
+    for t in tools {
+        if t.name.trim().is_empty() {
+            return err("every tool needs a name");
+        }
+        if !ids.insert(t.id.as_str()) {
+            return err(format!("two tools share the id '{}'", t.id));
+        }
+        check_tool(t)?;
+    }
+    Ok(())
 }
 
 /// Starting values: a common set of router bits, with cutting data for a few materials on one
@@ -600,6 +675,14 @@ impl ToolSnapshot {
     pub fn find(&self, key: &str, machine: &str) -> Option<&LibTool> {
         find_tool(self.tools.iter(), key, machine)
     }
+    /// An id none of the design's tools has, made from a name as [`Library::fresh_id`] makes one.
+    pub fn fresh_id(&self, name: &str) -> String {
+        fresh_id(self.tools.iter(), name)
+    }
+    /// The library's checks, on the design's tools.
+    pub fn check(&self) -> Result<(), RoutingError> {
+        check_library_tools(self.tools.iter())
+    }
 }
 
 /// The job's material and machine: the setup's (spelled as the database spells them), else the
@@ -672,6 +755,69 @@ mod tests {
         // Chip load: feed / (rpm x flutes).
         let cl = hard.chip_load().unwrap();
         assert!((cl - hard.feed / (hard.rpm * 2.0)).abs() < 1e-12);
+    }
+
+    /// `merge_tools` replaces a tool with the same id where it stands, in its group, and adds the
+    /// others to the home group, made first when the library has none; nothing else changes.
+    #[test]
+    fn merged_tools_replace_by_id_and_new_ones_go_home() {
+        let mut lib = starter();
+        let (group, first) = lib.tools().next().map(|(g, t)| (g.name.clone(), t.clone())).unwrap();
+        let count = lib.tools().count();
+        let edited = LibTool { notes: "resharpened".into(), ..first.clone() };
+        let new = LibTool { id: "mine".into(), name: "Mine".into(), ..LibTool::default() };
+        lib.merge_tools(&[edited, new.clone()], "My tools");
+        assert_eq!(lib.tools().count(), count + 1);
+        let (g, t) = lib.tools().find(|(_, t)| t.id == first.id).unwrap();
+        assert_eq!((g.name.as_str(), t.notes.as_str()), (group.as_str(), "resharpened"));
+        assert_eq!(lib.groups[0].name, "My tools");
+        assert_eq!(lib.groups[0].tools, vec![new.clone()]);
+        // A second merge into the home group adds to it rather than making another.
+        let again = LibTool { id: "mine-2".into(), name: "Mine 2".into(), ..LibTool::default() };
+        lib.merge_tools(&[again], "My tools");
+        assert_eq!(lib.groups.iter().filter(|g| g.name == "My tools").count(), 1);
+        assert_eq!(lib.groups[0].tools.len(), 2);
+        assert_eq!(lib.materials, starter().materials);
+        lib.check().unwrap();
+    }
+
+    /// A number two tools share on one machine is found, machines matched in any case; the same
+    /// number on two machines, or one tool's several numbers, is no clash.
+    #[test]
+    fn number_clashes_are_found_per_machine() {
+        let tool = |name: &str, numbers: &[(&str, u32)]| LibTool {
+            id: name.to_lowercase(),
+            name: name.into(),
+            numbers: numbers.iter().map(|(m, n)| Number { machine: (*m).into(), number: *n }).collect(),
+            ..LibTool::default()
+        };
+        let a = tool("A", &[("Router", 1), ("Laser", 2)]);
+        let b = tool("B", &[("Laser", 1), ("Router", 2)]);
+        assert_eq!(number_clash([&a, &b].into_iter()), None);
+        let c = tool("C", &[("router", 1)]);
+        assert_eq!(
+            number_clash([&a, &b, &c].into_iter()),
+            Some(NumberClash { number: 1, machine: "Router".into(), first: "A".into(), second: "C".into() })
+        );
+        assert!(number_clash(starter().tools().map(|(_, t)| t)).is_none(), "the starter set numbers each tool once");
+    }
+
+    /// The design's tools make ids and pass checks the way the library's do: one implementation.
+    #[test]
+    fn a_snapshot_makes_ids_and_checks_like_a_library() {
+        let lib = starter();
+        let snap = ToolSnapshot { library: None, tools: lib.tools().map(|(_, t)| t.clone()).collect() };
+        for name in ["1/4 in end mill", "New tool", "", "!!"] {
+            assert_eq!(snap.fresh_id(name), lib.fresh_id(name), "{name}");
+        }
+        snap.check().unwrap();
+        let mut twice = snap.clone();
+        twice.tools.push(snap.tools[0].clone());
+        assert!(twice.check().unwrap_err().0.contains("share the id"));
+        let nameless = LibTool { name: " ".into(), ..LibTool::default() };
+        assert_eq!(check_tool(&nameless).unwrap_err().0, "every tool needs a name");
+        let flat = LibTool { name: "Flat".into(), geometry: Geometry { diameter: 0.0, ..Geometry::default() }, ..LibTool::default() };
+        assert_eq!(check_tool(&flat).unwrap_err().0, "Flat: the diameter must be above 0");
     }
 
     /// Port of upstream's `a_tool_shows_its_own_units`.

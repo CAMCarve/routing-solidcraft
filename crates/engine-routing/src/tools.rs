@@ -1,0 +1,448 @@
+//! `routing.tool.*`: the design's tools — added, changed, copied and deleted in the design alone.
+//! The design keeps the tools it uses (`RoutingJob.tools`, plan §5.1), so these commands read and
+//! write no file: a tool library reaches the design only through `routing.library.*`.
+//!
+//! Every value is checked, and then the library's own [`check_tool`], before anything is saved,
+//! so a refusal leaves the design byte-identical; a change is one undo step, the session's. The
+//! cutting data a call writes is the job's material and machine's (the setup's names), the entry
+//! the toolpaths read; a tool's number is its number on the job's machine. Toolpaths keep their
+//! own copy of the tool they cut with, so no command here changes a toolpath.
+
+use std::sync::Arc;
+
+use serde_json::Value;
+
+use solidcraft_doc::routing::RoutingJob;
+use solidcraft_engine::params::bad;
+use solidcraft_engine::schema::routing::{RoutingToolKind, ToolCuttingState, ToolNumberState, ToolResult, ToolState};
+use solidcraft_engine::{EngineError, Result, Session};
+use solidcraft_feature_routing::{Cutting, LibTool, Number, ToolKind, ToolSnapshot, check_tool};
+
+use crate::{opt_bool, opt_count, opt_enum, opt_num, opt_str, reject_unknown_fields, value_of};
+
+pub(crate) const ADD: &str = "routing.tool.add";
+pub(crate) const EDIT: &str = "routing.tool.edit";
+pub(crate) const COPY: &str = "routing.tool.copy";
+pub(crate) const DELETE: &str = "routing.tool.delete";
+
+/// The most tools a design keeps: far past any real library (the starter set has 17), and a bound
+/// on what a script can grow the design to.
+pub(crate) const MAX_TOOLS: usize = 10_000;
+/// The most tool names a refusal lists.
+const NAMED_IN_ERRORS: usize = 20;
+/// The highest tool number.
+const MAX_NUMBER: u32 = 9_999;
+/// The longest tool name, in characters.
+const MAX_NAME: usize = 100;
+/// The longest notes, in characters.
+const MAX_NOTES: usize = 4_000;
+
+/// The fields `routing.tool.add` takes; `.edit` takes these and `tool`.
+const FIELD_KEYS: &[&str] = &[
+    "name",
+    "notes",
+    "kind",
+    "units",
+    "diameter",
+    "angle_deg",
+    "tip_diameter",
+    "tip_radius",
+    "corner_radius",
+    "flutes",
+    "flute_length",
+    "number",
+    "pass_depth",
+    "stepover",
+    "rpm",
+    "feed",
+    "plunge_feed",
+    "power_pct",
+    "passes",
+    "air_assist",
+];
+const COPY_KEYS: &[&str] = &["tool", "name"];
+const DELETE_KEYS: &[&str] = &["tool"];
+
+/// The job's material and machine names, as the setup holds them.
+struct JobPair {
+    material: Option<String>,
+    machine: Option<String>,
+}
+
+impl JobPair {
+    fn of(s: &Session) -> Self {
+        let setup = s.doc.routing.as_ref().map(|r| &r.setup);
+        JobPair { material: setup.and_then(|s| s.material_name.clone()), machine: setup.and_then(|s| s.machine_name.clone()) }
+    }
+    /// The machine a tool number belongs to: the job's, else none named.
+    fn machine(&self) -> &str {
+        self.machine.as_deref().unwrap_or_default()
+    }
+}
+
+fn snapshot(s: &Session) -> ToolSnapshot {
+    s.doc.routing.as_ref().map(|r| r.tools.clone()).unwrap_or_default()
+}
+
+/// The design's tool `key` names: by id, by name (any case), or by its number on the job's machine.
+fn index_of(tools: &ToolSnapshot, key: &str, pair: &JobPair, cmd: &str) -> Result<usize> {
+    let found = tools.find(key, pair.machine()).map(|t| t.id.clone());
+    found.and_then(|id| tools.tools.iter().position(|t| t.id == id)).ok_or_else(|| {
+        let names: Vec<&str> = tools.tools.iter().map(|t| t.name.as_str()).collect();
+        if names.is_empty() {
+            bad(cmd, format!("no tool `{key}`: the design has no tools yet (routing.tool.add, or routing.library.open)"))
+        } else {
+            // At most the first few names: a design may hold thousands (review P4.2, nit 2).
+            let more = names.len().saturating_sub(NAMED_IN_ERRORS);
+            let shown = names.iter().take(NAMED_IN_ERRORS).copied().collect::<Vec<_>>().join(", ");
+            let tail = if more > 0 { format!(" and {more} more") } else { String::new() };
+            bad(cmd, format!("no tool `{key}` in the design; its tools: {shown}{tail}"))
+        }
+    })
+}
+
+/// The tool `tool` names, read from the call.
+fn tool_key(p: &Value, cmd: &str) -> Result<String> {
+    opt_str(p, "tool", cmd)?.filter(|k| !k.trim().is_empty()).ok_or_else(|| bad(cmd, "`tool` is required: a tool's id, name or number"))
+}
+
+/// A name as given: trimmed, not empty, not too long, and no other tool's (any case).
+fn checked_name(name: &str, tools: &ToolSnapshot, except: Option<&str>, cmd: &str) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(bad(cmd, "`name` must not be empty"));
+    }
+    if name.chars().count() > MAX_NAME {
+        return Err(bad(cmd, format!("`name` is longer than {MAX_NAME} characters")));
+    }
+    if tools.tools.iter().any(|t| Some(t.id.as_str()) != except && t.name.trim().eq_ignore_ascii_case(name)) {
+        return Err(bad(cmd, format!("the design already has a tool named `{name}`")));
+    }
+    Ok(name.to_string())
+}
+
+/// The first name `base` gives that no design tool has: `base`, else `base 2`, `base 3`, ...
+fn free_name(tools: &ToolSnapshot, base: &str) -> String {
+    let taken = |n: &str| tools.tools.iter().any(|t| t.name.trim().eq_ignore_ascii_case(n));
+    if !taken(base) {
+        return base.to_string();
+    }
+    (2..).map(|k| format!("{base} {k}")).find(|n| !taken(n)).unwrap_or_else(|| base.to_string())
+}
+
+/// The number after the highest any design tool has on `machine`, else the lowest free one, within
+/// the range `number` takes (1 to 9999, review P4.2, nit 1); refused when every one is taken.
+fn next_number(tools: &ToolSnapshot, machine: &str, cmd: &str) -> Result<u32> {
+    let taken = |n: u32| tools.tools.iter().any(|t| t.number_on(machine) == Some(n));
+    let after = tools.tools.iter().filter_map(|t| t.number_on(machine)).max().unwrap_or(0).saturating_add(1);
+    if after <= MAX_NUMBER {
+        return Ok(after);
+    }
+    (1..=MAX_NUMBER).find(|n| !taken(*n)).ok_or_else(|| bad(cmd, format!("every tool number from 1 to {MAX_NUMBER}{} is taken", on_machine(machine))))
+}
+
+/// The cutting entry a call writes: the job's material and machine's. With neither named it is the
+/// tool's first entry. When the tool has no entry for them, one is made from the values it reads
+/// for them now ([`LibTool::cutting_for`]), so writing one field changes only that field of what
+/// the toolpaths read.
+fn cutting_entry<'a>(t: &'a mut LibTool, pair: &JobPair, cmd: &str) -> Result<&'a mut Cutting> {
+    let eq = |a: &str, b: &Option<String>| b.as_deref().is_none_or(|b| a.eq_ignore_ascii_case(b));
+    let at = if pair.material.is_none() && pair.machine.is_none() {
+        (!t.cutting.is_empty()).then_some(0)
+    } else {
+        t.cutting.iter().position(|c| eq(&c.material, &pair.material) && eq(&c.machine, &pair.machine))
+    };
+    let at = match at {
+        Some(i) => i,
+        None => {
+            let material = pair.material.clone().unwrap_or_default();
+            let machine = pair.machine.clone().unwrap_or_default();
+            let from = t.cutting_for(&material, &machine);
+            t.cutting.push(Cutting { material, machine, ..from });
+            t.cutting.len() - 1
+        }
+    };
+    t.cutting.get_mut(at).ok_or_else(|| EngineError::Internal(cmd.to_string(), "the cutting entry just made is missing".into()))
+}
+
+/// Write the fields the call gives into `t`. Every value is range-checked first; the checks that
+/// join several fields run after, in [`check_shape`].
+fn apply_fields(t: &mut LibTool, p: &Value, tools: &ToolSnapshot, pair: &JobPair, cmd: &str) -> Result<()> {
+    if let Some(name) = opt_str(p, "name", cmd)? {
+        t.name = checked_name(&name, tools, Some(&t.id), cmd)?;
+    }
+    if let Some(notes) = opt_str(p, "notes", cmd)? {
+        if notes.chars().count() > MAX_NOTES {
+            return Err(bad(cmd, format!("`notes` is longer than {MAX_NOTES} characters")));
+        }
+        t.notes = notes;
+    }
+    if let Some(kind) = opt_enum::<RoutingToolKind>(p, "kind", cmd)? {
+        t.geometry.kind = crate::tool_kind(kind);
+    }
+    if let Some(units) = opt_enum(p, "units", cmd)? {
+        t.units = Some(crate::job_units(units));
+    }
+    let positive = |key: &str| -> Result<Option<f64>> {
+        match opt_num(p, key, cmd)? {
+            Some(v) if v <= 0.0 => Err(bad(cmd, format!("`{key}` must be more than 0"))),
+            v => Ok(v),
+        }
+    };
+    let nonnegative = |key: &str| -> Result<Option<f64>> {
+        match opt_num(p, key, cmd)? {
+            Some(v) if v < 0.0 => Err(bad(cmd, format!("`{key}` must be 0 or more"))),
+            v => Ok(v),
+        }
+    };
+    if let Some(v) = positive("diameter")? {
+        t.geometry.diameter = v;
+    }
+    if let Some(v) = opt_num(p, "angle_deg", cmd)? {
+        if !(v > 0.0 && v < 180.0) {
+            return Err(bad(cmd, "`angle_deg` must be more than 0 and less than 180"));
+        }
+        t.geometry.angle_deg = v;
+    }
+    if let Some(v) = nonnegative("tip_diameter")? {
+        t.geometry.tip_diameter = v;
+    }
+    if let Some(v) = nonnegative("tip_radius")? {
+        t.geometry.tip_radius = v;
+    }
+    if let Some(v) = nonnegative("corner_radius")? {
+        t.geometry.corner_radius = v;
+    }
+    if let Some(v) = opt_count(p, "flutes", cmd, 1, 64)? {
+        t.geometry.flutes = v;
+    }
+    if let Some(v) = nonnegative("flute_length")? {
+        t.geometry.flute_length = v;
+    }
+    if let Some(n) = opt_count(p, "number", cmd, 1, MAX_NUMBER)? {
+        let machine = pair.machine();
+        if let Some(other) = tools.tools.iter().find(|o| o.id != t.id && o.number_on(machine) == Some(n)) {
+            return Err(bad(cmd, format!("T{n} is already {}'s number{}", other.name, on_machine(machine))));
+        }
+        match t.numbers.iter_mut().find(|x| x.machine.eq_ignore_ascii_case(machine)) {
+            Some(x) => x.number = n,
+            None => t.numbers.push(Number { machine: machine.to_string(), number: n }),
+        }
+    }
+    let pass_depth = positive("pass_depth")?;
+    let stepover = match opt_num(p, "stepover", cmd)? {
+        Some(v) if !(v > 0.0 && v <= 1.0) => return Err(bad(cmd, "`stepover` must be more than 0 and at most 1 (a fraction of the diameter)")),
+        v => v,
+    };
+    let rpm = positive("rpm")?;
+    let feed = positive("feed")?;
+    let plunge_feed = positive("plunge_feed")?;
+    let power_pct = match opt_num(p, "power_pct", cmd)? {
+        Some(v) if !(v > 0.0 && v <= 100.0) => return Err(bad(cmd, "`power_pct` must be more than 0 and at most 100")),
+        v => v,
+    };
+    let passes = opt_count(p, "passes", cmd, 1, 100)?;
+    let air_assist = opt_bool(p, "air_assist", cmd)?;
+    let cutting_given =
+        [pass_depth, stepover, rpm, feed, plunge_feed, power_pct].iter().any(Option::is_some) || passes.is_some() || air_assist.is_some();
+    if cutting_given {
+        let c = cutting_entry(t, pair, cmd)?;
+        let set = |slot: &mut f64, v: Option<f64>| {
+            if let Some(v) = v {
+                *slot = v;
+            }
+        };
+        set(&mut c.pass_depth, pass_depth);
+        set(&mut c.stepover, stepover);
+        set(&mut c.rpm, rpm);
+        set(&mut c.feed, feed);
+        set(&mut c.plunge_feed, plunge_feed);
+        set(&mut c.power_pct, power_pct);
+        if let Some(v) = passes {
+            c.passes = v;
+        }
+        if let Some(v) = air_assist {
+            c.air_assist = v;
+        }
+    }
+    Ok(())
+}
+
+fn on_machine(machine: &str) -> String {
+    if machine.is_empty() { String::new() } else { format!(" on {machine}") }
+}
+
+/// The checks that join several fields: a V-bit's tip narrower than the bit, and a corner or tip
+/// radius no more than half the diameter; then the library's own checks, the ones a library file
+/// is held to.
+fn check_shape(t: &LibTool, cmd: &str) -> Result<()> {
+    let g = &t.geometry;
+    if g.kind == ToolKind::VBit && g.tip_diameter >= g.diameter {
+        return Err(bad(cmd, format!("{}: the tip diameter must be less than the diameter ({} mm)", t.name, g.diameter)));
+    }
+    if g.kind == ToolKind::BullNose && g.corner_radius > g.diameter / 2.0 {
+        return Err(bad(cmd, format!("{}: the corner radius must be at most half the diameter ({} mm)", t.name, g.diameter / 2.0)));
+    }
+    if g.kind == ToolKind::TaperedBallNose && g.tip_radius > g.diameter / 2.0 {
+        return Err(bad(cmd, format!("{}: the tip radius must be at most half the diameter ({} mm)", t.name, g.diameter / 2.0)));
+    }
+    check_tool(t).map_err(|e| bad(cmd, e.0))
+}
+
+/// Save `tools` as the design's, in one write: one undo step.
+fn store(s: &mut Session, tools: Vec<LibTool>) {
+    let doc = Arc::make_mut(&mut s.doc);
+    doc.routing.get_or_insert_with(RoutingJob::default).tools.tools = tools;
+}
+
+pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, ADD, FIELD_KEYS)?;
+    let tools = snapshot(s);
+    if tools.tools.len() >= MAX_TOOLS {
+        return Err(bad(ADD, format!("the design already has {MAX_TOOLS} tools, the most it keeps")));
+    }
+    let pair = JobPair::of(s);
+    let name = match opt_str(p, "name", ADD)? {
+        Some(n) => checked_name(&n, &tools, None, ADD)?,
+        None => free_name(&tools, "New tool"),
+    };
+    let machine = pair.machine().to_string();
+    let mut t = LibTool {
+        id: tools.fresh_id(&name),
+        name,
+        cutting: vec![Cutting { material: pair.material.clone().unwrap_or_default(), machine: machine.clone(), ..Cutting::default() }],
+        numbers: vec![Number { machine: machine.clone(), number: next_number(&tools, &machine, ADD)? }],
+        ..LibTool::default()
+    };
+    apply_fields(&mut t, p, &tools, &pair, ADD)?;
+    // A laser cuts with power: a new laser tool starts at full power in one pass, as a cutter
+    // starts with the default feeds, unless the call gave its own.
+    if t.geometry.kind == ToolKind::Laser {
+        for c in &mut t.cutting {
+            if c.power_pct == 0.0 {
+                c.power_pct = 100.0;
+            }
+            if c.passes == 0 {
+                c.passes = 1;
+            }
+        }
+    }
+    check_shape(&t, ADD)?;
+    let id = t.id.clone();
+    let mut all = tools.tools;
+    all.push(t);
+    store(s, all);
+    result(s, Some(id), ADD)
+}
+
+pub(crate) fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
+    let keys: Vec<&str> = std::iter::once("tool").chain(FIELD_KEYS.iter().copied()).collect();
+    reject_unknown_fields(p, EDIT, &keys)?;
+    let key = tool_key(p, EDIT)?;
+    let tools = snapshot(s);
+    let pair = JobPair::of(s);
+    let at = index_of(&tools, &key, &pair, EDIT)?;
+    let mut all = tools.tools.clone();
+    let Some(t) = all.get_mut(at) else {
+        return Err(EngineError::Internal(EDIT.to_string(), "the tool found is missing".into()));
+    };
+    apply_fields(t, p, &tools, &pair, EDIT)?;
+    check_shape(t, EDIT)?;
+    let id = t.id.clone();
+    if all != tools.tools {
+        store(s, all);
+    }
+    result(s, Some(id), EDIT)
+}
+
+pub(crate) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, COPY, COPY_KEYS)?;
+    let key = tool_key(p, COPY)?;
+    let tools = snapshot(s);
+    if tools.tools.len() >= MAX_TOOLS {
+        return Err(bad(COPY, format!("the design already has {MAX_TOOLS} tools, the most it keeps")));
+    }
+    let pair = JobPair::of(s);
+    let at = index_of(&tools, &key, &pair, COPY)?;
+    let Some(from) = tools.tools.get(at) else {
+        return Err(EngineError::Internal(COPY.to_string(), "the tool found is missing".into()));
+    };
+    let name = match opt_str(p, "name", COPY)? {
+        Some(n) => checked_name(&n, &tools, None, COPY)?,
+        None => free_name(&tools, &format!("{} copy", from.name.trim())),
+    };
+    if name.chars().count() > MAX_NAME {
+        return Err(bad(COPY, format!("the copy's name would be longer than {MAX_NAME} characters: give it one with `name`")));
+    }
+    // The copy is the same cutter with its own id, name and number on the job's machine. Its
+    // numbers on other machines are the original's, so they are not copied: two tools sharing a
+    // number would be one tool to the machine (review P4.2, nit 5).
+    let machine = pair.machine().to_string();
+    let copy = LibTool {
+        id: tools.fresh_id(&name),
+        name,
+        numbers: vec![Number { machine: machine.clone(), number: next_number(&tools, &machine, COPY)? }],
+        ..from.clone()
+    };
+    let id = copy.id.clone();
+    let mut all = tools.tools;
+    all.insert(at + 1, copy);
+    store(s, all);
+    result(s, Some(id), COPY)
+}
+
+pub(crate) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, DELETE, DELETE_KEYS)?;
+    let key = tool_key(p, DELETE)?;
+    let tools = snapshot(s);
+    let pair = JobPair::of(s);
+    let at = index_of(&tools, &key, &pair, DELETE)?;
+    let mut all = tools.tools;
+    all.remove(at);
+    store(s, all);
+    result(s, None, DELETE)
+}
+
+fn result(s: &Session, tool: Option<String>, cmd: &str) -> Result<Value> {
+    value_of(&ToolResult { tool, tools: tool_states(s) }, cmd)
+}
+
+/// The design's tools, for a result.
+pub(crate) fn tool_states(s: &Session) -> Vec<ToolState> {
+    s.doc.routing.as_ref().map(|r| r.tools.tools.iter().map(tool_state).collect()).unwrap_or_default()
+}
+
+fn tool_state(t: &LibTool) -> ToolState {
+    let g = &t.geometry;
+    ToolState {
+        id: t.id.clone(),
+        name: t.name.clone(),
+        notes: t.notes.clone(),
+        kind: crate::tool_kind_out(g.kind),
+        units: crate::job_units_out(t.units()),
+        diameter: g.diameter,
+        angle_deg: g.angle_deg,
+        tip_diameter: g.tip_diameter,
+        tip_radius: g.tip_radius,
+        corner_radius: g.corner_radius,
+        flutes: g.flutes,
+        flute_length: g.flute_length,
+        numbers: t.numbers.iter().map(|n| ToolNumberState { machine: n.machine.clone(), number: n.number }).collect(),
+        cutting: t
+            .cutting
+            .iter()
+            .map(|c| ToolCuttingState {
+                material: c.material.clone(),
+                machine: c.machine.clone(),
+                pass_depth: c.pass_depth,
+                stepover: c.stepover,
+                rpm: c.rpm,
+                feed: c.feed,
+                plunge_feed: c.plunge_feed,
+                power_pct: c.power_pct,
+                passes: c.passes,
+                air_assist: c.air_assist,
+            })
+            .collect(),
+    }
+}
