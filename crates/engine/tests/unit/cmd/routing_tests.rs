@@ -2764,3 +2764,44 @@ fn a_toolpaths_side_is_one_or_two_and_needs_a_double_sided_job() {
     let why = s.execute("routing.export_gcode", &json!({})).err().map(|e| e.to_string()).unwrap_or_default();
     assert!(why.contains("cuts side 2"), "{why}");
 }
+
+/// A Bit and a 40 × 10 rectangle at the sketch's origin, on `plane`; and the outside profile of
+/// it, 3 mm deep: its cut points (the moves at full depth).
+fn profile_on(plane: Value) -> Result<Vec<[f64; 3]>, String> {
+    let mut s = crate::session();
+    run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 3.175, "pass_depth": 3.0}));
+    let sketch = run(&mut s, "sketch.create", json!({"plane": plane, "name": "Part"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [40, 10]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let made = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 3.0, "ramp_angle_deg": 0.0}));
+    let paths = s.execute("routing.toolpath.paths", &json!({"toolpath": made["toolpath"]["id"]})).map_err(|e| e.to_string())?;
+    Ok(cut_points(&paths["ops"][0]).into_iter().filter(|p| p[2] < -2.9).collect())
+}
+
+/// A sketch is cut where it lies seen from above, on any plane parallel to the material's top:
+/// raised and moved, it moves the cut and not its depth; facing down, the cut is its mirror image
+/// and still goes round the way the drawn one does, so climb stays climb. A sketch on a side is
+/// refused: a router cuts from above.
+#[test]
+fn a_sketch_is_cut_where_it_lies_seen_from_above() {
+    let span = |pts: &[[f64; 3]], i: usize| pts.iter().map(|p| p[i]).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6;
+    let r = 3.175 / 2.0;
+    let flat = profile_on(json!("XY")).unwrap();
+    assert!(near(span(&flat, 0), (-r, 40.0 + r)) && near(span(&flat, 1), (-r, 10.0 + r)), "{:?}", span(&flat, 1));
+
+    // Raised 18 mm and moved to (100, 50): the same cut 100 right and 50 up, as deep.
+    let moved = profile_on(json!({"origin": [100, 50, 18], "x_dir": [1, 0, 0], "y_dir": [0, 1, 0]})).unwrap();
+    assert!(near(span(&moved, 0), (100.0 - r, 140.0 + r)) && near(span(&moved, 1), (50.0 - r, 60.0 + r)), "{:?}", span(&moved, 0));
+    assert!(moved.iter().all(|p| (p[2] + 3.0).abs() < 1e-9), "the plane's height is not a depth");
+
+    // Facing down (y along −Y): seen from above the rectangle lies at y −10..0, and the cut goes
+    // round the same way as the one drawn facing up.
+    let down = profile_on(json!({"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, -1, 0]})).unwrap();
+    assert!(near(span(&down, 1), (-10.0 - r, r)), "{:?}", span(&down, 1));
+    let (t_flat, t_down) = (turning(&flat), turning(&down));
+    assert!(t_flat.abs() > 1.0 && t_flat.signum() == t_down.signum(), "the same hand: {t_flat} and {t_down}");
+
+    let why = profile_on(json!("XZ")).unwrap_err();
+    assert!(why.contains("not parallel to the XY plane"), "{why}");
+}
