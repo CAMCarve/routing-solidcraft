@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use solidcraft_feature_routing::setup::Side;
 use solidcraft_feature_routing::{Fingerprint, Setup, SourceRef, ToolpathDef};
 
 use crate::canvas::Canvas;
@@ -71,7 +72,7 @@ pub fn fingerprint(state: &ModelState, canvases: &[Canvas], setup: &Setup, toolp
         sources.push(source_input(state, canvases, source, &mut seen)?);
     }
     let kind = serde_json::to_value(&toolpath.kind).map_err(|e| format!("a toolpath's parameters did not serialize: {e}"))?;
-    let value = json!({
+    let mut value = json!({
         // The payload's version: a change to what goes in is a new fingerprint for every
         // toolpath, which is what it should be.
         "v": 1,
@@ -83,6 +84,11 @@ pub fn fingerprint(state: &ModelState, canvases: &[Canvas], setup: &Setup, toolp
         "kind": kind,
         "sources": sources,
     });
+    // A side-2 toolpath is computed turned over: its side is an input. Side 1 adds nothing, so a
+    // toolpath fingerprinted before sides existed is still up to date.
+    if toolpath.side == Side::Two {
+        value["side"] = json!(2);
+    }
     let text = settled(&value, &FLAGS).to_string();
     let digest = Sha256::digest(text.as_bytes());
     let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();

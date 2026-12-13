@@ -34,16 +34,16 @@
 //! lives on as [`MachineSetup::spindle_start`]'s rule, not as a key: a setup without the choice
 //! waits when a wait was set, else pauses.
 //!
-//! Upstream's `JobSetup::flipped` (the side-2 point mirror) is not here: mirroring a point is
-//! coordinate maths, which app crates hold none of (`cargo xtask app-geometry`; the inventory tags
-//! it M). It lands in solidcore with the first compute that needs it — upstream's `place_side`
-//! (P4.3) — as `origin` and `z_shift_for` stay here as the setup's own interpretation of where
-//! the zero is and which face Z0 is on.
+//! Upstream's `JobSetup::flipped` (the side-2 point mirror) is solidcore's `TurnOver`: mirroring
+//! a point is coordinate maths, which app crates hold none of (`cargo xtask app-geometry`).
+//! [`JobSetup::turn_for`] is the setup's own reading of it — which line the material turns over
+//! about — as `origin` and `z_shift_for` are of where the zero is and which face Z0 is on.
 
 use crate::{RoutingError, err};
 use cad_values::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use solidcore_toolpath::DwellWord;
+use solidcore_toolpath::TurnOver;
 
 /// Which corner or point of the material X0 Y0 is measured from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
@@ -127,11 +127,19 @@ impl Resolution {
 }
 
 /// Which face of the material a toolpath cuts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
+    #[default]
     One,
     Two,
+}
+
+impl Side {
+    /// Side 1, the side every toolpath cuts unless it is put on side 2.
+    pub fn is_one(&self) -> bool {
+        *self == Side::One
+    }
 }
 
 /// The material and where the machine's zero is on it.
@@ -224,6 +232,21 @@ impl JobSetup {
     }
     pub fn double_sided(&self) -> bool {
         self.job_type == JobType::DoubleSided
+    }
+
+    /// How a toolpath on `side` is turned over before it is computed: side 2 of a double-sided
+    /// job turns about the material's middle by the job's flip (end over end: about its middle
+    /// in Y; side over side: in X), so its sources, drawn as seen from above with side 1 up, are
+    /// cut where the machine sees them (decision of 2026-12-13). Side 1, or any toolpath of a
+    /// single-sided job: not turned.
+    pub fn turn_for(&self, side: Side) -> Option<TurnOver> {
+        if side == Side::One || !self.double_sided() {
+            return None;
+        }
+        Some(match self.flip {
+            Flip::EndOverEnd => TurnOver::EndOverEnd { mid: self.y + self.height / 2.0 },
+            Flip::SideOverSide => TurnOver::SideOverSide { mid: self.x + self.width / 2.0 },
+        })
     }
     pub fn check(&self) -> Result<(), RoutingError> {
         if self.model_gap.is_some_and(|g| !(g.is_finite() && g >= 0.0)) {
