@@ -34,18 +34,64 @@ impl Geometry<'_> {
     }
 }
 
+/// The most passes one cut may ask for (review P4.3's finding 1): `pass_depths` splits the depth
+/// by the tool's pass depth without limit, and `paths` computes and serialises the whole result in
+/// one synchronous call, so a tiny pass depth (a typo, a radians angle, a unit slip) is an
+/// out-of-memory away. Carvepath never needed more than a few hundred.
+const MAX_PASSES: usize = 1_000;
+/// The ramp angle: 0 plunges, a ramp runs in this band, and anything else is refused — outside it
+/// a ramp is a mistake that cuts something other than asked, and a shallower angle only adds
+/// length (the ramp runs `depth / tan(angle)` mm round the ring, lap after lap).
+const MIN_RAMP_ANGLE_DEG: f64 = 0.5;
+const MAX_RAMP_ANGLE_DEG: f64 = 90.0;
+/// An allowance no larger in size than something physical: the ring's length grows with it, and
+/// the spec checks bound only what the maths needs.
+const MAX_ALLOWANCE_MM: f64 = 1_000.0;
+
+/// The bounds on what a cut may ask for (review P4.3's finding 1). They run where the spec checks
+/// run — before the write and before every compute — so a design file holding an out-of-bound
+/// value is refused on the path that would use it, and P4.4's background regeneration inherits
+/// the same bounds. The maths itself stays in solidcore: these are the model's choices about what
+/// a toolpath may ask a machine for.
+///
+/// The inputs are the ones the checks that ran before refuse otherwise: `depth` and `pass_depth`
+/// finite and above 0 (the tool's and the spec's own checks), so the count below is finite.
+fn bounded(depth: f64, pass_depth: f64, ramp_angle_deg: f64, allowance: f64) -> Result<(), RoutingError> {
+    // The count `pass_depths` makes: the depth over the tool's pass depth, at least one.
+    let passes = (depth / pass_depth - 1e-9).ceil().max(1.0) as usize;
+    if passes > MAX_PASSES {
+        return err(format!(
+            "the cut is {depth} mm deep and the tool takes {pass_depth} mm a pass: that is {passes} passes, more than the {MAX_PASSES} a toolpath may ask for; give the tool a deeper pass or cut shallower"
+        ));
+    }
+    if ramp_angle_deg != 0.0 && !(MIN_RAMP_ANGLE_DEG..=MAX_RAMP_ANGLE_DEG).contains(&ramp_angle_deg) {
+        return err(format!(
+            "the ramp angle is {ramp_angle_deg} degrees: it is 0 (a plunge) or between {MIN_RAMP_ANGLE_DEG} and {MAX_RAMP_ANGLE_DEG}; outside that it cuts something other than asked"
+        ));
+    }
+    if allowance.abs() > MAX_ALLOWANCE_MM {
+        return err(format!(
+            "the allowance is {allowance} mm: an allowance is at most {MAX_ALLOWANCE_MM} mm in size; a larger one cuts far outside the part"
+        ));
+    }
+    Ok(())
+}
+
 /// The kind's parameters checked before anything is saved, as the operation would check them:
-/// the tool under the operation's name, then the spec. A design file can hold a kind this crate
-/// does not compute yet; it is refused here, never panicked on.
+/// the tool under the operation's name, the spec, and the bounds on what a cut may ask for
+/// ([`bounded`]). A design file can hold a kind this crate does not compute yet; it is refused
+/// here, never panicked on.
 pub fn check(kind: &Kind) -> Result<(), RoutingError> {
     match kind {
         Kind::Profile(p) => {
             p.tool.validate("profile")?;
             spec_profile(p).validate().map_err(|e| RoutingError(e.to_string()))?;
+            bounded(p.depth, p.tool.pass_depth, p.ramp_angle_deg, p.allowance)?;
         }
         Kind::Pocket(p) => {
             p.tool.validate("pocket")?;
             spec_pocket(p).validate().map_err(|e| RoutingError(e.to_string()))?;
+            bounded(p.depth, p.tool.pass_depth, p.ramp_angle_deg, p.allowance)?;
         }
         other => return err(format!("the `{}` toolpath kind is not computed yet", other.label())),
     }

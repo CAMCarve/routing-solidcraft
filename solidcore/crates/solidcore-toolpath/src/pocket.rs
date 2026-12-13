@@ -159,9 +159,9 @@ impl Default for PocketSpec {
 
 impl PocketSpec {
     /// The spec's checks, apart from the operation (P4.3): a command validates before it saves,
-    /// the operation validates again on every call. Upstream's checks, in upstream's order —
-    // The negated comparisons are upstream's: `!(x > tol)` refuses NaN too (`x <= tol` would
-    // not), as in solidcore-kernel's sheet.rs.
+    /// the operation validates again on every call. Upstream's checks, in upstream's order; the
+    /// negated comparisons are upstream's, because `!(x > tol)` refuses NaN too (`x <= tol` would
+    /// not), as in solidcore-kernel's sheet.rs.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn validate(&self) -> Result<(), PocketError> {
         // Upstream called `p.tool.validate("pocket")` first, and so does this; the tool-kind
