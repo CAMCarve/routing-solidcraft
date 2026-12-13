@@ -6630,9 +6630,11 @@ version = "0.62.0"
 dependencies = [
  "serde",
  "serde_json",
+ "solidcore-toolpath",
  "solidcraft-doc",
  "solidcraft-engine",
  "solidcraft-feature-routing",
+ "solidcraft-sketch",
 ]
 
 [[package]]

@@ -5,11 +5,12 @@
 //! (`libraries::*_in`), never the user's.
 
 use serde_json::{Value, json};
+use std::sync::Arc;
 
-use solidcraft_doc::routing::RoutingJob;
+use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
 use solidcraft_doc::routing_fingerprint::fingerprint;
 use solidcraft_engine_app::routing_libraries as libraries;
-use solidcraft_feature_routing::{Kind, Library, ProfileParams, Setup, SourceRef, ToolpathDef, ToolpathId, starter};
+use solidcraft_feature_routing::{DrillParams, Kind, LibTool, Library, Number, ProfileParams, Setup, SourceRef, ToolpathDef, ToolpathId, starter};
 
 use crate::Session;
 
@@ -909,4 +910,605 @@ fn stray_files_never_stop_the_libraries_being_listed() {
     let err = libraries::import_in(&mut s, &json!({"path": file.to_string_lossy()}), dir.path()).unwrap_err().to_string();
     assert!(err.contains("can't be read"), "{err}");
     assert_eq!(std::fs::read_to_string(dir.path().join("Broken.json")).unwrap(), "not json");
+}
+
+// P4.3: the toolpath commands — profile and pocket created or updated, and the passes computed
+// now. The designs carry the design's one tool (a 3.175 mm end mill, 3 mm a pass) and a solved
+// sketch; the numbers below are derived by hand from the tool's radius (1.5875 mm) and the
+// region's extents.
+
+/// A session with the design's one tool (a 3.175 mm end mill, 3 mm a pass, the default 0.4
+/// step-over: 1.27 mm) and a solved sketch of a 100 x 50 rectangle at the origin; the sketch
+/// feature's id, for a source.
+fn routed_session() -> (Session, u64) {
+    let mut s = crate::session();
+    run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 3.175, "pass_depth": 3.0}));
+    let made = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Field"}));
+    let sketch = made["sketch"].as_u64().expect("sketch.create names the sketch");
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [100, 50]}));
+    run(&mut s, "sketch.finish", json!({}));
+    (s, sketch)
+}
+
+/// The sources picking every closed profile of `sketch`, as a call gives them.
+fn all_profiles(sketch: u64) -> Value {
+    json!([{"type": "profiles", "sketch": sketch, "loops": []}])
+}
+
+/// The extents of one pass's moves: the least and most x, y and z.
+fn pass_extents(pass: &Value) -> (f64, f64, f64, f64, f64, f64) {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for m in pass["moves"].as_array().unwrap_or_else(|| panic!("the pass has moves: {pass}")) {
+        let to = m["to"].as_array().unwrap_or_else(|| panic!("the move has a point: {m}"));
+        for k in 0..3 {
+            let v = to[k].as_f64().unwrap_or_else(|| panic!("the move has a number: {m}"));
+            lo[k] = lo[k].min(v);
+            hi[k] = hi[k].max(v);
+        }
+    }
+    (lo[0], hi[0], lo[1], hi[1], lo[2], hi[2])
+}
+
+/// The extents of a computed operation's moves: the least and most x, y and z over every pass.
+fn extents(op: &Value) -> (f64, f64, f64, f64, f64, f64) {
+    let passes = op["passes"].as_array().unwrap_or_else(|| panic!("the operation has passes: {op}"));
+    let mut all = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for pass in passes {
+        let (lo0, hi0, lo1, hi1, lo2, hi2) = pass_extents(pass);
+        all[0] = all[0].min(lo0);
+        hi[0] = hi[0].max(hi0);
+        all[1] = all[1].min(lo1);
+        hi[1] = hi[1].max(hi1);
+        all[2] = all[2].min(lo2);
+        hi[2] = hi[2].max(hi2);
+    }
+    (all[0], hi[0], all[1], hi[1], all[2], hi[2])
+}
+
+#[test]
+fn profile_toolpath_measures_the_cut_through_paths() {
+    let (mut s, sketch) = routed_session();
+    let created =
+        run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0, "ramp_angle_deg": 0.0}));
+    assert_eq!(created["toolpath"]["name"], "Profile 1", "the name not given: the next free one");
+    assert_eq!(created["toolpath"]["kind"]["type"], "profile");
+    assert_eq!(created["toolpath"]["state"], "never_computed");
+    assert_eq!(created["toolpath"]["sources"], 1);
+    let id = created["toolpath"]["id"].as_u64().expect("a toolpath has an id");
+
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": id.to_string()}));
+    assert_eq!(paths["name"], "Profile 1");
+    assert!((paths["deepest"].as_f64().unwrap() - 6.0).abs() < 1e-9, "{}", paths["deepest"]);
+    assert!(paths["checks"].as_array().unwrap().is_empty(), "nothing the tools could not give: {paths}");
+    let ops = paths["ops"].as_array().unwrap();
+    assert_eq!(ops.len(), 1, "one operation for the one region");
+    let op = &ops[0];
+    assert_eq!(op["name"], "Profile 1", "the single-operation kind takes the toolpath's name");
+    assert_eq!(op["tool"], "Bit", "the tool is the design's, as picked");
+    assert_eq!(op["tool_kind"], "end_mill");
+    assert!((op["diameter"].as_f64().unwrap() - 3.175).abs() < 1e-12);
+    assert_eq!(op["dwell_s"], 0.0);
+    assert!(op["warnings"].as_array().unwrap().is_empty());
+
+    // Two passes: 6 mm in steps of at most the tool's 3 mm a pass, each a full lap.
+    let passes = op["passes"].as_array().unwrap();
+    assert_eq!(passes.len(), 2, "pass_depths(6, 3)");
+    // A plunge (angle 0): every move of a pass sits at that pass's depth; no travel inside the
+    // result (the writer adds the moves between passes).
+    for (i, pass) in passes.iter().enumerate() {
+        let z = -3.0 * (i as f64 + 1.0);
+        for m in pass["moves"].as_array().unwrap() {
+            assert!((m["to"][2].as_f64().unwrap() - z).abs() < 1e-9, "pass {i}: {m}");
+            assert_eq!(m["rapid"], false, "every move of a cut pass is a cut");
+        }
+    }
+    // Extents: the rectangle offset outside by the tool's radius. The straight runs of the offset
+    // ring are exact, and the corner arcs' extremes are their tangent points, which the chord
+    // sampling keeps: X and Y reach exactly -1.5875 and 100 + 1.5875 (50 + 1.5875).
+    let (xmin, xmax, ymin, ymax, _, _) = extents(op);
+    assert!((xmin + 1.5875).abs() < 1e-6, "{xmin}");
+    assert!((xmax - 101.5875).abs() < 1e-6, "{xmax}");
+    assert!((ymin + 1.5875).abs() < 1e-6, "{ymin}");
+    assert!((ymax - 51.5875).abs() < 1e-6, "{ymax}");
+    // Cut length: two laps of the offset ring. The ring's true perimeter is the rectangle's
+    // 2 x (100 + 50) plus the four corner arcs — one full circle of the radius: 300 +
+    // 2 pi x 1.5875 = 309.9746, so two laps are 619.9491 mm. The arcs are chords (17 per
+    // corner at the 0.15 mm step), which fall a hair inside: a hair over 619.9, under the
+    // analytic value.
+    let cut = paths["cut_length"].as_f64().unwrap();
+    let analytic = 2.0 * (2.0 * (100.0 + 50.0) + 2.0 * std::f64::consts::PI * 1.5875);
+    assert!(cut > analytic - 0.05 && cut <= analytic + 1e-6, "{cut} against {analytic}");
+}
+
+#[test]
+fn pocket_toolpath_clears_the_region_through_paths() {
+    let (mut s, sketch) = routed_session();
+    let created =
+        run(&mut s, "routing.toolpath.pocket", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0, "ramp_angle_deg": 0.0}));
+    assert_eq!(created["toolpath"]["name"], "Pocket 1");
+    assert_eq!(created["toolpath"]["kind"]["type"], "pocket");
+    let id = created["toolpath"]["id"].as_u64().unwrap();
+
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": id.to_string()}));
+    assert!((paths["deepest"].as_f64().unwrap() - 6.0).abs() < 1e-9, "{}", paths["deepest"]);
+    let op = &paths["ops"][0];
+    // Extents: the outermost clearing loop, the tool centre one radius inside the wall — the
+    // region inset by 1.5875 (100 - 1.5875 = 98.4125, 50 - 1.5875 = 48.4125), sharp corners (an
+    // inward offset of a rectangle keeps them).
+    let (xmin, xmax, ymin, ymax, _, _) = extents(op);
+    assert!((xmin - 1.5875).abs() < 1e-6, "{xmin}");
+    assert!((xmax - 98.4125).abs() < 1e-6, "{xmax}");
+    assert!((ymin - 1.5875).abs() < 1e-6, "{ymin}");
+    assert!((ymax - 48.4125).abs() < 1e-6, "{ymax}");
+    // Depth 6 in steps of at most the tool's 3 mm a pass, so the two depth passes at -3 and -6;
+    // a plunge, so every move sits at one of them and both depths appear.
+    let passes = op["passes"].as_array().unwrap();
+    assert!(passes.len() >= 2, "at least the two depth passes: {}", passes.len());
+    let mut zs: Vec<f64> = Vec::new();
+    for pass in passes {
+        for m in pass["moves"].as_array().unwrap() {
+            let z = m["to"][2].as_f64().unwrap();
+            assert!((z + 3.0).abs() < 1e-9 || (z + 6.0).abs() < 1e-9, "{m}");
+            zs.push(z);
+        }
+    }
+    assert!(zs.iter().any(|z| (z + 3.0).abs() < 1e-9), "the shallow depth pass: {zs:?}");
+    assert!(zs.iter().any(|z| (z + 6.0).abs() < 1e-9), "the deep depth pass: {zs:?}");
+    assert!((paths["cut_length"].as_f64().unwrap()) > 0.0);
+}
+
+#[test]
+fn profile_inside_and_on_follow_the_region() {
+    // A 40 x 20 rectangle at (30, 15) on a sketch of its own: inside, the tool centre runs one
+    // radius inside the region's wall; on, it runs the outline itself.
+    let mut s = crate::session();
+    run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 3.175, "pass_depth": 3.0}));
+    let made = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Hole"}));
+    let sketch = made["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [30, 15], "p1": [70, 35]}));
+    run(&mut s, "sketch.finish", json!({}));
+
+    let inside = run(
+        &mut s,
+        "routing.toolpath.profile",
+        json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0, "side": "inside", "ramp_angle_deg": 0.0}),
+    );
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": inside["toolpath"]["id"].to_string()}));
+    let (xmin, xmax, ymin, ymax, _, _) = extents(&paths["ops"][0]);
+    assert!((xmin - 31.5875).abs() < 1e-6, "{xmin}");
+    assert!((xmax - 68.4125).abs() < 1e-6, "{xmax}");
+    assert!((ymin - 16.5875).abs() < 1e-6, "{ymin}");
+    assert!((ymax - 33.4125).abs() < 1e-6, "{ymax}");
+    assert!((paths["deepest"].as_f64().unwrap() - 6.0).abs() < 1e-9);
+
+    let on = run(
+        &mut s,
+        "routing.toolpath.profile",
+        json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0, "side": "on", "ramp_angle_deg": 0.0}),
+    );
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": on["toolpath"]["id"].to_string()}));
+    let (xmin, xmax, ymin, ymax, _, _) = extents(&paths["ops"][0]);
+    assert!((xmin - 30.0).abs() < 1e-6, "{xmin}");
+    assert!((xmax - 70.0).abs() < 1e-6, "{xmax}");
+    assert!((ymin - 15.0).abs() < 1e-6, "{ymin}");
+    assert!((ymax - 35.0).abs() < 1e-6, "{ymax}");
+}
+
+#[test]
+fn final_pass_roughs_wide_then_laps_the_outline() {
+    let (mut s, sketch) = routed_session();
+    let created = run(
+        &mut s,
+        "routing.toolpath.profile",
+        json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0, "final_pass": 1.0, "ramp_angle_deg": 0.0}),
+    );
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": created["toolpath"]["id"].to_string()}));
+    let op = &paths["ops"][0];
+    // Three passes: the two depth passes at the outline one final_pass further out, then the lap
+    // of the outline itself at full depth.
+    let passes = op["passes"].as_array().unwrap();
+    assert_eq!(passes.len(), 3, "two roughing passes, then the final lap");
+    let rough = pass_extents(&passes[0]);
+    assert!((rough.0 + 2.5875).abs() < 1e-6 && (rough.1 - 102.5875).abs() < 1e-6, "{rough:?}");
+    assert!((rough.2 + 2.5875).abs() < 1e-6 && (rough.3 - 52.5875).abs() < 1e-6, "{rough:?}");
+    let last = pass_extents(&passes[2]);
+    assert!((last.0 + 1.5875).abs() < 1e-6 && (last.1 - 101.5875).abs() < 1e-6, "{last:?}");
+    assert!((last.2 + 1.5875).abs() < 1e-6 && (last.3 - 51.5875).abs() < 1e-6, "{last:?}");
+    // The lap runs at full depth (a plunge cannot refuse): every move at -6.
+    for m in passes[2]["moves"].as_array().unwrap() {
+        assert!((m["to"][2].as_f64().unwrap() + 6.0).abs() < 1e-9, "{m}");
+    }
+    assert!((paths["deepest"].as_f64().unwrap() - 6.0).abs() < 1e-9);
+}
+
+#[test]
+fn tabs_hold_the_tool_above_the_part_on_the_passes_that_reach_them() {
+    let (mut s, sketch) = routed_session();
+    let created = run(
+        &mut s,
+        "routing.toolpath.profile",
+        json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0, "tabs": 2, "ramp_angle_deg": 0.0}),
+    );
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": created["toolpath"]["id"].to_string()}));
+    let op = &paths["ops"][0];
+    assert!(op["warnings"].as_array().unwrap().is_empty(), "two tabs fit a 310 mm lap: {op}");
+    let passes = op["passes"].as_array().unwrap();
+    assert_eq!(passes.len(), 2, "the tabs do not add passes");
+    // The tabs hold 1.5 mm above the bottom of the cut (the default thickness): z = -4.5. The
+    // first pass (3 mm) never reaches the tabs' top, so it is a plain lap at -3.
+    for m in passes[0]["moves"].as_array().unwrap() {
+        assert!((m["to"][2].as_f64().unwrap() + 3.0).abs() < 1e-9, "{m}");
+    }
+    // The last pass lifts over the two tabs and keeps cutting around them.
+    let zs: Vec<f64> = passes[1]["moves"].as_array().unwrap().iter().map(|m| m["to"][2].as_f64().unwrap()).collect();
+    assert!(zs.iter().any(|z| (z + 4.5).abs() < 1e-9), "the tabs' tops at -4.5: {zs:?}");
+    assert!(zs.iter().any(|z| (z + 6.0).abs() < 1e-9), "the cut still reaches -6: {zs:?}");
+    assert!((paths["deepest"].as_f64().unwrap() - 6.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_tool_number_clash_in_the_design_is_refused() {
+    // Review P4.2's carry: check() never looks at tool numbers, so a design file can hold a clash;
+    // a toolpath copying a clashing number would post an ambiguous T word, so it is refused here,
+    // the way routing.tool.edit refuses a clashing number.
+    let mut s = crate::session();
+    let made = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Field"}));
+    let sketch = made["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [10, 10]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let clashing = |name: &str| LibTool {
+        id: name.into(),
+        name: name.into(),
+        numbers: vec![Number { machine: String::new(), number: 1 }],
+        ..LibTool::default()
+    };
+    let mut routing = RoutingJob::default();
+    routing.tools.tools = vec![clashing("One"), clashing("Two")];
+    {
+        let doc = Arc::make_mut(&mut s.doc);
+        doc.routing = Some(routing);
+    }
+
+    let before = s.doc.to_json();
+    let err = s
+        .execute("routing.toolpath.profile", &json!({"tool": "One", "sources": all_profiles(sketch), "depth": 6.0}))
+        .expect_err("a clashing tool number is refused");
+    let crate::EngineError::BadParams { msg, .. } = &err else {
+        panic!("{err}");
+    };
+    assert!(msg.contains("T1") && msg.contains("One") && msg.contains("Two"), "{msg}");
+    assert_eq!(s.doc.to_json(), before, "the refusal changes nothing");
+
+    // A tool whose number is alone is taken, even when another tool holds a different number.
+    {
+        let doc = Arc::make_mut(&mut s.doc);
+        doc.routing.as_mut().unwrap().tools.tools[1].numbers[0].number = 2;
+    }
+    let r = run(&mut s, "routing.toolpath.profile", json!({"tool": "One", "sources": all_profiles(sketch), "depth": 6.0}));
+    assert_eq!(r["toolpath"]["name"], "Profile 1");
+}
+
+#[test]
+fn toolpath_create_and_update_touch_only_what_is_given() {
+    let (mut s, sketch) = routed_session();
+    let a = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0}));
+    let b = run(&mut s, "routing.toolpath.pocket", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 4.0}));
+    assert_eq!(a["toolpath"]["name"], "Profile 1");
+    assert_eq!(b["toolpath"]["name"], "Pocket 1", "the pocket's fresh name is its own kind's");
+    let id_a = a["toolpath"]["id"].as_u64().unwrap();
+    let id_b = b["toolpath"]["id"].as_u64().unwrap();
+    assert_ne!(id_a, id_b, "two creates take two ids from the design's counter");
+
+    // A taken name is refused, any case, and the design is unchanged.
+    refuse(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "name": "pocket 1"}));
+
+    // Update: the given field replaces, the absent ones keep.
+    let r = run(&mut s, "routing.toolpath.profile", json!({"id": id_a, "depth": 9.0}));
+    assert_eq!(r["toolpath"]["id"], id_a);
+    assert_eq!(r["toolpath"]["name"], "Profile 1", "the name not given survives");
+    let list = run(&mut s, "routing.list", json!({}));
+    let kind = &list["toolpaths"][0]["kind"];
+    assert_eq!(kind["type"], "profile");
+    assert_eq!(kind["depth"], 9.0, "the field given replaced");
+    assert_eq!(kind["side"], "outside", "a field not given keeps its value");
+    assert_eq!(kind["tool"]["diameter"], 3.175, "the tool not given keeps the toolpath's");
+    // The kept tool still computes.
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": id_a.to_string()}));
+    assert_eq!(paths["ops"][0]["tool"], "Bit");
+
+    // One undo takes the update back.
+    run(&mut s, "edit.undo", json!({}));
+    let list = run(&mut s, "routing.list", json!({}));
+    assert_eq!(list["toolpaths"][0]["kind"]["depth"], 6.0);
+
+    // A missing id, and a pocket command over a profile toolpath, are refused.
+    refuse(&mut s, "routing.toolpath.profile", json!({"id": 999, "depth": 1.0}));
+    refuse(&mut s, "routing.toolpath.pocket", json!({"id": id_a, "depth": 1.0}));
+    // A create without a tool or without sources is refused.
+    refuse(&mut s, "routing.toolpath.profile", json!({"sources": all_profiles(sketch)}));
+    refuse(&mut s, "routing.toolpath.profile", json!({"tool": "Bit"}));
+}
+
+#[test]
+fn toolpath_sources_are_checked_before_anything_is_saved() {
+    let (mut s, sketch) = routed_session();
+
+    // A source naming a sketch that is not in the design: lost, refused with the status's why.
+    let before = s.doc.to_json();
+    let err = s
+        .execute(
+            "routing.toolpath.profile",
+            &json!({"tool": "Bit", "sources": json!([{"type": "profiles", "sketch": 999999, "loops": []}]), "depth": 6.0}),
+        )
+        .expect_err("a lost source is refused");
+    let crate::EngineError::BadParams { msg, .. } = &err else {
+        panic!("{err}");
+    };
+    assert!(msg.contains("999999") && msg.contains("gone"), "{msg}");
+    assert_eq!(s.doc.to_json(), before);
+
+    // A Curves source on a profile: the kind cuts sketch profiles, and says so.
+    refuse(
+        &mut s,
+        "routing.toolpath.profile",
+        json!({"tool": "Bit", "sources": json!([{"type": "curves", "sketch": sketch, "curves": ["c1"]}]), "depth": 6.0}),
+    );
+
+    // A toolpath computed after its source went lost: refused with the why, never a guess.
+    {
+        let doc = Arc::make_mut(&mut s.doc);
+        doc.routing.as_mut().unwrap().job.toolpaths.push(ToolpathDef {
+            id: ToolpathId(78),
+            name: "Ghost".into(),
+            sources: vec![SourceRef::Profiles { sketch: 999999, loops: vec![] }],
+            inputs: None,
+            kind: Kind::Profile(ProfileParams::default()),
+        });
+    }
+    let err = s.execute("routing.toolpath.paths", &json!({"toolpath": "Ghost"})).expect_err("a lost source is refused");
+    let crate::EngineError::BadParams { msg, .. } = &err else {
+        panic!("{err}");
+    };
+    assert!(msg.contains("gone"), "{msg}");
+
+    // A kind not computed yet: refused by name, never a panic (a design file can hold one).
+    {
+        let doc = Arc::make_mut(&mut s.doc);
+        doc.routing.as_mut().unwrap().job.toolpaths.push(ToolpathDef {
+            id: ToolpathId(77),
+            name: "Holes".into(),
+            sources: vec![SourceRef::Profiles { sketch, loops: vec![] }],
+            inputs: None,
+            kind: Kind::Drill(DrillParams::default()),
+        });
+    }
+    let err = s.execute("routing.toolpath.paths", &json!({"toolpath": "Holes"})).expect_err("the kind is refused");
+    let crate::EngineError::BadParams { msg, .. } = &err else {
+        panic!("{err}");
+    };
+    assert!(msg.contains("Drilling") && msg.contains("not computed yet"), "{msg}");
+}
+
+#[test]
+fn paths_look_up_by_id_and_name_and_change_nothing() {
+    let (mut s, sketch) = routed_session();
+    let created = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0, "name": "Edge"}));
+    let id = created["toolpath"]["id"].as_u64().unwrap();
+    let before = s.doc.to_json();
+    let by_id = run(&mut s, "routing.toolpath.paths", json!({"toolpath": id.to_string()}));
+    let by_name = run(&mut s, "routing.toolpath.paths", json!({"toolpath": "edge"}));
+    assert_eq!(by_id, by_name, "the id and the name, any case, reach the same toolpath");
+    assert_eq!(by_name["name"], "Edge");
+    assert_eq!(s.doc.to_json(), before, "paths computes and reports; it never saves");
+
+    // Missing: refused, naming the toolpaths the job has.
+    let err = s.execute("routing.toolpath.paths", &json!({"toolpath": "Nope"})).expect_err("a missing toolpath is refused");
+    let crate::EngineError::BadParams { msg, .. } = &err else {
+        panic!("{err}");
+    };
+    assert!(msg.contains("Edge"), "{msg}");
+    refuse(&mut s, "routing.toolpath.paths", json!({}));
+    refuse(&mut s, "routing.toolpath.paths", json!({"toolpath": ""}));
+    // A whole number is an id (review P4.3's nit 2): one the job does not have is refused.
+    refuse(&mut s, "routing.toolpath.paths", json!({"toolpath": id + 1000}));
+    refuse(&mut s, "routing.toolpath.paths", json!({"toolpath": "Edge", "x": 1}));
+}
+
+#[test]
+fn paths_lookup_matches_the_id_before_the_name() {
+    let (mut s, sketch) = routed_session();
+    let first = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0}));
+    let first_id = first["toolpath"]["id"].as_u64().unwrap();
+    let second = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0}));
+    let second_id = second["toolpath"]["id"].as_u64().unwrap();
+    // Name the first toolpath after the second's id: a lookup that matched names and ids in one
+    // pass would take the first toolpath's name, shadowing the id (review P4.3's nit 2).
+    run(&mut s, "routing.toolpath.profile", json!({"id": first_id, "name": second_id.to_string()}));
+    // The id wins over the name, and a bare number is an id.
+    let by_name = run(&mut s, "routing.toolpath.paths", json!({"toolpath": second_id.to_string()}));
+    assert_eq!(by_name["toolpath"], json!(second_id), "the name shadowed the id");
+    let by_number = run(&mut s, "routing.toolpath.paths", json!({"toolpath": second_id}));
+    assert_eq!(by_number["toolpath"], json!(second_id));
+    assert_eq!(by_number["name"], second["toolpath"]["name"]);
+}
+
+#[test]
+fn a_toolpath_would_not_ask_for_endless_passes() {
+    let (mut s, sketch) = routed_session();
+    // 6 mm at 0.001 mm a pass is 6,000 passes: the tool itself is fine (any positive pass depth
+    // is a valid tool — review P4.3's finding 1 records `routing.tool.edit`'s gap), but no
+    // toolpath may ask for more than 1,000 passes, and `paths` computes and serialises the whole
+    // result in one synchronous call.
+    run(&mut s, "routing.tool.add", json!({"name": "Creep", "kind": "end_mill", "diameter": 3.175, "pass_depth": 0.001}));
+    let before = s.doc.to_json();
+    let err =
+        s.execute("routing.toolpath.profile", &json!({"tool": "Creep", "sources": all_profiles(sketch), "depth": 6.0})).expect_err("6,000 passes");
+    let crate::EngineError::BadParams { msg, .. } = &err else {
+        panic!("{err}");
+    };
+    assert!(msg.contains("6000") && msg.contains("1000"), "{msg}");
+    assert_eq!(s.doc.to_json(), before, "the refusal changed the design");
+    refuse(&mut s, "routing.toolpath.pocket", json!({"tool": "Creep", "sources": all_profiles(sketch), "depth": 6.0}));
+    // Below the bound the same tool cuts: 0.5 mm is 500 passes, inside the 1,000.
+    let ok = run(&mut s, "routing.toolpath.profile", json!({"tool": "Creep", "sources": all_profiles(sketch), "depth": 0.5}));
+    assert_eq!(ok["toolpath"]["name"], "Profile 1");
+}
+
+#[test]
+fn a_tiny_tool_does_not_grow_the_work_without_end() {
+    let (mut s, sketch) = routed_session();
+    // Review P4.3's re-review, finding 2: the tool's diameter is only "above 0", and a pocket's
+    // rings are spaced by stepover × diameter, so a tiny diameter multiplies the ring count —
+    // Ø 0.01 over 100 passes computed 3.7 million moves, minutes of work and gigabytes of memory,
+    // before the result was refused. The work budget refuses it after one pass's work instead:
+    // the probe computes a single pass and reads its count times the pass count against the bound
+    // before the rest is computed.
+    run(&mut s, "routing.tool.add", json!({"name": "Hair", "kind": "end_mill", "diameter": 0.01, "pass_depth": 0.06}));
+    let created =
+        run(&mut s, "routing.toolpath.pocket", json!({"tool": "Hair", "sources": all_profiles(sketch), "depth": 6.0, "ramp_angle_deg": 0.0}));
+    let id = created["toolpath"]["id"].as_u64().unwrap();
+    let before = s.doc.to_json();
+    let err = s.execute("routing.toolpath.paths", &json!({"toolpath": id})).expect_err("3.7 million moves");
+    let crate::EngineError::BadParams { msg, .. } = &err else {
+        panic!("{err}");
+    };
+    // The work budget's refusal, not the report cap's: it names the bound, the passes, and that
+    // the count is one pass times them — "in all" is the budget's, which fires before the
+    // computation; the cap's ("computes ... reports") fires after it.
+    assert!(msg.contains("250000") && msg.contains("100 passes") && msg.contains("in all"), "{msg}");
+    assert_eq!(s.doc.to_json(), before, "the refusal changed the design");
+}
+
+#[test]
+fn a_job_refuses_toolpaths_past_the_most_it_keeps() {
+    let (mut s, sketch) = routed_session();
+    {
+        let doc = Arc::make_mut(&mut s.doc);
+        let routing = doc.routing.as_mut().unwrap();
+        for k in 0..MAX_TOOLPATHS {
+            routing.job.toolpaths.push(ToolpathDef {
+                id: ToolpathId((k + 1) as u64),
+                name: format!("Filled {}", k + 1),
+                sources: vec![],
+                inputs: None,
+                kind: Kind::Profile(ProfileParams::default()),
+            });
+        }
+    }
+    let before = s.doc.to_json();
+    let err =
+        s.execute("routing.toolpath.profile", &json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0})).expect_err("the job is full");
+    let crate::EngineError::BadParams { msg, .. } = &err else {
+        panic!("{err}");
+    };
+    assert!(msg.contains(&MAX_TOOLPATHS.to_string()), "{msg}");
+    assert_eq!(s.doc.to_json(), before, "the refusal changed the design");
+}
+
+#[test]
+fn hostile_toolpath_params_never_panic() {
+    let (mut s, sketch) = routed_session();
+    let bad = [
+        // Numbers: wrong types, out of range, out of bounds the model refuses.
+        json!({"depth": "six"}),
+        json!({"depth": true}),
+        json!({"depth": [6]}),
+        json!({"depth": 0.0}),
+        json!({"depth": -1.0}),
+        json!({"depth": 1e308}),
+        json!({"allowance": "wide"}),
+        json!({"ramp_angle_deg": "down"}),
+        json!({"ramp_angle_deg": 1e308}),
+        json!({"tabs": "2"}),
+        json!({"tabs": 1.5}),
+        json!({"tabs": -1}),
+        json!({"tab_spacing": -0.5}),
+        // The tab's own bounds check only with tabs on: with none asked, a zero length or
+        // thickness sits unused and is no mistake yet.
+        json!({"tabs": 2, "tab_length": 0.0}),
+        json!({"tabs": 2, "tab_thickness": 0.0}),
+        json!({"final_pass": -0.5}),
+        json!({"final_pass": 2.0}),
+        json!({"step": 0.0}),
+        json!({"step": "fine"}),
+        json!({"step": 1e308}),
+        // Enums: a variant the model does not take.
+        json!({"side": "sideways"}),
+        json!({"side": 1}),
+        json!({"direction": "up"}),
+        json!({"tab_shape": "pointy"}),
+        json!({"style": "spiral"}),
+        json!({"raster_angle_deg": "east"}),
+        // Booleans and strings.
+        json!({"tab_avoid_corners": "yes"}),
+        json!({"name": 5}),
+        json!({"name": ["Edge"]}),
+        json!({"name": ""}),
+        json!({"name": "  "}),
+        json!({"name": "x".repeat(101)}),
+        json!({"tool": 5}),
+        json!({"tool": ""}),
+        json!({"tool": "Missing"}),
+        // Ids: not whole numbers. (A null id reads as "not given", as everywhere: a create.)
+        json!({"id": "first"}),
+        json!({"id": 1.5}),
+        json!({"id": -1}),
+        // Sources: empty, not a list, bad shapes.
+        json!({"sources": []}),
+        json!({"sources": {}}),
+        json!({"sources": [{"type": "profiles", "sketch": "x", "loops": []}]}),
+        json!({"sources": [{"type": "nope", "sketch": 1, "loops": []}]}),
+        json!({"sources": [{"type": "profiles"}]}),
+        json!({"sources": [{"type": "profiles", "sketch": 1, "loops": [[]], "extra": 1}]}),
+        // Unknown fields.
+        json!({"x": 1}),
+        json!({"depth": 6.0, "bogus": true}),
+    ];
+    for p in &bad {
+        let mut q = p.clone();
+        let obj = q.as_object_mut().unwrap();
+        obj.entry("tool").or_insert(json!("Bit"));
+        obj.entry("sources").or_insert(all_profiles(sketch));
+        // Both write commands: a field one of them does not take is an unknown field there, and
+        // a bad value is bad in both — every one of these is a refusal, never a write.
+        refuse(&mut s, "routing.toolpath.profile", q.clone());
+        refuse(&mut s, "routing.toolpath.pocket", q);
+    }
+    // The bounds on what a cut may ask for (review P4.3's finding 1), on an otherwise valid
+    // call: a ramp outside 0 or 0.5–90 cuts something other than asked, and an allowance past
+    // 1,000 mm in size grows the ring without end. (The pass-count bound needs a tool's pass
+    // depth; a dedicated test seeds one.)
+    for p in [
+        json!({"ramp_angle_deg": 0.001}),
+        json!({"ramp_angle_deg": -5.0}),
+        json!({"ramp_angle_deg": 95.0}),
+        json!({"allowance": 1e6}),
+        json!({"allowance": -1e6}),
+    ] {
+        let mut q = p.clone();
+        let obj = q.as_object_mut().unwrap();
+        obj.insert("tool".into(), json!("Bit"));
+        obj.insert("sources".into(), all_profiles(sketch));
+        obj.insert("depth".into(), json!(6.0));
+        refuse(&mut s, "routing.toolpath.profile", q.clone());
+        refuse(&mut s, "routing.toolpath.pocket", q);
+    }
+    // A source with a field the model does not have, on a sketch that is there and a pick that
+    // would otherwise resolve to every profile: only the contract's strict parse refuses it, so a
+    // typo (`loop` for `loops`) is never a toolpath that cuts something other than what was asked.
+    for id in ["routing.toolpath.profile", "routing.toolpath.pocket"] {
+        refuse(&mut s, id, json!({"tool": "Bit", "sources": [{"type": "profiles", "sketch": sketch, "loops": [], "loop": []}], "depth": 6.0}));
+    }
+    // paths: not a string, nothing given, unknown fields.
+    for p in [json!({"toolpath": 5}), json!({}), json!({"toolpath": null}), json!({"toolpath": "", "x": 1})] {
+        refuse(&mut s, "routing.toolpath.paths", p);
+    }
+    // Not an object at all: nothing to read, so nothing is written either way.
+    for p in [json!([1, 2]), json!("profile"), json!(null), json!(7)] {
+        for id in ["routing.toolpath.profile", "routing.toolpath.pocket", "routing.toolpath.paths"] {
+            refuse(&mut s, id, p.clone());
+        }
+    }
 }
