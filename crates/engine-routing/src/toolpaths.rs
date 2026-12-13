@@ -34,6 +34,7 @@ use solidcraft_engine::schema::routing::{
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{Geometry, ModelSamples, Needs, check, compute, model_grid, needs, turned_picture};
+use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
     Direction, Fill, FinishParams, FluteRamp, ImageRelief, InlayPart, Job, Kind, LineDir, Op, PhotoParams, PocketStyle, RasterDir, ReliefSource,
@@ -931,22 +932,6 @@ pub(crate) fn computed_in(model: &ModelState, canvases: &[Canvas], setup: &Setup
             }
             .map_err(|e| bad(cmd, e.0))
         }
-    }
-}
-
-/// How `tp` is turned over before it is computed: side 2 of a double-sided job, by the Job
-/// Setup's flip; anything else is not.
-fn turn_of(setup: &Setup, tp: &ToolpathDef) -> Option<TurnOver> {
-    setup.job.as_ref().and_then(|j| j.turn_for(tp.side))
-}
-
-/// `tp`'s operations as the design shows them: a side-2 toolpath, computed turned over, turned
-/// back onto where it was drawn (the machine's view is the one whose hand must be right);
-/// anything else as it was computed.
-pub(crate) fn shown(setup: &Setup, tp: &ToolpathDef, ops: &[Op]) -> Vec<Op> {
-    match turn_of(setup, tp) {
-        None => ops.to_vec(),
-        Some(t) => ops.iter().map(|o| Op { toolpath: t.toolpath(&o.toolpath), ..o.clone() }).collect(),
     }
 }
 
