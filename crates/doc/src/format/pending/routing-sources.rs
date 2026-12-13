@@ -2,7 +2,8 @@
 //! references to what the toolpath cuts (decision D2) — a sketch's feature id with the curve ids of
 //! each picked profile, picked curves themselves by id, or a body by its name, with `"seen_pieces"`
 //! naming the split pieces a body source has already answered for (skipped when empty, and read
-//! only by this release). References are
+//! only by this release), or a canvas by its id (`{"type": "canvas", "canvas": <id>}`, the
+//! picture an image toolpath cuts). References are
 //! identity data only: what they name now is worked out when the design is evaluated
 //! (`crate::routing_follow`), and never saved. An older toolpath has no `"sources"` and needs no
 //! step: the field is skipped when empty, so such a design saves the same bytes. The last release

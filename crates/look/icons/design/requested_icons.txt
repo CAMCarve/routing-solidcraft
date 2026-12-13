@@ -345,6 +345,7 @@ routing_library_open	false
 routing_library_save	false
 routing_list	false
 routing_machine_setup	false
+routing_photo_vcarve	false
 routing_pocket	false
 routing_prism	false
 routing_profile	false

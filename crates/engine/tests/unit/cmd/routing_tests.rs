@@ -366,11 +366,11 @@ fn list_reports_toolpaths_in_order_with_their_state() {
     let fresh = mk(1, "Fresh profile", vec![]);
     // Up to date: the fingerprint saved is of exactly these inputs.
     let mut done = mk(2, "Computed profile", vec![]);
-    done.inputs = Some(fingerprint(&solidcraft_doc::ModelState::default(), &setup, &done).unwrap());
+    done.inputs = Some(fingerprint(&solidcraft_doc::ModelState::default(), &[], &setup, &done).unwrap());
     // Stale: its fingerprint was taken from a setup this design no longer holds.
     let mut stale = mk(3, "Stale profile", vec![]);
     let other = Setup { material_name: Some("Ply".into()), ..Default::default() };
-    stale.inputs = Some(fingerprint(&solidcraft_doc::ModelState::default(), &other, &stale).unwrap());
+    stale.inputs = Some(fingerprint(&solidcraft_doc::ModelState::default(), &[], &other, &stale).unwrap());
     // A lost source: needs attention, with why.
     let lost = mk(4, "Lost body", vec![SourceRef::Body { name: "gone".into(), seen_pieces: Vec::new() }]);
 
@@ -1291,7 +1291,8 @@ fn toolpath_sources_are_checked_before_anything_is_saved() {
     };
     assert!(msg.contains("gone"), "{msg}");
 
-    // A kind not computed yet: refused by name, never a panic (a design file can hold one).
+    // A file's toolpath whose source is not what its kind cuts (a picture's relief naming a
+    // sketch): refused with what it cuts, never a panic.
     {
         let doc = Arc::make_mut(&mut s.doc);
         doc.routing.as_mut().unwrap().job.toolpaths.push(ToolpathDef {
@@ -1300,7 +1301,6 @@ fn toolpath_sources_are_checked_before_anything_is_saved() {
             name: "Rough".into(),
             sources: vec![SourceRef::Profiles { sketch, loops: vec![] }],
             inputs: None,
-            // Made from an image: the image kinds are not computed yet (a body's 3D roughing is).
             kind: Kind::Roughing3d(solidcraft_feature_routing::RoughParams {
                 image: Some(Default::default()),
                 ..solidcraft_feature_routing::RoughParams::default()
@@ -1311,7 +1311,7 @@ fn toolpath_sources_are_checked_before_anything_is_saved() {
     let crate::EngineError::BadParams { msg, .. } = &err else {
         panic!("{err}");
     };
-    assert!(msg.contains("3D Roughing") && msg.contains("not computed yet"), "{msg}");
+    assert!(msg.contains("3D Roughing") && msg.contains("one canvas"), "{msg}");
 }
 
 #[test]
@@ -2452,5 +2452,155 @@ fn hostile_3d_params_never_panic() {
             }
             assert_eq!(serde_json::to_string(&*s.doc).expect("the design serializes"), before, "{cmd} {bad}");
         }
+    }
+}
+
+/// A picture for the image toolpaths: 40 × 20 pixels, its left half black and its right half
+/// white, as a PNG file for `canvas.insert`.
+fn half_black() -> String {
+    let img = image::RgbaImage::from_fn(40, 20, |x, _| if x < 20 { image::Rgba([0, 0, 0, 255]) } else { image::Rgba([255, 255, 255, 255]) });
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+    crate::tests::image_file(&out.into_inner())
+}
+
+/// The block session with the half-black picture as a canvas and a 60° V-bit; the canvas's id
+/// comes back with it.
+fn picture_session() -> (Session, u64) {
+    let mut s = block_session();
+    run(&mut s, "routing.tool.add", json!({"name": "V", "kind": "v_bit", "diameter": 12.0, "angle_deg": 60.0, "pass_depth": 10.0}));
+    let placed = run(&mut s, "canvas.insert", json!({"path": half_black(), "plane": "XY", "width": 40, "name": "Picture"}));
+    let id = placed["canvas"].as_u64().unwrap_or_else(|| panic!("canvas.insert gives the canvas's id: {placed}"));
+    (s, id)
+}
+
+fn picture(id: u64) -> Value {
+    json!([{"type": "canvas", "canvas": id}])
+}
+
+/// The picture as a 3 mm relief, 40 mm wide at the origin (so 20 mm tall): the ball finishes the
+/// white half at the material top and the black half 3 mm down, the stock round it at the
+/// relief's floor; roughing clears the black half in levels and leaves the white half uncut.
+/// Regeneration computes it on its worker from the same picture.
+#[test]
+fn an_image_relief_carves_black_deep_and_leaves_white_at_the_top() {
+    let (mut s, id) = picture_session();
+    let image = json!({"width": 40, "x": 0, "y": 0, "depth": 3});
+    let op =
+        computed_op(&mut s, "routing.toolpath.finishing_3d", json!({"tool": "Ball", "sources": picture(id), "image": image, "resolution": 0.25}));
+    let (_, _, _, _, lo, hi) = extents(&op);
+    assert!(hi.abs() < 0.02, "white is the material top: {hi}");
+    assert!((lo + 3.0).abs() < 0.02, "black is the relief's depth down: {lo}");
+    let points = cut_points(&op);
+    let inside = |p: &[f64; 3], x0: f64, x1: f64| (x0..=x1).contains(&p[0]) && (4.0..16.0).contains(&p[1]);
+    // The lines are simplified, so a flat stretch is one segment, from the picture's edge (the
+    // lines end there, as upstream's did: an image's map has no border) to the step between the
+    // halves. The step is the ball's way up: white reaches a pixel into black (the relief keeps
+    // the brightest pixel within reach, so thin ridges stay) and the ball's edge meets it first.
+    let white: Vec<f64> = points.iter().filter(|p| inside(p, 18.7, 40.0)).map(|p| p[2]).collect();
+    let black: Vec<f64> = points.iter().filter(|p| inside(p, 0.0, 17.0)).map(|p| p[2]).collect();
+    assert!(!white.is_empty() && white.iter().all(|z| z.abs() < 0.02), "the white half at the top: {white:?}");
+    assert!(!black.is_empty() && black.iter().all(|z| (z + 3.0).abs() < 0.02), "the black half 3 mm down: {black:?}");
+
+    let op = computed_op(&mut s, "routing.toolpath.roughing_3d", json!({"tool": "Flat", "sources": picture(id), "image": image, "resolution": 0.25}));
+    let points = cut_points(&op);
+    let lowest = points.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+    assert!((-3.0 - 1e-6..-2.0).contains(&lowest), "levels down to the relief's floor, its allowance kept: {lowest}");
+    assert!(points.iter().filter(|p| inside(p, 24.0, 38.0)).all(|p| p[2] > -0.01), "the white half is left uncut");
+
+    let r = run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!(r["adopted"].as_array().map(Vec::len), Some(2), "both computed on the worker: {r}");
+    assert!(r["failed"].as_array().is_some_and(Vec::is_empty), "{r}");
+}
+
+/// Photo V-carve cuts one groove a millimetre, each as deep as the picture is dark: 20 grooves
+/// across the 20 mm picture, 1.5 mm deep over the black half, lifting over the white half.
+#[test]
+fn photo_vcarve_grooves_follow_the_dark() {
+    let (mut s, id) = picture_session();
+    let op = computed_op(
+        &mut s,
+        "routing.toolpath.photo_vcarve",
+        json!({"tool": "V", "sources": picture(id), "width": 40, "line_spacing": 1.0, "max_depth": 1.5}),
+    );
+    let points = cut_points(&op);
+    let lowest = points.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+    assert!((lowest + 1.5).abs() < 1e-6, "black carves the full depth: {lowest}");
+    let mut grooves: Vec<i64> = points.iter().filter(|p| p[2] < -1.4).map(|p| (p[1] * 1000.0).round() as i64).collect();
+    grooves.sort_unstable();
+    grooves.dedup();
+    assert_eq!(grooves.len(), 20, "one groove a millimetre: {grooves:?}");
+    assert!(points.iter().filter(|p| p[0] > 22.0).all(|p| p[2] > -0.01), "nothing cut over the white half");
+}
+
+/// An image toolpath cuts one canvas, and only an image toolpath cuts one; a placement is for a
+/// picture, not a body; a canvas deleted afterwards makes the toolpath need its source again.
+#[test]
+fn an_image_toolpath_cuts_one_canvas_and_only_it_does() {
+    let (mut s, id) = picture_session();
+    let refused =
+        |s: &mut Session, cmd: &str, p: Value| s.execute(cmd, &p).err().map(|e| e.to_string()).unwrap_or_else(|| panic!("{cmd} {p} is refused"));
+    let why = refused(&mut s, "routing.toolpath.photo_vcarve", json!({"tool": "V", "sources": block()}));
+    assert!(why.contains("`canvas` source"), "{why}");
+    let why = refused(&mut s, "routing.toolpath.profile", json!({"tool": "Flat", "sources": picture(id)}));
+    assert!(why.contains("canvas"), "{why}");
+    let why = refused(&mut s, "routing.toolpath.roughing_3d", json!({"tool": "Flat", "sources": block(), "image": {"depth": 2}}));
+    assert!(why.contains("`image`"), "{why}");
+    let why = refused(&mut s, "routing.toolpath.photo_vcarve", json!({"tool": "V", "sources": picture(id + 1000)}));
+    assert!(why.contains(&format!("canvas {}", id + 1000)), "{why}");
+    let why = refused(
+        &mut s,
+        "routing.toolpath.finishing_3d",
+        json!({"tool": "Ball", "sources": [{"type": "canvas", "canvas": id}, {"type": "body", "name": "Block"}]}),
+    );
+    assert!(why.contains("one `canvas` source"), "{why}");
+
+    // A 3D toolpath moved from its picture to a body drops the picture and cuts the body.
+    let made = run(&mut s, "routing.toolpath.finishing_3d", json!({"tool": "Ball", "sources": picture(id), "resolution": 0.5}));
+    let tp = made["toolpath"]["id"].clone();
+    run(&mut s, "routing.toolpath.finishing_3d", json!({"id": tp, "sources": block()}));
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": tp}));
+    let (x0, x1, ..) = extents(&paths["ops"][0]);
+    assert!(x0 < 0.0 && x1 > 40.0, "the block's raster: {x0}..{x1}");
+
+    let photo = run(&mut s, "routing.toolpath.photo_vcarve", json!({"tool": "V", "sources": picture(id)}));
+    run(&mut s, "canvas.delete", json!({"canvas": id}));
+    let why = refused(&mut s, "routing.toolpath.paths", json!({"toolpath": photo["toolpath"]["id"]}));
+    assert!(why.contains(&format!("canvas {id}")) && why.contains("gone"), "{why}");
+}
+
+#[test]
+fn hostile_image_params_never_panic() {
+    let (mut s, id) = picture_session();
+    for (cmd, tool, bad) in [
+        ("routing.toolpath.roughing_3d", "Flat", json!({"image": {"width": 0}})),
+        ("routing.toolpath.roughing_3d", "Flat", json!({"image": {"width": -5}})),
+        ("routing.toolpath.roughing_3d", "Flat", json!({"image": {"depth": 0}})),
+        ("routing.toolpath.roughing_3d", "Flat", json!({"image": {"depth": 1e9}})),
+        ("routing.toolpath.roughing_3d", "Flat", json!({"image": {"x": 1e308, "width": 1e308}})),
+        ("routing.toolpath.roughing_3d", "Flat", json!({"image": {"widht": 10}})),
+        ("routing.toolpath.roughing_3d", "Flat", json!({"image": "big"})),
+        ("routing.toolpath.finishing_3d", "Ball", json!({"image": {"invert": "yes"}})),
+        ("routing.toolpath.finishing_3d", "Ball", json!({"image": null})),
+        ("routing.toolpath.finishing_3d", "Ball", json!({"top_offset": -1.0})),
+        ("routing.toolpath.photo_vcarve", "V", json!({"line_spacing": 0.0})),
+        ("routing.toolpath.photo_vcarve", "V", json!({"line_spacing": 1e-9})),
+        ("routing.toolpath.photo_vcarve", "V", json!({"min_depth": 5.0, "max_depth": 1.0})),
+        ("routing.toolpath.photo_vcarve", "V", json!({"lift_length": "far"})),
+        ("routing.toolpath.photo_vcarve", "V", json!({"direction": "z"})),
+        ("routing.toolpath.photo_vcarve", "V", json!({"width": 1e308})),
+        ("routing.toolpath.photo_vcarve", "Flat", json!({})),
+    ] {
+        let before = serde_json::to_string(&*s.doc).expect("the design serializes");
+        let mut p = json!({"tool": tool, "sources": picture(id)});
+        for (k, v) in bad.as_object().expect("an object") {
+            p[k] = v.clone();
+        }
+        // Taken: computing it answers or refuses, never panics; then undone.
+        if let Ok(made) = s.execute(cmd, &p) {
+            let _ = s.execute("routing.toolpath.paths", &json!({"toolpath": made["toolpath"]["id"]}));
+            s.execute("edit.undo", &json!({})).expect("undo");
+        }
+        assert_eq!(serde_json::to_string(&*s.doc).expect("the design serializes"), before, "{cmd} {bad}");
     }
 }
