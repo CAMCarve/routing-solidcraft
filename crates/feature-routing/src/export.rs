@@ -260,7 +260,7 @@ mod tests {
     #[test]
     fn export_files_needs_a_single_sided_job_and_something_to_cut() {
         let job = JobSetup { width: 100.0, height: 50.0, thickness: 18.0, ..JobSetup::default() };
-        let setup = Setup { job: Some(job.clone()), ..Setup::default() };
+        let setup = Setup { job: Some(job), ..Setup::default() };
         let one = || vec![("A".to_string(), op_at("A", Vec3::new(5.0, 5.0, -1.0)))];
         let (files, warnings) = export_files(one(), &setup, Split::Toolpath, "Job", true).unwrap();
         assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["A.nc"]);
