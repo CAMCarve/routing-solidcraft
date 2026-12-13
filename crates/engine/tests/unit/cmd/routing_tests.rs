@@ -2366,13 +2366,21 @@ fn the_3d_toolpaths_cut_the_bodys_exact_shape() {
     // In the pocket the ball reaches its floor. The lines are simplified, so a flat stretch of
     // floor is one segment: its ends are where the tip first touches the floor, up to the
     // pocket's radius less the ball's (5 - 1.59 mm) from the centre.
-    let floor = cut_points(&op).into_iter().filter(|p| (p[0] - 20.0).hypot(p[1] - 15.0) < 4.5).map(|p| p[2]).fold(f64::MAX, f64::min);
+    let floor = cut_points(&op)
+        .into_iter()
+        .filter(|p| (p[0] - 20.0) * (p[0] - 20.0) + (p[1] - 15.0) * (p[1] - 15.0) < 4.5 * 4.5)
+        .map(|p| p[2])
+        .fold(f64::MAX, f64::min);
     assert!((floor + 6.0).abs() < 0.05, "the pocket's floor, 6 mm down: {floor}");
 
     let op = computed_op(&mut s, "routing.toolpath.roughing_3d", json!({"tool": "Flat", "sources": block(), "resolution": 0.25}));
     let (_, _, _, _, lo, _) = extents(&op);
     assert!((-10.0 - 1e-6..=-9.0).contains(&lo), "roughing reaches the foot and no further: {lo}");
-    let in_pocket = cut_points(&op).into_iter().filter(|p| (p[0] - 20.0).hypot(p[1] - 15.0) < 2.0).map(|p| p[2]).fold(f64::MAX, f64::min);
+    let in_pocket = cut_points(&op)
+        .into_iter()
+        .filter(|p| (p[0] - 20.0) * (p[0] - 20.0) + (p[1] - 15.0) * (p[1] - 15.0) < 2.0 * 2.0)
+        .map(|p| p[2])
+        .fold(f64::MAX, f64::min);
     assert!(in_pocket >= -6.0 + 0.3 - 0.05, "the allowance stays over the pocket's floor: {in_pocket}");
 }
 
