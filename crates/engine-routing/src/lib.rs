@@ -109,7 +109,8 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<ToolResult>)
         .params(
             "tool (id, name or number), name? (default: the tool's name and \"copy\") -> tool (the copy's id), tools; the copy gets \
-             the next free number on the job's machine and is placed after the tool",
+             the next free number on the job's machine (its numbers on other machines are the original's and are not copied) and \
+             is placed after the tool",
         ),
     CommandSpec::new(tools::DELETE, "Delete Tool", solidcraft_engine::checked!("routing.tool.delete", tools::run_delete))
         .contract(&TOOL_DELETE_CONTRACT)
@@ -159,7 +160,8 @@ const TOOL_FIELDS_HELP: &str = "every field optional -> tool (the new tool's id)
      thread_mill|laser; default end_mill), units? (mm|in, display only), sizes in mm: diameter? (> 0), angle_deg? (0..180), \
      tip_diameter?/tip_radius?/corner_radius?/flute_length? (>= 0), flutes? (1..64), number? (1..9999 on the job's machine, \
      unique; default the next free); cutting data for the job's material and machine: pass_depth? (mm > 0), stepover? \
-     (fraction 0..1), rpm?, feed?, plunge_feed? (mm/min > 0), power_pct? (0..100), passes? (1..100), air_assist?";
+     (fraction 0..1), rpm?, feed?, plunge_feed? (mm/min > 0), power_pct? (0..100), passes? (1..100), air_assist?; a new \
+     laser starts at power_pct 100 in 1 pass, but an edit that makes a cutter a laser must give power_pct";
 
 /// Every key `routing.job_setup` knows. `material_name` is in the list — the command reads it —
 /// but it is not a Job Setup field: it belongs to the setup beside the job, and a call that gives

@@ -4,10 +4,11 @@
 //!
 //! A library reaches a design by `open` (or `new` and `import`, which open what they make): its
 //! tools are copied into the design's own tools, so the design stays complete on its own and the
-//! toolpath and tool commands read no file. `save` writes the design's tools back. Every file goes
-//! through SolidCraft's file layer (`io::vfs`), which in the browser is the host's storage, not a
-//! disk; where the system has no per-user data folder (the browser today) the commands that need
-//! the folder refuse, and the design's tools still work.
+//! toolpath and tool commands read no file. `save` writes the design's tools back. Files are read
+//! through SolidCraft's file layer (`io::vfs`) and written whole or not at all
+//! (`io::safe_write::write_atomic`), as the app's other files are. Where the system has no
+//! per-user data folder (the browser today) the commands refuse, and the design's tools still
+//! work.
 //!
 //! The commands that take a folder are also given one (`*_in`), so a test runs them on a
 //! temporary folder rather than the user's (the engine's tests reach them through engine-app's
@@ -23,7 +24,7 @@ use solidcraft_engine::io::vfs;
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{LibraryListed, LibraryOpened, LibrarySaved, ListedToolLibrary};
 use solidcraft_engine::{Result, Session};
-use solidcraft_feature_routing::{LibTool, Library, starter};
+use solidcraft_feature_routing::{LibTool, Library, NumberClash, number_clash, starter};
 
 use crate::tools::MAX_TOOLS;
 use crate::{opt_bool, opt_str, reject_unknown_fields, value_of};
@@ -38,6 +39,9 @@ pub(crate) const LIST: &str = "routing.library.list";
 const MAX_BYTES: usize = 8 << 20;
 /// The most libraries listed from the folder.
 const MAX_LISTED: usize = 256;
+/// The most files of any kind the folder is read for: well past [`MAX_LISTED`], so a few stray
+/// files (a temporary file of an interrupted write, a note) never stop the libraries being listed.
+const MAX_FILES: usize = 4_096;
 /// The longest library name, in characters.
 const MAX_NAME: usize = 64;
 /// The group new tools are saved to in a library, made when it has none of that name.
@@ -111,7 +115,10 @@ fn parse(bytes: &[u8], name: &str, cmd: &str) -> Result<Library> {
 fn write_named(dir: &Path, name: &str, lib: &Library, cmd: &str) -> Result<String> {
     let file = file_in(dir, name);
     vfs::create_dir_all(&dir.to_string_lossy()).map_err(|e| bad(cmd, format!("the tool library folder can't be made: {e}")))?;
-    vfs::write(&file, lib.to_text().as_bytes()).map_err(|e| bad(cmd, format!("the tool library {name} can't be written: {e}")))?;
+    // Written whole or not at all, as the app writes its other files (designs, autosave): a crash
+    // mid-write leaves the library as it was, never torn.
+    solidcraft_engine::io::safe_write::write_atomic(Path::new(&file), lib.to_text().as_bytes(), false)
+        .map_err(|e| bad(cmd, format!("the tool library {name} can't be written: {e}")))?;
     Ok(file)
 }
 
@@ -127,61 +134,73 @@ fn names_in(dir: &Path, cmd: &str) -> Result<Vec<String>> {
         .filter_map(|f| Path::new(f).file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".json")).map(str::to_string))
         .collect();
     names.sort_by_key(|n| n.to_lowercase());
+    names.truncate(MAX_LISTED);
     Ok(names)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn files_in(dir: &str) -> std::io::Result<Vec<String>> {
-    vfs::files_in(dir, MAX_LISTED)
+    vfs::files_in(dir, MAX_FILES)
 }
 
-/// In the browser the files are the host's, keyed by their whole path.
+/// The browser has no tool library folder ([`folder`] is `None` there), so nothing is listed; the
+/// file layer has no folder listing to call (review P4.2, nit 3).
 #[cfg(target_arch = "wasm32")]
-fn files_in(dir: &str) -> std::io::Result<Vec<String>> {
-    let prefix = format!("{}/", dir.trim_end_matches('/'));
-    Ok(vfs::list(&prefix)
-        .into_iter()
-        .map(|(p, _)| p)
-        .filter(|p| p.strip_prefix(&prefix).is_some_and(|rest| !rest.contains('/')))
-        .take(MAX_LISTED)
-        .collect())
+fn files_in(_dir: &str) -> std::io::Result<Vec<String>> {
+    Ok(Vec::new())
 }
 
 /// Copy `lib`'s tools into the design, and make it the design's library: a design tool with the
 /// same id is replaced where it stands, the library's others are added after, and the design's
 /// own tools the library does not hold stay. One write: one undo step.
 fn take_into_design(s: &mut Session, name: &str, file: String, lib: &Library, cmd: &str) -> Result<Value> {
-    let kept = fits(s, lib, cmd)?;
-    let mut tools: Vec<LibTool> = s.doc.routing.as_ref().map(|r| r.tools.tools.clone()).unwrap_or_default();
-    let from: Vec<&LibTool> = lib.tools().map(|(_, t)| t).collect();
-    for t in &from {
-        match tools.iter_mut().find(|d| d.id == t.id) {
-            Some(d) => *d = (*t).clone(),
-            None => tools.push((*t).clone()),
-        }
-    }
+    let (tools, kept) = merged(s, lib, cmd)?;
     let doc = Arc::make_mut(&mut s.doc);
     let job = doc.routing.get_or_insert_with(RoutingJob::default);
     job.tools.tools = tools;
     job.tools.library = Some(name.to_string());
     job.setup.library = Some(name.to_string());
     value_of(
-        &LibraryOpened { library: name.to_string(), file, tools: from.len(), kept, materials: lib.materials.clone(), machines: lib.machines.clone() },
+        &LibraryOpened {
+            library: name.to_string(),
+            file,
+            tools: lib.tools().count(),
+            kept,
+            materials: lib.materials.clone(),
+            machines: lib.machines.clone(),
+        },
         cmd,
     )
 }
 
-/// How many of the design's own tools stay beside `lib`'s when the design takes them, refused when
-/// the two together pass what a design keeps. Run before any file is written, so a refusal
-/// changes nothing anywhere.
-fn fits(s: &Session, lib: &Library, cmd: &str) -> Result<usize> {
-    let tools: &[LibTool] = s.doc.routing.as_ref().map_or(&[], |r| r.tools.tools.as_slice());
+/// The design's tools once it takes `lib`'s, and how many of its own stay beside them: a design
+/// tool with the same id is replaced where it stands, the library's others are added after.
+/// Refused when the two together pass what a design keeps, or when two of them would share a tool
+/// number on one machine: the machine would take them for one tool (review P4.2, finding 1). No
+/// tool is renumbered to make room, since a number names a tool in the machine's own table. Run
+/// before any file is written, so a refusal changes nothing anywhere.
+fn merged(s: &Session, lib: &Library, cmd: &str) -> Result<(Vec<LibTool>, usize)> {
+    let mut tools: Vec<LibTool> = s.doc.routing.as_ref().map(|r| r.tools.tools.clone()).unwrap_or_default();
     let kept = tools.iter().filter(|t| !lib.tools().any(|(_, f)| f.id == t.id)).count();
     let total = kept + lib.tools().count();
     if total > MAX_TOOLS {
         return Err(bad(cmd, format!("the design would have {total} tools, more than the {MAX_TOOLS} it keeps")));
     }
-    Ok(kept)
+    for (_, t) in lib.tools() {
+        match tools.iter_mut().find(|d| d.id == t.id) {
+            Some(d) => *d = t.clone(),
+            None => tools.push(t.clone()),
+        }
+    }
+    if let Some(c) = number_clash(tools.iter()) {
+        return Err(bad(cmd, clash_message(&c, "give one of them another number (routing.tool.edit), then try again")));
+    }
+    Ok((tools, kept))
+}
+
+fn clash_message(c: &NumberClash, then: &str) -> String {
+    let on = if c.machine.is_empty() { String::new() } else { format!(" on {}", c.machine) };
+    format!("T{}{on} would be both {} and {}: {then}", c.number, c.first, c.second)
 }
 
 fn design_library(s: &Session) -> Option<String> {
@@ -224,7 +243,7 @@ pub fn new_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     if let Some(have) = names_in(dir, NEW)?.into_iter().find(|n| n.to_lowercase() == name.to_lowercase()) {
         return Err(bad(NEW, format!("the tool library folder already has {have}: open it, or give the new one another name")));
     }
-    fits(s, &lib, NEW)?;
+    merged(s, &lib, NEW)?;
     let file = write_named(dir, &name, &lib, NEW)?;
     take_into_design(s, &name, file, &lib, NEW)
 }
@@ -252,15 +271,17 @@ pub fn import_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     let name = spelled(dir, &name, IMPORT)?;
     let bytes = vfs::read(&path, MAX_BYTES).map_err(|e| bad(IMPORT, format!("{path} can't be read: {e}")))?;
     let lib = parse(&bytes, &path, IMPORT)?;
-    fits(s, &lib, IMPORT)?;
+    merged(s, &lib, IMPORT)?;
     // A file already in the folder under that name is used when it holds the same library, and
     // never overwritten when it holds another.
     let file = match read_named(dir, &name, IMPORT) {
         Ok(Some(have)) if have == lib => file_in(dir, &name),
         Ok(None) => write_named(dir, &name, &lib, IMPORT)?,
-        Ok(Some(_)) | Err(_) => {
+        Ok(Some(_)) => {
             return Err(bad(IMPORT, format!("the tool library folder already has a different {name}: import it under another `name`")));
         }
+        // Never overwritten either: it may be the user's only copy.
+        Err(e) => return Err(bad(IMPORT, format!("the folder's {name} can't be read ({e}): import it under another `name`"))),
     };
     take_into_design(s, &name, file, &lib, IMPORT)
 }
@@ -286,9 +307,13 @@ pub fn save_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     let updated = tools.iter().filter(|t| lib.tools().any(|(_, l)| l.id == t.id)).count();
     lib.merge_tools(&tools, HOME_GROUP);
     // The design's tools passed these checks when they were made; a library file's tools passed
-    // them when it was read. A merge of the two is checked again before it is written, since two
-    // tools of different ids can still clash in it.
+    // them when it was read. The merge is checked again before it is written: a design tool and a
+    // library tool of different ids can share a number on one machine, and a library holding
+    // that would hand the clash to every design that opens it (review P4.2, finding 1).
     lib.check().map_err(|e| bad(SAVE, format!("{name}: {}", e.0)))?;
+    if let Some(c) = number_clash(lib.tools().map(|(_, t)| t)) {
+        return Err(bad(SAVE, clash_message(&c, &format!("in {name}; give one of them another number, then save again"))));
+    }
     let file = write_named(dir, &name, &lib, SAVE)?;
     value_of(&LibrarySaved { library: name, file, added: tools.len() - updated, updated, tools: lib.tools().count() }, SAVE)
 }

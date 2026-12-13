@@ -38,7 +38,8 @@ pub use gcode::{Op, check_against, check_tools, estimate_ops, job_gcode, job_gco
 pub use image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
 pub use job::{InlayPart, Job, Kind, ToolpathDef, ToolpathId, job_tools};
 pub use library::{
-    Cutting, FILE_NAME, Geometry, Group, LibTool, Library, Number, ToolSnapshot, VERSION, check_tool, feeds_for_job, job_context, starter,
+    Cutting, FILE_NAME, Geometry, Group, LibTool, Library, Number, NumberClash, ToolSnapshot, VERSION, check_tool, feeds_for_job, job_context,
+    number_clash, starter,
 };
 pub use ops::{
     ChamferParams, Direction, DrillParams, EngraveParams, Fill, FluteParams, FluteRamp, INLAY_PLUG_GAP, InlayParams, PocketParams, PocketStyle,
