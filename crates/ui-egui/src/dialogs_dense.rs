@@ -30,6 +30,7 @@ pub(super) fn command(kind: &Kind) -> Option<&'static str> {
         Kind::InsertDrawing(p) => Some(if p.command.ends_with("dxf") { "sketch.insert_dxf" } else { "sketch.insert_svg" }),
         Kind::InsertAirfoil(_) => Some("sketch.insert_airfoil"),
         Kind::Gear(g) => Some(crate::dialogs_gear::command_id(g)),
+        Kind::RoutingSetup(s) => Some(crate::dialogs_routing_setup::command_id(s)),
         Kind::ShaftSpline(_) => Some(crate::dialogs_shaft_spline::COMMAND),
         Kind::InsertDesign(_) => Some("component.insert_design"),
         Kind::Sketch => Some("sketch.create"),
@@ -929,6 +930,7 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
         Kind::InsertDrawing(p) => crate::dialogs_insert_drawing::rows(app, host, p),
         Kind::InsertAirfoil(a) => crate::dialogs_insert_airfoil::rows(host, a),
         Kind::Gear(g) => crate::dialogs_gear::rows(host, g),
+        Kind::RoutingSetup(s) => crate::dialogs_routing_setup::rows(host, s),
         Kind::ShaftSpline(k) => {
             // A face taken by a row it does not belong in goes to its own row (a bore out of Shaft, a shaft out
             // of Bore, a start face out of a round face's row). After any change of the picks the row that
