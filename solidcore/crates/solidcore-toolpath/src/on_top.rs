@@ -22,7 +22,9 @@ use super::curve::Path;
 use super::region::Region;
 
 /// How far a sketch's axes may lean out of the horizontal and still count as parallel to the
-/// material's top: a unit vector's Z, so about 0.06 µm a metre.
+/// material's top: a unit vector's Z, so about 1 nm over a metre. Stricter than Carvepath's 1e-6
+/// (DECISIONS, 2026-12-13): a refusal is the safe failure, and a sketch on the top face or a
+/// plane parallel to it has an exact zero.
 const FLAT: f64 = 1e-9;
 
 /// The map from a sketch's own 2D coordinates to the machine's XY: its origin and its axes, seen

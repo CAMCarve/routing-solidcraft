@@ -1,0 +1,202 @@
+//! The Routing overlay: every toolpath's computed moves drawn in the 3D view (Routing plan §5.5,
+//! P6.1) — cuts in the accent colour, plunges in the cut-preview colour, rapids dashed.
+//!
+//! It reads only what the session has already computed ([`RoutingPaths`]): the result kept for
+//! each toolpath's saved fingerprint. Nothing is computed here, on the window thread; a toolpath
+//! never computed draws nothing until regenerated. What is drawn is built once per design and set
+//! of kept results, and each frame only projects it. A toolpath turned off is not drawn; one whose
+//! design changed since it was computed (stale) is drawn faint, as the result it last had.
+//!
+//! [`RoutingPaths`]: solidcraft_engine::feature_routing::RoutingPaths
+
+use std::sync::Arc;
+
+use egui::{Painter, Pos2, Shape, Stroke as Line};
+use solidcraft_engine::doc::Document;
+use solidcraft_engine::doc::routing_fingerprint::{ToolpathState, toolpath_state};
+use solidcraft_engine::feature_routing::display::display_lines;
+use solidcraft_engine::feature_routing::{Segment, Stroke};
+
+use crate::SolveApp;
+use crate::viewport::Proj;
+
+/// One toolpath as drawn: its lines, and whether they are the result of its design as it is now.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Drawn {
+    pub id: u64,
+    pub up_to_date: bool,
+    pub lines: Vec<Segment>,
+}
+
+/// What one design draws with one set of kept results.
+pub(crate) struct Cache {
+    doc: Arc<Document>,
+    computations: usize,
+    drawn: Arc<Vec<Drawn>>,
+}
+
+/// The toolpaths drawn now: built when the design or the kept results change, else the last.
+pub(crate) fn drawn(app: &SolveApp) -> Arc<Vec<Drawn>> {
+    let doc = &app.session.doc;
+    if doc.routing.as_ref().is_none_or(|r| r.job.toolpaths.is_empty()) {
+        return Arc::default();
+    }
+    let computations = app.session.routing_paths.computations();
+    let Ok(mut cache) = app.viewport.routing_overlay.lock() else { return Arc::new(build(app)) };
+    if let Some(c) = cache.as_ref()
+        && Arc::ptr_eq(&c.doc, doc)
+        && c.computations == computations
+    {
+        return c.drawn.clone();
+    }
+    let drawn = Arc::new(build(app));
+    *cache = Some(Cache { doc: doc.clone(), computations, drawn: drawn.clone() });
+    drawn
+}
+
+/// Every toolpath that is on and has a kept result for its saved fingerprint, in cutting order.
+fn build(app: &SolveApp) -> Vec<Drawn> {
+    let Some(routing) = app.session.doc.routing.as_ref() else { return Vec::new() };
+    let state = app.session.model.state();
+    let mut out = Vec::new();
+    for tp in routing.job.toolpaths.iter().filter(|t| t.enabled) {
+        let Some(inputs) = &tp.inputs else { continue };
+        let Some(ops) = app.session.routing_paths.get(tp.id, inputs) else { continue };
+        let up_to_date = matches!(toolpath_state(&app.session.doc, &state, &routing.setup, tp), ToolpathState::UpToDate);
+        out.push(Drawn { id: tp.id.0, up_to_date, lines: display_lines(&routing.setup, tp, &ops) });
+    }
+    out
+}
+
+/// Draws the toolpaths over the view. Joined segments of one kind are drawn as one line, so a
+/// toolpath costs a shape per run, not per move.
+pub(crate) fn draw(app: &SolveApp, painter: &Painter, proj: &Proj) {
+    let drawn = drawn(app);
+    if drawn.is_empty() {
+        return;
+    }
+    let t = solidcraft_theme::Tokens::get();
+    for d in drawn.iter() {
+        let faint = |c: egui::Color32| if d.up_to_date { c } else { c.gamma_multiply(0.35) };
+        let line = |s: Stroke| match s {
+            Stroke::Cut => Line::new(1.5, faint(t.accent)),
+            Stroke::Plunge => Line::new(1.5, faint(t.preview_cut)),
+            Stroke::Rapid => Line::new(1.0, faint(t.construction_geom)),
+        };
+        for (stroke, points) in runs(&d.lines, proj) {
+            if stroke == Stroke::Rapid {
+                painter.extend(Shape::dashed_line(&points, line(stroke), 4.0, 3.0));
+            } else {
+                painter.add(Shape::line(points, line(stroke)));
+            }
+        }
+    }
+}
+
+/// The segments as screen polylines: each run of joined segments of one kind, projected. A point
+/// behind the camera ends the run.
+fn runs(lines: &[Segment], proj: &Proj) -> Vec<(Stroke, Vec<Pos2>)> {
+    let mut out: Vec<(Stroke, Vec<Pos2>)> = Vec::new();
+    let mut last: Option<(Stroke, cad_values::Vec3)> = None;
+    for s in lines {
+        let (Some(a), Some(b)) = (proj.to_screen(s.a), proj.to_screen(s.b)) else {
+            last = None;
+            continue;
+        };
+        match (last, out.last_mut()) {
+            (Some((k, end)), Some((_, points))) if k == s.stroke && end == s.a => points.push(b),
+            _ => out.push((s.stroke, vec![a, b])),
+        }
+        last = Some((s.stroke, s.b));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scenario::Harness;
+    use serde_json::{Value, json};
+
+    fn run(h: &mut Harness, id: &str, p: Value) -> Value {
+        h.app.session.execute(id, &p).unwrap_or_else(|e| panic!("{id}: {e}"))
+    }
+
+    /// A double-sided 100 × 50 sheet, a 3.175 mm Bit and a 40 × 10 rectangle at (10, 10), with
+    /// an outside profile 3 mm deep on `side`, not yet computed; and its toolpath's id.
+    fn routed(side: u8) -> (Harness, Value) {
+        let mut h = Harness::new();
+        run(&mut h, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "job_type": "double_sided"}));
+        run(&mut h, "routing.tool.add", json!({"name": "Bit", "diameter": 3.175, "pass_depth": 3.0}));
+        let sketch = run(&mut h, "sketch.create", json!({"plane": "XY", "name": "Part"}))["sketch"].clone();
+        run(&mut h, "sketch.rectangle.two_point", json!({"p0": [10, 10], "p1": [50, 20]}));
+        run(&mut h, "sketch.finish", json!({}));
+        let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
+        let made = run(
+            &mut h,
+            "routing.toolpath.profile",
+            json!({"tool": "Bit", "sources": sources, "depth": 3.0, "ramp_angle_deg": 0.0, "material_side": side}),
+        );
+        (h, made["toolpath"]["id"].clone())
+    }
+
+    /// The least and most of coordinate `i` over the cut segments' ends.
+    fn span(d: &Drawn, i: usize) -> (f64, f64) {
+        let pick = |p: cad_values::Vec3| [p.x, p.y, p.z][i];
+        d.lines
+            .iter()
+            .filter(|s| s.stroke == Stroke::Cut)
+            .flat_map(|s| [pick(s.a), pick(s.b)])
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)))
+    }
+
+    /// Nothing is drawn until the toolpath is computed; then its plunge from the top and its cut
+    /// round the rectangle, the tool's radius outside it, 3 mm down — and the same lines again
+    /// while nothing changes.
+    #[test]
+    fn a_computed_toolpath_draws_its_moves() {
+        let (mut h, _) = routed(1);
+        assert!(drawn(&h.app).is_empty(), "never computed: nothing to draw, and nothing computed to draw it");
+        run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
+        let d = drawn(&h.app);
+        assert_eq!(d.len(), 1);
+        assert!(d[0].up_to_date);
+        let first = d[0].lines.first().map(|s| (s.stroke, s.a.z, s.b.z));
+        assert_eq!(first, Some((Stroke::Plunge, 0.0, -3.0)));
+        let r = 3.175 / 2.0;
+        // Drawn within the display's thinning of the computed cut (DISPLAY_TOLERANCE, 0.02 mm).
+        let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() <= 0.021 && (a.1 - b.1).abs() <= 0.021;
+        let (x, y) = (span(&d[0], 0), span(&d[0], 1));
+        assert!(near(x, (10.0 - r, 50.0 + r)) && near(y, (10.0 - r, 20.0 + r)), "x {x:?} y {y:?}");
+        assert_eq!(span(&d[0], 2), (-3.0, -3.0));
+        assert!(Arc::ptr_eq(&d, &drawn(&h.app)), "built once, drawn every frame");
+    }
+
+    /// An edit since the toolpath was computed draws it faint, as it last was; a toolpath turned
+    /// off is not drawn.
+    #[test]
+    fn stale_toolpaths_draw_faint_and_off_ones_not_at_all() {
+        let (mut h, id) = routed(1);
+        run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
+        run(&mut h, "routing.toolpath.profile", json!({"id": id, "depth": 2.0}));
+        let d = drawn(&h.app);
+        assert_eq!(d.len(), 1);
+        assert!(!d[0].up_to_date, "stale until computed again");
+        assert_eq!(span(&d[0], 2), (-3.0, -3.0), "the result it last had");
+        run(&mut h, "routing.toolpath.enable", json!({"toolpath": id, "enabled": false}));
+        assert!(drawn(&h.app).is_empty());
+    }
+
+    /// Side 2 is computed turned over (end over end about Y 25) and drawn back where it was
+    /// drawn: y 10..20 plus the tool's radius, not 30..40.
+    #[test]
+    fn side_2_is_drawn_where_it_was_drawn() {
+        let (mut h, _) = routed(2);
+        run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
+        let d = drawn(&h.app);
+        let r = 3.175 / 2.0;
+        let (lo, hi) = span(&d[0], 1);
+        // Within the display's thinning (0.02 mm) of the cut as drawn on side 1.
+        assert!((lo - (10.0 - r)).abs() <= 0.021 && (hi - (20.0 + r)).abs() <= 0.021, "{lo}..{hi}");
+    }
+}
