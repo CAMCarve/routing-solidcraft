@@ -28,6 +28,7 @@ mod image;
 mod job;
 mod library;
 pub mod ops;
+pub mod paths;
 mod relief;
 pub mod setup;
 mod source;
@@ -46,6 +47,7 @@ pub use ops::{
     ChamferParams, Direction, DrillParams, EngraveParams, Fill, FluteParams, FluteRamp, INLAY_PLUG_GAP, InlayParams, PocketParams, PocketStyle,
     PrismParams, ProfileParams, Side, TabShape, ThreadParams, VCarveParams,
 };
+pub use paths::{KEPT_PER_TOOLPATH, Regenerated, Regeneration, RoutingPaths};
 pub use relief::{FinishParams, RasterDir, ReliefSource, RoughParams};
 pub use setup::{
     Comment, Datum, Dialect, Flip, JobSetup, JobType, JobUnits, MachineSetup, ModelPosition, Pause, Post, Resolution, Setup, SpindleStart, Syntax,

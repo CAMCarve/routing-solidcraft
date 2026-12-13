@@ -1490,6 +1490,65 @@ pub struct ToolpathList {
     pub toolpaths: Vec<ToolpathEntry>,
 }
 
+/// Parameters for `routing.toolpath.regenerate`.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct RegenerateParams {
+    /// The toolpath to regenerate: its id, or its id or name as a string. Absent: every toolpath
+    /// that needs it.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_toolpath_key_schema")]
+    pub toolpath: Option<serde_json::Value>,
+    /// Compute in place and adopt in the same call (scripts and tests). Absent: false, the work
+    /// runs in the background and the next call adopts it.
+    #[serde(default)]
+    pub wait: Option<bool>,
+    /// Stop the regeneration under way before its next toolpath; nothing it computed is adopted.
+    #[serde(default)]
+    pub cancel: Option<bool>,
+}
+
+fn optional_toolpath_key_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "The toolpath's id (a whole number) or its id or name as a string.",
+        "type": ["integer", "string", "null"],
+        "minimum": 0
+    })
+}
+
+/// One toolpath in `routing.toolpath.regenerate`'s reply.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RegeneratedToolpath {
+    /// Its id.
+    pub id: u64,
+    /// Its name.
+    pub name: String,
+    /// Why it was skipped, discarded or failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
+/// What `routing.toolpath.regenerate` did.
+#[derive(Debug, Serialize, JsonSchema, Default)]
+pub struct RegenerateResult {
+    /// Toolpaths queued for computing now.
+    pub queued: Vec<RegeneratedToolpath>,
+    /// Toolpaths already up to date, their results kept.
+    pub up_to_date: Vec<RegeneratedToolpath>,
+    /// Toolpaths not computed, and why (a source needs attention).
+    pub skipped: Vec<RegeneratedToolpath>,
+    /// Toolpaths whose results were adopted: kept, their fingerprints written into the design.
+    pub adopted: Vec<RegeneratedToolpath>,
+    /// Results dropped because the toolpath's inputs changed while they were computed.
+    pub discarded: Vec<RegeneratedToolpath>,
+    /// Toolpaths whose computation failed, and why.
+    pub failed: Vec<RegeneratedToolpath>,
+    /// Whether a regeneration is still under way (the next call adopts it).
+    pub running: bool,
+    /// Whether the finished regeneration was cancelled (nothing of it adopted).
+    pub cancelled: bool,
+}
+
 /// Parameters for `routing.toolpath.paths`: the toolpath to compute now.
 #[derive(Debug, Deserialize, JsonSchema, Default)]
 #[schemars(deny_unknown_fields)]
