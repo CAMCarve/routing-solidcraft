@@ -1,0 +1,89 @@
+//! The toolpath list's own commands: `routing.toolpath.rename`, `.move` and `.delete`. A toolpath's
+//! parameters, tool and sources change through its kind's command with its `id`; these change its
+//! name, its place in the cutting order, or whether it is in the job at all. Each is one undo step
+//! and refuses without changing the design.
+
+use std::sync::Arc;
+
+use serde_json::Value;
+use solidcraft_doc::routing::RoutingJob;
+use solidcraft_engine::params::bad;
+use solidcraft_engine::schema::routing::{ToolpathList, ToolpathSaved};
+use solidcraft_engine::{Result, Session};
+
+use crate::toolpaths::{checked_name, entry_of, find_toolpath};
+use crate::{opt_count, opt_str, reject_unknown_fields, value_of};
+
+pub(crate) const RENAME: &str = "routing.toolpath.rename";
+pub(crate) const MOVE: &str = "routing.toolpath.move";
+pub(crate) const DELETE: &str = "routing.toolpath.delete";
+const RENAME_KEYS: &[&str] = &["toolpath", "name"];
+const MOVE_KEYS: &[&str] = &["toolpath", "to"];
+const DELETE_KEYS: &[&str] = &["toolpath"];
+
+/// The design's routing job, or a refusal naming the command: these act on a toolpath, so a
+/// design without a job has none to act on.
+fn job_of(s: &Session, cmd: &str) -> Result<RoutingJob> {
+    s.doc.routing.clone().ok_or_else(|| bad(cmd, "the design has no routing job yet: no toolpath to change"))
+}
+
+/// The `toolpath` key, required.
+fn key_of(p: &Value, cmd: &str) -> Result<Value> {
+    match p.get("toolpath") {
+        None | Some(Value::Null) => Err(bad(cmd, "`toolpath` is required: its id or name")),
+        Some(v) => Ok(v.clone()),
+    }
+}
+
+pub(crate) fn run_rename(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, RENAME, RENAME_KEYS)?;
+    let routing = job_of(s, RENAME)?;
+    let key = key_of(p, RENAME)?;
+    let tp = find_toolpath(&routing.job.toolpaths, &key, RENAME)?.clone();
+    let Some(given) = opt_str(p, "name", RENAME)? else {
+        return Err(bad(RENAME, "`name` is required: the toolpath's new name"));
+    };
+    let name = checked_name(given.trim(), &routing.job, Some(tp.id), RENAME)?;
+    let doc = Arc::make_mut(&mut s.doc);
+    let job = &mut doc.routing.get_or_insert_with(RoutingJob::default).job;
+    let mut renamed = tp;
+    renamed.name = name;
+    job.upsert(renamed.clone());
+    let entry = entry_of(s, &renamed, RENAME)?;
+    value_of(&ToolpathSaved { toolpath: entry }, RENAME)
+}
+
+pub(crate) fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, MOVE, MOVE_KEYS)?;
+    let routing = job_of(s, MOVE)?;
+    let key = key_of(p, MOVE)?;
+    let id = find_toolpath(&routing.job.toolpaths, &key, MOVE)?.id;
+    let last = routing.job.toolpaths.len().saturating_sub(1);
+    let last_u32 = u32::try_from(last).unwrap_or(u32::MAX);
+    let Some(to) = opt_count(p, "to", MOVE, 0, last_u32)? else {
+        return Err(bad(MOVE, format!("`to` is required: the toolpath's new place in the cutting order, 0 (first) to {last}")));
+    };
+    let doc = Arc::make_mut(&mut s.doc);
+    doc.routing.get_or_insert_with(RoutingJob::default).job.move_to(id, to as usize);
+    listed(s, MOVE)
+}
+
+pub(crate) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, DELETE, DELETE_KEYS)?;
+    let routing = job_of(s, DELETE)?;
+    let key = key_of(p, DELETE)?;
+    let id = find_toolpath(&routing.job.toolpaths, &key, DELETE)?.id;
+    let doc = Arc::make_mut(&mut s.doc);
+    doc.routing.get_or_insert_with(RoutingJob::default).job.remove(id);
+    listed(s, DELETE)
+}
+
+/// The job's toolpaths as `routing.list` reports them, in cutting order.
+fn listed(s: &Session, cmd: &str) -> Result<Value> {
+    let defs = s.doc.routing.as_ref().map(|r| r.job.toolpaths.clone()).unwrap_or_default();
+    let mut toolpaths = Vec::with_capacity(defs.len());
+    for tp in &defs {
+        toolpaths.push(entry_of(s, tp, cmd)?);
+    }
+    value_of(&ToolpathList { toolpaths }, cmd)
+}
