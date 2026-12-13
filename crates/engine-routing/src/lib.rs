@@ -81,6 +81,7 @@ const TOOLPATH_FLUTING_CONTRACT: TypedContract<ToolpathFlutingParams> = TypedCon
 
 pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new(JOB_SETUP, "Job Setup", solidcraft_engine::checked!("routing.job_setup", run_job_setup))
+        .icon("routing_job_setup")
         .contract(&JOB_SETUP_CONTRACT)
         .output(output_schema_for::<JobSetupResult>)
         .params(
@@ -94,6 +95,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              model_position? (gap_above|gap_below), model_gap? (mm >= 0), material_name? (empty clears)",
         ),
     CommandSpec::new(MACHINE_SETUP, "Machine Setup", solidcraft_engine::checked!("routing.machine_setup", run_machine_setup))
+        .icon("routing_machine_setup")
         .contract(&MACHINE_SETUP_CONTRACT)
         .output(output_schema_for::<MachineSetupResult>)
         .params(
@@ -116,6 +118,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         )
         .read_only(),
     CommandSpec::new(toolpaths::PROFILE, "Profile", solidcraft_engine::checked!("routing.toolpath.profile", toolpaths::run_profile))
+        .icon("routing_profile")
         .contract(&TOOLPATH_PROFILE_CONTRACT)
         .output(output_schema_for::<ToolpathSaved>)
         .params(
@@ -130,6 +133,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              a refusal leaving the design unchanged",
         ),
     CommandSpec::new(toolpaths::POCKET, "Pocket", solidcraft_engine::checked!("routing.toolpath.pocket", toolpaths::run_pocket))
+        .icon("routing_pocket")
         .contract(&TOOLPATH_POCKET_CONTRACT)
         .output(output_schema_for::<ToolpathSaved>)
         .params(
@@ -138,6 +142,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              allowance? (mm), ramp_angle_deg? (degrees; 0: plunge), final_pass? (mm >= 0), step? (mm > 0)",
         ),
     CommandSpec::new(toolpaths::DRILL, "Drilling", solidcraft_engine::checked!("routing.toolpath.drill", toolpaths::run_drill))
+        .icon("routing_drill")
         .contract(&TOOLPATH_DRILL_CONTRACT)
         .output(output_schema_for::<ToolpathSaved>)
         .params(
@@ -151,6 +156,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         "Thread Milling",
         solidcraft_engine::checked!("routing.toolpath.thread_mill", toolpaths::run_thread_mill),
     )
+    .icon("routing_thread_mill")
     .contract(&TOOLPATH_THREAD_MILL_CONTRACT)
     .output(output_schema_for::<ToolpathSaved>)
     .params(
@@ -160,6 +166,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              turns, length over pitch, times the radial passes at most 2,000), min_diameter?/max_diameter? (mm >= 0)",
     ),
     CommandSpec::new(toolpaths::CHAMFER, "Chamfer", solidcraft_engine::checked!("routing.toolpath.chamfer", toolpaths::run_chamfer))
+        .icon("routing_chamfer")
         .contract(&TOOLPATH_CHAMFER_CONTRACT)
         .output(output_schema_for::<ToolpathSaved>)
         .params(
@@ -168,6 +175,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              (climb|conventional), step? (mm >= 0.01); at most 1,000 passes of the V-bit's pass depth",
         ),
     CommandSpec::new(toolpaths::VCARVE, "V-Carve", solidcraft_engine::checked!("routing.toolpath.vcarve", toolpaths::run_vcarve))
+        .icon("routing_vcarve")
         .contract(&TOOLPATH_VCARVE_CONTRACT)
         .output(output_schema_for::<ToolpathSaved>)
         .params(
@@ -177,6 +185,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              (mm >= 0), ramp_angle_deg? (0..45), step? (mm >= 0.01); at most 1,000 layers or floor passes",
         ),
     CommandSpec::new(toolpaths::INLAY, "V-Carve Inlay", solidcraft_engine::checked!("routing.toolpath.inlay", toolpaths::run_inlay))
+        .icon("routing_inlay")
         .contract(&TOOLPATH_INLAY_CONTRACT)
         .output(output_schema_for::<ToolpathSaved>)
         .params(
@@ -186,6 +195,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              floor_ridge?, ramp_angle_deg?, step?",
         ),
     CommandSpec::new(toolpaths::PRISM, "Prism", solidcraft_engine::checked!("routing.toolpath.prism", toolpaths::run_prism))
+        .icon("routing_prism")
         .contract(&TOOLPATH_PRISM_CONTRACT)
         .output(output_schema_for::<ToolpathSaved>)
         .params(
@@ -197,6 +207,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         "Quick Engrave",
         solidcraft_engine::checked!("routing.toolpath.quick_engrave", toolpaths::run_quick_engrave),
     )
+    .icon("routing_quick_engrave")
     .contract(&TOOLPATH_QUICK_ENGRAVE_CONTRACT)
     .output(output_schema_for::<ToolpathSaved>)
     .params(
@@ -207,6 +218,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              step? (mm >= 0.01)",
     ),
     CommandSpec::new(toolpaths::FLUTING, "Fluting", solidcraft_engine::checked!("routing.toolpath.fluting", toolpaths::run_fluting))
+        .icon("routing_fluting")
         .contract(&TOOLPATH_FLUTING_CONTRACT)
         .output(output_schema_for::<ToolpathSaved>)
         .params(
@@ -216,6 +228,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         ),
     CommandSpec::new(export::EXPORT_GCODE, "Export G-code", solidcraft_engine::checked!("routing.export_gcode", export::run_export_gcode))
         .noundo()
+        .icon("routing_export_gcode")
         .contract(&EXPORT_GCODE_CONTRACT)
         .output(output_schema_for::<solidcraft_engine::schema::routing::GcodeExport>)
         .params(
@@ -242,6 +255,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         "Regenerate Toolpaths",
         solidcraft_engine::checked!("routing.toolpath.regenerate", regenerate::run_regenerate),
     )
+    .icon("routing_regenerate")
     .contract(&REGENERATE_CONTRACT)
     .output(output_schema_for::<solidcraft_engine::schema::routing::RegenerateResult>)
     .params(

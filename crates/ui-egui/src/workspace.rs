@@ -389,6 +389,7 @@ pub const TAB_ACCENTS: TabTable = TabTable::new(&[
     tab_style("FORM", AccentRamp::Form, Some("form")),
     tab_style("SHEET METAL", AccentRamp::Sheet, None),
     tab_style("WELDMENTS", AccentRamp::Main, None),
+    tab_style("ROUTING", AccentRamp::Main, None),
     tab_style("ASSEMBLE", AccentRamp::Main, None),
     tab_style(ASSEMBLE_MODE_TAB, AccentRamp::Main, None),
     tab_style("INSERT", AccentRamp::Main, None),
@@ -1117,6 +1118,26 @@ pub const SECTIONS: &[Section] = &[
     },
     Section { tab: "WELDMENTS", panel: "MODIFY", promoted: 1, ids: &["frame.rotate_member", "frame.trim"] },
     Section { tab: "WELDMENTS", panel: "CONFIGURE", promoted: 2, ids: CONFIGURE },
+    // CNC routing: the job's material and machine, the toolpaths that cut it, and the G-code.
+    Section { tab: "ROUTING", panel: "SETUP", promoted: 2, ids: &["routing.job_setup", "routing.machine_setup"] },
+    Section {
+        tab: "ROUTING",
+        panel: "TOOLPATHS",
+        promoted: 4,
+        ids: &[
+            "routing.toolpath.profile",
+            "routing.toolpath.pocket",
+            "routing.toolpath.drill",
+            "routing.toolpath.vcarve",
+            "routing.toolpath.inlay",
+            "routing.toolpath.chamfer",
+            "routing.toolpath.quick_engrave",
+            "routing.toolpath.fluting",
+            "routing.toolpath.prism",
+            "routing.toolpath.thread_mill",
+        ],
+    },
+    Section { tab: "ROUTING", panel: "OUTPUT", promoted: 2, ids: &["routing.toolpath.regenerate", "routing.export_gcode"] },
 ];
 
 const LEGACY_SURFACE_CREATE: Section =
@@ -1276,6 +1297,9 @@ pub const RIBBON_LABELS: &[(&str, &str)] = &[
     ("plastic.manage_rules", "Plastic Rules"),
     ("pointcloud.insert", "Point Clouds"),
     ("render.scene", "Scene"),
+    ("routing.export_gcode", "G-code"),
+    ("routing.machine_setup", "Machine"),
+    ("routing.toolpath.regenerate", "Regenerate"),
     ("sheet.export_bend_table", "Bend Table"),
     ("sheet.export_dxf", "Export DXF"),
     ("sheet.flat_pattern", "Flat Pattern"),
@@ -1510,8 +1534,11 @@ pub struct SpecialtyTab {
     pub icon: &'static str,
 }
 
-pub const SPECIALTY_TABS: &[SpecialtyTab] =
-    &[SpecialtyTab { tab: "SHEET METAL", icon: "sheet" }, SpecialtyTab { tab: "WELDMENTS", icon: "frame_member" }];
+pub const SPECIALTY_TABS: &[SpecialtyTab] = &[
+    SpecialtyTab { tab: "SHEET METAL", icon: "sheet" },
+    SpecialtyTab { tab: "WELDMENTS", icon: "frame_member" },
+    SpecialtyTab { tab: "ROUTING", icon: "routing_profile" },
+];
 
 /// A tab's row in the toolbar menu: the icon of the command that leads the tab (Model › Create ›
 /// Extrude, Inspect › Measure, View › Views and so on).
@@ -2319,7 +2346,7 @@ mod tests {
         type Slots = fn(&Tokens) -> [egui::Color32; 3];
         let main: Slots = |t| [t.accent, t.selected_ink, t.accent_soft];
         let render: Slots = |t| [t.render_fill, t.render_ink, t.render_soft];
-        let tabs: [(&str, Slots, Option<&str>); 18] = [
+        let tabs: [(&str, Slots, Option<&str>); 19] = [
             ("MODEL", main, None),
             ("SKETCH", |t| [t.sketch_accent, t.sketch_ink, t.sketch_soft], Some("sketch")),
             ("SURFACE", |t| [t.surface_fill, t.surface_ink, t.surface_soft], Some("surface")),
@@ -2327,6 +2354,7 @@ mod tests {
             ("FORM", |t| [t.form_fill, t.form_tab_ink, t.form_soft], Some("form")),
             ("SHEET METAL", |t| [t.sheet_fill, t.sheet_ink, t.sheet_soft], None),
             ("WELDMENTS", main, None),
+            ("ROUTING", main, None),
             ("ASSEMBLE", main, None),
             (ASSEMBLE_MODE_TAB, main, None),
             ("INSERT", main, None),
@@ -2753,8 +2781,8 @@ mod tests {
     fn contextual_tabs_follow_the_active_body_and_allow_other_tabs() {
         let mut h = crate::scenario::Harness::new();
         let mut fresh = TABS.to_vec();
-        fresh.extend(["SHEET METAL", "WELDMENTS"]);
-        assert_eq!(visible_tabs(&h.app), fresh, "SHEET METAL and WELDMENTS are reachable before any sheet body or member exists");
+        fresh.extend(["SHEET METAL", "WELDMENTS", "ROUTING"]);
+        assert_eq!(visible_tabs(&h.app), fresh, "the specialty tabs are reachable before any sheet body, member or toolpath exists");
         h.app.run("sketch.create", json!({"plane":"XY"})).unwrap();
         assert_eq!(h.app.ui.tab, "SKETCH");
         h.app.run("sketch.rectangle.two_point", json!({"p0":[0,0],"p1":[40,30]})).unwrap();
@@ -2930,7 +2958,7 @@ mod tests {
         let rows: Vec<_> = crate::toolbar_custom::toolbar_items(&h.app).into_iter().filter(|i| i.id == "ui.toolbarTab").collect();
         assert_eq!(
             rows.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
-            ["Model", "Surface", "Assemble", "Insert", "Inspect", "Annotate", "Manage", "View", "Sheet Metal", "Weldments"]
+            ["Model", "Surface", "Assemble", "Insert", "Inspect", "Annotate", "Manage", "View", "Sheet Metal", "Weldments", "Routing"]
         );
         assert!(rows.iter().all(|i| i.shortcut == "current"), "all existing tabs stay on by default");
         h.step(&json!({"click":{"handle":"ribbon:add_tab"}})).unwrap();
@@ -3139,6 +3167,40 @@ mod tests {
     }
 
     /// Weld graphics are available beside the frame members they describe.
+    /// Routing is there in a fresh document (a job starts from the design's sketches), holds the
+    /// job's setup, its toolpaths and the G-code export, and keeps the tools on its own tab.
+    #[test]
+    fn routing_tab_holds_the_job_its_toolpaths_and_the_export() {
+        let specs = solidcraft_engine_app::command_specs();
+        assert_eq!(panels("ROUTING"), ["SETUP", "TOOLPATHS", "OUTPUT"]);
+        let (setup, n) = layout("ROUTING", "SETUP", &specs).unwrap();
+        assert_eq!(setup.iter().take(n).map(|c| c.id).collect::<Vec<_>>(), ["routing.job_setup", "routing.machine_setup"]);
+        let (toolpaths, n) = layout("ROUTING", "TOOLPATHS", &specs).unwrap();
+        assert_eq!(
+            toolpaths.iter().take(n).map(|c| c.id).collect::<Vec<_>>(),
+            ["routing.toolpath.profile", "routing.toolpath.pocket", "routing.toolpath.drill", "routing.toolpath.vcarve"]
+        );
+        assert_eq!(toolpaths.len(), 10, "every 2D kind and the V-carves");
+        let (output, _) = layout("ROUTING", "OUTPUT", &specs).unwrap();
+        assert_eq!(output.iter().map(|c| c.id).collect::<Vec<_>>(), ["routing.toolpath.regenerate", "routing.export_gcode"]);
+        for c in setup.iter().chain(&toolpaths).chain(&output) {
+            assert!(c.icon.starts_with("routing_"), "{} has a Routing icon of its own: {}", c.id, c.icon);
+            assert!(!panel_ids("MODEL", &specs).contains(&c.id), "{}'s home is Routing", c.id);
+        }
+
+        let mut h = crate::scenario::Harness::new();
+        h.step(&json!({"click":{"handle":"tab:ROUTING"}})).unwrap();
+        h.frames(2);
+        assert_eq!(h.app.ui.tab, "ROUTING");
+        for id in ["routing.job_setup", "routing.machine_setup", "routing.toolpath.profile", "routing.export_gcode"] {
+            assert!(crate::scenario::handle_at(&format!("button:{id}")).is_some(), "{id} is a button on the Routing tab");
+        }
+        h.call("ui.prefs", json!({"hidden_toolbar_tabs": ["ROUTING"]}));
+        h.frames(2);
+        assert!(!visible_tabs(&h.app).contains(&"ROUTING"), "it hides like the other specialty tabs");
+        assert!(crate::scenario::handle_at("tab:ROUTING").is_none());
+    }
+
     #[test]
     fn weld_create_is_next_to_frame_member_in_the_create_section() {
         let specs = solidcraft_engine_app::command_specs();
