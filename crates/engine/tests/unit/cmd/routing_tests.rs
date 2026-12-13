@@ -818,11 +818,27 @@ fn import_copies_a_library_file_into_the_folder_once() {
 }
 
 #[test]
-fn library_commands_are_in_the_file_group_and_tool_commands_in_none() {
-    for id in ["routing.library.open", "routing.library.save", "routing.library.new", "routing.library.import", "routing.library.list"] {
+fn library_and_export_commands_are_in_the_file_group_and_tool_commands_in_none() {
+    // The G-code export writes files where it is told, so it needs the file grant too.
+    for id in [
+        "routing.library.open",
+        "routing.library.save",
+        "routing.library.new",
+        "routing.library.import",
+        "routing.library.list",
+        "routing.export_gcode",
+    ] {
         assert_eq!(solidcraft_engine::plugin::command_group(id), Some("file"), "{id}");
     }
-    for id in ["routing.tool.add", "routing.tool.edit", "routing.tool.copy", "routing.tool.delete", "routing.list"] {
+    for id in [
+        "routing.tool.add",
+        "routing.tool.edit",
+        "routing.tool.copy",
+        "routing.tool.delete",
+        "routing.list",
+        "routing.toolpath.drill",
+        "routing.toolpath.paths",
+    ] {
         assert_eq!(solidcraft_engine::plugin::command_group(id), None, "{id}");
     }
 }
