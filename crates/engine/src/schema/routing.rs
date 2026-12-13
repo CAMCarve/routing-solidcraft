@@ -1714,6 +1714,17 @@ pub struct ToolpathDeleteParams {
     pub toolpath: serde_json::Value,
 }
 
+/// Parameters for `routing.toolpath.duplicate`.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathDuplicateParams {
+    /// The toolpath to copy: its id, or its id or name as a string.
+    #[schemars(schema_with = "toolpath_key_schema")]
+    pub toolpath: serde_json::Value,
+    /// The copy's name; absent: the next free name of its kind.
+    pub name: Option<String>,
+}
+
 /// The job's toolpaths after a move or a delete.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ToolpathList {
