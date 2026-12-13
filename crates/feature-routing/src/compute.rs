@@ -19,8 +19,8 @@ use solidcore_toolpath::{
 
 use solidcore_toolpath::{
     Cutter, CutterShape, FinishSpec, Gray, GridSpec, Heightmap, ImageError, ImagePlace as SpecPlace, ImageRelief as SpecRelief,
-    LineDir as SpecLineDir, PhotoSpec, RasterDir as SpecRasterDir, ReliefOpError, ReliefSource as SpecSource, RoughSpec, finishing, photo_vcarve,
-    roughing,
+    LineDir as SpecLineDir, PhotoSpec, RasterDir as SpecRasterDir, ReliefOpError, ReliefSource as SpecSource, RoughSpec, TurnOver, finishing,
+    photo_vcarve, roughing,
 };
 
 use crate::image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
@@ -399,6 +399,22 @@ fn spec_photo(p: &PhotoParams) -> PhotoSpec {
         direction,
         lift_length: p.lift_length,
     }
+}
+
+/// A picture toolpath turned over for side 2: the picture mirrored and its place moved to the
+/// turned-over rectangle (solidcore's `TurnOver::picture`), so the cut lands where the machine
+/// sees the drawn picture once the material is turned. Any other kind comes back as it was.
+pub fn turned_picture(kind: &Kind, gray: &Gray, turn: TurnOver) -> (Kind, Gray) {
+    let mut kind = kind.clone();
+    let place = match &mut kind {
+        Kind::Roughing3d(RoughParams { image: Some(img), .. }) | Kind::Finishing3d(FinishParams { image: Some(img), .. }) => &mut img.place,
+        Kind::PhotoVcarve(p) => &mut p.place,
+        _ => return (kind, gray.clone()),
+    };
+    let (turned, at) = turn.picture(gray, &spec_place(place));
+    place.x = at.x;
+    place.y = at.y;
+    (kind, turned)
 }
 
 /// An image relief as the cut sees it (upstream's `compute_image`): the picture's height map at

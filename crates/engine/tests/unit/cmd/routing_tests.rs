@@ -356,6 +356,7 @@ fn list_reports_toolpaths_in_order_with_their_state() {
     let setup = Setup { material_name: Some("MDF".into()), ..Default::default() };
     let mk = |id: u64, name: &str, sources: Vec<SourceRef>| ToolpathDef {
         enabled: true,
+        side: Default::default(),
         id: ToolpathId(id),
         name: name.into(),
         sources,
@@ -1278,6 +1279,7 @@ fn toolpath_sources_are_checked_before_anything_is_saved() {
         let doc = Arc::make_mut(&mut s.doc);
         doc.routing.as_mut().unwrap().job.toolpaths.push(ToolpathDef {
             enabled: true,
+            side: Default::default(),
             id: ToolpathId(78),
             name: "Ghost".into(),
             sources: vec![SourceRef::Profiles { sketch: 999999, loops: vec![] }],
@@ -1297,6 +1299,7 @@ fn toolpath_sources_are_checked_before_anything_is_saved() {
         let doc = Arc::make_mut(&mut s.doc);
         doc.routing.as_mut().unwrap().job.toolpaths.push(ToolpathDef {
             enabled: true,
+            side: Default::default(),
             id: ToolpathId(77),
             name: "Rough".into(),
             sources: vec![SourceRef::Profiles { sketch, loops: vec![] }],
@@ -1413,6 +1416,7 @@ fn a_job_refuses_toolpaths_past_the_most_it_keeps() {
         for k in 0..MAX_TOOLPATHS {
             routing.job.toolpaths.push(ToolpathDef {
                 enabled: true,
+                side: Default::default(),
                 id: ToolpathId((k + 1) as u64),
                 name: format!("Filled {}", k + 1),
                 sources: vec![],
@@ -1935,11 +1939,12 @@ fn export_gcode_refuses_what_it_cannot_write() {
     let (mut s, sketch) = routed_session();
     run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 3.0}));
     refuse(&mut s, "routing.export_gcode", json!({}));
-    // A double-sided job, until its second side is placed.
+    // A toolpath on side 2 of a single-sided job: it would be cut on the wrong face.
     let mut s = export_session();
-    run(&mut s, "routing.job_setup", json!({"job_type": "double_sided"}));
+    let outline = outline_id(&mut s);
+    run(&mut s, "routing.toolpath.profile", json!({"id": outline, "material_side": 2}));
     refuse(&mut s, "routing.export_gcode", json!({}));
-    run(&mut s, "routing.job_setup", json!({"job_type": "single_sided"}));
+    run(&mut s, "routing.toolpath.profile", json!({"id": outline, "material_side": 1}));
     for p in [
         json!({"toolpaths": []}),
         json!({"toolpaths": ["Missing"]}),
@@ -2123,6 +2128,7 @@ fn regenerate_skips_a_toolpath_whose_source_needs_attention() {
         let doc = Arc::make_mut(&mut s.doc);
         doc.routing.as_mut().unwrap().job.toolpaths.push(ToolpathDef {
             enabled: true,
+            side: Default::default(),
             id: ToolpathId(78),
             name: "Ghost".into(),
             sources: vec![SourceRef::Profiles { sketch: 999999, loops: vec![] }],
@@ -2603,4 +2609,119 @@ fn hostile_image_params_never_panic() {
         }
         assert_eq!(serde_json::to_string(&*s.doc).expect("the design serializes"), before, "{cmd} {bad}");
     }
+}
+
+/// A double-sided 100 × 50 × 18 sheet (turned end over end): a Bit and a thread mill, a 40 × 10
+/// rectangle at (10, 10) and a Ø10 hole at (75, 25).
+fn two_sided_session() -> (Session, u64, u64) {
+    let mut s = crate::session();
+    run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "job_type": "double_sided"}));
+    run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 3.175, "pass_depth": 3.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "TM", "kind": "thread_mill", "diameter": 4.0}));
+    let part = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Part"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [10, 10], "p1": [50, 20]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let hole = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Hole"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.circle.center", json!({"center": [75, 25], "radius": 5}));
+    run(&mut s, "sketch.finish", json!({}));
+    (s, part, hole)
+}
+
+/// Twice the signed area the cut's XY points sweep (the shoelace sum): positive when the cut
+/// goes anticlockwise seen from above the face being cut.
+fn turning(points: &[[f64; 3]]) -> f64 {
+    points.windows(2).map(|w| w[0][0] * w[1][1] - w[1][0] * w[0][1]).sum()
+}
+
+/// The export session's profile toolpath's id.
+fn outline_id(s: &mut Session) -> Value {
+    let list = run(s, "routing.list", json!({}));
+    list["toolpaths"].as_array().and_then(|t| t.iter().find(|t| t["name"] == "Outline")).map(|t| t["id"].clone()).expect("the Outline toolpath")
+}
+
+/// The arc words a program cuts with, in order: G2 (clockwise) or G3 (anticlockwise).
+fn arc_words(gcode: &str) -> Vec<&str> {
+    gcode.lines().filter_map(|l| l.split_whitespace().next()).filter(|w| matches!(*w, "G2" | "G02" | "G3" | "G03")).collect()
+}
+
+/// The G-code of the exported file whose name starts with `prefix`.
+fn file_gcode(r: &Value, prefix: &str) -> String {
+    let files = r["files"].as_array().unwrap_or_else(|| panic!("files: {r}"));
+    let f = files.iter().find(|f| f["name"].as_str().is_some_and(|n| n.starts_with(prefix))).unwrap_or_else(|| panic!("no {prefix} file: {r}"));
+    f["gcode"].as_str().unwrap().to_string()
+}
+
+/// The same outside profile on side 1 and on side 2: side 2 shows where it was drawn, and is
+/// cut where the machine sees it once the sheet is turned end over end — Y mirrored about the
+/// sheet's middle (25), X kept — going round the same way as side 1's, so a climb cut stays
+/// climb on the turned sheet. A thread milled on side 2 keeps its hand the same way.
+#[test]
+fn a_side_2_toolpath_is_cut_turned_over_and_keeps_its_direction() {
+    let (mut s, part, hole) = two_sided_session();
+    let profile = |side: u8, name: &str| json!({"name": name, "tool": "Bit", "sources": all_profiles(part), "depth": 3.0, "ramp_angle_deg": 0.0, "material_side": side});
+    let top = run(&mut s, "routing.toolpath.profile", profile(1, "Top"));
+    let bottom = run(&mut s, "routing.toolpath.profile", profile(2, "Bottom"));
+    assert_eq!(bottom["toolpath"]["material_side"], 2, "{bottom}");
+    let shown = |s: &mut Session, made: &Value| {
+        let paths = run(s, "routing.toolpath.paths", json!({"toolpath": made["toolpath"]["id"]}));
+        extents(&paths["ops"][0])
+    };
+    let (a, b) = (shown(&mut s, &top), shown(&mut s, &bottom));
+    assert!([a.0 - b.0, a.1 - b.1, a.2 - b.2, a.3 - b.3].iter().all(|d| d.abs() < 1e-9), "side 2 is shown where it was drawn: {a:?} vs {b:?}");
+
+    let r = run(&mut s, "routing.export_gcode", json!({}));
+    let one: Vec<[f64; 3]> = g1_points(&file_gcode(&r, "side 1 - ")).into_iter().filter(|p| p[2] < -2.9).collect();
+    let two: Vec<[f64; 3]> = g1_points(&file_gcode(&r, "side 2 - ")).into_iter().filter(|p| p[2] < -2.9).collect();
+    let span = |pts: &[[f64; 3]], i: usize| pts.iter().map(|p| p[i]).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    let r_tool = 3.175 / 2.0;
+    let ((y0, y1), (v0, v1)) = (span(&one, 1), span(&two, 1));
+    assert!((y0 - (10.0 - r_tool)).abs() < 1e-3 && (y1 - (20.0 + r_tool)).abs() < 1e-3, "side 1 as drawn: {y0}..{y1}");
+    assert!((v0 - (30.0 - r_tool)).abs() < 1e-3 && (v1 - (40.0 + r_tool)).abs() < 1e-3, "side 2 mirrored about Y 25: {v0}..{v1}");
+    assert_eq!(span(&one, 0), span(&two, 0), "X kept");
+    let (t1, t2) = (turning(&one), turning(&two));
+    assert!(t1.abs() > 1.0 && t1.signum() == t2.signum(), "both sides go round the same way: {t1} and {t2}");
+
+    // A thread: side 2's helix turns the same way as side 1's on the machine, so it is the
+    // same hand.
+    let mut s = two_sided_session().0;
+    let thread = |side: u8, name: &str| json!({"name": name, "tool": "TM", "sources": all_profiles(hole), "pitch": 1.0, "length": 3.0, "radial_passes": 1, "material_side": side});
+    run(&mut s, "routing.toolpath.thread_mill", thread(1, "Thread up"));
+    run(&mut s, "routing.toolpath.thread_mill", thread(2, "Thread down"));
+    let r = run(&mut s, "routing.export_gcode", json!({}));
+    let (g1, g2) = (file_gcode(&r, "side 1 - "), file_gcode(&r, "side 2 - "));
+    let (one, two) = (g1_points(&g1), g1_points(&g2));
+    // The hole's centre is on the line the sheet turns about (Y 25): the same place on both
+    // sides, so only the hand can tell them apart.
+    let near = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6;
+    assert!(near(span(&one, 1), span(&two, 1)) && near(span(&one, 0), span(&two, 0)), "the same hole");
+    // The helix is written as arcs: the same arc words, so the same way round, at the same
+    // depths: the same hand.
+    let (a1, a2) = (arc_words(&g1), arc_words(&g2));
+    assert!(!a1.is_empty() && a1 == a2, "the same hand: {a1:?} and {a2:?}");
+}
+
+/// The side is checked as it is written, shown in the list, an input of the fingerprint, and a
+/// side-2 toolpath is refused by an export that has only side 1.
+#[test]
+fn a_toolpaths_side_is_one_or_two_and_needs_a_double_sided_job() {
+    let (mut s, part, _) = two_sided_session();
+    for bad in [json!(0), json!(3), json!("two"), json!(1.5), json!(-1)] {
+        refuse(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(part), "material_side": bad}));
+    }
+    let made = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(part), "depth": 3.0}));
+    assert_eq!(made["toolpath"]["material_side"], 1, "side 1 unless put on side 2");
+    let id = made["toolpath"]["id"].clone();
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    let state = |s: &mut Session| run(s, "routing.list", json!({}))["toolpaths"][0]["state"].clone();
+    assert_eq!(state(&mut s), "up_to_date");
+    run(&mut s, "routing.toolpath.profile", json!({"id": id, "material_side": 2}));
+    assert_eq!(state(&mut s), "stale", "moved to side 2: computed again, turned over");
+    // An update that does not name the side keeps it, and a toolpath turned off stays off.
+    run(&mut s, "routing.toolpath.enable", json!({"toolpath": id, "enabled": false}));
+    let kept = run(&mut s, "routing.toolpath.profile", json!({"id": id, "depth": 4.0}));
+    assert_eq!((kept["toolpath"]["material_side"].clone(), kept["toolpath"]["enabled"].clone()), (json!(2), json!(false)));
+    run(&mut s, "routing.toolpath.enable", json!({"toolpath": id, "enabled": true}));
+    run(&mut s, "routing.job_setup", json!({"job_type": "single_sided"}));
+    let why = s.execute("routing.export_gcode", &json!({})).err().map(|e| e.to_string()).unwrap_or_default();
+    assert!(why.contains("cuts side 2"), "{why}");
 }

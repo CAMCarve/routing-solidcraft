@@ -742,6 +742,7 @@ fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
             state,
             why,
             enabled: tp.enabled,
+            material_side: if tp.side == solidcraft_feature_routing::setup::Side::Two { 2 } else { 1 },
         });
     }
     value_of(&ListResult { toolpaths, tools: tools::tool_states(s), library: routing.tools.library.clone() }, LIST)

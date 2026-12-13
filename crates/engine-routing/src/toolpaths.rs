@@ -20,7 +20,7 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use cad_values::Vec3;
-use solidcore_toolpath::{Gray, Path, Region, SketchProfile, chain_paths, inked_regions};
+use solidcore_toolpath::{Gray, Path, Region, SketchProfile, TurnOver, chain_paths, inked_regions};
 use solidcraft_doc::ModelState;
 use solidcraft_doc::canvas::Canvas;
 use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
@@ -33,8 +33,8 @@ use solidcraft_engine::schema::routing::{
     ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
-use solidcraft_feature_routing::compute::{Geometry, ModelSamples, Needs, check, compute, model_grid, needs};
-use solidcraft_feature_routing::setup::Setup;
+use solidcraft_feature_routing::compute::{Geometry, ModelSamples, Needs, check, compute, model_grid, needs, turned_picture};
+use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
     Direction, Fill, FinishParams, FluteRamp, ImageRelief, InlayPart, Job, Kind, LineDir, Op, PhotoParams, PocketStyle, RasterDir, ReliefSource,
     RoughParams, Side, SourceRef, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
@@ -80,6 +80,7 @@ const PROFILE_KEYS: &[&str] = &[
     "name",
     "tool",
     "sources",
+    "material_side",
     "depth",
     "side",
     "direction",
@@ -96,11 +97,11 @@ const PROFILE_KEYS: &[&str] = &[
 ];
 /// Every key `routing.toolpath.pocket` knows.
 const POCKET_KEYS: &[&str] =
-    &["id", "name", "tool", "sources", "depth", "style", "raster_angle_deg", "allowance", "ramp_angle_deg", "final_pass", "step"];
+    &["id", "name", "tool", "sources", "material_side", "depth", "style", "raster_angle_deg", "allowance", "ramp_angle_deg", "final_pass", "step"];
 /// Every key `routing.toolpath.paths` knows.
 const PATHS_KEYS: &[&str] = &["toolpath"];
 /// The keys every create-or-update command knows, before its kind's own.
-const COMMON_KEYS: &[&str] = &["id", "name", "tool", "sources"];
+const COMMON_KEYS: &[&str] = &["id", "name", "tool", "sources", "material_side"];
 /// Each kind's own keys.
 const DRILL_KEYS: &[&str] = &["depth", "peck", "full_retract", "dwell_s", "min_diameter", "max_diameter"];
 const THREAD_MILL_KEYS: &[&str] =
@@ -613,6 +614,16 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
     // The model's own checks on the parameters and the tool, before anything is saved.
     check(&kind).map_err(|e| bad(cmd, e.0))?;
 
+    // The side: given, 1 or 2; absent, the toolpath's own (a create: side 1).
+    let side = match p.get("material_side") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_u64() {
+            Some(1) => Some(JobSide::One),
+            Some(2) => Some(JobSide::Two),
+            _ => return Err(bad(cmd, "`material_side` must be 1 or 2: the face of the material the toolpath cuts")),
+        },
+    };
+
     // The name: given, it is this toolpath's alone; absent, a fresh one of the kind's label.
     let name_given = opt_str(p, "name", cmd)?;
     let name = match name_given {
@@ -654,7 +665,9 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
     let existing_sources = existing.as_ref().map(|t| t.sources.clone());
     let existing_inputs = existing.as_ref().and_then(|t| t.inputs.clone());
     let def = ToolpathDef {
-        enabled: true,
+        // An update keeps whether the toolpath is on; a create is on.
+        enabled: existing.as_ref().is_none_or(|t| t.enabled),
+        side: side.or(existing.as_ref().map(|t| t.side)).unwrap_or_default(),
         id: new_id,
         name: name.or(existing_name).unwrap_or_default(),
         sources: sources.or(existing_sources).unwrap_or_default(),
@@ -752,6 +765,8 @@ pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
         s.routing_paths.keep(tp.id, inputs, Arc::clone(&ops));
     }
 
+    // Side 2 is computed turned over: shown back where it was drawn.
+    let ops = shown(&routing.setup, tp, &ops);
     let deepest = ops.iter().map(|o| o.toolpath.deepest()).fold(0.0, f64::max);
     let cut_length = ops.iter().map(|o| o.toolpath.cut_length()).sum();
     // The tool's own checks and the operations' warnings (the writer's `check_tools`); the
@@ -870,28 +885,68 @@ pub(crate) fn computed(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Vec<O
 
 /// [`computed`] from a snapshot of the model and the design's canvases (the regeneration's
 /// worker computes from one).
+///
+/// A side-2 toolpath of a double-sided job is computed turned over (the decision of
+/// 2026-12-13): its sources, drawn as seen from above with side 1 up, are mirrored across the
+/// material first, so the operation cuts what the machine sees and climb stays climb, pockets
+/// clear climb and threads stay right-handed. Its operations are in that turned frame; [`shown`]
+/// turns them back for showing on the design.
 pub(crate) fn computed_in(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
+    let turn = turn_of(setup, tp);
     match needs(&tp.kind) {
         Needs::Regions => {
-            let regions = regions_of(model, tp, cmd)?;
+            let mut regions = regions_of(model, tp, cmd)?;
+            if let Some(t) = turn {
+                regions = regions.iter().map(|r| t.region(r)).collect();
+            }
             compute(&tp.kind, &tp.name, &Geometry::Regions(&regions)).map_err(|e| bad(cmd, e.0))
         }
         Needs::Circles => {
-            let circles = circles_of(model, tp, cmd)?;
+            let mut circles = circles_of(model, tp, cmd)?;
+            if let Some(t) = turn {
+                circles = circles.into_iter().map(|c| t.circle(c)).collect();
+            }
             compute(&tp.kind, &tp.name, &Geometry::Circles(&circles)).map_err(|e| bad(cmd, e.0))
         }
         Needs::Lines => {
-            let (paths, regions) = lines_of(model, tp, cmd)?;
+            let (mut paths, mut regions) = lines_of(model, tp, cmd)?;
+            if let Some(t) = turn {
+                paths = paths.iter().map(|p| t.path(p)).collect();
+                regions = regions.iter().map(|r| t.region(r)).collect();
+            }
             compute(&tp.kind, &tp.name, &Geometry::Lines { paths: &paths, regions: &regions }).map_err(|e| bad(cmd, e.0))
         }
         Needs::Model => {
-            let samples = model_of(model, setup, tp, cmd)?;
+            let samples = model_of(model, setup, tp, turn, cmd)?;
             compute(&tp.kind, &tp.name, &Geometry::Model(&samples)).map_err(|e| bad(cmd, e.0))
         }
         Needs::Image => {
             let gray = image_of(canvases, tp, cmd)?;
-            compute(&tp.kind, &tp.name, &Geometry::Image { gray: &gray, setup }).map_err(|e| bad(cmd, e.0))
+            match turn {
+                None => compute(&tp.kind, &tp.name, &Geometry::Image { gray: &gray, setup }),
+                Some(t) => {
+                    let (kind, gray) = turned_picture(&tp.kind, &gray, t);
+                    compute(&kind, &tp.name, &Geometry::Image { gray: &gray, setup })
+                }
+            }
+            .map_err(|e| bad(cmd, e.0))
         }
+    }
+}
+
+/// How `tp` is turned over before it is computed: side 2 of a double-sided job, by the Job
+/// Setup's flip; anything else is not.
+fn turn_of(setup: &Setup, tp: &ToolpathDef) -> Option<TurnOver> {
+    setup.job.as_ref().and_then(|j| j.turn_for(tp.side))
+}
+
+/// `tp`'s operations as the design shows them: a side-2 toolpath, computed turned over, turned
+/// back onto where it was drawn (the machine's view is the one whose hand must be right);
+/// anything else as it was computed.
+pub(crate) fn shown(setup: &Setup, tp: &ToolpathDef, ops: &[Op]) -> Vec<Op> {
+    match turn_of(setup, tp) {
+        None => ops.to_vec(),
+        Some(t) => ops.iter().map(|o| Op { toolpath: t.toolpath(&o.toolpath), ..o.clone() }).collect(),
     }
 }
 
@@ -910,7 +965,10 @@ fn image_of(canvases: &[Canvas], tp: &ToolpathDef, cmd: &str) -> Result<Gray> {
 /// from above the body, and the first face it meets is the body's top there (decision #2: the
 /// exact shape, no mesh). A ray that meets nothing leaves the point empty; one the kernel cannot
 /// answer refuses the whole, rather than cut where nothing is known.
-fn model_of(model: &ModelState, setup: &Setup, tp: &ToolpathDef, cmd: &str) -> Result<ModelSamples> {
+///
+/// Turned over (side 2), the grid covers the turned-over box and each point reads the body at
+/// the point it turns back to, so the samples are the body as the machine sees it.
+fn model_of(model: &ModelState, setup: &Setup, tp: &ToolpathDef, turn: Option<TurnOver>, cmd: &str) -> Result<ModelSamples> {
     let [SourceRef::Body { name, .. }] = tp.sources.as_slice() else {
         return Err(bad(cmd, format!("a {} cuts one body: its source is the body, by name", tp.kind.label())));
     };
@@ -918,12 +976,14 @@ fn model_of(model: &ModelState, setup: &Setup, tp: &ToolpathDef, cmd: &str) -> R
     let measure = solidcraft_engine::kernel::measure_mass(&body.body).map_err(|e| bad(cmd, format!("body `{name}` could not be measured: {e}")))?;
     let (lo, hi) = (measure.bbox.min, measure.bbox.max);
     let (min, max) = ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]);
+    let (min, max) = turn.map_or((min, max), |t| t.bounds(min, max));
     let grid = model_grid(&tp.kind, min, max, setup).map_err(|e| bad(cmd, format!("body `{name}`: {}", e.0)))?;
     let start = hi.z + RAY_START_MM;
     let down = Vec3::new(0.0, 0.0, -1.0);
     let rays: Vec<(Vec3, Vec3)> = (0..grid.count())
         .map(|k| {
             let at = grid.point(k);
+            let at = turn.map_or(at, |t| t.point(at));
             (Vec3::new(at.x, at.y, start), down)
         })
         .collect();
@@ -1096,6 +1156,7 @@ pub(crate) fn entry_of(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Toolp
         state,
         why,
         enabled: tp.enabled,
+        material_side: if tp.side == JobSide::Two { 2 } else { 1 },
     })
 }
 

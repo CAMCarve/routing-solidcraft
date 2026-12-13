@@ -41,6 +41,7 @@ use crate::ops::{
     ChamferParams, DrillParams, EngraveParams, FluteParams, InlayParams, PocketParams, PrismParams, ProfileParams, ThreadParams, VCarveParams,
 };
 use crate::relief::{FinishParams, ReliefSource, RoughParams};
+use crate::setup::Side;
 use crate::source::SourceRef;
 use crate::tool::{Tool, ToolKind};
 use crate::{RoutingError, err};
@@ -230,6 +231,14 @@ pub struct ToolpathDef {
     /// (plan §5.1). Saved only when off, so a design with every toolpath on saves the same bytes.
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub enabled: bool,
+    /// The face of the material it cuts, for a double-sided job (plan §5.1): side 2 is drawn as
+    /// seen from above with side 1 up and turned over before it is computed (the Job Setup's
+    /// [`crate::JobSetup::turn_for`]). Saved only for side 2, so a design with every toolpath on
+    /// side 1 saves the same bytes.
+    /// Saved as `material_side`: the kind's fields are flattened beside it, and a profile's own
+    /// `side` (inside, outside or on) is one of them.
+    #[serde(rename = "material_side", default, skip_serializing_if = "Side::is_one")]
+    pub side: Side,
     #[serde(flatten)]
     pub kind: Kind,
 }
@@ -308,7 +317,7 @@ mod tests {
     use super::*;
 
     fn def(id: u64, name: &str, kind: Kind) -> ToolpathDef {
-        ToolpathDef { enabled: true, id: ToolpathId(id), name: name.into(), sources: vec![], inputs: None, kind }
+        ToolpathDef { enabled: true, side: Default::default(), id: ToolpathId(id), name: name.into(), sources: vec![], inputs: None, kind }
     }
 
     #[test]

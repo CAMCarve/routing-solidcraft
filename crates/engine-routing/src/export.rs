@@ -43,13 +43,13 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
     // The Job Setup first: without one nothing is computed for an export that cannot be written.
     require_job(&routing.setup).map_err(|e| bad(cmd, e.0))?;
     let chosen = chosen(&routing.job.toolpaths, p, cmd)?;
-    let mut ops: Vec<(String, Op)> = Vec::new();
+    let mut ops: Vec<(String, Op, solidcraft_feature_routing::setup::Side)> = Vec::new();
     for def in chosen {
         check_found(s, &def.sources, cmd)?;
         let mut def = def.clone();
         routing.tools.feeds_for_job(def.kind.tool_mut(), &routing.setup);
         for op in computed(s, &def, cmd)? {
-            ops.push((def.name.clone(), op));
+            ops.push((def.name.clone(), op, def.side));
         }
     }
     let (files, warnings) = export_files(ops, &routing.setup, split, &job_name, numbered).map_err(|e| bad(cmd, e.0))?;

@@ -86,6 +86,7 @@ fn plate(doc: &mut Document) -> u64 {
 fn profile_toolpath(sketch: u64) -> ToolpathDef {
     ToolpathDef {
         enabled: true,
+        side: Default::default(),
         id: ToolpathId(1),
         name: "Profile 1".into(),
         sources: vec![SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]] }],
@@ -98,6 +99,7 @@ fn profile_toolpath(sketch: u64) -> ToolpathDef {
 fn rough_toolpath() -> ToolpathDef {
     ToolpathDef {
         enabled: true,
+        side: Default::default(),
         id: ToolpathId(2),
         name: "Roughing".into(),
         sources: vec![SourceRef::Body { name: "Plate".into(), seen_pieces: vec![] }],
@@ -365,6 +367,7 @@ fn a_toolpath_without_sources_still_fingerprints_its_parameters() {
     // parameters, tool and the setups — and an edit to any of them stales it.
     let def = ToolpathDef {
         enabled: true,
+        side: Default::default(),
         id: ToolpathId(3),
         name: "Drill".into(),
         sources: vec![],

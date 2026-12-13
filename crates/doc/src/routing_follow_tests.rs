@@ -360,6 +360,7 @@ fn a_toolpath_works_out_its_sources_in_order() {
     let (doc, sketch) = two_circles();
     let toolpath = ToolpathDef {
         enabled: true,
+        side: Default::default(),
         id: ToolpathId(1),
         name: "Profile 1".into(),
         sources: vec![
@@ -382,6 +383,7 @@ fn a_toolpath_works_out_its_sources_in_order() {
     // A toolpath with no sources works out to no statuses.
     let bare = ToolpathDef {
         enabled: true,
+        side: Default::default(),
         id: ToolpathId(2),
         name: "Bare".into(),
         sources: vec![],

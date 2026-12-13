@@ -321,6 +321,14 @@ fn optional_nonnegative_mm_schema(_: &mut SchemaGenerator) -> Schema {
     })
 }
 
+fn optional_side_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "The material's face: 1 or 2.",
+        "type": ["integer", "null"],
+        "enum": [1, 2, null]
+    })
+}
+
 fn optional_seconds_schema(_: &mut SchemaGenerator) -> Schema {
     json_schema!({
         "description": "Seconds, 0 to 600.",
@@ -442,6 +450,8 @@ pub struct ToolpathEntry {
     pub why: Option<String>,
     /// Off: the export leaves the toolpath out (`routing.toolpath.enable`).
     pub enabled: bool,
+    /// The face of the material it cuts: 1, or 2 on a double-sided job.
+    pub material_side: u8,
 }
 
 /// The result of `routing.list`: the design's toolpaths, in cutting order, and its tools.
@@ -1027,6 +1037,12 @@ pub struct ToolpathProfileParams {
     /// update: the toolpath keeps its sources. A profile cuts `profiles` sources.
     #[serde(default)]
     pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2 (side 2 is drawn as seen
+    /// from above with side 1 up, and turned over to be cut). Absent on create: 1; on update:
+    /// kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
     /// Cut depth, mm, more than 0 (to the bottom of the material for a cut-out). The tool's pass
     /// depth splits it into passes: a toolpath may not ask for more than 1,000.
     #[serde(default)]
@@ -1101,6 +1117,12 @@ pub struct ToolpathPocketParams {
     /// update: the toolpath keeps its sources. A pocket cuts `profiles` sources.
     #[serde(default)]
     pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2 (side 2 is drawn as seen
+    /// from above with side 1 up, and turned over to be cut). Absent on create: 1; on update:
+    /// kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
     /// Cut depth, mm, more than 0. The tool's pass depth splits it into passes: a toolpath may
     /// not ask for more than 1,000.
     #[serde(default)]
@@ -1153,6 +1175,12 @@ pub struct ToolpathDrillParams {
     /// update: the toolpath keeps its sources. Drilling cuts the circles its sources pick (a `profiles` source with no loops: every circle of the sketch).
     #[serde(default)]
     pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2 (side 2 is drawn as seen
+    /// from above with side 1 up, and turned over to be cut). Absent on create: 1; on update:
+    /// kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
     /// Depth of each hole below the top, mm, more than 0.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
@@ -1198,6 +1226,12 @@ pub struct ToolpathThreadMillParams {
     /// update: the toolpath keeps its sources. Thread milling cuts the circles its sources pick.
     #[serde(default)]
     pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2 (side 2 is drawn as seen
+    /// from above with side 1 up, and turned over to be cut). Absent on create: 1; on update:
+    /// kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
     /// Thread pitch, mm, more than 0.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
@@ -1254,6 +1288,12 @@ pub struct ToolpathVcarveParams {
     /// create (at least one); absent on update: the toolpath keeps its sources.
     #[serde(default)]
     pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2 (side 2 is drawn as seen
+    /// from above with side 1 up, and turned over to be cut). Absent on create: 1; on update:
+    /// kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
     /// The deepest the V-bit goes, mm; where a shape is wider, its floor is flat at this depth.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
@@ -1322,6 +1362,12 @@ pub struct ToolpathInlayParams {
     /// create (at least one); absent on update: the toolpath keeps its sources.
     #[serde(default)]
     pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2 (side 2 is drawn as seen
+    /// from above with side 1 up, and turned over to be cut). Absent on create: 1; on update:
+    /// kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
     /// The pocket's depth, mm; more than `start_depth`.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
@@ -1396,6 +1442,12 @@ pub struct ToolpathChamferParams {
     /// update: the toolpath keeps its sources. A chamfer cuts `profiles` sources, with a V-bit.
     #[serde(default)]
     pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2 (side 2 is drawn as seen
+    /// from above with side 1 up, and turned over to be cut). Absent on create: 1; on update:
+    /// kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
     /// Width of the chamfer across the top face, mm; more than the V-bit's tip radius.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
@@ -1432,6 +1484,12 @@ pub struct ToolpathPrismParams {
     /// update: the toolpath keeps its sources. A prism cuts `profiles` sources, with a V-bit.
     #[serde(default)]
     pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2 (side 2 is drawn as seen
+    /// from above with side 1 up, and turned over to be cut). Absent on create: 1; on update:
+    /// kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
     /// Depth of the bevel at the shape's edge, mm (0: deep enough that the widest part of each shape peaks at the surface).
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
@@ -1465,6 +1523,12 @@ pub struct ToolpathQuickEngraveParams {
     /// update: the toolpath keeps its sources. Quick engrave follows every line its sources pick, and fills the closed shapes among them when asked.
     #[serde(default)]
     pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2 (side 2 is drawn as seen
+    /// from above with side 1 up, and turned over to be cut). Absent on create: 1; on update:
+    /// kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
     /// Engraving depth, mm, more than 0.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
@@ -1506,6 +1570,12 @@ pub struct ToolpathFlutingParams {
     /// update: the toolpath keeps its sources. Fluting runs along the open lines its sources pick.
     #[serde(default)]
     pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2 (side 2 is drawn as seen
+    /// from above with side 1 up, and turned over to be cut). Absent on create: 1; on update:
+    /// kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
     /// Flute depth, mm, more than 0.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
@@ -1837,6 +1907,12 @@ pub struct ToolpathRoughing3dParams {
     /// Required on create; absent on update: kept.
     #[serde(default)]
     pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2 (side 2 is drawn as seen
+    /// from above with side 1 up, and turned over to be cut). Absent on create: 1; on update:
+    /// kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
     /// Where the picture lies and how deep it carves, for a toolpath made from a canvas (its
     /// source a `canvas`); refused for one cut from a body. The fields given write over the
     /// toolpath's own (on create: a 100 mm wide picture at the origin, 3 mm deep).
@@ -1891,6 +1967,12 @@ pub struct ToolpathFinishing3dParams {
     /// Required on create; absent on update: kept.
     #[serde(default)]
     pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2 (side 2 is drawn as seen
+    /// from above with side 1 up, and turned over to be cut). Absent on create: 1; on update:
+    /// kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
     /// Where the picture lies and how deep it carves, for a toolpath made from a canvas (its
     /// source a `canvas`); refused for one cut from a body. The fields given write over the
     /// toolpath's own (on create: a 100 mm wide picture at the origin, 3 mm deep).
@@ -1983,6 +2065,12 @@ pub struct ToolpathPhotoVcarveParams {
     /// What it cuts: one `canvas` source. Required on create; absent on update: kept.
     #[serde(default)]
     pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2 (side 2 is drawn as seen
+    /// from above with side 1 up, and turned over to be cut). Absent on create: 1; on update:
+    /// kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
     /// The picture's width on the stock, mm (more than 0); the height follows its proportions.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
