@@ -894,3 +894,289 @@ fn optional_percent_schema(_: &mut SchemaGenerator) -> Schema {
         "maximum": 100
     })
 }
+
+/// Which side of a region a profile cuts on.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingSide {
+    /// Cut outside the region (the region is the part).
+    Outside,
+    /// Cut inside the region (the region is a hole or opening).
+    Inside,
+    /// Tool centre on the outline.
+    On,
+}
+
+/// Which way round the cut the tool travels.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingDirection {
+    /// Climb milling: with a clockwise spindle the material stays on the tool's right.
+    Climb,
+    /// Conventional milling: the material on the tool's left.
+    Conventional,
+}
+
+/// The shape of a profile's holding tab.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingTabShape {
+    /// The tool stops, lifts straight up, crosses the tab and plunges again.
+    Flat,
+    /// The tool ramps up onto the tab and down the far side without stopping.
+    Ramped,
+}
+
+/// How a pocket's floor is cleared.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingPocketStyle {
+    /// Concentric loops following the outline.
+    Offset,
+    /// Back-and-forth lines at `raster_angle_deg`, then a pass around the edge.
+    Raster,
+}
+
+/// One source a toolpath cuts, as `routing.toolpath.profile` and `.pocket` take them: the model's
+/// `SourceRef` repeated here the way this module repeats the model's other types (same field
+/// names, same `snake_case` tag). A profile or a pocket cuts `profiles` sources; the other
+/// variants belong to kinds that are not computed yet and are refused by name.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum RoutingSourceRef {
+    /// A sketch's closed profiles: the sketch feature's id, and for each picked profile the ids
+    /// of the curves bounding its outer loop. An empty pick list is every closed profile of the
+    /// sketch. Content-based: it survives reordering and edits, and a curve deleted from it is
+    /// lost, never retargeted onto another profile.
+    Profiles {
+        /// The sketch feature's id.
+        sketch: u64,
+        /// The picked profiles' bounding curve ids; empty: every closed profile of the sketch.
+        #[serde(default)]
+        loops: Vec<Vec<String>>,
+    },
+    /// Specific sketch curves by id (open lines for Fluting and Quick Engrave).
+    Curves {
+        /// The sketch feature's id.
+        sketch: u64,
+        /// The curve ids.
+        curves: Vec<String>,
+    },
+    /// A body, by its name in the model (the 3D kinds cut the model).
+    Body {
+        /// The body's name.
+        name: String,
+        /// The split pieces the user has already answered for, by their names.
+        #[serde(default)]
+        seen_pieces: Vec<String>,
+    },
+}
+
+/// Parameters for `routing.toolpath.profile`: a profile toolpath, created or updated. Every
+/// field optional: `id` picks the toolpath to update (absent: create), `tool` and `sources` are
+/// required on create and keep their values on update when absent, and the kind's fields write
+/// only the ones given. A field the command does not know is refused.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathProfileParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Profile N"; taken on update: must
+    /// be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The tool it cuts with: a design tool's id, name or number on the job's machine. Required
+    /// on create; absent on update: the toolpath keeps its tool.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// What it cuts, by persistent reference. Required on create (at least one); absent on
+    /// update: the toolpath keeps its sources. A profile cuts `profiles` sources.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// Cut depth, mm, more than 0 (to the bottom of the material for a cut-out).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub depth: Option<f64>,
+    /// Which side of the region the cut is on.
+    #[serde(default)]
+    pub side: Option<RoutingSide>,
+    /// Which way round the cut the tool travels.
+    #[serde(default)]
+    pub direction: Option<RoutingDirection>,
+    /// Material left on the part, mm; negative cuts into it.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_mm_schema")]
+    pub allowance: Option<f64>,
+    /// Ramp-in angle along the path, degrees; 0: plunge. A ramp too shallow to reach the depth
+    /// is refused when the toolpath computes.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_degrees_schema")]
+    pub ramp_angle_deg: Option<f64>,
+    /// Holding tabs per closed loop (0: none), when `tab_spacing` is 0.
+    #[serde(default)]
+    pub tabs: Option<u32>,
+    /// One tab every this far along each loop, mm (0: `tabs` per loop instead).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub tab_spacing: Option<f64>,
+    /// The shape of a holding tab.
+    #[serde(default)]
+    pub tab_shape: Option<RoutingTabShape>,
+    /// Move each tab, where there is room, onto a straight stretch of the cut, off corners and
+    /// curves.
+    #[serde(default)]
+    pub tab_avoid_corners: Option<bool>,
+    /// Tab length along the cut (the material left), mm, more than 0.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub tab_length: Option<f64>,
+    /// Tab thickness (height left above the bottom of the cut), mm, more than 0 and less than
+    /// the depth.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub tab_thickness: Option<f64>,
+    /// Material left on the wall by the passes down, then cut away by one last pass at full
+    /// depth, mm, 0 or more; inside and outside only, and less than the tool's radius.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub final_pass: Option<f64>,
+    /// The offset's flattening step, mm, more than 0.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub step: Option<f64>,
+}
+
+/// Parameters for `routing.toolpath.pocket`: a pocket toolpath, created or updated. The same
+/// create/update shape as `routing.toolpath.profile`.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathPocketParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Pocket N"; taken on update: must
+    /// be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The tool it cuts with: a design tool's id, name or number on the job's machine. Required
+    /// on create; absent on update: the toolpath keeps its tool.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// What it cuts, by persistent reference. Required on create (at least one); absent on
+    /// update: the toolpath keeps its sources. A pocket cuts `profiles` sources.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// Cut depth, mm, more than 0.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub depth: Option<f64>,
+    /// How the floor is cleared.
+    #[serde(default)]
+    pub style: Option<RoutingPocketStyle>,
+    /// The raster's angle, degrees.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_degrees_schema")]
+    pub raster_angle_deg: Option<f64>,
+    /// Material left on the walls, mm; negative cuts into them.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_mm_schema")]
+    pub allowance: Option<f64>,
+    /// Ramp-in angle along the path, degrees; 0: plunge. A ramp too shallow to reach the depth
+    /// is refused when the toolpath computes.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_degrees_schema")]
+    pub ramp_angle_deg: Option<f64>,
+    /// Material left on the walls by the clearing, then cut away by one last lap of each wall
+    /// at full depth, mm, 0 or more; less than the tool's radius.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub final_pass: Option<f64>,
+    /// The offset's flattening step, mm, more than 0.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub step: Option<f64>,
+}
+
+/// Parameters for `routing.toolpath.paths`: the toolpath to compute now.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathPathsParams {
+    /// The toolpath to compute: its id or its name (any case).
+    pub toolpath: String,
+}
+
+/// The result of `routing.toolpath.profile` and `.pocket`: the toolpath as the design now holds
+/// it.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ToolpathSaved {
+    /// The toolpath, as `routing.list` reports it: its id, name, kind as held, source count,
+    /// state and why. A new toolpath is `never_computed`; an update keeps the state its sources
+    /// and the fingerprint it was last computed from leave it.
+    pub toolpath: ToolpathEntry,
+}
+
+/// One move of a computed pass: the point the tool centre goes to, and whether the machine runs
+/// it as a rapid or as a cut at the feed rate.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ComputedMove {
+    /// The point, `[x, y, z]` in the sketch's plane, mm, Z0 on the material's top face.
+    pub to: [f64; 3],
+    /// A rapid (the writer's G0, not a cut); false: a cutting move at the feed.
+    pub rapid: bool,
+}
+
+/// One pass of a computed operation: its moves in order.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ComputedPass {
+    /// The moves, in order.
+    pub moves: Vec<ComputedMove>,
+}
+
+/// One computed operation: a toolpath's operation as the G-code writer reads it.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ComputedOp {
+    /// The operation's name (the toolpath's name for the kinds computed so far).
+    pub name: String,
+    /// The tool it was cut with: its name as the design knows it, its kind, and its cutting
+    /// diameter in mm.
+    pub tool: String,
+    pub tool_kind: RoutingToolKind,
+    pub diameter: f64,
+    /// The passes, in cutting order.
+    pub passes: Vec<ComputedPass>,
+    /// Pause at the bottom of each drilled hole, seconds (0 for the kinds computed so far).
+    pub dwell_s: f64,
+    /// What the operation could not do as asked, for the user and the G-code's comments.
+    pub warnings: Vec<String>,
+}
+
+/// The result of `routing.toolpath.paths`: the toolpath's operations, computed now from its
+/// sources as the design holds them, in the sketch's own coordinates (Z0 on the material's top
+/// face; placement onto the machine's datum is the export's). Nothing is saved: the design is
+/// unchanged by the call.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ToolpathPaths {
+    /// The toolpath's id.
+    pub toolpath: u64,
+    /// The toolpath's name.
+    pub name: String,
+    /// The operations, in cutting order.
+    pub ops: Vec<ComputedOp>,
+    /// The deepest cut below Z0 across the operations, mm (every move counted, rapids included,
+    /// as the estimate's is).
+    pub deepest: f64,
+    /// The total length of the feed moves across the operations, mm (within each pass, as the
+    /// estimate's is).
+    pub cut_length: f64,
+    /// What the tools and the parameters could not give, as the writer's checks say them: a cut
+    /// deeper than the tool reaches, and each operation's warnings.
+    pub checks: Vec<String>,
+}
+
+fn optional_finite_degrees_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "Degrees, a finite number.",
+        "type": ["number", "null"]
+    })
+}

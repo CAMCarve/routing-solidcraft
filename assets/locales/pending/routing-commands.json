@@ -11,7 +11,10 @@
     "cmd.routing.tool.add": "New Tool",
     "cmd.routing.tool.copy": "Copy Tool",
     "cmd.routing.tool.delete": "Delete Tool",
-    "cmd.routing.tool.edit": "Edit Tool"
+    "cmd.routing.tool.edit": "Edit Tool",
+    "cmd.routing.toolpath.paths": "Toolpath Paths",
+    "cmd.routing.toolpath.pocket": "Pocket",
+    "cmd.routing.toolpath.profile": "Profile"
   },
   "ar": {
     "cmd.routing.job_setup": "إعداد المهمة",
@@ -25,7 +28,10 @@
     "cmd.routing.tool.add": "أداة جديدة",
     "cmd.routing.tool.copy": "نسخ الأداة",
     "cmd.routing.tool.delete": "حذف الأداة",
-    "cmd.routing.tool.edit": "تحرير الأداة"
+    "cmd.routing.tool.edit": "تحرير الأداة",
+    "cmd.routing.toolpath.paths": "حساب المسارات",
+    "cmd.routing.toolpath.pocket": "تجويف",
+    "cmd.routing.toolpath.profile": "قطع محيطي"
   },
   "he": {
     "cmd.routing.job_setup": "הגדרת עבודה",
@@ -39,7 +45,10 @@
     "cmd.routing.tool.add": "כלי חדש",
     "cmd.routing.tool.copy": "העתקת כלי",
     "cmd.routing.tool.delete": "מחיקת כלי",
-    "cmd.routing.tool.edit": "עריכת כלי"
+    "cmd.routing.tool.edit": "עריכת כלי",
+    "cmd.routing.toolpath.paths": "חישוב מסלולים",
+    "cmd.routing.toolpath.pocket": "חפירה",
+    "cmd.routing.toolpath.profile": "חיתוך היקפי"
   },
   "ja": {
     "cmd.routing.job_setup": "ジョブ設定",
@@ -53,7 +62,10 @@
     "cmd.routing.tool.add": "新しい工具",
     "cmd.routing.tool.copy": "工具をコピー",
     "cmd.routing.tool.delete": "工具を削除",
-    "cmd.routing.tool.edit": "工具を編集"
+    "cmd.routing.tool.edit": "工具を編集",
+    "cmd.routing.toolpath.paths": "経路の計算",
+    "cmd.routing.toolpath.pocket": "ポケット加工",
+    "cmd.routing.toolpath.profile": "輪郭切削"
   },
   "vi": {
     "cmd.routing.job_setup": "Thiết lập công việc",
@@ -67,7 +79,10 @@
     "cmd.routing.tool.add": "Dao mới",
     "cmd.routing.tool.copy": "Sao chép dao",
     "cmd.routing.tool.delete": "Xóa dao",
-    "cmd.routing.tool.edit": "Sửa dao"
+    "cmd.routing.tool.edit": "Sửa dao",
+    "cmd.routing.toolpath.paths": "Tính đường dao",
+    "cmd.routing.toolpath.pocket": "Khoét",
+    "cmd.routing.toolpath.profile": "Cắt biên dạng"
   },
   "zh": {
     "cmd.routing.job_setup": "作业设置",
@@ -81,6 +96,9 @@
     "cmd.routing.tool.add": "新建刀具",
     "cmd.routing.tool.copy": "复制刀具",
     "cmd.routing.tool.delete": "删除刀具",
-    "cmd.routing.tool.edit": "编辑刀具"
+    "cmd.routing.tool.edit": "编辑刀具",
+    "cmd.routing.toolpath.paths": "计算刀具路径",
+    "cmd.routing.toolpath.pocket": "挖槽",
+    "cmd.routing.toolpath.profile": "轮廓切割"
   }
 }

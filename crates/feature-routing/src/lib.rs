@@ -20,6 +20,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
+pub mod compute;
 mod export;
 mod fingerprint;
 mod gcode;
@@ -43,7 +44,7 @@ pub use library::{
 };
 pub use ops::{
     ChamferParams, Direction, DrillParams, EngraveParams, Fill, FluteParams, FluteRamp, INLAY_PLUG_GAP, InlayParams, PocketParams, PocketStyle,
-    PrismParams, ProfileParams, TabShape, ThreadParams, VCarveParams,
+    PrismParams, ProfileParams, Side, TabShape, ThreadParams, VCarveParams,
 };
 pub use relief::{FinishParams, RasterDir, ReliefSource, RoughParams};
 pub use setup::{

@@ -33,7 +33,13 @@ pub enum SourceRef {
     /// the curves bounding its outer loop. An empty pick list is every closed profile of the
     /// sketch, as Carvepath's was. Content-based: it survives the sketch's reordering and edits,
     /// and a curve deleted from it is lost, never retargeted onto another profile.
-    Profiles { sketch: u64, loops: Vec<Vec<String>> },
+    Profiles {
+        sketch: u64,
+        /// Absent reads as empty: every closed profile, as an empty list does (the P4.3 commands
+        /// and their schema take it either way; files have always written it).
+        #[serde(default)]
+        loops: Vec<Vec<String>>,
+    },
     /// Specific sketch curves by id — open lines for Fluting and Quick Engrave. Curve ids survive
     /// solves, parameter edits and splits; deleting the curve loses the id for good.
     Curves { sketch: u64, curves: Vec<String> },

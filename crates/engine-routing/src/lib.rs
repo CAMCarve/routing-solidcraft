@@ -16,6 +16,7 @@
 //! one's tools into the design ([`libraries`]).
 
 pub mod libraries;
+mod toolpaths;
 mod tools;
 
 use std::sync::Arc;
@@ -32,7 +33,7 @@ use solidcraft_engine::schema::routing::{
     LibraryOpened, LibrarySaveParams, LibrarySaved, ListParams, ListResult, MachineSetupParams, MachineSetupResult, MachineSetupState, RoutingDatum,
     RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingJobType, RoutingJobUnits, RoutingModelPosition, RoutingResolution, RoutingSpindleStart,
     RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams,
-    ToolResult, ToolpathEntry,
+    ToolResult, ToolpathEntry, ToolpathPaths, ToolpathPathsParams, ToolpathPocketParams, ToolpathProfileParams, ToolpathSaved,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
 use solidcraft_engine::{EngineError, Result, Session};
@@ -56,6 +57,9 @@ const LIBRARY_SAVE_CONTRACT: TypedContract<LibrarySaveParams> = TypedContract::n
 const LIBRARY_NEW_CONTRACT: TypedContract<LibraryNewParams> = TypedContract::new();
 const LIBRARY_IMPORT_CONTRACT: TypedContract<LibraryImportParams> = TypedContract::new();
 const LIBRARY_LIST_CONTRACT: TypedContract<LibraryListParams> = TypedContract::new();
+const TOOLPATH_PROFILE_CONTRACT: TypedContract<ToolpathProfileParams> = TypedContract::new();
+const TOOLPATH_POCKET_CONTRACT: TypedContract<ToolpathPocketParams> = TypedContract::new();
+const TOOLPATH_PATHS_CONTRACT: TypedContract<ToolpathPathsParams> = TypedContract::new();
 
 pub static COMMANDS: &[CommandSpec] = &[
     CommandSpec::new(JOB_SETUP, "Job Setup", solidcraft_engine::checked!("routing.job_setup", run_job_setup))
@@ -91,6 +95,38 @@ pub static COMMANDS: &[CommandSpec] = &[
             "no parameters -> toolpaths: [{id, name, kind (an object tagged with type), sources (count), state \
                  (up_to_date|stale|never_computed|needs_attention), why?}] in cutting order; empty when the design has no routing job yet; \
                  tools: the design's tools (as routing.tool.add returns them); library: the tool library they came from, or null",
+        )
+        .read_only(),
+    CommandSpec::new(toolpaths::PROFILE, "Profile", solidcraft_engine::checked!("routing.toolpath.profile", toolpaths::run_profile))
+        .contract(&TOOLPATH_PROFILE_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "a profile toolpath, created or updated -> toolpath (its id, name, kind as held, sources (count), state, why?); \
+             id? (update the toolpath it names; absent: create), name? (create: default the next free \"Profile N\"; update: no \
+             other toolpath's), tool (create: required, a design tool's id, name or number on the job's machine; update: keeps \
+             the toolpath's when absent), sources (create: required, at least one `profiles` source; update: keeps when absent); \
+             kind fields, each writing only the one given: depth? (mm > 0), side? (outside|inside|on), direction? \
+             (climb|conventional), allowance? (mm, negative cuts into the part), ramp_angle_deg? (degrees; 0: plunge), tabs? \
+             (count >= 0), tab_spacing? (mm >= 0), tab_shape? (flat|ramped), tab_avoid_corners?, tab_length? (mm > 0), \
+             tab_thickness? (mm > 0), final_pass? (mm >= 0), step? (mm > 0); the model's own checks before anything is saved, \
+             a refusal leaving the design unchanged",
+        ),
+    CommandSpec::new(toolpaths::POCKET, "Pocket", solidcraft_engine::checked!("routing.toolpath.pocket", toolpaths::run_pocket))
+        .contract(&TOOLPATH_POCKET_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "a pocket toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); the same create/update \
+             shape, the pocket's kind fields: depth? (mm > 0), style? (offset|raster), raster_angle_deg? (degrees), \
+             allowance? (mm), ramp_angle_deg? (degrees; 0: plunge), final_pass? (mm >= 0), step? (mm > 0)",
+        ),
+    CommandSpec::new(toolpaths::PATHS, "Toolpath Paths", solidcraft_engine::checked!("routing.toolpath.paths", toolpaths::run_paths))
+        .contract(&TOOLPATH_PATHS_CONTRACT)
+        .output(output_schema_for::<ToolpathPaths>)
+        .params(
+            "toolpath (the toolpath's id or name) -> toolpath, name, ops: [{name, tool, tool_kind, diameter, passes: [{moves: \
+             [{to: [x, y, z], rapid}]}], dwell_s, warnings}], deepest (mm below Z0), cut_length (mm), checks; computed now \
+             from the toolpath's sources in the sketch's own coordinates (Z0 on the material's top face); nothing is saved, \
+             the design is unchanged after the call; refused when a source is not found or the kind is not computed yet",
         )
         .read_only(),
     CommandSpec::new(tools::ADD, "New Tool", solidcraft_engine::checked!("routing.tool.add", tools::run_add))
