@@ -2805,3 +2805,85 @@ fn a_sketch_is_cut_where_it_lies_seen_from_above() {
     let why = profile_on(json!("XZ")).unwrap_err();
     assert!(why.contains("not parallel to the XY plane"), "{why}");
 }
+
+/// Duplicate copies a toolpath right after it, under the next free name of its kind: the same
+/// kind, parameters, sources and side, turned on, up to date when the original's result is kept;
+/// one undo removes it; a name given is checked as any other.
+#[test]
+fn duplicate_copies_a_toolpath_right_after_it() {
+    let (mut s, sketch) = routed_session();
+    run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "job_type": "double_sided"}));
+    let first = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 4.5, "material_side": 2}));
+    run(&mut s, "routing.toolpath.pocket", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 2.0}));
+    run(&mut s, "routing.toolpath.enable", json!({"toolpath": first["toolpath"]["id"], "enabled": false}));
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    let before = s.doc.to_json();
+
+    let copy = run(&mut s, "routing.toolpath.duplicate", json!({"toolpath": "Profile 1"}));
+    let names = |s: &mut Session| -> Vec<String> {
+        run(s, "routing.list", json!({}))["toolpaths"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_string()).collect()
+    };
+    assert_eq!(names(&mut s), ["Profile 1", "Profile 2", "Pocket 1"], "right after the original, the next free name of its kind");
+    let t = &copy["toolpath"];
+    assert_eq!((t["enabled"].clone(), t["material_side"].clone(), t["state"].clone()), (json!(true), json!(2), json!("up_to_date")), "{copy}");
+    let id = t["id"].as_u64().unwrap();
+    assert_ne!(Some(id), first["toolpath"]["id"].as_u64());
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": "Profile 2"}));
+    let (.., z0, _) = extents(&paths["ops"][0]);
+    assert!((z0 + 4.5).abs() < 1e-9, "the same depth: {z0}");
+
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc.to_json(), before, "one undo step");
+
+    let named = run(&mut s, "routing.toolpath.duplicate", json!({"toolpath": "Pocket 1", "name": "Second pocket"}));
+    assert_eq!(named["toolpath"]["name"], "Second pocket");
+    for bad in [
+        json!({"toolpath": "Pocket 1", "name": "profile 1"}),
+        json!({"toolpath": "Pocket 1", "name": ""}),
+        json!({"toolpath": "nothing"}),
+        json!({}),
+        json!({"toolpath": "Pocket 1", "extra": 1}),
+        json!({"toolpath": 1.5}),
+        json!({"toolpath": "Pocket 1", "name": 7}),
+    ] {
+        let before = s.doc.to_json();
+        refuse(&mut s, "routing.toolpath.duplicate", bad);
+        assert_eq!(s.doc.to_json(), before, "a refusal changes nothing");
+    }
+}
+
+/// A rectangle drawn on a face-down plane at the same place as one drawn on XY cuts the same on
+/// side 2 (DECISIONS, 2026-12-13, the #31 review's finding 1): the sketch is placed where it lies
+/// seen from above, then turned over with the sheet, so both programs are the same — the same Y
+/// mirrored about the sheet's middle, the same direction round.
+#[test]
+fn a_face_down_sketch_on_side_2_cuts_as_the_same_drawing_on_xy() {
+    let program = |plane: Value, p0: [f64; 2], p1: [f64; 2]| {
+        let mut s = crate::session();
+        run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "job_type": "double_sided"}));
+        run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 3.175, "pass_depth": 3.0}));
+        let sketch = run(&mut s, "sketch.create", json!({"plane": plane, "name": "Part"}))["sketch"].as_u64().unwrap();
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": p0, "p1": p1}));
+        run(&mut s, "sketch.finish", json!({}));
+        run(
+            &mut s,
+            "routing.toolpath.profile",
+            json!({"name": "Bottom", "tool": "Bit", "sources": all_profiles(sketch), "depth": 3.0, "ramp_angle_deg": 0.0, "material_side": 2}),
+        );
+        let r = run(&mut s, "routing.export_gcode", json!({}));
+        g1_points(&file_gcode(&r, "side 2 - "))
+    };
+    // On XY: x 10..50, y 10..20. Facing down (sketch y along world −Y): sketch y −20..−10 is world
+    // y 10..20, the same rectangle.
+    let flat = program(json!("XY"), [10.0, 10.0], [50.0, 20.0]);
+    let down = program(json!({"origin": [0, 0, 0], "x_dir": [1, 0, 0], "y_dir": [0, -1, 0]}), [10.0, -20.0], [50.0, -10.0]);
+    let cuts = |pts: &[[f64; 3]]| pts.iter().filter(|p| p[2] < -2.9).copied().collect::<Vec<_>>();
+    let (flat, down) = (cuts(&flat), cuts(&down));
+    let span = |pts: &[[f64; 3]], i: usize| pts.iter().map(|p| p[i]).fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    let r = 3.175 / 2.0;
+    let (y0, y1) = span(&down, 1);
+    assert!((y0 - (30.0 - r)).abs() < 1e-3 && (y1 - (40.0 + r)).abs() < 1e-3, "turned over about Y 25: {y0}..{y1}");
+    assert_eq!((span(&flat, 0), span(&flat, 1)), (span(&down, 0), span(&down, 1)), "the same place");
+    let (t1, t2) = (turning(&flat), turning(&down));
+    assert!(t1.abs() > 1.0 && t1.signum() == t2.signum(), "the same direction: {t1} and {t2}");
+}

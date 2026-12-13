@@ -358,6 +358,7 @@ routing_tool_copy	false
 routing_tool_delete	false
 routing_tool_edit	false
 routing_toolpath_delete	false
+routing_toolpath_duplicate	false
 routing_toolpath_enable	false
 routing_toolpath_move	false
 routing_toolpath_paths	false
