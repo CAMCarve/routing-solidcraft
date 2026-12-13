@@ -157,38 +157,47 @@ impl Default for PocketSpec {
     }
 }
 
+impl PocketSpec {
+    /// The spec's checks, apart from the operation (P4.3): a command validates before it saves,
+    /// the operation validates again on every call. Upstream's checks, in upstream's order; the
+    /// negated comparisons are upstream's, because `!(x > tol)` refuses NaN too (`x <= tol` would
+    /// not), as in solidcore-kernel's sheet.rs.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    pub fn validate(&self) -> Result<(), PocketError> {
+        // Upstream called `p.tool.validate("pocket")` first, and so does this; the tool-kind
+        // checks stay with the feature crate's tool (P2.1).
+        self.tool.validate("pocket").map_err(PocketError::Tool)?;
+        if !(self.depth > 0.0) {
+            return Err(PocketError::DepthNotPositive);
+        }
+        if !(self.final_pass >= 0.0) {
+            return Err(PocketError::FinalPassNegative);
+        }
+        if self.final_pass > 0.0 && self.final_pass >= self.tool.radius() {
+            return Err(PocketError::FinalPassTooWide);
+        }
+        // The two checks upstream had none of: the allowance and the step feed the offset. A
+        // non-finite distance has no offset (`inset` gives no loops for a non-finite distance, where
+        // cavalier's index panicked in a dev build and cut nothing in a release one), and a step of 0
+        // or less leaves every offset arc a single chord inside it, so the cut goes into the part at
+        // every corner (the re-review's probe, a 40 mm square with the default tool: the closest tool
+        // centre 1.1225 mm from the part instead of 1.5875); upstream divided by the step and hung.
+        if !self.allowance.is_finite() {
+            return Err(PocketError::AllowanceNotFinite);
+        }
+        if !(self.step > 0.0 && self.step.is_finite()) {
+            return Err(PocketError::StepNotPositive);
+        }
+        Ok(())
+    }
+}
+
 /// Pocket the regions: each is cleared to full depth before the next; within one, depth by
 /// depth. The floor is cleared concentrically or by raster, then the walls lapped at full depth
 /// when a final pass was asked for. The result is the passes' points; a pocket never warns
 /// (upstream's `Operation.warnings` was empty for it).
-// The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
-// would not), as in solidcore-kernel's sheet.rs.
-#[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn pocket(regions: &[Region], p: &PocketSpec) -> Result<Toolpath, PocketError> {
-    // Upstream called `p.tool.validate("pocket")` first, and so does this; the tool-kind
-    // checks stay with the feature crate's tool (P2.1).
-    p.tool.validate("pocket").map_err(PocketError::Tool)?;
-    if !(p.depth > 0.0) {
-        return Err(PocketError::DepthNotPositive);
-    }
-    if !(p.final_pass >= 0.0) {
-        return Err(PocketError::FinalPassNegative);
-    }
-    if p.final_pass > 0.0 && p.final_pass >= p.tool.radius() {
-        return Err(PocketError::FinalPassTooWide);
-    }
-    // The two checks upstream had none of: the allowance and the step feed the offset. A
-    // non-finite distance has no offset (`inset` gives no loops for a non-finite distance, where
-    // cavalier's index panicked in a dev build and cut nothing in a release one), and a step of 0
-    // or less leaves every offset arc a single chord inside it, so the cut goes into the part at
-    // every corner (the re-review's probe, a 40 mm square with the default tool: the closest tool
-    // centre 1.1225 mm from the part instead of 1.5875); upstream divided by the step and hung.
-    if !p.allowance.is_finite() {
-        return Err(PocketError::AllowanceNotFinite);
-    }
-    if !(p.step > 0.0 && p.step.is_finite()) {
-        return Err(PocketError::StepNotPositive);
-    }
+    p.validate()?;
     let r = p.tool.radius();
     // With a final pass the clearing stops that much short of the walls.
     let clear = p.allowance + p.final_pass;
