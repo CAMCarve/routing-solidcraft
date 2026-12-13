@@ -359,6 +359,7 @@ fn a_sketch_that_does_not_solve_makes_its_source_failed() {
 fn a_toolpath_works_out_its_sources_in_order() {
     let (doc, sketch) = two_circles();
     let toolpath = ToolpathDef {
+        enabled: true,
         id: ToolpathId(1),
         name: "Profile 1".into(),
         sources: vec![
@@ -379,6 +380,13 @@ fn a_toolpath_works_out_its_sources_in_order() {
         other => panic!("{other:?}"),
     }
     // A toolpath with no sources works out to no statuses.
-    let bare = ToolpathDef { id: ToolpathId(2), name: "Bare".into(), sources: vec![], inputs: None, kind: Kind::Profile(ProfileParams::default()) };
+    let bare = ToolpathDef {
+        enabled: true,
+        id: ToolpathId(2),
+        name: "Bare".into(),
+        sources: vec![],
+        inputs: None,
+        kind: Kind::Profile(ProfileParams::default()),
+    };
     assert!(source_statuses(&doc, &model.state(), &bare).is_empty());
 }

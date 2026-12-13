@@ -511,6 +511,7 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
     let existing_sources = existing.as_ref().map(|t| t.sources.clone());
     let existing_inputs = existing.as_ref().and_then(|t| t.inputs.clone());
     let def = ToolpathDef {
+        enabled: true,
         id: new_id,
         name: name.or(existing_name).unwrap_or_default(),
         sources: sources.or(existing_sources).unwrap_or_default(),
@@ -900,6 +901,7 @@ pub(crate) fn entry_of(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Toolp
         sources: tp.sources.len(),
         state,
         why,
+        enabled: tp.enabled,
     })
 }
 

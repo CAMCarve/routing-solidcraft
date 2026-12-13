@@ -103,6 +103,7 @@ mod tests {
     fn every_kind() -> Vec<ToolpathDef> {
         vec![
             ToolpathDef {
+                enabled: true,
                 id: ToolpathId(1),
                 name: "Profile 1".into(),
                 sources: vec![],
@@ -110,6 +111,7 @@ mod tests {
                 kind: Kind::Profile(ProfileParams { depth: 6.0, ..Default::default() }),
             },
             ToolpathDef {
+                enabled: true,
                 id: ToolpathId(2),
                 name: "Pocket 2".into(),
                 sources: vec![],
@@ -117,6 +119,7 @@ mod tests {
                 kind: Kind::Pocket(PocketParams { depth: 4.0, ..Default::default() }),
             },
             ToolpathDef {
+                enabled: true,
                 id: ToolpathId(3),
                 name: "Drill 3".into(),
                 sources: vec![],
@@ -124,6 +127,7 @@ mod tests {
                 kind: Kind::Drill(DrillParams { depth: 8.0, ..Default::default() }),
             },
             ToolpathDef {
+                enabled: true,
                 id: ToolpathId(4),
                 name: "Chamfer 4".into(),
                 sources: vec![],
@@ -131,6 +135,7 @@ mod tests {
                 kind: Kind::Chamfer(ChamferParams { width: 2.0, ..Default::default() }),
             },
             ToolpathDef {
+                enabled: true,
                 id: ToolpathId(5),
                 name: "Inlay 5".into(),
                 sources: vec![],
@@ -144,6 +149,7 @@ mod tests {
                 },
             },
             ToolpathDef {
+                enabled: true,
                 id: ToolpathId(6),
                 name: "Quick engrave 6".into(),
                 sources: vec![],
@@ -151,6 +157,7 @@ mod tests {
                 kind: Kind::QuickEngrave(EngraveParams { depth: 0.2, ..Default::default() }),
             },
             ToolpathDef {
+                enabled: true,
                 id: ToolpathId(7),
                 name: "Fluting 7".into(),
                 sources: vec![],
@@ -158,6 +165,7 @@ mod tests {
                 kind: Kind::Fluting(FluteParams { depth: 1.5, ..Default::default() }),
             },
             ToolpathDef {
+                enabled: true,
                 id: ToolpathId(8),
                 name: "Prism 8".into(),
                 sources: vec![],
@@ -165,6 +173,7 @@ mod tests {
                 kind: Kind::Prism(PrismParams { height: 3.0, ..Default::default() }),
             },
             ToolpathDef {
+                enabled: true,
                 id: ToolpathId(9),
                 name: "Thread mill 9".into(),
                 sources: vec![],
@@ -172,6 +181,7 @@ mod tests {
                 kind: Kind::ThreadMill(ThreadParams::default()),
             },
             ToolpathDef {
+                enabled: true,
                 id: ToolpathId(10),
                 name: "V-carve 10".into(),
                 sources: vec![],
@@ -179,6 +189,7 @@ mod tests {
                 kind: Kind::Vcarve { params: VCarveParams::default(), v_tool: Tool { diameter: 9.525, ..Default::default() }, clear_tool: None },
             },
             ToolpathDef {
+                enabled: true,
                 id: ToolpathId(11),
                 name: "Roughing 11".into(),
                 sources: vec![],
@@ -186,6 +197,7 @@ mod tests {
                 kind: Kind::Roughing3d(RoughParams { allowance: 0.5, ..Default::default() }),
             },
             ToolpathDef {
+                enabled: true,
                 id: ToolpathId(12),
                 name: "Finishing 12".into(),
                 sources: vec![],
@@ -193,6 +205,7 @@ mod tests {
                 kind: Kind::Finishing3d(FinishParams::default()),
             },
             ToolpathDef {
+                enabled: true,
                 id: ToolpathId(13),
                 name: "PhotoV-carve 13".into(),
                 sources: vec![],
@@ -259,6 +272,7 @@ mod tests {
             job: Job {
                 toolpaths: vec![
                     ToolpathDef {
+                        enabled: true,
                         id: ToolpathId(7),
                         name: "First".into(),
                         sources: vec![],
@@ -266,13 +280,21 @@ mod tests {
                         kind: Kind::Profile(ProfileParams::default()),
                     },
                     ToolpathDef {
+                        enabled: true,
                         id: ToolpathId(3),
                         name: "Second".into(),
                         sources: vec![],
                         inputs: None,
                         kind: Kind::Pocket(PocketParams::default()),
                     },
-                    ToolpathDef { id: ToolpathId(7), name: "Third".into(), sources: vec![], inputs: None, kind: Kind::Drill(DrillParams::default()) },
+                    ToolpathDef {
+                        enabled: true,
+                        id: ToolpathId(7),
+                        name: "Third".into(),
+                        sources: vec![],
+                        inputs: None,
+                        kind: Kind::Drill(DrillParams::default()),
+                    },
                 ],
             },
             ..Default::default()
@@ -314,6 +336,7 @@ mod tests {
             job: Job {
                 toolpaths: (0..=MAX_TOOLPATHS)
                     .map(|i| ToolpathDef {
+                        enabled: true,
                         id: ToolpathId(i as u64 + 1),
                         name: format!("Toolpath {}", i + 1),
                         sources: vec![],
@@ -419,6 +442,7 @@ mod tests {
         doc.routing = Some(RoutingJob {
             job: Job {
                 toolpaths: vec![ToolpathDef {
+                    enabled: true,
                     id: ToolpathId(1),
                     name: "Profile 1".into(),
                     sources: vec![SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into(); MAX_CURVES_PER_LOOP + 1]] }],
@@ -491,6 +515,7 @@ mod tests {
             job: Job {
                 toolpaths: vec![
                     ToolpathDef {
+                        enabled: true,
                         id: ToolpathId(7),
                         name: "First".into(),
                         sources: vec![],
@@ -498,6 +523,7 @@ mod tests {
                         kind: Kind::Profile(ProfileParams::default()),
                     },
                     ToolpathDef {
+                        enabled: true,
                         id: ToolpathId(3),
                         name: "Second".into(),
                         sources: vec![],
@@ -505,6 +531,7 @@ mod tests {
                         kind: Kind::Pocket(PocketParams::default()),
                     },
                     ToolpathDef {
+                        enabled: true,
                         id: ToolpathId(7),
                         name: "Third".into(),
                         sources: vec![],

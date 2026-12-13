@@ -355,6 +355,7 @@ fn hostile_params_never_panic() {
 fn list_reports_toolpaths_in_order_with_their_state() {
     let setup = Setup { material_name: Some("MDF".into()), ..Default::default() };
     let mk = |id: u64, name: &str, sources: Vec<SourceRef>| ToolpathDef {
+        enabled: true,
         id: ToolpathId(id),
         name: name.into(),
         sources,
@@ -1276,6 +1277,7 @@ fn toolpath_sources_are_checked_before_anything_is_saved() {
     {
         let doc = Arc::make_mut(&mut s.doc);
         doc.routing.as_mut().unwrap().job.toolpaths.push(ToolpathDef {
+            enabled: true,
             id: ToolpathId(78),
             name: "Ghost".into(),
             sources: vec![SourceRef::Profiles { sketch: 999999, loops: vec![] }],
@@ -1293,6 +1295,7 @@ fn toolpath_sources_are_checked_before_anything_is_saved() {
     {
         let doc = Arc::make_mut(&mut s.doc);
         doc.routing.as_mut().unwrap().job.toolpaths.push(ToolpathDef {
+            enabled: true,
             id: ToolpathId(77),
             name: "Rough".into(),
             sources: vec![SourceRef::Profiles { sketch, loops: vec![] }],
@@ -1405,6 +1408,7 @@ fn a_job_refuses_toolpaths_past_the_most_it_keeps() {
         let routing = doc.routing.as_mut().unwrap();
         for k in 0..MAX_TOOLPATHS {
             routing.job.toolpaths.push(ToolpathDef {
+                enabled: true,
                 id: ToolpathId((k + 1) as u64),
                 name: format!("Filled {}", k + 1),
                 sources: vec![],
@@ -2114,6 +2118,7 @@ fn regenerate_skips_a_toolpath_whose_source_needs_attention() {
     {
         let doc = Arc::make_mut(&mut s.doc);
         doc.routing.as_mut().unwrap().job.toolpaths.push(ToolpathDef {
+            enabled: true,
             id: ToolpathId(78),
             name: "Ghost".into(),
             sources: vec![SourceRef::Profiles { sketch: 999999, loops: vec![] }],
@@ -2277,5 +2282,52 @@ fn hostile_vcarve_and_inlay_params_never_panic() {
             obj.entry("sources").or_insert(all_profiles(rect));
             refuse(&mut s, cmd, q);
         }
+    }
+}
+
+#[test]
+fn an_off_toolpath_stays_in_the_design_and_out_of_the_export() {
+    let mut s = export_session();
+    let saved_on = s.doc.to_json();
+    let r = run(&mut s, "routing.toolpath.enable", json!({"toolpath": "Hole", "enabled": false}));
+    assert_eq!(r["toolpath"]["enabled"], false);
+    assert!(s.doc.to_json().contains("\"enabled\": false") || s.doc.to_json().contains("\"enabled\":false"), "saved when off");
+    let list = run(&mut s, "routing.list", json!({}));
+    let enabled: Vec<bool> = list["toolpaths"].as_array().unwrap().iter().map(|t| t["enabled"].as_bool().unwrap()).collect();
+    assert_eq!(enabled, [true, false], "still listed, in its place");
+    // The export takes the toolpaths that are on: the profile's file alone.
+    let out = run(&mut s, "routing.export_gcode", json!({}));
+    let names: Vec<&str> = out["files"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+    assert!(out["files"][0]["holds"].as_str().unwrap().contains("Outline"), "{out}");
+    // Naming it is refused rather than exported against the choice.
+    refuse(&mut s, "routing.export_gcode", json!({"toolpaths": ["Hole"]}));
+    // On again, the design saves the bytes it saved before it was turned off.
+    run(&mut s, "routing.toolpath.enable", json!({"toolpath": "Hole", "enabled": true}));
+    assert_eq!(s.doc.to_json(), saved_on, "on: the field is not saved");
+    // Each change is one undo step.
+    run(&mut s, "edit.undo", json!({}));
+    let list = run(&mut s, "routing.list", json!({}));
+    assert_eq!(list["toolpaths"][1]["enabled"], false);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc.to_json(), saved_on);
+}
+
+#[test]
+fn hostile_enable_params_never_panic() {
+    let mut s = crate::session();
+    refuse(&mut s, "routing.toolpath.enable", json!({"toolpath": "Hole", "enabled": false}));
+    let mut s = export_session();
+    for p in [
+        json!({}),
+        json!({"toolpath": "Hole"}),
+        json!({"enabled": false}),
+        json!({"toolpath": "Missing", "enabled": false}),
+        json!({"toolpath": "Hole", "enabled": "no"}),
+        json!({"toolpath": "Hole", "enabled": 0}),
+        json!({"toolpath": 1.5, "enabled": false}),
+        json!({"toolpath": "Hole", "enabled": false, "bogus": 1}),
+    ] {
+        refuse(&mut s, "routing.toolpath.enable", p);
     }
 }

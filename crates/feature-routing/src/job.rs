@@ -226,8 +226,21 @@ pub struct ToolpathDef {
     /// skipped when None, so a design with no computed toolpaths saves the same bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<Fingerprint>,
+    /// Off, the toolpath stays in the design and computes as before, but the export leaves it out
+    /// (plan §5.1). Saved only when off, so a design with every toolpath on saves the same bytes.
+    #[serde(default = "on", skip_serializing_if = "is_on")]
+    pub enabled: bool,
     #[serde(flatten)]
     pub kind: Kind,
+}
+
+fn on() -> bool {
+    true
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde's `skip_serializing_if` passes a reference
+fn is_on(enabled: &bool) -> bool {
+    *enabled
 }
 
 /// The job's toolpaths, in cutting order.
@@ -295,7 +308,7 @@ mod tests {
     use super::*;
 
     fn def(id: u64, name: &str, kind: Kind) -> ToolpathDef {
-        ToolpathDef { id: ToolpathId(id), name: name.into(), sources: vec![], inputs: None, kind }
+        ToolpathDef { enabled: true, id: ToolpathId(id), name: name.into(), sources: vec![], inputs: None, kind }
     }
 
     #[test]
