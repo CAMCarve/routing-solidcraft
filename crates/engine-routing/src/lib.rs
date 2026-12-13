@@ -36,8 +36,9 @@ use solidcraft_engine::schema::routing::{
     LibraryOpened, LibrarySaveParams, LibrarySaved, ListParams, ListResult, MachineSetupParams, MachineSetupResult, MachineSetupState, RoutingDatum,
     RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingJobType, RoutingJobUnits, RoutingModelPosition, RoutingResolution, RoutingSpindleStart,
     RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams,
-    ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry, ToolpathFlutingParams, ToolpathPaths, ToolpathPathsParams,
-    ToolpathPocketParams, ToolpathPrismParams, ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathSaved, ToolpathThreadMillParams,
+    ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry, ToolpathFlutingParams, ToolpathInlayParams, ToolpathPaths,
+    ToolpathPathsParams, ToolpathPocketParams, ToolpathPrismParams, ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathSaved,
+    ToolpathThreadMillParams, ToolpathVcarveParams,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
 use solidcraft_engine::{EngineError, Result, Session};
@@ -72,6 +73,8 @@ const EXPORT_GCODE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::E
 const TOOLPATH_DRILL_CONTRACT: TypedContract<ToolpathDrillParams> = TypedContract::new();
 const TOOLPATH_THREAD_MILL_CONTRACT: TypedContract<ToolpathThreadMillParams> = TypedContract::new();
 const TOOLPATH_CHAMFER_CONTRACT: TypedContract<ToolpathChamferParams> = TypedContract::new();
+const TOOLPATH_VCARVE_CONTRACT: TypedContract<ToolpathVcarveParams> = TypedContract::new();
+const TOOLPATH_INLAY_CONTRACT: TypedContract<ToolpathInlayParams> = TypedContract::new();
 const TOOLPATH_PRISM_CONTRACT: TypedContract<ToolpathPrismParams> = TypedContract::new();
 const TOOLPATH_QUICK_ENGRAVE_CONTRACT: TypedContract<ToolpathQuickEngraveParams> = TypedContract::new();
 const TOOLPATH_FLUTING_CONTRACT: TypedContract<ToolpathFlutingParams> = TypedContract::new();
@@ -163,6 +166,24 @@ pub static COMMANDS: &[CommandSpec] = &[
             "a chamfer toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); `profiles` sources, a \
              V-bit; kind fields: width? (mm, more than the V-bit's tip radius), side? (outside|inside), direction? \
              (climb|conventional), step? (mm >= 0.01); at most 1,000 passes of the V-bit's pass depth",
+        ),
+    CommandSpec::new(toolpaths::VCARVE, "V-Carve", solidcraft_engine::checked!("routing.toolpath.vcarve", toolpaths::run_vcarve))
+        .contract(&TOOLPATH_VCARVE_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "a V-carve toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); `profiles` sources, a \
+             V-bit (its angle is the carve's); kind fields: max_depth? (mm > 0), clear_tool? (a design end mill or bull nose \
+             clearing the capped floor; null: none), stepover? (0.05..0.95), stepdown? (mm >= 0; 0: one layer), floor_ridge? \
+             (mm >= 0), ramp_angle_deg? (0..45), step? (mm >= 0.01); at most 1,000 layers or floor passes",
+        ),
+    CommandSpec::new(toolpaths::INLAY, "V-Carve Inlay", solidcraft_engine::checked!("routing.toolpath.inlay", toolpaths::run_inlay))
+        .contract(&TOOLPATH_INLAY_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "a V-carve inlay toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); `profiles` sources, a \
+             V-bit; kind fields: pocket_depth? (mm > start_depth), start_depth? (mm >= 0), male_depth? (mm > 0), margin? (mm >= \
+             0), part? (both|female|male; a plug needs clear_tool), and the V-carve's clear_tool?, stepover?, stepdown?, \
+             floor_ridge?, ramp_angle_deg?, step?",
         ),
     CommandSpec::new(toolpaths::PRISM, "Prism", solidcraft_engine::checked!("routing.toolpath.prism", toolpaths::run_prism))
         .contract(&TOOLPATH_PRISM_CONTRACT)

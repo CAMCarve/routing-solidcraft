@@ -134,6 +134,23 @@ impl VCarveSpec {
         }
         Ok(())
     }
+
+    /// How many extra V-bit floor passes [`vcarve_regions`] makes at most per floor: offsets
+    /// `2 · floor_ridge · tan(half angle)` apart across the flat tool's radius, the floor it
+    /// can't reach (offset k while k · spacing < radius, so at most radius / spacing). 0 without a flat tool or a ridge; saturates at `usize::MAX`, so a caller can
+    /// bound the work before computing.
+    pub fn floor_passes(&self) -> usize {
+        if !(self.floor_ridge > 0.0 && self.flat_tool_diameter > 0.0) {
+            return 0;
+        }
+        let spacing = 2.0 * self.floor_ridge * det::tan(self.bit_angle_deg.to_radians() / 2.0);
+        let passes = (self.flat_tool_diameter / 2.0 / spacing).floor();
+        if passes.is_finite() && passes >= 0.0 && passes < usize::MAX as f64 {
+            passes as usize
+        } else {
+            usize::MAX
+        }
+    }
 }
 
 /// Why [`vcarve_regions`] refused its parameters: upstream's `validate` messages, verbatim,
@@ -988,5 +1005,40 @@ mod tests {
         }
         .validate()
         .unwrap();
+    }
+
+    #[test]
+    fn floor_passes_count_the_offsets_across_the_flat_tools_radius() {
+        // A 90° bit: tan 45° = 1, so 0.1 mm ridges are 0.2 mm apart, at most 15 of them across
+        // a Ø6 tool's 3 mm radius. The default 60° bit: 0.2 · tan 30° = 0.11547 mm apart,
+        // 3 / 0.11547 = 25.98, so 25.
+        let spec = |angle: f64, ridge: f64, flat: f64| VCarveSpec {
+            bit_angle_deg: angle,
+            floor_ridge: ridge,
+            flat_tool_diameter: flat,
+            ..VCarveSpec::default()
+        };
+        assert_eq!(spec(90.0, 0.1, 6.0).floor_passes(), 15);
+        assert_eq!(spec(60.0, 0.1, 6.0).floor_passes(), 25);
+        assert_eq!(
+            spec(60.0, 0.0, 6.0).floor_passes(),
+            0,
+            "no ridge: no floor passes"
+        );
+        assert_eq!(
+            spec(60.0, 0.1, 0.0).floor_passes(),
+            0,
+            "no flat tool: no floor"
+        );
+        assert_eq!(
+            spec(60.0, 1e-300, 6.0).floor_passes(),
+            usize::MAX,
+            "saturates"
+        );
+        assert_eq!(
+            spec(60.0, f64::MIN_POSITIVE * 1e-10, 6.0).floor_passes(),
+            usize::MAX,
+            "a zero spacing saturates"
+        );
     }
 }

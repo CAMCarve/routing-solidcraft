@@ -26,13 +26,14 @@ use solidcraft_doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_s
 use solidcraft_doc::routing_follow::{SourceStatus, source_status};
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{
-    ComputedMove, ComputedOp, ComputedPass, RoutingDirection, RoutingFill, RoutingFluteRamp, RoutingPocketStyle, RoutingSide, RoutingSourceRef,
-    RoutingTabShape, RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
+    ComputedMove, ComputedOp, ComputedPass, RoutingDirection, RoutingFill, RoutingFluteRamp, RoutingInlayPart, RoutingPocketStyle, RoutingSide,
+    RoutingSourceRef, RoutingTabShape, RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{Geometry, Needs, check, compute, needs};
 use solidcraft_feature_routing::{
-    Direction, Fill, FluteRamp, Job, Kind, Op, PocketStyle, Side, SourceRef, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
+    Direction, Fill, FluteRamp, InlayPart, Job, Kind, Op, PocketStyle, Side, SourceRef, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef,
+    ToolpathId,
 };
 use solidcraft_sketch::profile_by_curves;
 
@@ -45,6 +46,8 @@ pub(crate) const PATHS: &str = "routing.toolpath.paths";
 pub(crate) const DRILL: &str = "routing.toolpath.drill";
 pub(crate) const THREAD_MILL: &str = "routing.toolpath.thread_mill";
 pub(crate) const CHAMFER: &str = "routing.toolpath.chamfer";
+pub(crate) const VCARVE: &str = "routing.toolpath.vcarve";
+pub(crate) const INLAY: &str = "routing.toolpath.inlay";
 pub(crate) const PRISM: &str = "routing.toolpath.prism";
 pub(crate) const QUICK_ENGRAVE: &str = "routing.toolpath.quick_engrave";
 pub(crate) const FLUTING: &str = "routing.toolpath.fluting";
@@ -96,6 +99,9 @@ const DRILL_KEYS: &[&str] = &["depth", "peck", "full_retract", "dwell_s", "min_d
 const THREAD_MILL_KEYS: &[&str] =
     &["pitch", "length", "internal", "right_hand", "major_diameter", "thread_depth", "radial_passes", "min_diameter", "max_diameter"];
 const CHAMFER_KEYS: &[&str] = &["width", "side", "direction", "step"];
+const VCARVE_KEYS: &[&str] = &["max_depth", "clear_tool", "stepover", "stepdown", "floor_ridge", "ramp_angle_deg", "step"];
+const INLAY_KEYS: &[&str] =
+    &["pocket_depth", "start_depth", "male_depth", "margin", "part", "clear_tool", "stepover", "stepdown", "floor_ridge", "ramp_angle_deg", "step"];
 const PRISM_KEYS: &[&str] = &["height", "direction", "step"];
 const QUICK_ENGRAVE_KEYS: &[&str] = &["depth", "fill", "fill_stepover", "raster_angle_deg", "step"];
 const FLUTING_KEYS: &[&str] = &["depth", "ramp", "ramp_length", "smooth", "step"];
@@ -131,6 +137,39 @@ pub(crate) fn run_thread_mill(s: &mut Session, p: &Value) -> Result<Value> {
 pub(crate) fn run_chamfer(s: &mut Session, p: &Value) -> Result<Value> {
     reject_unknown(p, CHAMFER, CHAMFER_KEYS)?;
     toolpath_write(s, p, CHAMFER, Kind::Chamfer(Default::default()), chamfer_fields)
+}
+
+pub(crate) fn run_vcarve(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown(p, VCARVE, VCARVE_KEYS)?;
+    let clear = clear_tool_given(s, p, VCARVE)?;
+    let fresh = Kind::Vcarve { params: Default::default(), v_tool: Tool::default(), clear_tool: None };
+    toolpath_write(s, p, VCARVE, fresh, |kind, p, cmd| vcarve_fields(kind, p, cmd, clear))
+}
+
+pub(crate) fn run_inlay(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown(p, INLAY, INLAY_KEYS)?;
+    let clear = clear_tool_given(s, p, INLAY)?;
+    let fresh =
+        Kind::Inlay { inlay: Default::default(), params: Default::default(), v_tool: Tool::default(), clear_tool: None, part: InlayPart::default() };
+    toolpath_write(s, p, INLAY, fresh, |kind, p, cmd| vcarve_fields(kind, p, cmd, clear))
+}
+
+/// A V-carve's or an inlay's clearing tool as the call gives it: absent, the toolpath keeps its
+/// own (`None`); null, it cuts with the V-bit alone (`Some(None)`); a design tool's id, name or
+/// number on the job's machine, that flat end mill (or bull nose) with the job's cutting data.
+fn clear_tool_given(s: &Session, p: &Value, cmd: &str) -> Result<Option<Option<Tool>>> {
+    match p.get("clear_tool") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(Value::String(key)) => {
+            let tool = picked_tool(&snapshot(s), key.trim(), &JobPair::of(s), cmd)?;
+            if !matches!(tool.kind, ToolKind::EndMill | ToolKind::BullNose) {
+                return Err(bad(cmd, format!("{} is a {}; the clearing tool is an end mill or bull nose", tool.name(), tool_kind_name(tool.kind))));
+            }
+            Ok(Some(Some(tool)))
+        }
+        Some(_) => Err(bad(cmd, "`clear_tool` must be a design tool's id, name or number on the job's machine, or null for the V-bit alone")),
+    }
 }
 
 pub(crate) fn run_prism(s: &mut Session, p: &Value) -> Result<Value> {
@@ -204,6 +243,43 @@ fn chamfer_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
         params.direction = direction(v);
     }
     set_num(p, "step", cmd, &mut params.step)
+}
+
+/// A V-carve's or an inlay's fields: the carve's own, then (an inlay) the inlay's.
+fn vcarve_fields(kind: &mut Kind, p: &Value, cmd: &str, clear: Option<Option<Tool>>) -> Result<()> {
+    let (params, clear_tool) = match kind {
+        Kind::Vcarve { params, clear_tool, .. } => {
+            set_num(p, "max_depth", cmd, &mut params.max_depth)?;
+            (params, clear_tool)
+        }
+        Kind::Inlay { inlay, params, clear_tool, part, .. } => {
+            set_num(p, "pocket_depth", cmd, &mut inlay.pocket_depth)?;
+            set_num(p, "start_depth", cmd, &mut inlay.start_depth)?;
+            set_num(p, "male_depth", cmd, &mut inlay.male_depth)?;
+            set_num(p, "margin", cmd, &mut inlay.margin)?;
+            if let Some(v) = opt_enum::<RoutingInlayPart>(p, "part", cmd)? {
+                *part = inlay_part(v);
+            }
+            (params, clear_tool)
+        }
+        _ => return Err(wrong_kind(cmd)),
+    };
+    if let Some(clear) = clear {
+        *clear_tool = clear;
+    }
+    set_num(p, "stepover", cmd, &mut params.stepover)?;
+    set_num(p, "stepdown", cmd, &mut params.stepdown)?;
+    set_num(p, "floor_ridge", cmd, &mut params.floor_ridge)?;
+    set_num(p, "ramp_angle_deg", cmd, &mut params.ramp_angle_deg)?;
+    set_num(p, "step", cmd, &mut params.step)
+}
+
+fn inlay_part(v: RoutingInlayPart) -> InlayPart {
+    match v {
+        RoutingInlayPart::Both => InlayPart::Both,
+        RoutingInlayPart::Female => InlayPart::Female,
+        RoutingInlayPart::Male => InlayPart::Male,
+    }
 }
 
 fn prism_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
@@ -319,7 +395,7 @@ fn pocket_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
 /// is parsed and checked before the write — the sources' bounds and statuses, the tool's clash and
 /// the kind's acceptance of it, the name's room, the model's own parameter checks — so any refusal
 /// leaves the design byte-identical and opens no routing section a design did not have.
-fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: fn(&mut Kind, &Value, &str) -> Result<()>) -> Result<Value> {
+fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: impl FnOnce(&mut Kind, &Value, &str) -> Result<()>) -> Result<Value> {
     let id = opt_id(p, "id", cmd)?;
     let updating = id.is_some();
 
