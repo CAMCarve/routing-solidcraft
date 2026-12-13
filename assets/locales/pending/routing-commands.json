@@ -17,6 +17,7 @@
     "cmd.routing.toolpath.delete": "Delete Toolpath",
     "cmd.routing.toolpath.drill": "Drilling",
     "cmd.routing.toolpath.enable": "Turn Toolpath On or Off",
+    "cmd.routing.toolpath.finishing_3d": "3D Finishing",
     "cmd.routing.toolpath.fluting": "Fluting",
     "cmd.routing.toolpath.inlay": "V-Carve Inlay",
     "cmd.routing.toolpath.move": "Move Toolpath",
@@ -27,6 +28,7 @@
     "cmd.routing.toolpath.quick_engrave": "Quick Engrave",
     "cmd.routing.toolpath.regenerate": "Regenerate Toolpaths",
     "cmd.routing.toolpath.rename": "Rename Toolpath",
+    "cmd.routing.toolpath.roughing_3d": "3D Roughing",
     "cmd.routing.toolpath.thread_mill": "Thread Milling",
     "cmd.routing.toolpath.vcarve": "V-Carve"
   },
@@ -48,6 +50,7 @@
     "cmd.routing.toolpath.delete": "حذف المسار",
     "cmd.routing.toolpath.drill": "الثقب",
     "cmd.routing.toolpath.enable": "تشغيل مسار الأداة أو إيقافه",
+    "cmd.routing.toolpath.finishing_3d": "تشطيب ثلاثي الأبعاد",
     "cmd.routing.toolpath.fluting": "تخديد",
     "cmd.routing.toolpath.inlay": "تطعيم بالنحت على شكل V",
     "cmd.routing.toolpath.move": "نقل المسار",
@@ -58,6 +61,7 @@
     "cmd.routing.toolpath.quick_engrave": "نقش سريع",
     "cmd.routing.toolpath.regenerate": "إعادة حساب المسارات",
     "cmd.routing.toolpath.rename": "إعادة تسمية المسار",
+    "cmd.routing.toolpath.roughing_3d": "تخشين ثلاثي الأبعاد",
     "cmd.routing.toolpath.thread_mill": "تفريز اللولب",
     "cmd.routing.toolpath.vcarve": "نحت على شكل V"
   },
@@ -79,6 +83,7 @@
     "cmd.routing.toolpath.delete": "מחיקת מסלול",
     "cmd.routing.toolpath.drill": "קידוח",
     "cmd.routing.toolpath.enable": "הפעלה או כיבוי של מסלול כלי",
+    "cmd.routing.toolpath.finishing_3d": "גימור בתלת־ממד",
     "cmd.routing.toolpath.fluting": "חריצים",
     "cmd.routing.toolpath.inlay": "שיבוץ בחריטת V",
     "cmd.routing.toolpath.move": "העברת מסלול",
@@ -89,6 +94,7 @@
     "cmd.routing.toolpath.quick_engrave": "חריטה מהירה",
     "cmd.routing.toolpath.regenerate": "חישוב מחדש של מסלולים",
     "cmd.routing.toolpath.rename": "שינוי שם מסלול",
+    "cmd.routing.toolpath.roughing_3d": "קרצוף גס בתלת־ממד",
     "cmd.routing.toolpath.thread_mill": "כרסום תבריג",
     "cmd.routing.toolpath.vcarve": "חריטת V"
   },
@@ -110,6 +116,7 @@
     "cmd.routing.toolpath.delete": "ツールパスを削除",
     "cmd.routing.toolpath.drill": "穴あけ",
     "cmd.routing.toolpath.enable": "ツールパスのオン/オフ",
+    "cmd.routing.toolpath.finishing_3d": "3D 仕上げ加工",
     "cmd.routing.toolpath.fluting": "溝彫り",
     "cmd.routing.toolpath.inlay": "Vカーブ象嵌",
     "cmd.routing.toolpath.move": "ツールパスを移動",
@@ -120,6 +127,7 @@
     "cmd.routing.toolpath.quick_engrave": "クイック彫刻",
     "cmd.routing.toolpath.regenerate": "ツールパスを再計算",
     "cmd.routing.toolpath.rename": "ツールパス名を変更",
+    "cmd.routing.toolpath.roughing_3d": "3D 荒加工",
     "cmd.routing.toolpath.thread_mill": "ねじ切りフライス",
     "cmd.routing.toolpath.vcarve": "Vカーブ"
   },
@@ -141,6 +149,7 @@
     "cmd.routing.toolpath.delete": "Xóa đường chạy dao",
     "cmd.routing.toolpath.drill": "Khoan",
     "cmd.routing.toolpath.enable": "Bật hoặc tắt đường chạy dao",
+    "cmd.routing.toolpath.finishing_3d": "Phay tinh 3D",
     "cmd.routing.toolpath.fluting": "Khắc rãnh",
     "cmd.routing.toolpath.inlay": "Khảm khắc chữ V",
     "cmd.routing.toolpath.move": "Di chuyển đường chạy dao",
@@ -151,6 +160,7 @@
     "cmd.routing.toolpath.quick_engrave": "Khắc nhanh",
     "cmd.routing.toolpath.regenerate": "Tính lại đường chạy dao",
     "cmd.routing.toolpath.rename": "Đổi tên đường chạy dao",
+    "cmd.routing.toolpath.roughing_3d": "Phay thô 3D",
     "cmd.routing.toolpath.thread_mill": "Phay ren",
     "cmd.routing.toolpath.vcarve": "Khắc chữ V"
   },
@@ -172,6 +182,7 @@
     "cmd.routing.toolpath.delete": "删除刀具路径",
     "cmd.routing.toolpath.drill": "钻孔",
     "cmd.routing.toolpath.enable": "开启或关闭刀具路径",
+    "cmd.routing.toolpath.finishing_3d": "3D 精加工",
     "cmd.routing.toolpath.fluting": "开槽",
     "cmd.routing.toolpath.inlay": "V形雕刻镶嵌",
     "cmd.routing.toolpath.move": "移动刀具路径",
@@ -182,6 +193,7 @@
     "cmd.routing.toolpath.quick_engrave": "快速雕刻",
     "cmd.routing.toolpath.regenerate": "重新生成刀具路径",
     "cmd.routing.toolpath.rename": "重命名刀具路径",
+    "cmd.routing.toolpath.roughing_3d": "3D 粗加工",
     "cmd.routing.toolpath.thread_mill": "螺纹铣削",
     "cmd.routing.toolpath.vcarve": "V形雕刻"
   }

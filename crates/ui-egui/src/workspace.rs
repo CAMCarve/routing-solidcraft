@@ -1135,6 +1135,8 @@ pub const SECTIONS: &[Section] = &[
             "routing.toolpath.fluting",
             "routing.toolpath.prism",
             "routing.toolpath.thread_mill",
+            "routing.toolpath.roughing_3d",
+            "routing.toolpath.finishing_3d",
         ],
     },
     Section { tab: "ROUTING", panel: "OUTPUT", promoted: 2, ids: &["routing.toolpath.regenerate", "routing.export_gcode"] },
@@ -3180,7 +3182,7 @@ mod tests {
             toolpaths.iter().take(n).map(|c| c.id).collect::<Vec<_>>(),
             ["routing.toolpath.profile", "routing.toolpath.pocket", "routing.toolpath.drill", "routing.toolpath.vcarve"]
         );
-        assert_eq!(toolpaths.len(), 10, "every 2D kind and the V-carves");
+        assert_eq!(toolpaths.len(), 12, "every 2D kind, the V-carves and the two 3D kinds");
         let (output, _) = layout("ROUTING", "OUTPUT", &specs).unwrap();
         assert_eq!(output.iter().map(|c| c.id).collect::<Vec<_>>(), ["routing.toolpath.regenerate", "routing.export_gcode"]);
         for c in setup.iter().chain(&toolpaths).chain(&output) {

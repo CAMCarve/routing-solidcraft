@@ -107,7 +107,7 @@ pub(crate) fn run_regenerate(s: &mut Session, p: &Value) -> Result<Value> {
     let work = move || {
         job.run(&queue, |tp| {
             paths.counted();
-            computed_in(&model, tp, REGENERATE).map_err(|e| e.to_string())
+            computed_in(&model, &setup, tp, REGENERATE).map_err(|e| e.to_string())
         })
     };
     if wait || !spawn(work.clone()) {

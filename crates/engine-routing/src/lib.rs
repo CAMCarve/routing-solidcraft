@@ -36,9 +36,9 @@ use solidcraft_engine::schema::routing::{
     LibraryOpened, LibrarySaveParams, LibrarySaved, ListParams, ListResult, MachineSetupParams, MachineSetupResult, MachineSetupState, RoutingDatum,
     RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingJobType, RoutingJobUnits, RoutingModelPosition, RoutingResolution, RoutingSpindleStart,
     RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams,
-    ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry, ToolpathFlutingParams, ToolpathInlayParams, ToolpathPaths,
-    ToolpathPathsParams, ToolpathPocketParams, ToolpathPrismParams, ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathSaved,
-    ToolpathThreadMillParams, ToolpathVcarveParams,
+    ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams,
+    ToolpathPaths, ToolpathPathsParams, ToolpathPocketParams, ToolpathPrismParams, ToolpathProfileParams, ToolpathQuickEngraveParams,
+    ToolpathRoughing3dParams, ToolpathSaved, ToolpathThreadMillParams, ToolpathVcarveParams,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
 use solidcraft_engine::{EngineError, Result, Session};
@@ -77,6 +77,8 @@ const TOOLPATH_CHAMFER_CONTRACT: TypedContract<ToolpathChamferParams> = TypedCon
 const TOOLPATH_VCARVE_CONTRACT: TypedContract<ToolpathVcarveParams> = TypedContract::new();
 const TOOLPATH_INLAY_CONTRACT: TypedContract<ToolpathInlayParams> = TypedContract::new();
 const TOOLPATH_PRISM_CONTRACT: TypedContract<ToolpathPrismParams> = TypedContract::new();
+const TOOLPATH_ROUGHING_3D_CONTRACT: TypedContract<ToolpathRoughing3dParams> = TypedContract::new();
+const TOOLPATH_FINISHING_3D_CONTRACT: TypedContract<ToolpathFinishing3dParams> = TypedContract::new();
 const TOOLPATH_QUICK_ENGRAVE_CONTRACT: TypedContract<ToolpathQuickEngraveParams> = TypedContract::new();
 const TOOLPATH_FLUTING_CONTRACT: TypedContract<ToolpathFlutingParams> = TypedContract::new();
 
@@ -196,6 +198,29 @@ pub static COMMANDS: &[CommandSpec] = &[
              0), part? (both|female|male; a plug needs clear_tool), and the V-carve's clear_tool?, stepover?, stepdown?, \
              floor_ridge?, ramp_angle_deg?, step?",
         ),
+    CommandSpec::new(toolpaths::ROUGHING_3D, "3D Roughing", solidcraft_engine::checked!("routing.toolpath.roughing_3d", toolpaths::run_roughing_3d))
+        .icon("routing_roughing_3d")
+        .contract(&TOOLPATH_ROUGHING_3D_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "a 3D roughing toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); one `body` source; an end \
+             mill, ball nose, bull nose or tapered ball nose (its pass depth steps down, its step-over steps across); kind fields: \
+             allowance? (mm >= 0), ramp_angle_deg? (0: plunge), scale? (> 0), z_scale? (> 0), top_offset? (mm), resolution? (mm >= 0; \
+             0: automatic, finer with the Job Setup's resolution)",
+        ),
+    CommandSpec::new(
+        toolpaths::FINISHING_3D,
+        "3D Finishing",
+        solidcraft_engine::checked!("routing.toolpath.finishing_3d", toolpaths::run_finishing_3d),
+    )
+    .icon("routing_finishing_3d")
+    .contract(&TOOLPATH_FINISHING_3D_CONTRACT)
+    .output(output_schema_for::<ToolpathSaved>)
+    .params(
+        "a 3D finishing toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); one `body` source; usually a \
+         ball nose (its step-over is the line spacing); kind fields: direction? (x|y|xy), allowance? (mm >= 0), tolerance? (mm >= 0), \
+         scale? (> 0), z_scale? (> 0), top_offset? (mm), resolution? (mm >= 0; 0: automatic)",
+    ),
     CommandSpec::new(toolpaths::PRISM, "Prism", solidcraft_engine::checked!("routing.toolpath.prism", toolpaths::run_prism))
         .icon("routing_prism")
         .contract(&TOOLPATH_PRISM_CONTRACT)
