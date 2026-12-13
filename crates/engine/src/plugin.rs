@@ -557,6 +557,8 @@ pub fn command_group(id: &str) -> Option<&'static str> {
         "doc" => Some("doc"),
         // Markups are a file beside the design, with their pictures.
         "file" | "library" | "markup" => Some("file"),
+        // Routing's tool libraries are files in the per-user data folder; an import reads any.
+        _ if id.starts_with("routing.library.") => Some("file"),
         "settings" | "ui" | "diagnostics" => Some("app"),
         _ if FILE_COMMANDS.contains(&id) || id.starts_with("sketch.insert_") => Some("file"),
         _ => None,

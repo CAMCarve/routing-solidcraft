@@ -37,7 +37,10 @@ pub use fingerprint::{FINGERPRINT_HEX_LEN, Fingerprint, is_fingerprint};
 pub use gcode::{Op, check_against, check_tools, estimate_ops, job_gcode, job_gcode_notes, job_gcode_post};
 pub use image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
 pub use job::{InlayPart, Job, Kind, ToolpathDef, ToolpathId, job_tools};
-pub use library::{Cutting, FILE_NAME, Geometry, Group, LibTool, Library, Number, ToolSnapshot, VERSION, feeds_for_job, job_context, starter};
+pub use library::{
+    Cutting, FILE_NAME, Geometry, Group, LibTool, Library, Number, NumberClash, ToolSnapshot, VERSION, check_tool, feeds_for_job, job_context,
+    number_clash, starter,
+};
 pub use ops::{
     ChamferParams, Direction, DrillParams, EngraveParams, Fill, FluteParams, FluteRamp, INLAY_PLUG_GAP, InlayParams, PocketParams, PocketStyle,
     PrismParams, ProfileParams, TabShape, ThreadParams, VCarveParams,
