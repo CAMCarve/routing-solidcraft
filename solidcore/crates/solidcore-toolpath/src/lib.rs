@@ -36,8 +36,12 @@
 //! [`duration_text`] (how long a G-code program runs), with [`Toolpath::cut_length`].
 #![forbid(unsafe_code)]
 
-#[cfg(test)]
-mod ob;
+// The OB lettering fixture: the crate's own tests use it, and the applications' tests reach it
+// through the `test-support` feature (never a release build), so the V-carve programs they write
+// are checked on the same lettering as the maths.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod ob;
 
 mod arcs;
 mod chamfer;
