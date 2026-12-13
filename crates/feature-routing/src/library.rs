@@ -342,6 +342,42 @@ pub fn check_tool(t: &LibTool) -> Result<(), RoutingError> {
     Ok(())
 }
 
+/// Two tools sharing a tool number on one machine (machines matched in any case, as
+/// [`LibTool::number_on`] matches them): to the machine they would be one tool, so a program
+/// would cut with the wrong one. The first clash found, in the tools' order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NumberClash {
+    pub number: u32,
+    /// The machine, as the first tool spells it (empty: none named).
+    pub machine: String,
+    pub first: String,
+    pub second: String,
+}
+
+/// The first [`NumberClash`] among `tools`, or `None` when every number is one tool's.
+pub fn number_clash<'a>(tools: impl Iterator<Item = &'a LibTool>) -> Option<NumberClash> {
+    let mut held: std::collections::BTreeMap<(String, u32), (&str, &str)> = std::collections::BTreeMap::new();
+    for t in tools {
+        for n in &t.numbers {
+            let key = (n.machine.to_lowercase(), n.number);
+            match held.get(&key) {
+                Some((first, machine)) => {
+                    return Some(NumberClash {
+                        number: n.number,
+                        machine: (*machine).to_string(),
+                        first: (*first).to_string(),
+                        second: t.name.clone(),
+                    });
+                }
+                None => {
+                    held.insert(key, (t.name.as_str(), n.machine.as_str()));
+                }
+            }
+        }
+    }
+    None
+}
+
 /// [`check_tool`] on each tool, and no two tools sharing an id.
 fn check_library_tools<'a>(tools: impl Iterator<Item = &'a LibTool>) -> Result<(), RoutingError> {
     let mut ids = BTreeSet::new();
@@ -743,6 +779,27 @@ mod tests {
         assert_eq!(lib.groups[0].tools.len(), 2);
         assert_eq!(lib.materials, starter().materials);
         lib.check().unwrap();
+    }
+
+    /// A number two tools share on one machine is found, machines matched in any case; the same
+    /// number on two machines, or one tool's several numbers, is no clash.
+    #[test]
+    fn number_clashes_are_found_per_machine() {
+        let tool = |name: &str, numbers: &[(&str, u32)]| LibTool {
+            id: name.to_lowercase(),
+            name: name.into(),
+            numbers: numbers.iter().map(|(m, n)| Number { machine: (*m).into(), number: *n }).collect(),
+            ..LibTool::default()
+        };
+        let a = tool("A", &[("Router", 1), ("Laser", 2)]);
+        let b = tool("B", &[("Laser", 1), ("Router", 2)]);
+        assert_eq!(number_clash([&a, &b].into_iter()), None);
+        let c = tool("C", &[("router", 1)]);
+        assert_eq!(
+            number_clash([&a, &b, &c].into_iter()),
+            Some(NumberClash { number: 1, machine: "Router".into(), first: "A".into(), second: "C".into() })
+        );
+        assert!(number_clash(starter().tools().map(|(_, t)| t)).is_none(), "the starter set numbers each tool once");
     }
 
     /// The design's tools make ids and pass checks the way the library's do: one implementation.

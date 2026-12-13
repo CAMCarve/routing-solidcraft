@@ -28,6 +28,10 @@ pub(crate) const DELETE: &str = "routing.tool.delete";
 /// The most tools a design keeps: far past any real library (the starter set has 17), and a bound
 /// on what a script can grow the design to.
 pub(crate) const MAX_TOOLS: usize = 10_000;
+/// The most tool names a refusal lists.
+const NAMED_IN_ERRORS: usize = 20;
+/// The highest tool number.
+const MAX_NUMBER: u32 = 9_999;
 /// The longest tool name, in characters.
 const MAX_NAME: usize = 100;
 /// The longest notes, in characters.
@@ -88,7 +92,11 @@ fn index_of(tools: &ToolSnapshot, key: &str, pair: &JobPair, cmd: &str) -> Resul
         if names.is_empty() {
             bad(cmd, format!("no tool `{key}`: the design has no tools yet (routing.tool.add, or routing.library.open)"))
         } else {
-            bad(cmd, format!("no tool `{key}` in the design; its tools: {}", names.join(", ")))
+            // At most the first few names: a design may hold thousands (review P4.2, nit 2).
+            let more = names.len().saturating_sub(NAMED_IN_ERRORS);
+            let shown = names.iter().take(NAMED_IN_ERRORS).copied().collect::<Vec<_>>().join(", ");
+            let tail = if more > 0 { format!(" and {more} more") } else { String::new() };
+            bad(cmd, format!("no tool `{key}` in the design; its tools: {shown}{tail}"))
         }
     })
 }
@@ -122,9 +130,15 @@ fn free_name(tools: &ToolSnapshot, base: &str) -> String {
     (2..).map(|k| format!("{base} {k}")).find(|n| !taken(n)).unwrap_or_else(|| base.to_string())
 }
 
-/// The number after the highest any design tool has on `machine`.
-fn next_number(tools: &ToolSnapshot, machine: &str) -> u32 {
-    tools.tools.iter().filter_map(|t| t.number_on(machine)).max().unwrap_or(0).saturating_add(1)
+/// The number after the highest any design tool has on `machine`, else the lowest free one, within
+/// the range `number` takes (1 to 9999, review P4.2, nit 1); refused when every one is taken.
+fn next_number(tools: &ToolSnapshot, machine: &str, cmd: &str) -> Result<u32> {
+    let taken = |n: u32| tools.tools.iter().any(|t| t.number_on(machine) == Some(n));
+    let after = tools.tools.iter().filter_map(|t| t.number_on(machine)).max().unwrap_or(0).saturating_add(1);
+    if after <= MAX_NUMBER {
+        return Ok(after);
+    }
+    (1..=MAX_NUMBER).find(|n| !taken(*n)).ok_or_else(|| bad(cmd, format!("every tool number from 1 to {MAX_NUMBER}{} is taken", on_machine(machine))))
 }
 
 /// The cutting entry a call writes: the job's material and machine's. With neither named it is the
@@ -205,7 +219,7 @@ fn apply_fields(t: &mut LibTool, p: &Value, tools: &ToolSnapshot, pair: &JobPair
     if let Some(v) = nonnegative("flute_length")? {
         t.geometry.flute_length = v;
     }
-    if let Some(n) = opt_count(p, "number", cmd, 1, 9999)? {
+    if let Some(n) = opt_count(p, "number", cmd, 1, MAX_NUMBER)? {
         let machine = pair.machine();
         if let Some(other) = tools.tools.iter().find(|o| o.id != t.id && o.number_on(machine) == Some(n)) {
             return Err(bad(cmd, format!("T{n} is already {}'s number{}", other.name, on_machine(machine))));
@@ -297,7 +311,7 @@ pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
         id: tools.fresh_id(&name),
         name,
         cutting: vec![Cutting { material: pair.material.clone().unwrap_or_default(), machine: machine.clone(), ..Cutting::default() }],
-        numbers: vec![Number { machine: machine.clone(), number: next_number(&tools, &machine) }],
+        numbers: vec![Number { machine: machine.clone(), number: next_number(&tools, &machine, ADD)? }],
         ..LibTool::default()
     };
     apply_fields(&mut t, p, &tools, &pair, ADD)?;
@@ -360,13 +374,14 @@ pub(crate) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
     if name.chars().count() > MAX_NAME {
         return Err(bad(COPY, format!("the copy's name would be longer than {MAX_NAME} characters: give it one with `name`")));
     }
-    // The copy is the same cutter with its own id, name and number: two tools sharing a number
-    // would be one tool to the machine.
+    // The copy is the same cutter with its own id, name and number on the job's machine. Its
+    // numbers on other machines are the original's, so they are not copied: two tools sharing a
+    // number would be one tool to the machine (review P4.2, nit 5).
     let machine = pair.machine().to_string();
     let copy = LibTool {
         id: tools.fresh_id(&name),
         name,
-        numbers: vec![Number { machine: machine.clone(), number: next_number(&tools, &machine) }],
+        numbers: vec![Number { machine: machine.clone(), number: next_number(&tools, &machine, COPY)? }],
         ..from.clone()
     };
     let id = copy.id.clone();

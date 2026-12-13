@@ -825,3 +825,88 @@ fn library_commands_are_in_the_file_group_and_tool_commands_in_none() {
         assert_eq!(solidcraft_engine::plugin::command_group(id), None, "{id}");
     }
 }
+
+/// Review P4.2, finding 1: two tools sharing a number on one machine would be one tool to the
+/// machine, so no library brings a clash into a design and no save writes one into a library.
+#[test]
+fn a_library_never_brings_or_takes_a_tool_number_clash() {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = starter();
+    let machine = lib.machines.first().cloned().unwrap();
+    let (taken_by, number) = lib.tools().find_map(|(_, t)| t.number_on(&machine).map(|n| (t.name.clone(), n))).unwrap();
+    std::fs::write(dir.path().join("Shop.json"), lib.to_text()).unwrap();
+
+    // A design on that machine whose own tool holds the number: opening the library is refused,
+    // naming the number, the machine and both tools; nothing is renumbered.
+    let mut s = crate::session();
+    run(&mut s, "routing.machine_setup", json!({"machine_name": machine.to_uppercase()}));
+    run(&mut s, "routing.tool.add", json!({"name": "My own bit", "number": number}));
+    let before = s.doc.to_json();
+    let err = libraries::open_in(&mut s, &json!({"name": "Shop"}), dir.path()).unwrap_err().to_string();
+    assert!(err.contains(&format!("T{number}")) && err.contains("My own bit") && err.contains(&taken_by), "{err}");
+    assert_eq!(s.doc.to_json(), before);
+    // New and import refuse before writing any file.
+    refuse_in(&mut s, libraries::new_in, json!({"name": "Fresh"}), dir.path());
+    let elsewhere = tempfile::tempdir().unwrap();
+    let file = elsewhere.path().join("bits.json");
+    std::fs::write(&file, lib.to_text()).unwrap();
+    refuse_in(&mut s, libraries::import_in, json!({"path": file.to_string_lossy()}), dir.path());
+
+    // Saving the design into the library would put two tools at that number in it: refused, the
+    // file left as it was.
+    refuse_in(&mut s, libraries::save_in, json!({"name": "Shop"}), dir.path());
+    assert_eq!(read_library(dir.path(), "Shop"), lib);
+
+    // Another number: no clash, and the library comes in.
+    run(&mut s, "routing.tool.edit", json!({"tool": "My own bit", "number": 9000}));
+    let r = libraries::open_in(&mut s, &json!({"name": "Shop"}), dir.path()).unwrap();
+    assert_eq!(r["kept"], 1);
+
+    // A library file that clashes within itself is refused too.
+    let mut twice = lib.clone();
+    let first = twice.groups[0].tools[0].clone();
+    let mut second = twice.groups[0].tools[1].clone();
+    second.numbers = first.numbers.clone();
+    twice.groups[0].tools[1] = second;
+    std::fs::write(dir.path().join("Twice.json"), twice.to_text()).unwrap();
+    refuse_in(&mut crate::session(), libraries::open_in, json!({"name": "Twice"}), dir.path());
+}
+
+#[test]
+fn tool_numbers_stay_in_range_and_refusals_name_few_tools() {
+    let mut s = crate::session();
+    run(&mut s, "routing.tool.add", json!({"name": "Last", "number": 9999}));
+    // Past 9999 the lowest free number is taken (review P4.2, nit 1).
+    let r = run(&mut s, "routing.tool.add", json!({}));
+    assert_eq!(r["tools"][1]["numbers"][0]["number"], 1);
+    let r = run(&mut s, "routing.tool.copy", json!({"tool": "Last"}));
+    assert_eq!(r["tools"][1]["numbers"][0]["number"], 2);
+    for k in 0..25 {
+        run(&mut s, "routing.tool.add", json!({"name": format!("Bit {k}")}));
+    }
+    // A refusal lists the first 20 names and counts the rest (review P4.2, nit 2).
+    let err = s.execute("routing.tool.edit", &json!({"tool": "Missing", "feed": 1.0})).unwrap_err().to_string();
+    assert!(err.contains("and 8 more"), "{err}");
+}
+
+#[test]
+fn stray_files_never_stop_the_libraries_being_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    libraries::new_in(&mut s, &json!({"name": "Shop"}), dir.path()).unwrap();
+    // More stray files than libraries are listed (review P4.2, nit 4).
+    for k in 0..300 {
+        std::fs::write(dir.path().join(format!("note {k}.txt")), "x").unwrap();
+    }
+    let listed = libraries::list_in(&mut s, &json!({}), dir.path()).unwrap();
+    assert_eq!(listed["libraries"].as_array().map(Vec::len), Some(1), "{listed}");
+    // A library that can't be read is never overwritten by an import, and the refusal says why
+    // (review P4.2, nit 6).
+    std::fs::write(dir.path().join("Broken.json"), "not json").unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let file = elsewhere.path().join("Broken.json");
+    std::fs::write(&file, starter().to_text()).unwrap();
+    let err = libraries::import_in(&mut s, &json!({"path": file.to_string_lossy()}), dir.path()).unwrap_err().to_string();
+    assert!(err.contains("can't be read"), "{err}");
+    assert_eq!(std::fs::read_to_string(dir.path().join("Broken.json")).unwrap(), "not json");
+}
