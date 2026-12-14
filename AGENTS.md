@@ -3,7 +3,7 @@
 SolidCraft: clean-room Rust parametric CAD. Hard rules and skill router. Humans: CONTRIBUTING.md.
 
 ## Start here
-Work: ROADMAP.md, CONTRIBUTING.md ("Where help is wanted most"), `help wanted`, `good first issue`, `needs-triage`. Architecture: `docs/architecture.md`.
+Work: ROADMAP.md, CONTRIBUTING.md, `help wanted`, `good first issue`, `needs-triage`. Architecture: `docs/architecture.md`.
 
 ## Hard rules (what enforces each)
 - Title-bar items, new modes, non-kit UI, gamed checks: never accepted; ask the owner first: `.agents/skills/solidcraft-contributing/SKILL.md`.
@@ -26,7 +26,7 @@ Work: ROADMAP.md, CONTRIBUTING.md ("Where help is wanted most"), `help wanted`, 
 - UX defaults change only after a maintainer talk (legacy value, tool options, `Changes a default:`); "fixes" check settings: `.agents/skills/solidcraft-repro-first/SKILL.md`.
 - Regression tests in existing area files, never per-bug files (#3226).
 - Check open PRs, claim by draft (lowest number wins), one topic, English, newcomer-readable title, own screenshots for visible UI/model changes: `.agents/skills/solidcraft-contributing/SKILL.md`.
-- Before pushing: `cargo xtask ci`, which runs what your change needs. `cargo xtask skills` checks router and both skill folders.
+- Before pushing: `cargo xtask ci`. `cargo xtask skills` checks router and both skill folders.
 
 ## Skills: read the one for your task
 Dev: `.agents/skills/` (`.claude/skills` symlink; Windows: Developer Mode, `git config core.symlinks true`). MCP: `skills/`.
@@ -61,3 +61,4 @@ Dev: `.agents/skills/` (`.claude/skills` symlink; Windows: Developer Mode, `git 
 | `skills/solidcraft-reporting/SKILL.md` | a bug report |
 | `skills/solidcraft-checking/SKILL.md` | checking, porting, designs in git |
 | `skills/solidcraft-mechanisms/SKILL.md` | assemblies, joints, motion |
+| `skills/solidcraft-routing/SKILL.md` | routing a design |

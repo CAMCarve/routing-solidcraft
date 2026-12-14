@@ -6,8 +6,8 @@ description that tell the agent when to load it, and an optional supporting refe
 
 The modelling documents are built into SolidCraft: its MCP server's `skill_reference` tool returns them, so an
 agent without file access (such as the one in SolidCraft's own chat) can still read a skill's reference.
-`solidcraft-reporting` is checked against the same tools but not embedded. The plugin authoring
-skill is also read from this repository rather than embedded in the MCP server.
+`solidcraft-reporting` is checked against the same tools but not embedded. The plugin authoring and routing
+skills are also read from this repository rather than embedded in the MCP server.
 
 The skills for working on SolidCraft's code (contributing, PRs, tests, layers, UI rules) are a different set, in [`.agents/skills/`](../.agents/skills/README.md). `AGENTS.md` routes to both; `cargo xtask skills` fails when its table, these folders or their READMEs disagree, or a file, `cargo xtask` command or skill they name is gone.
 
@@ -18,6 +18,7 @@ The skills for working on SolidCraft's code (contributing, PRs, tests, layers, U
 | [`solidcraft-editing`](solidcraft-editing/SKILL.md) | changes, fixes or extends an existing design |
 | [`solidcraft-checking`](solidcraft-checking/SKILL.md) | builds, changes or ports a design, next to the two above: the build, check, fix loop (checks written first, the analysis command for each, a worked engine and robot arm in `reference/check-loop.md`), parameter ranges, every allowed value, exact STEP comparison, regression tests, designs kept in git |
 | [`solidcraft-mechanisms`](solidcraft-mechanisms/SKILL.md) | builds, drives or animates an assembly: components, joints, motion links, closed loops such as actuators, contact sets, motion studies |
+| [`solidcraft-routing`](solidcraft-routing/SKILL.md) | cuts a design on a CNC router: the job's stock and setups, the design's tools and libraries, toolpaths over the design's sketches, and the G-code export |
 | [`solidcraft-plugins`](solidcraft-plugins/SKILL.md) | authors, packages or tests a command plugin or importer, including its manifest, permissions and budgets |
 | [`solidcraft-reporting`](solidcraft-reporting/SKILL.md) | hears that something went wrong (a crash, a failed command, a wrong shape or number, a hang): reproduces it in a fresh design, shrinks it to a minimal script and writes the bug report |
 
