@@ -1,0 +1,445 @@
+//! The 3D and picture toolpaths' dialogs (Routing plan §5.4, P5.3c): 3D Roughing, 3D Finishing
+//! and Photo V-Carve. The form and its state are the shared toolpath form
+//! (`dialogs_routing_2d`); the family's own parts are the sources — a body picked in the view, or
+//! a picture from the design's canvases in a drop-down (a canvas has no view pick) — the Model and
+//! Picture sections that follow the source and never show together, and the Preview toggle: 3D
+//! computes are slow (a body's sampling can take a minute or more on a curved body), so these
+//! dialogs open without previewing and compute nothing until the toggle is on.
+//!
+//! Roughing and Finishing cut either a body or a canvas's picture as a relief (`image` nests the
+//! picture's placement and depth, the engine's `RoutingImageRelief`); Photo V-Carve cuts a
+//! canvas's picture only, its placement and depth rows standing at the top level (the engine's
+//! `PhotoParams`), where the two 3D kinds nest them under `image`.
+
+use solidcraft_engine::feature_routing::Kind;
+
+use crate::SolveApp;
+use crate::dialogs_routing_2d::{Input, KindDef, Row, Section, Shown, Source, cut, row, section, side_section};
+
+pub const ROUGHING_3D: &str = "routing.toolpath.roughing_3d";
+pub const FINISHING_3D: &str = "routing.toolpath.finishing_3d";
+pub const PHOTO_VCARVE: &str = "routing.toolpath.photo_vcarve";
+
+/// One picture of the design, as the drop-down shows it: its id and its name.
+pub fn canvas_options(app: &SolveApp) -> Vec<(u64, String)> {
+    app.session.doc.canvases.iter().map(|c| (c.id, c.name.clone())).collect()
+}
+
+/// Which way finishing's raster lines run, the engine's `RasterDir`.
+const RASTER_DIRS: &[(&str, &str)] = &[("x", "routing.3d.dir_x"), ("y", "routing.3d.dir_y"), ("xy", "routing.3d.dir_xy")];
+/// Which way Photo V-Carve's grooves run, the engine's `LineDir`.
+const LINE_DIRS: &[(&str, &str)] = &[("x", "routing.3d.dir_x"), ("y", "routing.3d.dir_y")];
+
+/// The Model section's id, shared by the two 3D kinds so a fold made on one is remembered for the
+/// other. The Picture section's too.
+const MODEL: &str = "routing_3d:model";
+const PICTURE: &str = "routing_3d:picture";
+
+/// The Model rows: how the body is placed and sampled (the engine's `ReliefSource`). Shown only
+/// while the source is a body — the engine refuses a body cut's picture placement, and a canvas
+/// cut's scale would go unused.
+const MODEL_ROWS: &[Row] = &[
+    Row { shown: Shown::BodySource, ..row("scale", "ui.scale", Input::Ratio(0.05, 10.0)) },
+    Row { shown: Shown::BodySource, ..row("z_scale", "routing.3d.z_scale", Input::Ratio(0.05, 10.0)) },
+    Row { shown: Shown::BodySource, ..row("top_offset", "routing.3d.top_offset", Input::Signed(-500.0, 500.0)) },
+    Row { shown: Shown::BodySource, ..row("resolution", "routing.3d.resolution", Input::Length(0.0, 10.0)) },
+];
+
+/// The Picture rows: where the picture lies and how deep it carves (the engine's `ImageRelief`,
+/// held as the `image` object — the row keys' dots are the shared form's nesting). Shown only
+/// while the source is a canvas.
+const PICTURE_ROWS: &[Row] = &[
+    Row { shown: Shown::CanvasSource, ..row("image.width", "ui.width", Input::Length(0.0, 500.0)) },
+    Row { shown: Shown::CanvasSource, ..row("image.x", "routing.3d.x", Input::Signed(-500.0, 500.0)) },
+    Row { shown: Shown::CanvasSource, ..row("image.y", "routing.3d.y", Input::Signed(-500.0, 500.0)) },
+    Row { shown: Shown::CanvasSource, ..row("image.invert", "routing.3d.invert", Input::Toggle) },
+    Row { shown: Shown::CanvasSource, ..row("image.depth", "ui.depth", Input::Length(0.0, 500.0)) },
+];
+
+const ROUGHING_SECTIONS: &[Section] = &[
+    cut(&[
+        row("allowance", "routing.2d.allowance", Input::Length(0.0, 500.0)),
+        row("ramp_angle_deg", "routing.2d.ramp_angle", Input::Angle(0.0, 89.0)),
+    ]),
+    section(MODEL, "routing.3d.model", MODEL_ROWS),
+    section(PICTURE, "routing.3d.picture", PICTURE_ROWS),
+    side_section(),
+];
+
+const FINISHING_SECTIONS: &[Section] = &[
+    cut(&[
+        row("direction", "ui.direction", Input::Choice(RASTER_DIRS)),
+        row("allowance", "routing.2d.allowance", Input::Length(0.0, 500.0)),
+        row("tolerance", "routing.3d.tolerance", Input::Length(0.0, 10.0)),
+    ]),
+    section(MODEL, "routing.3d.model", MODEL_ROWS),
+    section(PICTURE, "routing.3d.picture", PICTURE_ROWS),
+    side_section(),
+];
+
+/// Photo V-Carve's rows, at the top level: the engine's `PhotoParams` holds its placement beside
+/// its depths, not under an `image`. A picture kind: its source is the drop-down alone.
+const PHOTO_SECTIONS: &[Section] = &[
+    cut(&[
+        row("width", "ui.width", Input::Length(0.0, 500.0)),
+        row("x", "routing.3d.x", Input::Signed(-500.0, 500.0)),
+        row("y", "routing.3d.y", Input::Signed(-500.0, 500.0)),
+        row("invert", "routing.3d.invert", Input::Toggle),
+        row("line_spacing", "routing.3d.line_spacing", Input::Length(0.0, 100.0)),
+        row("max_depth", "routing.vcarve.max_depth", Input::Length(0.0, 500.0)),
+        row("min_depth", "routing.3d.min_depth", Input::Length(0.0, 500.0)),
+        row("direction", "ui.direction", Input::Choice(LINE_DIRS)),
+        row("lift_length", "routing.3d.lift_length", Input::Length(0.0, 500.0)),
+    ]),
+    side_section(),
+];
+
+/// The kinds this file's dialogs make, in the ribbon's order.
+pub(crate) const KINDS: &[KindDef] = &[
+    KindDef {
+        command: ROUGHING_3D,
+        title: "cmd.routing.toolpath.roughing_3d",
+        sections: ROUGHING_SECTIONS,
+        source: Source::Body,
+        clear: false,
+        preview_toggle: true,
+        default: || Kind::Roughing3d(Default::default()),
+    },
+    KindDef {
+        command: FINISHING_3D,
+        title: "cmd.routing.toolpath.finishing_3d",
+        sections: FINISHING_SECTIONS,
+        source: Source::Body,
+        clear: false,
+        preview_toggle: true,
+        default: || Kind::Finishing3d(Default::default()),
+    },
+    KindDef {
+        command: PHOTO_VCARVE,
+        title: "cmd.routing.toolpath.photo_vcarve",
+        sections: PHOTO_SECTIONS,
+        source: Source::Canvas,
+        clear: false,
+        preview_toggle: true,
+        default: || Kind::PhotoVcarve(Default::default()),
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dialogs::Kind as DialogKind;
+    use crate::dialogs_routing_2d::{RoutingToolpath, Slot, def_of_command, def_of_kind};
+    use crate::scenario::{Harness, handle_at};
+    use serde_json::{Value, json};
+    use solidcraft_engine::Sel;
+
+    fn form(h: &Harness) -> RoutingToolpath {
+        match h.app.dialog.as_ref().map(|d| &d.kind) {
+            Some(DialogKind::RoutingToolpath(s)) => s.clone(),
+            _ => panic!("no toolpath form: {:?}", h.app.status),
+        }
+    }
+
+    fn set(h: &mut Harness, key: &str, slot: Slot) {
+        if let Some(DialogKind::RoutingToolpath(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            s.set_slot(key, slot);
+        }
+    }
+
+    /// A job with a flat end mill, a ball nose and a V-bit, a block body, and a small picture
+    /// inserted as a canvas; the block's name and the canvas's id come back with it.
+    fn routed() -> (Harness, u64) {
+        let mut h = Harness::new();
+        h.app.session.execute("routing.job_setup", &json!({"width": 100.0, "height": 50.0, "thickness": 18.0})).unwrap();
+        h.app
+            .session
+            .execute("routing.tool.add", &json!({"name": "Bit", "kind": "end_mill", "diameter": 6.35, "pass_depth": 2.0, "stepover": 0.4}))
+            .unwrap();
+        h.app
+            .session
+            .execute("routing.tool.add", &json!({"name": "Ball", "kind": "ball_nose", "diameter": 3.175, "pass_depth": 10.0, "stepover": 0.1}))
+            .unwrap();
+        h.app.session.execute("routing.tool.add", &json!({"name": "V", "kind": "v_bit", "diameter": 6.35, "angle_deg": 60.0})).unwrap();
+        h.app
+            .session
+            .execute("solid.box", &json!({"length": 40.0, "width": 30.0, "height": 10.0, "corner": [0, 0, 0], "body_name": "Block"}))
+            .unwrap();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([120, 120, 120, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let placed = h
+            .app
+            .session
+            .execute("canvas.insert", &json!({"path": crate::scenario::image_file(&png.into_inner()), "plane": "XY", "name": "Picture"}))
+            .unwrap();
+        let canvas = placed["canvas"].as_u64().expect("canvas.insert gives the canvas's id");
+        (h, canvas)
+    }
+
+    /// All three kinds open from the ribbon on the engine's own defaults: the values OK would send
+    /// are the ones the engine holds for a toolpath made with the required fields only.
+    #[test]
+    fn every_kind_opens_on_the_engines_defaults() {
+        for command in [ROUGHING_3D, FINISHING_3D, PHOTO_VCARVE] {
+            let (mut h, canvas) = routed();
+            let def = def_of_command(command).unwrap();
+            let sources = json!([{"type": "canvas", "canvas": canvas}]);
+            let made =
+                h.app.session.execute(command, &json!({"tool": if command == PHOTO_VCARVE { "V" } else { "Bit" }, "sources": sources})).unwrap();
+            let held = made["toolpath"]["kind"].clone();
+            let opened = RoutingToolpath::fresh(def).params(&h.app).unwrap();
+            for (key, value) in &opened {
+                if matches!(key.as_str(), "tool" | "name" | "id" | "type" | "material_side") {
+                    continue;
+                }
+                // The picture rows read the engine's `image` object's fields.
+                let engine = match key.split_once('.') {
+                    Some((group, field)) => held.get(group).and_then(|g| g.get(field)).cloned().unwrap_or(Value::Null),
+                    None => held.get(key).cloned().unwrap_or(Value::Null),
+                };
+                assert_eq!(&engine, value, "{command}: {key} opens as {value}, the engine holds {engine}");
+            }
+        }
+    }
+
+    /// The roughing form with a body pick OKs the toolpath the form shows in one undo step: the
+    /// body source, the cutting rows, and the Model rows (the Picture rows stay out — the engine
+    /// refuses a picture placement for a body cut).
+    #[test]
+    fn the_roughing_form_writes_the_toolpath_it_shows() {
+        let (mut h, _canvas) = routed();
+        h.app.start(ROUGHING_3D);
+        h.frames(3);
+        assert_eq!(form(&h).value_of("allowance"), Some(json!(0.3)), "the engine's default allowance");
+        assert!(handle_at("dialog:routing_2d:allowance").is_some(), "the fields are drawn");
+        assert!(handle_at("dialog:routing_2d:canvas").is_some(), "the picture picker is");
+        assert!(handle_at("dialog:routing_2d:preview").is_some(), "and the Preview toggle");
+        set(&mut h, "allowance", Slot::Number(0.8));
+        set(&mut h, "scale", Slot::Number(1.5));
+        h.frames(2);
+        // The pick: the block's body.
+        h.app.dialog.as_mut().unwrap().inputs[0].items.push(Sel::Body { name: "Block".into() });
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let list = h.app.session.execute("routing.list", &json!({})).unwrap();
+        let tp = &list["toolpaths"][0];
+        assert_eq!(tp["kind"]["allowance"].as_f64(), Some(0.8));
+        assert_eq!(tp["kind"]["scale"].as_f64(), Some(1.5));
+        assert_eq!(tp["kind"]["image"], Value::Null, "a body cut holds no picture");
+        // The list carries only the source count; the doc holds the ref itself.
+        let held = h.app.session.doc.routing.as_ref().unwrap().job.toolpaths[0].sources.clone();
+        assert!(
+            matches!(&held[..], [solidcraft_engine::feature_routing::SourceRef::Body { name, .. }] if name == "Block"),
+            "the body the form picked: {held:?}"
+        );
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.settle();
+        h.app.session.execute("edit.undo", &json!({})).unwrap();
+        assert!(
+            h.app.session.execute("routing.list", &json!({})).unwrap()["toolpaths"].as_array().unwrap().is_empty(),
+            "one undo step takes the toolpath away"
+        );
+    }
+
+    /// A picture in the drop-down turns the source into a canvas: the Picture section's rows go
+    /// out as the engine's `image` object, the Model rows stay out, and the pick is the canvas —
+    /// the body pick in the view is left behind (the two sections never show together).
+    #[test]
+    fn a_picture_source_sends_the_image_object_and_the_canvas() {
+        let (mut h, canvas) = routed();
+        h.app.start(ROUGHING_3D);
+        h.frames(3);
+        if let Some(DialogKind::RoutingToolpath(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            s.canvas = 1;
+        }
+        set(&mut h, "image.width", Slot::Number(40.0));
+        set(&mut h, "image.depth", Slot::Number(2.5));
+        h.frames(2);
+        // The body pick is still in the form's pick box; the picture takes precedence.
+        h.app.dialog.as_mut().unwrap().inputs[0].items.push(Sel::Body { name: "Block".into() });
+        h.frames(2);
+        let cmds = crate::dialogs_routing_2d::commands(&h.app, &form(&h), crate::dialogs::sels(h.app.dialog.as_ref().unwrap(), 0)).unwrap();
+        assert_eq!(cmds[0].1["sources"], json!([{"type": "canvas", "canvas": canvas}]), "the picture is the source");
+        assert_eq!(cmds[0].1["image"]["width"].as_f64(), Some(40.0));
+        assert_eq!(cmds[0].1["image"]["depth"].as_f64(), Some(2.5));
+        assert!(cmds[0].1.get("scale").is_none(), "the Model rows stay out of a canvas cut");
+        // And OK writes it: the toolpath cuts the picture as a relief.
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let list = h.app.session.execute("routing.list", &json!({})).unwrap();
+        let tp = &list["toolpaths"][0];
+        let held = h.app.session.doc.routing.as_ref().unwrap().job.toolpaths[0].sources.clone();
+        assert!(
+            matches!(&held[..], [solidcraft_engine::feature_routing::SourceRef::Canvas { canvas: c }] if *c == canvas),
+            "the picture is the source: {held:?}"
+        );
+        assert_eq!(tp["kind"]["image"]["width"].as_f64(), Some(40.0), "the picture's width the form set");
+        assert_eq!(tp["kind"]["image"]["depth"].as_f64(), Some(2.5));
+    }
+
+    /// The Model and Picture sections never show together: the form holds one source, a body or a
+    /// canvas, and each section's rows go with it.
+    #[test]
+    fn the_model_and_picture_sections_never_show_together() {
+        let (mut h, _canvas) = routed();
+        h.app.start(ROUGHING_3D);
+        h.frames(3);
+        let body = form(&h).params(&h.app).unwrap();
+        assert!(body.get("scale").is_some() && body.get("image").is_none(), "a body cut shows the Model rows");
+        if let Some(DialogKind::RoutingToolpath(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            s.canvas = 1;
+        }
+        h.frames(2);
+        let picture = form(&h).params(&h.app).unwrap();
+        assert!(picture["image"]["width"].is_number() && picture.get("scale").is_none(), "a canvas cut shows the Picture rows");
+        // The finishing form behaves the same (the two 3D kinds share the sections).
+        let (mut h, _canvas) = routed();
+        h.app.start(FINISHING_3D);
+        h.frames(3);
+        let body = form(&h).params(&h.app).unwrap();
+        assert!(body.get("tolerance").is_some() && body.get("scale").is_some() && body.get("image").is_none());
+    }
+
+    /// Photo V-Carve is a picture kind: no body pick at all, its source the drop-down alone, and
+    /// with none chosen the engine refuses the create with its own reason, the form kept open.
+    #[test]
+    fn photo_vcarve_takes_a_canvas_only() {
+        let (mut h, canvas) = routed();
+        h.app.start(PHOTO_VCARVE);
+        h.frames(3);
+        assert!(h.app.dialog.as_ref().unwrap().inputs.is_empty(), "a canvas has no view pick");
+        assert_eq!(form(&h).value_of("width"), Some(json!(100.0)), "the engine's default picture width");
+        // Without a picture chosen, the engine refuses: the form stays open with its reason.
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_some(), "the refusal keeps the form open");
+        let refused = h.app.dialog.as_ref().unwrap().error.clone().unwrap_or_default();
+        assert!(refused.contains("sources"), "the engine says why: {refused:?}");
+        // With the picture chosen, OK writes the toolpath: the placement rows at the top level.
+        if let Some(DialogKind::RoutingToolpath(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            s.canvas = 1;
+        }
+        set(&mut h, "line_spacing", Slot::Number(0.5));
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let list = h.app.session.execute("routing.list", &json!({})).unwrap();
+        let tp = &list["toolpaths"][0];
+        let held = h.app.session.doc.routing.as_ref().unwrap().job.toolpaths[0].sources.clone();
+        assert!(
+            matches!(&held[..], [solidcraft_engine::feature_routing::SourceRef::Canvas { canvas: c }] if *c == canvas),
+            "the picture is the source: {held:?}"
+        );
+        assert_eq!(tp["kind"]["line_spacing"].as_f64(), Some(0.5));
+        assert!(tp["kind"].get("image").is_none(), "Photo V-Carve's rows stand at the top level");
+    }
+
+    /// The 3D dialogs open without previewing — opening and editing values runs no preview — and
+    /// the Preview toggle turns one on: the preview's toolpath lines arrive only with it on.
+    #[test]
+    fn the_preview_toggle_gates_the_preview() {
+        let (mut h, _canvas) = routed();
+        h.app.start(ROUGHING_3D);
+        h.frames(3);
+        assert!(!form(&h).preview, "the dialog opens without previewing");
+        h.app.dialog.as_mut().unwrap().inputs[0].items.push(Sel::Body { name: "Block".into() });
+        h.frames(30);
+        h.settle();
+        assert!(h.app.preview.routing.is_none(), "opening and picking run no preview");
+        assert!(h.app.preview.error.is_none(), "and nothing is refused either");
+        // The toggle on: the preview computes the toolpath and its lines arrive. The compute runs
+        // on the preview worker, so each frame waits for it to answer.
+        if let Some(DialogKind::RoutingToolpath(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            s.preview = true;
+        }
+        h.frames_after_preview(30);
+        let routing = h.app.preview.routing.take();
+        assert!(routing.is_some(), "the toggle on runs one preview: {:?}", h.app.preview.error);
+        let (toolpath, segments) = routing.unwrap();
+        assert!(!segments.is_empty(), "the roughing's lines draw: {toolpath}");
+    }
+
+    /// An edit reopens the form filled in from the toolpath — the picture's rows lifted from the
+    /// engine's `image` object, the picture picker on the canvas it cuts — and OK changes only
+    /// what the form changed.
+    #[test]
+    fn an_edit_reopens_filled_and_keeps_what_it_does_not_show() {
+        let (mut h, canvas) = routed();
+        let sources = json!([{"type": "canvas", "canvas": canvas}]);
+        let made = h
+            .app
+            .session
+            .execute(ROUGHING_3D, &json!({"tool": "Bit", "sources": sources, "allowance": 0.6, "image": {"width": 30.0, "depth": 2.0}}))
+            .unwrap();
+        let id = made["toolpath"]["id"].as_u64().unwrap();
+        h.app.session.execute("routing.toolpath.enable", &json!({"toolpath": id, "enabled": false})).unwrap();
+        let Some((kind, inputs)) = crate::dialogs_routing_2d::edit(&h.app, id) else { panic!("the toolpath opens") };
+        let s = match &kind {
+            DialogKind::RoutingToolpath(s) => s.clone(),
+            _ => panic!("the toolpath opens on its own kind"),
+        };
+        assert_eq!((s.id, s.name.as_str(), s.value_of("allowance")), (Some(id), "3D Roughing 1", Some(json!(0.6))), "the form opens on the toolpath");
+        assert_eq!(s.canvas, 1, "the picture picker opens on the canvas it cuts");
+        assert_eq!(s.value_of("image.width"), Some(json!(30.0)), "the picture's rows lifted from `image`");
+        assert_eq!(s.value_of("image.depth"), Some(json!(2.0)));
+        assert!(!s.preview, "the edit opens without previewing too");
+        h.app.dialog = Some(crate::dialogs::Dialog::new(kind, inputs));
+        h.frames(2);
+        set(&mut h, "allowance", Slot::Number(0.9));
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let list = h.app.session.execute("routing.list", &json!({})).unwrap();
+        let tp = &list["toolpaths"][0];
+        assert_eq!((tp["id"].as_u64(), tp["kind"]["allowance"].as_f64(), tp["enabled"].as_bool()), (Some(id), Some(0.9), Some(false)));
+        assert_eq!(tp["kind"]["image"]["depth"].as_f64(), Some(2.0), "the edit keeps the picture's depth");
+    }
+
+    /// A value the form cannot hold is refused before the command runs; hostile values never
+    /// panic, in the form or in the engine.
+    #[test]
+    fn hostile_values_never_panic() {
+        let (mut h, canvas) = routed();
+        let mut s = RoutingToolpath::fresh(def_of_command(ROUGHING_3D).unwrap());
+        s.set_slot("allowance", Slot::Number(f64::NAN));
+        assert!(s.params(&h.app).is_err(), "NaN is refused before the command runs");
+        for bad in [f64::INFINITY, f64::NEG_INFINITY, 1e300, -1e300] {
+            let mut s = RoutingToolpath::fresh(def_of_command(PHOTO_VCARVE).unwrap());
+            s.set_slot("line_spacing", Slot::Number(bad));
+            let _ = s.params(&h.app);
+            // The engine takes what the form sends and never panics on it.
+            let _ = h.app.session.execute(
+                PHOTO_VCARVE,
+                &json!({
+                    "tool": "V",
+                    "sources": [{"type": "canvas", "canvas": canvas}],
+                    "line_spacing": if bad.is_finite() { bad } else { 1.0 },
+                }),
+            );
+        }
+    }
+
+    /// A held 3D kind finds its definition back (the Toolpaths folder's Edit, P6.2), and the
+    /// definition carries the family's traits: the body-or-canvas source and the Preview toggle.
+    #[test]
+    fn a_held_3d_kind_finds_its_definition_back() {
+        let (mut h, canvas) = routed();
+        let sources = json!([{"type": "canvas", "canvas": canvas}]);
+        let made = h.app.session.execute(FINISHING_3D, &json!({"tool": "Ball", "sources": sources})).unwrap();
+        let held: Kind = serde_json::from_value(made["toolpath"]["kind"].clone()).unwrap();
+        let def = def_of_kind(&held).expect("a held 3D kind finds its definition");
+        assert_eq!(def.command, FINISHING_3D);
+        assert!(matches!(def.source, Source::Body), "finishing cuts a body or a canvas");
+        assert!(def.preview_toggle, "and opens without previewing");
+        let mut s = RoutingToolpath::fresh(def);
+        assert!(!s.previews(), "the toggle gates the preview");
+        s.preview = true;
+        assert!(s.previews(), "and the toggle turns it on");
+    }
+}
