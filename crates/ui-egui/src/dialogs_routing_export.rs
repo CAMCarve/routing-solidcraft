@@ -230,10 +230,7 @@ mod tests {
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
         let written = std::fs::read_dir(&out).unwrap().count();
         assert_eq!(written, 1, "one file for the one ticked toolpath");
-        let want = solidcraft_ui_text::format(
-            "routing_export.done",
-            &[("count", "1"), ("path", crate::display_user_path(&out.to_string_lossy()))],
-        );
+        let want = solidcraft_ui_text::format("routing_export.done", &[("count", "1"), ("path", crate::display_user_path(&out.to_string_lossy()))]);
         assert!(
             h.app.messages.iter().any(|m| m.text == want),
             "the status says how many and where: {:?}",
