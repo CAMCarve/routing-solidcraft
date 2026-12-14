@@ -1236,10 +1236,15 @@ fn display_quality(app: &SolveApp) -> solidcraft_engine::doc::display_quality::D
 }
 
 /// Whether OK computes the dialog's commands as one transaction, beside the window where it can:
-/// a dialog with a live preview, several modelled threads at once, and a Section Stack, which
-/// fits a sketch for every plane of the stack (seconds on a large scan) and has no preview.
+/// a dialog with a live preview, several modelled threads at once, a Section Stack, which
+/// fits a sketch for every plane of the stack (seconds on a large scan) and has no preview, and
+/// a routing toolpath — a 3D toolpath's compute can take a minute or more on a curved body, and
+/// its form previews only with the Preview toggle on, yet its OK must never block the window.
 fn computes_on_ok(d: &Dialog) -> bool {
-    d.previews() || (matches!(d.kind, Kind::Thread { .. }) && sels(d, 0).len() > 1) || matches!(d.kind, Kind::MeshSectionStack { .. })
+    d.previews()
+        || (matches!(d.kind, Kind::Thread { .. }) && sels(d, 0).len() > 1)
+        || matches!(d.kind, Kind::MeshSectionStack { .. })
+        || matches!(d.kind, Kind::RoutingToolpath(_))
 }
 
 /// Desktop feature dialogs evaluate the entire command and its dependent suffix once; so does
@@ -2381,8 +2386,10 @@ impl Dialog {
             // A setup is written by OK alone: nothing to build before it.
             Kind::RoutingSetup(_) => return false,
             // A toolpath dialog previews its cut through the shared routing cache (plan §5.4,
-            // 3.6): the kind's command plus `paths`, run on a scratch copy.
-            Kind::RoutingToolpath(_) => return true,
+            // 3.6): the kind's command plus `paths`, run on a scratch copy. The 3D kinds'
+            // computes are slow: their form opens without previewing, and `previews()` follows
+            // the form's Preview toggle, so nothing computes until the toggle is on.
+            Kind::RoutingToolpath(k) => return k.previews(),
             Kind::Frame(_)
             | Kind::EndCap(_)
             | Kind::EndPlate(_)
