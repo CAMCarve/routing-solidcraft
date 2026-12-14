@@ -66,6 +66,7 @@ const TOOLPATH_PROFILE_CONTRACT: TypedContract<ToolpathProfileParams> = TypedCon
 const TOOLPATH_POCKET_CONTRACT: TypedContract<ToolpathPocketParams> = TypedContract::new();
 const TOOLPATH_PATHS_CONTRACT: TypedContract<ToolpathPathsParams> = TypedContract::new();
 const REGENERATE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::RegenerateParams> = TypedContract::new();
+const ADOPT_CONTRACT: TypedContract<solidcraft_engine::schema::routing::RegenerateAdoptParams> = TypedContract::new();
 const RENAME_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathRenameParams> = TypedContract::new();
 const ENABLE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathEnableParams> = TypedContract::new();
 const MOVE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathMoveParams> = TypedContract::new();
@@ -329,6 +330,21 @@ pub static COMMANDS: &[CommandSpec] = &[
              adopts the finished regeneration (a result whose toolpath's inputs still match is kept and its fingerprint written, \
              one undo step; one from changed inputs is discarded), then computes the stale and never-computed toolpaths on a \
              snapshot of the design; skips those that need attention; with wait, computes in place and adopts in the same call",
+    ),
+    CommandSpec::new(
+        regenerate::ADOPT,
+        "Regenerate Toolpaths",
+        solidcraft_engine::checked!("routing.toolpath.adopt", regenerate::run_adopt),
+    )
+    .icon("routing_regenerate")
+    .contract(&ADOPT_CONTRACT)
+    .output(output_schema_for::<solidcraft_engine::schema::routing::RegenerateResult>)
+    .params(
+        "-> {queued, up_to_date, skipped, adopted, discarded, failed: [{id, name, why?}], running, cancelled}: adopts the \
+             finished background regeneration — each result whose toolpath's inputs still match is kept and its fingerprint \
+             written into the design (one undo step, labelled as the regeneration it completes), one from changed inputs is \
+             discarded, a failure is reported — and nothing while one is still under way. The window's per-frame tick drives \
+             it; scripts and tests may call it instead of a second regenerate",
     ),
     CommandSpec::new(toolpaths::PATHS, "Toolpath Paths", solidcraft_engine::checked!("routing.toolpath.paths", toolpaths::run_paths))
         .icon("routing_toolpath_paths")

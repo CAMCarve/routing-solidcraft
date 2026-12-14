@@ -2119,6 +2119,56 @@ fn a_cancelled_regeneration_adopts_nothing() {
     assert_eq!(ids(&r, "adopted"), vec![id], "{r}");
 }
 
+/// P6.5: the adoption call lands a finished background regeneration on its own — one click's
+/// work without a second Regenerate; this is the call the window's per-frame tick drives.
+#[test]
+fn adopt_lands_a_finished_regeneration_without_a_second_regenerate() {
+    let (mut s, sketch) = routed_session();
+    let made = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0}));
+    let id = made["toolpath"]["id"].as_u64().unwrap();
+    let r = run(&mut s, "routing.toolpath.regenerate", json!({}));
+    assert_eq!(ids(&r, "queued"), vec![id], "{r}");
+    assert!(r["running"] == true, "{r}");
+    settle(&s);
+    // Nothing is adopted until a call adopts it…
+    assert_eq!(state_of(&mut s, id), "never_computed");
+    // …and the adoption call lands it: kept, its fingerprint written, up to date.
+    let a = run(&mut s, "routing.toolpath.adopt", json!({}));
+    assert_eq!(ids(&a, "adopted"), vec![id], "{a}");
+    assert_eq!(state_of(&mut s, id), "up_to_date");
+    assert_eq!(run(&mut s, "routing.toolpath.paths", json!({"toolpath": id}))["deepest"], 6.0);
+    // The adoption is one undo step; undoing it takes the fingerprint back, and the kept result
+    // answers the next Regenerate without computing.
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(state_of(&mut s, id), "never_computed");
+    let counted = s.routing_paths.computations();
+    let r = run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!(ids(&r, "adopted"), vec![id], "{r}");
+    assert_eq!(s.routing_paths.computations(), counted, "the kept result answered");
+}
+
+/// The adoption call reports a cancelled run and adopts nothing of it. The cancel flag is set
+/// unconditionally, so it makes no difference whether it lands while the run is under way or
+/// after it has finished — either way the adoption says it was cancelled.
+#[test]
+fn the_adopt_call_reports_a_cancelled_regeneration_and_adopts_nothing() {
+    let (mut s, sketch) = routed_session();
+    let made = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0}));
+    let id = made["toolpath"]["id"].as_u64().unwrap();
+    run(&mut s, "routing.toolpath.regenerate", json!({}));
+    if let Some(job) = s.routing_paths.running() {
+        job.cancel();
+    }
+    settle(&s);
+    let a = run(&mut s, "routing.toolpath.adopt", json!({}));
+    assert!(a["cancelled"] == true, "{a}");
+    assert!(ids(&a, "adopted").is_empty(), "{a}");
+    assert_eq!(state_of(&mut s, id), "never_computed");
+    // Asked again, it computes.
+    let r = run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!(ids(&r, "adopted"), vec![id], "{r}");
+}
+
 #[test]
 fn regenerate_skips_a_toolpath_whose_source_needs_attention() {
     let (mut s, sketch) = routed_session();
