@@ -109,6 +109,7 @@ pub mod dialogs_pulley;
 pub mod dialogs_rotate_member;
 pub mod dialogs_routing_2d;
 pub mod dialogs_routing_3d;
+pub mod dialogs_routing_export;
 pub mod dialogs_routing_setup;
 pub mod dialogs_routing_tool;
 pub mod dialogs_routing_vcarve;
