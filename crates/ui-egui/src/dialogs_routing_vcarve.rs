@@ -68,6 +68,7 @@ pub(crate) const KINDS: &[KindDef] = &[
         sections: VCARVE_SECTIONS,
         source: Source::Profiles,
         clear: true,
+        preview_toggle: false,
         default: || Kind::Vcarve { params: Default::default(), v_tool: Tool::default(), clear_tool: None },
     },
     KindDef {
@@ -76,6 +77,7 @@ pub(crate) const KINDS: &[KindDef] = &[
         sections: INLAY_SECTIONS,
         source: Source::Profiles,
         clear: true,
+        preview_toggle: false,
         default: || Kind::Inlay {
             inlay: Default::default(),
             params: Default::default(),
