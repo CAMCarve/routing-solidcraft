@@ -32,6 +32,7 @@ pub(crate) mod assemble_snap;
 pub mod bench_support;
 pub use solidcraft_ui_kit::blur;
 pub mod bom_panel;
+pub mod routing_panel;
 mod boundary_curves;
 pub mod broken_view_preview;
 pub mod browser;
@@ -1080,6 +1081,8 @@ pub struct SolveApp {
     pub design_report: Option<design_report::DesignReport>,
     /// The Bill of Materials window, when open.
     pub bom: Option<bom_panel::BomPanel>,
+    /// The Toolpaths panel (P6.3), when open.
+    pub routing_panel: Option<routing_panel::ToolpathsPanel>,
     material_card_review: Option<material_card_review::ReviewWindow>,
     /// Context menus, rename box and Properties window.
     pub menu: context_menu::MenuState,
@@ -1620,6 +1623,7 @@ impl SolveApp {
             sketch_report: None,
             design_report: None,
             bom: None,
+            routing_panel: None,
             material_card_review: None,
             menu: context_menu::MenuState::default(),
             gesture: mouse_gesture::State::default(),
@@ -4013,6 +4017,15 @@ impl SolveApp {
                 bom_panel::set_focus_pending(self, true);
             } else {
                 bom_panel::open(self);
+            }
+            return;
+        }
+        // The ribbon's Toolpaths button: the Toolpaths panel, not a reply nobody sees (§8.3).
+        if id == "routing.list" {
+            if routing_panel::available(self) {
+                routing_panel::set_focus_pending(self, true);
+            } else {
+                routing_panel::open(self);
             }
             return;
         }

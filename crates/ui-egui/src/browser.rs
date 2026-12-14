@@ -3597,7 +3597,7 @@ fn badge_ink(fill: egui::Color32) -> egui::Color32 {
 
 /// The badge on a toolpath row's icon: its state's glyph, so the state never stands on colour
 /// alone. A state nobody has computed yet is only outlined — a plain disc with a dashed ring.
-fn toolpath_badge(state: crate::routing_overlay::RowStatus) -> crate::ui_kit::IconBadge<'static> {
+pub(crate) fn toolpath_badge(state: crate::routing_overlay::RowStatus) -> crate::ui_kit::IconBadge<'static> {
     use crate::routing_overlay::RowStatus;
     let t = solidcraft_theme::Tokens::get();
     let (glyph, fill, outlined) = match state {
@@ -3611,7 +3611,7 @@ fn toolpath_badge(state: crate::routing_overlay::RowStatus) -> crate::ui_kit::Ic
 }
 
 /// The word that says a toolpath's state aloud, beside its badge.
-fn toolpath_word(state: crate::routing_overlay::RowStatus) -> &'static str {
+pub(crate) fn toolpath_word(state: crate::routing_overlay::RowStatus) -> &'static str {
     use crate::routing_overlay::RowStatus;
     match state {
         RowStatus::Computing => tr!("browser.toolpath_computing"),

@@ -57,8 +57,9 @@ pub use setup::{
 pub use source::{MAX_CURVES_PER_LOOP, MAX_LOOPS, SourceRef};
 pub use tool::{Tool, ToolKind};
 // The toolpath types the writer's API is made of (Op carries a Toolpath, Syntax a DwellWord,
-// estimate_ops an Estimate): re-exported so a caller can build one without naming solidcore.
-pub use solidcore_toolpath::{DwellWord, Estimate, Move, Pass, Segment, Stroke, Toolpath};
+// estimate_ops an Estimate) and the duration's wording, for a caller that shows an estimate's time
+// without naming solidcore.
+pub use solidcore_toolpath::{DwellWord, Estimate, Move, Pass, Segment, Stroke, Toolpath, duration_text};
 
 /// Why the model refused a value: upstream's message, verbatim.
 #[derive(Debug, Clone, PartialEq, Eq)]
