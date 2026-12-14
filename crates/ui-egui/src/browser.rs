@@ -19,6 +19,10 @@ mod occurrence_ui_tests;
 #[path = "occurrence_gizmo_tests.rs"]
 mod occurrence_gizmo_tests;
 
+#[cfg(test)]
+#[path = "routing_browser_tests.rs"]
+mod routing_browser_tests;
+
 #[path = "browser_model.rs"]
 mod model;
 
@@ -2483,6 +2487,7 @@ fn component_rows_inner(
         }
         canvas_rows(app, rows, d, acts);
         if !searching {
+            toolpath_rows(app, rows, d, acts);
             point_clouds::rows(app, rows, d, acts);
             analysis_rows(app, rows, d, acts);
         }
@@ -3555,6 +3560,181 @@ fn canvas_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &mut
             acts.menu = Some((p, Target::Canvas { id }));
         }
     }
+}
+
+/// The Toolpaths folder's tree key (`Visibility::hidden_folders`). Toolpaths are the design's,
+/// not a component's, so the key stands alone like the Analysis folder's.
+pub const TOOLPATHS: &str = "toolpaths";
+
+/// A toolpath's kind as its row's icon: the artwork of the command that makes it.
+fn toolpath_icon(kind: &solidcraft_engine::feature_routing::Kind) -> &'static str {
+    use solidcraft_engine::feature_routing::Kind;
+    match kind {
+        Kind::Vcarve { .. } => "routing_vcarve",
+        Kind::Profile(_) => "routing_profile",
+        Kind::Pocket(_) => "routing_pocket",
+        Kind::Drill(_) => "routing_drill",
+        Kind::Chamfer(_) => "routing_chamfer",
+        Kind::Inlay { .. } => "routing_inlay",
+        Kind::QuickEngrave(_) => "routing_quick_engrave",
+        Kind::Fluting(_) => "routing_fluting",
+        Kind::Prism(_) => "routing_prism",
+        Kind::ThreadMill(_) => "routing_thread_mill",
+        Kind::Roughing3d(_) => "routing_roughing_3d",
+        Kind::Finishing3d(_) => "routing_finishing_3d",
+        Kind::PhotoVcarve(_) => "routing_photo_vcarve",
+    }
+}
+
+/// Text ink for a solid badge fill: whichever of the theme's own on-fill colours reads best on it
+/// (the link badges' rule, browser_links).
+fn badge_ink(fill: egui::Color32) -> egui::Color32 {
+    let t = solidcraft_theme::Tokens::get();
+    [t.on_accent, t.tab_on_fill_dark, t.form_ink]
+        .into_iter()
+        .fold(t.text, |best, ink| if solidcraft_theme::contrast_ratio(ink, fill) > solidcraft_theme::contrast_ratio(best, fill) { ink } else { best })
+}
+
+/// The badge on a toolpath row's icon: its state's glyph, so the state never stands on colour
+/// alone. A state nobody has computed yet is only outlined — a plain disc with a dashed ring.
+fn toolpath_badge(state: crate::routing_overlay::RowStatus) -> crate::ui_kit::IconBadge<'static> {
+    use crate::routing_overlay::RowStatus;
+    let t = solidcraft_theme::Tokens::get();
+    let (glyph, fill, outlined) = match state {
+        RowStatus::Computing => ("spin", t.panel, false),
+        RowStatus::UpToDate => ("render_check", t.accent, false),
+        RowStatus::Stale => ("update", t.warning, false),
+        RowStatus::NeverComputed => ("", t.panel, true),
+        RowStatus::NeedsAttention => ("warning", t.error, false),
+    };
+    crate::ui_kit::IconBadge { glyph, fill, ink: if outlined { t.text_dim } else { badge_ink(fill) }, outlined }
+}
+
+/// The word that says a toolpath's state aloud, beside its badge.
+fn toolpath_word(state: crate::routing_overlay::RowStatus) -> &'static str {
+    use crate::routing_overlay::RowStatus;
+    match state {
+        RowStatus::Computing => tr!("browser.toolpath_computing"),
+        RowStatus::UpToDate => tr!("browser.toolpath_up_to_date"),
+        RowStatus::Stale => tr!("browser.toolpath_stale"),
+        RowStatus::NeverComputed => tr!("browser.toolpath_never_computed"),
+        RowStatus::NeedsAttention => tr!("browser.toolpath_needs_attention"),
+    }
+}
+
+/// The Toolpaths folder (P6.2): every toolpath in cutting order, its state as a word and a badge,
+/// its tool, and the eye that hides its overlay lines. The folder is the design's own: its eye is
+/// the folder's, and each toolpath keeps its eye while the folder hides the rows.
+fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &mut Actions) {
+    // Collect the rows' data first, the Canvases folder's way: the design's borrow must not
+    // outlive the eye toggles, the renames and the Edit opens below, which take the app mutably.
+    let tps: Vec<(u64, String, &'static str, bool, String)> = match app.session.doc.routing.as_ref() {
+        Some(routing) if !routing.job.toolpaths.is_empty() => routing
+            .job
+            .toolpaths
+            .iter()
+            .map(|tp| (tp.id.0, tp.name.clone(), toolpath_icon(&tp.kind), tp.enabled, tp.kind.tool().name()))
+            .collect(),
+        _ => return,
+    };
+    let key = TOOLPATHS;
+    let start_open = rows_start_open(app);
+    let open = is_open(app, key, start_open);
+    let shown = !app.session.folder_hidden(TOOLPATHS);
+    let r = node_row(
+        rows,
+        Spec { key, ..Default::default() },
+        Row { depth, fold: Some(open), eye: Some(shown), icon: "folder", label: "Toolpaths", dim: !shown, ..Default::default() },
+    );
+    if r.fold || r.clicked {
+        toggle(app, key, start_open);
+    }
+    if r.eye {
+        toggle_folder(app, TOOLPATHS);
+    }
+    if !open {
+        return;
+    }
+    let statuses = crate::routing_overlay::statuses(app);
+    for (id, name, icon, enabled, tool) in tps {
+        let hidden = app.toolpath_eye.contains(&id);
+        let status = statuses.iter().find(|s| s.id == id);
+        let state = status.map_or(crate::routing_overlay::RowStatus::NeverComputed, |s| s.state);
+        let tip = status
+            .and_then(|s| s.why.clone())
+            .map(|why| crate::ui_kit::StatusTip { warning: Some(why), ..Default::default() });
+        let key = format!("toolpath:{id}");
+        let r = node_row(
+            rows,
+            Spec { key: &key, ..Default::default() },
+            Row {
+                depth: depth + 1,
+                eye: Some(!hidden),
+                icon,
+                label: &name,
+                handle: Some(&key),
+                name: true,
+                rename: true,
+                dim: hidden || !shown || !enabled,
+                icon_badge: Some(toolpath_badge(state)),
+                secondary: &tool,
+                count: toolpath_word(state),
+                status: (state == crate::routing_overlay::RowStatus::NeedsAttention).then_some(Status::Warning),
+                status_tip: tip.as_ref(),
+                ..Default::default()
+            },
+        );
+        if r.eye {
+            // The eye is the overlay's: a view choice kept in the session, never an undo step.
+            if hidden {
+                app.toolpath_eye.remove(&id);
+            } else {
+                app.toolpath_eye.insert(id);
+            }
+        }
+        if r.slow_rename {
+            start_inline_rename(app, crate::context_menu::RenameWhat::Toolpath(id), r.name_at());
+        } else if r.double {
+            crate::dialogs_routing_2d::open_edit(app, id);
+        }
+        inline_rename(app, rows.ui(), r.name_at(), &name);
+        if let Some(p) = r.secondary {
+            acts.menu = Some((p, Target::Toolpath { id }));
+        }
+    }
+}
+
+/// The menu of a toolpath row: the engine's own commands, each in the design's undo, and Edit —
+/// the toolpath dialog's form on the toolpath's own parameters.
+pub fn toolpath_items(app: &SolveApp, id: u64) -> Vec<Item> {
+    let Some(routing) = app.session.doc.routing.as_ref() else { return Vec::new() };
+    let Some(pos) = routing.job.toolpaths.iter().position(|t| t.id.0 == id) else { return Vec::new() };
+    let tp = &routing.job.toolpaths[pos];
+    let at_end = pos + 1 == routing.job.toolpaths.len();
+    vec![
+        Item::action("ui.toolpathEdit", "Edit", "edit").with(json!({ "toolpath": id })),
+        Item::sep(),
+        Item::action("routing.toolpath.duplicate", "Duplicate Toolpath", "copy").with(json!({ "toolpath": id })),
+        Item::action("ui.rename", "Rename", "rename").key("F2").with(json!({ "toolpath": id })),
+        Item::sep(),
+        Item::action(
+            "routing.toolpath.enable",
+            if tp.enabled { "Turn Off" } else { "Turn On" },
+            "activate",
+        )
+        .with(json!({ "toolpath": id, "enabled": !tp.enabled })),
+        Item::sep(),
+        Item::action("routing.toolpath.move", "Move Up", "reorder")
+            .with(json!({ "toolpath": id, "to": pos.saturating_sub(1) }))
+            .off_because((pos == 0).then(|| tr!("browser.toolpath_at_first").to_string())),
+        Item::action("routing.toolpath.move", "Move Down", "reorder")
+            .with(json!({ "toolpath": id, "to": pos + 1 }))
+            .off_because(at_end.then(|| tr!("browser.toolpath_at_last").to_string())),
+        Item::sep(),
+        Item::action("routing.toolpath.regenerate", "Regenerate", "update").with(json!({ "toolpath": id })),
+        Item::sep(),
+        Item::action("routing.toolpath.delete", "Delete", "delete").with(json!({ "toolpath": id })),
+    ]
 }
 
 /// The menu of a point cloud.

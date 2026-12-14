@@ -254,8 +254,10 @@ pub struct ViewportState {
     /// passes do not rebuild two sets over every feature on every frame.
     feature_names: std::sync::Mutex<Option<(std::sync::Arc<solidcraft_engine::doc::Document>, std::sync::Arc<FeatureNames>)>>,
     /// The Routing overlay's toolpath lines for one design and set of computed results
-    /// ([`crate::routing_overlay::drawn`]): built when either changes, projected every frame.
-    pub(crate) routing_overlay: std::sync::Mutex<Option<crate::routing_overlay::Cache>>,
+    /// ([`crate::routing_overlay::drawn`]): built when the design, the kept results, the running
+    /// job or the eye changes, projected every frame. An `Arc`: the overlay hands the same build
+    /// to the Browser's rows and to the view.
+    pub(crate) routing_overlay: std::sync::Mutex<Option<Arc<crate::routing_overlay::Cache>>>,
     /// Cached origin-point occlusion for the current view and model state, reused on still frames
     /// and while navigating so orbiting does not raycast bodies along the origin ray every frame.
     origin_hidden: std::sync::Mutex<Option<OriginHiddenCache>>,

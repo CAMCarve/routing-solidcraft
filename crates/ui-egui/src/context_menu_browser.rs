@@ -121,6 +121,13 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
             let _ = app.run("select.set", json!({ "items": items }));
             app.start("solid.move");
         }
+        "ui.toolpathEdit" => {
+            // The toolpath dialog's form on the toolpath's own parameters: the folder's double-click
+            // and the row menu's Edit (P6.2).
+            if let Some(id) = id_of(p, "toolpath") {
+                crate::dialogs_routing_2d::open_edit(app, id);
+            }
+        }
         "ui.rename" => {
             let several: Option<Vec<String>> =
                 p.get("bodies").and_then(Value::as_array).and_then(|a| a.iter().map(|b| b.as_str().map(str::to_string)).collect());
@@ -143,6 +150,8 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
                 RenameWhat::Group(g)
             } else if let Some(c) = id_of(p, "canvas") {
                 RenameWhat::Canvas(c)
+            } else if let Some(t) = id_of(p, "toolpath") {
+                RenameWhat::Toolpath(t)
             } else if let Some(v) = p.get("view").and_then(Value::as_str) {
                 RenameWhat::View(v.to_string())
             } else if let Some(v) = p.get("selection").and_then(Value::as_str) {
