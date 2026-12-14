@@ -108,11 +108,7 @@ impl EditTool {
 fn next_free_number(tools: &ToolSnapshot, machine: &str) -> u32 {
     let taken: Vec<u32> = tools.tools.iter().filter_map(|t| t.number_on(machine)).collect();
     let after = taken.iter().max().copied().unwrap_or(0).saturating_add(1);
-    if after <= MAX_NUMBER {
-        after
-    } else {
-        (1..=MAX_NUMBER).find(|n| !taken.contains(n)).unwrap_or(1)
-    }
+    if after <= MAX_NUMBER { after } else { (1..=MAX_NUMBER).find(|n| !taken.contains(n)).unwrap_or(1) }
 }
 
 /// A field key's label, for a refusal that names the field.
@@ -165,63 +161,45 @@ pub fn rows(host: &mut impl ToolBody, s: &mut EditTool) {
     let kind_label = solidcraft_ui_text::tr_by_id(crate::routing_tools_panel::kind_key(s.kind));
     // The targets live in a vector that outlives the fields, as the setup form's do.
     let keys = [
-        "name", "kind", "diameter", "angle_deg", "tip_diameter", "flutes", "flute_length", "corner_radius", "tip_radius", "number", "notes", "feed",
-        "plunge_feed", "rpm", "pass_depth", "stepover",
+        "name",
+        "kind",
+        "diameter",
+        "angle_deg",
+        "tip_diameter",
+        "flutes",
+        "flute_length",
+        "corner_radius",
+        "tip_radius",
+        "number",
+        "notes",
+        "feed",
+        "plunge_feed",
+        "rpm",
+        "pass_depth",
+        "stepover",
     ];
     let targets: Vec<String> = keys.iter().map(|k| format!("{prefix}{k}")).collect();
-    let mut fields = Vec::new();
-    fields.push(Field::text(keys[0], tr("routing_tool.name"), &mut s.name, "").target(&targets[0]));
-    fields.push(Field::value(keys[1], tr("routing_tool.kind"), kind_label).target(&targets[1]));
-    fields.push(
-        Field::numeric(
-            keys[2],
-            Numeric::Number(tr("routing_tool.diameter"), &mut s.diameter, 0.001..=1e6, 0.5, " mm"),
-        )
-        .target(&targets[2]),
-    );
-    fields.push(
+    // One vector of fields, each borrowing its own row of the form: a `Vec::new` followed by the
+    // pushes is the `vec_init_then_push` lint, and every row borrows a disjoint field of `s`.
+    let fields = vec![
+        Field::text(keys[0], tr("routing_tool.name"), &mut s.name, "").target(&targets[0]),
+        Field::value(keys[1], tr("routing_tool.kind"), kind_label).target(&targets[1]),
+        Field::numeric(keys[2], Numeric::Number(tr("routing_tool.diameter"), &mut s.diameter, 0.001..=1e6, 0.5, " mm")).target(&targets[2]),
         Field::numeric(keys[3], Numeric::Number(tr("routing_tool.angle"), &mut s.angle_deg, 0.1..=179.9, 1.0, "°")).target(&targets[3]),
-    );
-    fields.push(
-        Field::numeric(
-            keys[4],
-            Numeric::Number(tr("routing_tool.tip_diameter"), &mut s.tip_diameter, 0.0..=1e6, 0.1, " mm"),
-        )
-        .target(&targets[4]),
-    );
-    fields.push(Field::numeric(keys[5], Numeric::Unsigned(tr("routing_tool.flutes"), &mut s.flutes, 1..=64, 1.0, "")).target(&targets[5]));
-    fields.push(
-        Field::numeric(
-            keys[6],
-            Numeric::Number(tr("routing_tool.flute_length"), &mut s.flute_length, 0.0..=1e6, 0.5, " mm"),
-        )
-        .target(&targets[6]),
-    );
-    fields.push(
+        Field::numeric(keys[4], Numeric::Number(tr("routing_tool.tip_diameter"), &mut s.tip_diameter, 0.0..=1e6, 0.1, " mm")).target(&targets[4]),
+        Field::numeric(keys[5], Numeric::Unsigned(tr("routing_tool.flutes"), &mut s.flutes, 1..=64, 1.0, "")).target(&targets[5]),
+        Field::numeric(keys[6], Numeric::Number(tr("routing_tool.flute_length"), &mut s.flute_length, 0.0..=1e6, 0.5, " mm")).target(&targets[6]),
         Field::numeric(keys[7], Numeric::Number(tr("routing_tool.corner_radius"), &mut s.corner_radius, 0.0..=1e6, 0.1, " mm")).target(&targets[7]),
-    );
-    fields.push(
         Field::numeric(keys[8], Numeric::Number(tr("routing_tool.tip_radius"), &mut s.tip_radius, 0.0..=1e6, 0.1, " mm")).target(&targets[8]),
-    );
-    fields.push(Field::numeric(keys[9], Numeric::Unsigned(tr("routing_tool.number"), &mut s.number, 1..=MAX_NUMBER, 1.0, "")).target(&targets[9]));
-    fields.push(Field::text(keys[10], tr("routing_tool.notes"), &mut s.notes, "").target(&targets[10]));
-    fields.push(
+        Field::numeric(keys[9], Numeric::Unsigned(tr("routing_tool.number"), &mut s.number, 1..=MAX_NUMBER, 1.0, "")).target(&targets[9]),
+        Field::text(keys[10], tr("routing_tool.notes"), &mut s.notes, "").target(&targets[10]),
         Field::numeric(keys[11], Numeric::Number(tr("routing_tool.feed"), &mut s.feed, 0.1..=1e6, 10.0, " mm/min")).target(&targets[11]),
-    );
-    fields.push(
-        Field::numeric(
-            keys[12],
-            Numeric::Number(tr("routing_tool.plunge_feed"), &mut s.plunge_feed, 0.1..=1e6, 10.0, " mm/min"),
-        )
-        .target(&targets[12]),
-    );
-    fields.push(Field::numeric(keys[13], Numeric::Number(tr("routing_tool.rpm"), &mut s.rpm, 1.0..=1e7, 100.0, " rpm")).target(&targets[13]));
-    fields.push(
+        Field::numeric(keys[12], Numeric::Number(tr("routing_tool.plunge_feed"), &mut s.plunge_feed, 0.1..=1e6, 10.0, " mm/min"))
+            .target(&targets[12]),
+        Field::numeric(keys[13], Numeric::Number(tr("routing_tool.rpm"), &mut s.rpm, 1.0..=1e7, 100.0, " rpm")).target(&targets[13]),
         Field::numeric(keys[14], Numeric::Number(tr("routing_tool.pass_depth"), &mut s.pass_depth, 0.001..=1e6, 0.5, " mm")).target(&targets[14]),
-    );
-    fields.push(
         Field::numeric(keys[15], Numeric::Number(tr("routing_tool.stepover"), &mut s.stepover, 0.001..=1.0, 0.05, "")).target(&targets[15]),
-    );
+    ];
     host.show(fields);
 }
 
@@ -322,10 +300,7 @@ mod tests {
 
     fn tooled() -> Harness {
         let mut h = Harness::new();
-        h.app
-            .session
-            .execute("routing.job_setup", &json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "material_name": "MDF"}))
-            .unwrap();
+        h.app.session.execute("routing.job_setup", &json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "material_name": "MDF"})).unwrap();
         h.app.session.execute("routing.machine_setup", &json!({"machine_name": "Shop"})).unwrap();
         h.app.session.execute("routing.tool.add", &json!({"name": "Flat", "kind": "end_mill", "diameter": 6.35})).unwrap();
         h
@@ -356,10 +331,7 @@ mod tests {
         assert!(open_edit(&mut h.app, &id));
         h.frames(3);
         let opened = form(&h);
-        assert_eq!(
-            (opened.id.as_str(), opened.name.as_str(), opened.kind, opened.diameter),
-            (id.as_str(), "Flat", ToolKind::EndMill, 6.35)
-        );
+        assert_eq!((opened.id.as_str(), opened.name.as_str(), opened.kind, opened.diameter), (id.as_str(), "Flat", ToolKind::EndMill, 6.35));
         assert_eq!(opened.number, 1, "the tool's number on the job's machine");
         assert_eq!(opened.feed, 1000.0, "the default cutting feed for the job's material");
         // Change the diameter and the feed, then OK.

@@ -3,6 +3,7 @@
     "ui.heading_routing": "ROUTING",
     "ui.heading_toolpaths": "TOOLPATHS",
     "ui.ribbon_routing_export": "G-code",
+    "ui.ribbon_routing_library": "Tool Library",
     "ui.ribbon_routing_machine": "Machine",
     "ui.ribbon_routing_regenerate": "Regenerate",
     "ui.tab_routing": "Routing"
@@ -11,6 +12,7 @@
     "ui.heading_routing": "التوجيه",
     "ui.heading_toolpaths": "مسارات الأداة",
     "ui.ribbon_routing_export": "G-code",
+    "ui.ribbon_routing_library": "مكتبة الأدوات",
     "ui.ribbon_routing_machine": "الآلة",
     "ui.ribbon_routing_regenerate": "إعادة التوليد",
     "ui.tab_routing": "التوجيه"
@@ -19,6 +21,7 @@
     "ui.heading_routing": "ניתוב",
     "ui.heading_toolpaths": "מסלולי כלי",
     "ui.ribbon_routing_export": "G-code",
+    "ui.ribbon_routing_library": "ספריית כלים",
     "ui.ribbon_routing_machine": "מכונה",
     "ui.ribbon_routing_regenerate": "יצירה מחדש",
     "ui.tab_routing": "ניתוב"
@@ -27,6 +30,7 @@
     "ui.heading_routing": "ルーティング",
     "ui.heading_toolpaths": "ツールパス",
     "ui.ribbon_routing_export": "Gコード",
+    "ui.ribbon_routing_library": "工具ライブラリ",
     "ui.ribbon_routing_machine": "マシン",
     "ui.ribbon_routing_regenerate": "再生成",
     "ui.tab_routing": "ルーティング"
@@ -35,6 +39,7 @@
     "ui.heading_routing": "PHAY CNC",
     "ui.heading_toolpaths": "ĐƯỜNG CHẠY DAO",
     "ui.ribbon_routing_export": "G-code",
+    "ui.ribbon_routing_library": "Thư viện dao",
     "ui.ribbon_routing_machine": "Máy",
     "ui.ribbon_routing_regenerate": "Tạo lại",
     "ui.tab_routing": "Phay CNC"
@@ -43,6 +48,7 @@
     "ui.heading_routing": "数控铣削",
     "ui.heading_toolpaths": "刀具路径",
     "ui.ribbon_routing_export": "G代码",
+    "ui.ribbon_routing_library": "刀具库",
     "ui.ribbon_routing_machine": "机床",
     "ui.ribbon_routing_regenerate": "重新生成",
     "ui.tab_routing": "数控铣削"

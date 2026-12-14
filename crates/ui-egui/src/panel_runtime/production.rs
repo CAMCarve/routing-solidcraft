@@ -1184,7 +1184,8 @@ fn sync_bom(app: &mut crate::SolveApp) -> PanelResult<()> {
         } else if let Some(attempt) = app.universal_panel_frame().map(|frame| (revision, frame.layout.capacity))
             && Some(attempt) != snapshot.bom_focus_attempt
         {
-            let mutation = if layout.instance(&id).is_ok() { Mutation::Focus { instance: id } } else { open_docked(integration, layout, Product::Bom, id)? };
+            let mutation =
+                if layout.instance(&id).is_ok() { Mutation::Focus { instance: id } } else { open_docked(integration, layout, Product::Bom, id)? };
             mutations.push(mutation);
             bom_attempt = Some(attempt);
             bom_focused = true;
@@ -1224,7 +1225,11 @@ fn sync_toolpaths(app: &mut crate::SolveApp) -> PanelResult<()> {
         } else if let Some(now) = app.universal_panel_frame().map(|frame| (revision, frame.layout.capacity))
             && Some(now) != snapshot.toolpaths_focus_attempt
         {
-            let mutation = if layout.instance(&id).is_ok() { Mutation::Focus { instance: id } } else { open_docked(integration, layout, Product::Toolpaths, id)? };
+            let mutation = if layout.instance(&id).is_ok() {
+                Mutation::Focus { instance: id }
+            } else {
+                open_docked(integration, layout, Product::Toolpaths, id)?
+            };
             mutations.push(mutation);
             attempt = Some(now);
             focused = true;
@@ -1518,7 +1523,12 @@ fn registry() -> PanelResult<PanelRegistry> {
             allowed_zones,
             default_zone: match product {
                 Product::History | Product::RenderShots | Product::Timeline2d => Zone::Bottom,
-                Product::RenderInspector | Product::SketchOptions | Product::Bom | Product::DrawingInspector | Product::Toolpaths | Product::Tools => Zone::Right,
+                Product::RenderInspector
+                | Product::SketchOptions
+                | Product::Bom
+                | Product::DrawingInspector
+                | Product::Toolpaths
+                | Product::Tools => Zone::Right,
                 _ => Zone::Left,
             },
             min_size: Size {
