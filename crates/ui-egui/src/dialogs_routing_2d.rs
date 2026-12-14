@@ -13,6 +13,10 @@
 //! loop, a curve pick its curve id, grouped per sketch the way `SourceRef` holds them. The tool
 //! picker offers the design's tools the kind cuts with (`Kind::accepts`): a kind with none shows
 //! the line saying so, and the engine refuses a create without a tool, with the form kept open.
+//!
+//! The form and its state ([`RoutingToolpath`]) are shared with the V-carve family
+//! (`dialogs_routing_vcarve`, P5.3b), whose kinds add a second picker — the clearing tool — and
+//! whose engine kinds hold their rows nested (`params`, `inlay`), which [`flatten_held`] lifts.
 
 use serde_json::{Map, Value, json};
 use solidcraft_engine::Sel;
@@ -41,7 +45,7 @@ pub const PATHS: &str = "routing.toolpath.paths";
 /// What a row edits, and how the engine takes it. The lengths' ranges are the form's own:
 /// physical enough to drag, the engine's own checks still the last word.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Input {
+pub(crate) enum Input {
     /// A length, more than zero (mm), shown in the job's units.
     Length(f64, f64),
     /// A length or a position, any sign (mm).
@@ -63,42 +67,44 @@ enum Input {
 
 /// When a row is shown: always, only on a double-sided job, or only with another row's value.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Shown {
+pub(crate) enum Shown {
     Always,
     DoubleSided,
     WhenIs(&'static str, &'static str),
     WhenIsNot(&'static str, &'static str),
 }
 
-/// One row: the engine's key, its label key and its input.
+/// One row: the engine's key, its label key, its input, and a help line's locale key (shown under
+/// the field, for the rows whose meaning needs a word or two — the V-carve family's flat floor).
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Row {
-    key: &'static str,
-    label: &'static str,
-    input: Input,
-    shown: Shown,
+pub(crate) struct Row {
+    pub(crate) key: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) input: Input,
+    pub(crate) shown: Shown,
+    pub(crate) help: Option<&'static str>,
 }
 
-const fn row(key: &'static str, label: &'static str, input: Input) -> Row {
-    Row { key, label, input, shown: Shown::Always }
+pub(crate) const fn row(key: &'static str, label: &'static str, input: Input) -> Row {
+    Row { key, label, input, shown: Shown::Always, help: None }
 }
 
 /// A group of rows under one heading. The id is stable across the kinds that share a section, so
 /// a fold the user makes is remembered for that section wherever it shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Section {
-    id: &'static str,
-    label: &'static str,
-    rows: &'static [Row],
+pub(crate) struct Section {
+    pub(crate) id: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) rows: &'static [Row],
 }
 
-const fn section(id: &'static str, label: &'static str, rows: &'static [Row]) -> Section {
+pub(crate) const fn section(id: &'static str, label: &'static str, rows: &'static [Row]) -> Section {
     Section { id, label, rows }
 }
 
 /// What the kind's sources pick in the view.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Source {
+pub(crate) enum Source {
     /// Closed profiles (Profile, Pocket, Chamfer, Prism).
     Profiles,
     /// Specific curves (Quick Engrave, Fluting).
@@ -112,12 +118,16 @@ enum Source {
 /// tool kinds it accepts comes from it). No `PartialEq`: the `default` function pointer has no
 /// meaningful equality, and nothing compares two kind definitions.
 #[derive(Clone, Copy, Debug)]
-struct KindDef {
-    command: &'static str,
-    title: &'static str,
-    sections: &'static [Section],
-    source: Source,
-    default: fn() -> Kind,
+pub(crate) struct KindDef {
+    pub(crate) command: &'static str,
+    pub(crate) title: &'static str,
+    pub(crate) sections: &'static [Section],
+    pub(crate) source: Source,
+    /// The V-carve family's second picker: a clearing tool — "none", or the flat end mill (or bull
+    /// nose) that clears the floor where the carve is capped. The engine's own rule
+    /// (`clear_tool_given`).
+    pub(crate) clear: bool,
+    pub(crate) default: fn() -> Kind,
 }
 
 impl KindDef {
@@ -129,7 +139,7 @@ impl KindDef {
 }
 
 /// The kind's rows, flattened in the form's order.
-fn flat_rows(def: &KindDef) -> impl Iterator<Item = &'static Row> {
+pub(crate) fn flat_rows(def: &KindDef) -> impl Iterator<Item = &'static Row> {
     def.sections.iter().flat_map(|s| s.rows.iter())
 }
 
@@ -141,9 +151,9 @@ const SIDE: &str = "routing_2d:side";
 
 /// The side rows' section, shown only on a double-sided job. Saved as `material_side`: the
 /// kind's fields are flattened beside it.
-const SIDE_ROW: Row = Row { key: "material_side", label: "routing.2d.material_side", input: Input::Side, shown: Shown::DoubleSided };
+const SIDE_ROW: Row = Row { key: "material_side", label: "routing.2d.material_side", input: Input::Side, shown: Shown::DoubleSided, help: None };
 
-const fn side_section() -> Section {
+pub(crate) const fn side_section() -> Section {
     section(SIDE, "routing.2d.side", &[SIDE_ROW])
 }
 
@@ -159,7 +169,7 @@ const TAB_SHAPES: &[(&str, &str)] = &[("flat", "routing.2d.flat"), ("ramped", "r
 const RAMP_ENDS: &[(&str, &str)] =
     &[("full", "routing.2d.ramp_full"), ("start", "routing.2d.ramp_start"), ("end", "routing.2d.ramp_end"), ("both", "routing.2d.ramp_both")];
 
-const fn cut(rows: &'static [Row]) -> Section {
+pub(crate) const fn cut(rows: &'static [Row]) -> Section {
     section(CUT, "routing.2d.cut", rows)
 }
 
@@ -285,6 +295,7 @@ const KINDS: &[KindDef] = &[
         title: "cmd.routing.toolpath.profile",
         sections: PROFILE_SECTIONS,
         source: Source::Profiles,
+        clear: false,
         default: || Kind::Profile(Default::default()),
     },
     KindDef {
@@ -292,6 +303,7 @@ const KINDS: &[KindDef] = &[
         title: "cmd.routing.toolpath.pocket",
         sections: POCKET_SECTIONS,
         source: Source::Profiles,
+        clear: false,
         default: || Kind::Pocket(Default::default()),
     },
     KindDef {
@@ -299,6 +311,7 @@ const KINDS: &[KindDef] = &[
         title: "cmd.routing.toolpath.drill",
         sections: DRILL_SECTIONS,
         source: Source::Circles,
+        clear: false,
         default: || Kind::Drill(Default::default()),
     },
     KindDef {
@@ -306,6 +319,7 @@ const KINDS: &[KindDef] = &[
         title: "cmd.routing.toolpath.chamfer",
         sections: CHAMFER_SECTIONS,
         source: Source::Profiles,
+        clear: false,
         default: || Kind::Chamfer(Default::default()),
     },
     KindDef {
@@ -313,6 +327,7 @@ const KINDS: &[KindDef] = &[
         title: "cmd.routing.toolpath.quick_engrave",
         sections: QUICK_ENGRAVE_SECTIONS,
         source: Source::Curves,
+        clear: false,
         default: || Kind::QuickEngrave(Default::default()),
     },
     KindDef {
@@ -320,6 +335,7 @@ const KINDS: &[KindDef] = &[
         title: "cmd.routing.toolpath.fluting",
         sections: FLUTING_SECTIONS,
         source: Source::Curves,
+        clear: false,
         default: || Kind::Fluting(Default::default()),
     },
     KindDef {
@@ -327,6 +343,7 @@ const KINDS: &[KindDef] = &[
         title: "cmd.routing.toolpath.thread_mill",
         sections: THREAD_MILL_SECTIONS,
         source: Source::Circles,
+        clear: false,
         default: || Kind::ThreadMill(Default::default()),
     },
     KindDef {
@@ -334,18 +351,20 @@ const KINDS: &[KindDef] = &[
         title: "cmd.routing.toolpath.prism",
         sections: PRISM_SECTIONS,
         source: Source::Profiles,
+        clear: false,
         default: || Kind::Prism(Default::default()),
     },
 ];
 
-/// The kind's definition for its command, if one of this file's.
-fn def_of_command(command: &str) -> Option<&'static KindDef> {
-    KINDS.iter().find(|k| k.command == command)
+/// The kind's definition for its command: this file's kinds and the V-carve family's
+/// (`dialogs_routing_vcarve`), which share the form.
+pub(crate) fn def_of_command(command: &str) -> Option<&'static KindDef> {
+    KINDS.iter().chain(crate::dialogs_routing_vcarve::KINDS.iter()).find(|k| k.command == command)
 }
 
-/// The kind's definition for a held kind, if one of this file's (the V-carve family and the
-/// 3D kinds have dialogs of their own, P5.3b and P5.3c).
-fn def_of_kind(kind: &Kind) -> Option<&'static KindDef> {
+/// The kind's definition for a held kind, if a toolpath dialog of this family makes it (the 3D
+/// kinds have a dialog of their own, P5.3c).
+pub(crate) fn def_of_kind(kind: &Kind) -> Option<&'static KindDef> {
     let command = match kind {
         Kind::Profile(_) => PROFILE,
         Kind::Pocket(_) => POCKET,
@@ -355,6 +374,8 @@ fn def_of_kind(kind: &Kind) -> Option<&'static KindDef> {
         Kind::Fluting(_) => FLUTING,
         Kind::ThreadMill(_) => THREAD_MILL,
         Kind::Prism(_) => PRISM,
+        Kind::Vcarve { .. } => crate::dialogs_routing_vcarve::VCARVE,
+        Kind::Inlay { .. } => crate::dialogs_routing_vcarve::INLAY,
         _ => return None,
     };
     def_of_command(command)
@@ -362,7 +383,7 @@ fn def_of_kind(kind: &Kind) -> Option<&'static KindDef> {
 
 /// A row's slot: the form's value for a row.
 #[derive(Clone, Debug, PartialEq)]
-enum Slot {
+pub(crate) enum Slot {
     Number(f64),
     Count(u32),
     Choice(usize),
@@ -382,21 +403,27 @@ pub struct RoutingToolpath {
     pub name: String,
     /// The picker's selection: the place of the tool in [`tool_options`].
     pub tool: usize,
+    /// The clearing picker's selection: 0 is "none" (the V-bit alone), otherwise the place in
+    /// [`clear_tool_options`] plus one. A kind without a clearing picker holds 0, unused.
+    pub clear: usize,
     slots: Vec<Slot>,
 }
 
 impl RoutingToolpath {
     /// The form a ribbon click opens, on the engine's defaults.
-    fn fresh(def: &'static KindDef) -> Self {
-        let held = serde_json::to_value((def.default)()).ok();
+    pub(crate) fn fresh(def: &'static KindDef) -> Self {
+        // The V-carve family's engine kinds hold their carve rows under `params` (an inlay's own
+        // under `inlay`): flattened, the rows read their keys wherever the design holds them.
+        let held = serde_json::to_value((def.default)()).ok().map(flatten_held);
         let slots = flat_rows(def).map(|r| slot(r, held.as_ref().and_then(|v| v.get(r.key)))).collect();
-        Self { def, id: None, name: String::new(), tool: 0, slots }
+        Self { def, id: None, name: String::new(), tool: 0, clear: 0, slots }
     }
 
     /// The form an existing toolpath opens on: its definition's keys are the commands' keys.
     fn from_def(def: &'static KindDef, held: &Value, id: u64, name: &str) -> Self {
+        let held = flatten_held(held.clone());
         let slots = flat_rows(def).map(|r| slot(r, held.get(r.key))).collect();
-        Self { def, id: Some(id), name: name.to_string(), tool: 0, slots }
+        Self { def, id: Some(id), name: name.to_string(), tool: 0, clear: 0, slots }
     }
 
     fn slot_at(&self, key: &str) -> Option<&Slot> {
@@ -404,9 +431,19 @@ impl RoutingToolpath {
         self.slots.get(i)
     }
 
-    fn value_of(&self, key: &str) -> Option<Value> {
+    pub(crate) fn value_of(&self, key: &str) -> Option<Value> {
         let r = flat_rows(self.def).find(|r| r.key == key)?;
         self.slot_at(key).map(|s| slot_value(r, s))
+    }
+
+    /// Set a row's slot, for the tests that drive the form without its widgets.
+    #[cfg(test)]
+    pub(crate) fn set_slot(&mut self, key: &str, slot: Slot) {
+        if let Some(i) = flat_rows(self.def).position(|r| r.key == key)
+            && let Some(at) = self.slots.get_mut(i)
+        {
+            *at = slot;
+        }
     }
 
     fn shown(&self, app: &SolveApp, r: &Row) -> bool {
@@ -440,6 +477,19 @@ impl RoutingToolpath {
         if let Some(t) = tool_options(app, self.def).get(self.tool) {
             p.insert("tool".into(), json!(t.name.clone()));
         }
+        if self.def.clear {
+            // "None" sends null rather than nothing: on an update, leaving the key out would keep
+            // the toolpath's own clearing tool (the engine's three-valued `clear_tool`: absent
+            // keeps, null cuts with the V-bit alone, a name picks that tool).
+            match clear_tool_options(app).get(self.clear.wrapping_sub(1)) {
+                Some(t) => {
+                    p.insert("clear_tool".into(), json!(t.name.clone()));
+                }
+                None => {
+                    p.insert("clear_tool".into(), Value::Null);
+                }
+            }
+        }
         if let Some(id) = self.id {
             p.insert("id".into(), json!(id));
         }
@@ -450,6 +500,19 @@ impl RoutingToolpath {
 /// Whether the job is double-sided: the face row only means something then.
 fn double_sided(app: &SolveApp) -> bool {
     app.session.doc.routing.as_ref().is_some_and(|r| matches!(r.setup.job, Some(ref j) if matches!(j.job_type, JobType::DoubleSided)))
+}
+
+/// A held kind's rows at the top level: the 2D kinds serialize flat, the V-carve family's hold
+/// the carve's rows under `params` and an inlay's own under `inlay` (the engine's `Kind`'s shape).
+/// The other keys (`type`, the tools, `part`, `clear_tool`) are already where they belong.
+fn flatten_held(mut held: Value) -> Value {
+    let Some(obj) = held.as_object_mut() else { return held };
+    for key in ["params", "inlay"] {
+        if let Some(Value::Object(nested)) = obj.get(key).cloned() {
+            obj.extend(nested);
+        }
+    }
+    held
 }
 
 /// A row's slot from a held value, or the row's first place when the design holds nothing.
@@ -481,19 +544,29 @@ fn slot_value(r: &Row, s: &Slot) -> Value {
 }
 
 /// One tool of the picker: the design's tool, as the dropdown shows it.
-struct ToolOpt {
-    name: String,
-    label: String,
+pub(crate) struct ToolOpt {
+    pub(crate) name: String,
+    pub(crate) label: String,
 }
 
-/// The design's tools that suit the kind, in the job's order: the name, the diameter in the
-/// job's units, and the cutting data's feed for the job's material when the tool has one. The
-/// kinds come from the engine's own list, so the picker never offers a tool it would refuse.
-fn tool_options(app: &SolveApp, def: &KindDef) -> Vec<ToolOpt> {
+/// The design's tools that suit the kind, in the job's order. The kinds come from the engine's
+/// own list, so the picker never offers a tool it would refuse.
+pub(crate) fn tool_options(app: &SolveApp, def: &KindDef) -> Vec<ToolOpt> {
+    tools_where(app, def.accepts())
+}
+
+/// The design's tools that clear a V-carve's capped floor: a flat end mill or bull nose, the
+/// engine's own rule for the family's clearing tool (`clear_tool_given`).
+pub(crate) fn clear_tool_options(app: &SolveApp) -> Vec<ToolOpt> {
+    tools_where(app, &[ToolKind::EndMill, ToolKind::BullNose])
+}
+
+/// The design's tools of the given kinds, in the job's order: the name, the diameter in the
+/// job's units, and the cutting data's feed for the job's material when the tool has one.
+fn tools_where(app: &SolveApp, accepts: &[ToolKind]) -> Vec<ToolOpt> {
     let Some(routing) = app.session.doc.routing.as_ref() else { return Vec::new() };
     let units = routing.setup.job.as_ref().map_or_default(|j| j.units);
     let material = routing.setup.material_name.as_deref().unwrap_or_default();
-    let accepts = def.accepts();
     routing
         .tools
         .tools
@@ -572,6 +645,12 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
     // opens on that tool when the design still has it.
     let held_name = tp.kind.tool().library_name.as_deref();
     s.tool = tool_options(app, def).iter().position(|t| held_name.is_some_and(|n| t.name.eq_ignore_ascii_case(n))).unwrap_or(0);
+    // The clearing picker opens the same way: the held `clear_tool`'s name when the design still
+    // has it, and "none" when it is null or absent (the V-bit alone).
+    if def.clear {
+        let held_clear = held.get("clear_tool").and_then(|c| c.get("library_name")).and_then(Value::as_str);
+        s.clear = clear_tool_options(app).iter().position(|t| held_clear.is_some_and(|n| t.name.eq_ignore_ascii_case(n))).map_or(0, |i| i + 1);
+    }
     Some((DialogKind::RoutingToolpath(s), inputs_for(def)))
 }
 
@@ -602,6 +681,14 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     let decimals = app.preferences.length_decimals;
     let options = tool_options(app, def);
     let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
+    // The clearing picker's options, when the kind has one: "none" (the V-bit alone) leads, then
+    // the design's flat end mills (or bull noses). With none in the design, only "none" shows —
+    // which is a cutting choice (the V-bit alone), not a missing tool.
+    let clear_opts = def.clear.then(|| clear_tool_options(app));
+    let clear_labels: Vec<&str> = clear_opts
+        .as_ref()
+        .map(|opts| std::iter::once(tr("routing.vcarve.none")).chain(opts.iter().map(|o| o.label.as_str())).collect())
+        .unwrap_or_default();
     // Which rows show, and each row's choice labels and target, worked out before the loop:
     // `shown` reads the slots the loop borrows, and a field's labels and target must outlive it.
     let shown: Vec<bool> = flat_rows(def).map(|r| s.shown(app, r)).collect();
@@ -613,6 +700,9 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
         })
         .collect();
     let targets: Vec<String> = flat_rows(def).map(|r| format!("dialog:routing_2d:{}", r.key)).collect();
+    // Each row's help line, as its field's id and target, worked out before the loop the same way.
+    let helps: Vec<Option<(String, String)>> =
+        flat_rows(def).map(|r| r.help.map(|_| (format!("routing_2d_{}_help", r.key), format!("dialog:routing_2d:{}__help", r.key)))).collect();
     let sec_of: Vec<usize> = def.sections.iter().enumerate().flat_map(|(si, sec)| sec.rows.iter().map(move |_| si)).collect();
     let mut buckets: Vec<Vec<Field>> = def.sections.iter().map(|_| Vec::new()).collect();
     for (i, (r, slot)) in flat_rows(def).zip(s.slots.iter_mut()).enumerate() {
@@ -635,6 +725,10 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
         };
         if let Some(bucket) = sec_of.get(i).and_then(|si| buckets.get_mut(*si)) {
             bucket.push(field.target(target));
+            // A row's help line stands under its field, in the same section.
+            if let (Some(help), Some((id, target))) = (r.help, helps.get(i).and_then(|h| h.as_ref())) {
+                bucket.push(Field::hint(id, tr(help)).target(target));
+            }
         }
     }
     // The picker leads the form, then the sections, then the name. Its `&mut s.tool` and the
@@ -646,6 +740,9 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
         fields.push(Field::hint("routing_2d_no_tool", &no_tool).target("dialog:routing_2d:tool"));
     } else {
         fields.push(Field::choice("tool", tr("routing.2d.tool"), &mut s.tool, &labels).target("dialog:routing_2d:tool"));
+    }
+    if def.clear {
+        fields.push(Field::choice("clear_tool", tr("routing.vcarve.clear_tool"), &mut s.clear, &clear_labels).target("dialog:routing_2d:clear_tool"));
     }
     for (sec, children) in def.sections.iter().zip(buckets) {
         if !children.is_empty() {
