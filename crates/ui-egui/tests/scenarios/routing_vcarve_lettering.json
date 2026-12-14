@@ -1,0 +1,21 @@
+[
+ {"note": "P5.4: V-carve lettering's flow on a closed shape — the lettering is the shape, a rectangle standing in for a letter. A V-bit (the only tool the kind cuts with), the shape picked in the view, OK on the engine's defaults, regenerate. The carve ends up to date."},
+ {"call": "ui.set", "params": {"tab": "ROUTING"}},
+ {"call": "engine.execute", "params": {"command": "routing.tool.add", "params": {"name": "V", "kind": "v_bit", "diameter": 6.35, "angle_deg": 60.0}}},
+ {"start": "sketch.create"},
+ {"click": {"plane": "XY"}},
+ {"call": "ui.camera", "params": {"target": [30, 15, 0], "distance": 160}},
+ {"start": "sketch.rectangle.two_point"},
+ {"click": {"sketch": [10, 5]}},
+ {"click": {"sketch": [50, 25]}},
+ {"key": "Escape"},
+ {"start": "sketch.finish"},
+ {"start": "routing.toolpath.vcarve"},
+ {"frames": 3},
+ {"click": {"world": [30, 15, 0]}},
+ {"frames": 2},
+ {"widget": "OK"},
+ {"until": {"dialog": null, "toolpaths": 1}},
+ {"call": "engine.execute", "params": {"command": "routing.toolpath.regenerate", "params": {"wait": true}}},
+ {"expect": {"toolpath_state": "up_to_date"}}
+]
