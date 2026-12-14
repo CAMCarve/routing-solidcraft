@@ -1938,6 +1938,18 @@ fn ui_start(app: &mut SolveApp, q: params::Start) -> Outcome {
             Err(e) => err(e),
         };
     }
+    // The export form is the File menu's row and the Toolpaths panel's Export open: which
+    // toolpaths go and how the files are written are asked there, so starting the command
+    // starts the form, as plugin.edit starts its form.
+    if id == "routing.export_gcode" {
+        if q.params != Value::Null {
+            return err("`routing.export_gcode` takes no ui.start params: the form asks which toolpaths go");
+        }
+        if !crate::dialogs_routing_export::open(app) {
+            return err("the design has no routing job with toolpaths: set the job and add toolpaths first");
+        }
+        return ok(started(app));
+    }
     let preset = match (id, q.params) {
         (_, Value::Null) => None,
         ("joint.drive" | "motion.study", params) => Some(params),
@@ -6836,6 +6848,30 @@ pub(crate) mod tests {
         let r = h.call("ui.start", json!({"command": "solid.extrude", "params": {"distance": 5}}));
         assert!(r["ok"] == false && r["error"].as_str().unwrap().contains("unknown param `distance`"), "{r}");
         assert!(h.app.dialog.is_none() && h.app.tool.is_none(), "Extrude started nothing");
+    }
+
+    /// `ui.start` opens the export form the File menu's row opens, over the job's toolpaths; a
+    /// design without one is refused, the gate the row and the panel use.
+    #[test]
+    fn ui_start_opens_the_export_form_over_the_jobs_toolpaths() {
+        let mut h = crate::scenario::Harness::new();
+        let refused = h.call("ui.start", json!({"command": "routing.export_gcode"}));
+        assert!(refused["ok"] == false, "a design without routing is refused: {refused}");
+        h.app.session.execute("routing.job_setup", &json!({"width": 100.0, "height": 50.0, "thickness": 18.0})).unwrap();
+        h.app.session.execute("routing.tool.add", &json!({"name": "Bit", "kind": "end_mill", "diameter": 6.35})).unwrap();
+        let sketch = h.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Part"})).unwrap()["sketch"].as_u64().unwrap();
+        h.app.session.execute("sketch.rectangle.two_point", &json!({"p0": [10, 10], "p1": [50, 20]})).unwrap();
+        h.app.session.execute("sketch.finish", &json!({})).unwrap();
+        h.app
+            .session
+            .execute(
+                "routing.toolpath.profile",
+                &json!({"tool": "Bit", "name": "Cut", "sources": [{"type": "profiles", "sketch": sketch, "loops": []}], "depth": 4.0}),
+            )
+            .unwrap();
+        let started = h.call("ui.start", json!({"command": "routing.export_gcode"}));
+        assert_eq!(started["ok"], true, "{started}");
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::RoutingExport(_))), "the form opens over the job");
     }
 
     /// #9087: the dialog is reported as data (its command, inputs and what OK runs), not as the

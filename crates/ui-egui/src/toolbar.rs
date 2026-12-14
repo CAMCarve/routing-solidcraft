@@ -778,6 +778,9 @@ pub(crate) fn file_rows(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
     // Home hides the document. Actions that need it are disabled there.
     let shown = design_shown(app);
     let open_drawing = crate::drawing_workspace::active(app) && app.session.open_drawing.is_some();
+    // G-code export needs a routing job with toolpaths to write: the dialog refuses a design
+    // without one, so the row stays greyed until the job has cuts of its own.
+    let routing_export = app.session.doc.routing.as_ref().is_some_and(|r| r.setup.job.is_some() && !r.job.toolpaths.is_empty());
     // The rows name their keys as the platform names them (Cmd on macOS), like every other menu.
     let (new_key, open_key, save_key) =
         (crate::ui_kit::chord_label("Ctrl+N"), crate::ui_kit::chord_label("Ctrl+O"), crate::ui_kit::chord_label("Ctrl+S"));
@@ -872,6 +875,7 @@ pub(crate) fn file_rows(app: &SolveApp) -> Vec<crate::ui_kit::Item> {
                 row("file.export_sdf", tr!(app, "file_menu.sdf"), &key("file.export_sdf"), "export", shown),
             ],
         ),
+        row("export_gcode", &format!("{}…", tr!(app, "file_menu.export_gcode")), "", "export", shown && routing_export),
         Item::sep(),
         row("export_json", tr!(app, "file_menu.design_json"), "", "export", shown),
     ];
@@ -1025,6 +1029,9 @@ pub(crate) fn run_file_row(app: &mut SolveApp, id: &str) {
         "export_iges" => FileAction::Export("igs").run(app),
         "export_glb" => FileAction::Export("glb").run(app),
         "export_usd" => FileAction::Export("usd").run(app),
+        "export_gcode" => {
+            crate::dialogs_routing_export::open(app);
+        }
         "export_json" => FileAction::Export("json").run(app),
         "install" => {
             if let Some(offer) = crate::install::offered(app) {
