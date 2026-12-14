@@ -125,21 +125,22 @@ fn current(app: &SolveApp) -> Option<Arc<Cache>> {
         && c.running == running
         && c.hidden == hidden
     {
-        return Some(Arc::clone(cache.as_ref().unwrap()));
+        return Some(Arc::clone(c));
     }
     let (drawn, statuses) = build(app, &hidden);
-    *cache = Some(Arc::new(Cache { doc: doc.clone(), computations, running, hidden, drawn: Arc::new(drawn), statuses: Arc::new(statuses) }));
-    Some(Arc::clone(cache.as_ref().unwrap()))
+    let fresh = Arc::new(Cache { doc: doc.clone(), computations, running, hidden, drawn: Arc::new(drawn), statuses: Arc::new(statuses) });
+    *cache = Some(Arc::clone(&fresh));
+    Some(fresh)
 }
 
 /// The toolpaths drawn now: built when the design or the kept results change, else the last.
 pub(crate) fn drawn(app: &SolveApp) -> Arc<Vec<Drawn>> {
-    current(app).map_or_else(|| Arc::default(), |c| c.drawn.clone())
+    current(app).map_or_else(Arc::default, |c| c.drawn.clone())
 }
 
 /// What the Browser's toolpath rows say now: one entry per toolpath, in cutting order.
 pub(crate) fn statuses(app: &SolveApp) -> Arc<Vec<ToolpathStatus>> {
-    current(app).map_or_else(|| Arc::default(), |c| c.statuses.clone())
+    current(app).map_or_else(Arc::default, |c| c.statuses.clone())
 }
 
 /// The lines `app` draws with `hidden` as the eye's hidden set: the filter the Browser's eyes
