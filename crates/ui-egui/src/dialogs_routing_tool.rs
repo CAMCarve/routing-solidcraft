@@ -10,7 +10,7 @@
 //! reason.
 
 use serde_json::{Map, Value, json};
-use solidcraft_engine::feature_routing::{LibTool, ToolKind, ToolSnapshot};
+use solidcraft_engine::feature_routing::{JobUnits, LibTool, ToolKind, ToolSnapshot};
 use solidcraft_ui_text::tr;
 
 use crate::SolveApp;
@@ -23,6 +23,8 @@ const MAX_NUMBER: u32 = 9999;
 
 /// The Edit Tool form: one design tool's geometry and the cutting data for the job's material and
 /// machine. Every row is shown; the engine refuses a shape it cannot cut and the form stays open.
+/// Lengths are held in mm and shown in the tool's own units (an inch tool in inches, fractions
+/// typed in); the feeds are held in the tool's units a minute, as shown, and sent in mm a minute.
 #[derive(Clone, Debug)]
 pub struct EditTool {
     /// The tool being edited; OK names it.
@@ -40,7 +42,13 @@ pub struct EditTool {
     /// The tool's number on the job's machine.
     pub number: u32,
     pub notes: String,
+    /// The units the tool's sizes and feeds are shown and typed in: its own (`LibTool::units`).
+    pub units: JobUnits,
+    /// The places a length shows, the app's preference.
+    pub decimals: u8,
+    /// The feed, in the tool's units a minute.
     pub feed: f64,
+    /// The plunge feed, in the tool's units a minute.
     pub plunge_feed: f64,
     pub rpm: f64,
     pub pass_depth: f64,
@@ -51,8 +59,9 @@ impl EditTool {
     /// The form on a design tool: its geometry, its notes, and the cutting data for the job's
     /// material and machine (the tool's own entry for them, fed through its fallbacks). A tool with
     /// no number on the job's machine opens on the next free one.
-    fn from_tool(tool: &LibTool, tools: &ToolSnapshot, material: &str, machine: &str) -> Self {
+    fn from_tool(tool: &LibTool, tools: &ToolSnapshot, material: &str, machine: &str, decimals: u8) -> Self {
         let cutting = tool.cutting_for(material, machine);
+        let units = tool.units();
         Self {
             id: tool.id.clone(),
             name: tool.name.clone(),
@@ -66,8 +75,10 @@ impl EditTool {
             tip_radius: tool.geometry.tip_radius,
             number: tool.number_on(machine).unwrap_or_else(|| next_free_number(tools, machine)),
             notes: tool.notes.clone(),
-            feed: cutting.feed,
-            plunge_feed: cutting.plunge_feed,
+            units,
+            decimals,
+            feed: cutting.feed / units.mm(),
+            plunge_feed: cutting.plunge_feed / units.mm(),
             rpm: cutting.rpm,
             pass_depth: cutting.pass_depth,
             stepover: cutting.stepover,
@@ -90,8 +101,8 @@ impl EditTool {
         p.insert("corner_radius".into(), json!(self.corner_radius));
         p.insert("tip_radius".into(), json!(self.tip_radius));
         p.insert("number".into(), json!(self.number));
-        p.insert("feed".into(), json!(self.feed));
-        p.insert("plunge_feed".into(), json!(self.plunge_feed));
+        p.insert("feed".into(), json!(self.feed * self.units.mm()));
+        p.insert("plunge_feed".into(), json!(self.plunge_feed * self.units.mm()));
         p.insert("rpm".into(), json!(self.rpm));
         p.insert("pass_depth".into(), json!(self.pass_depth));
         p.insert("stepover".into(), json!(self.stepover));
@@ -141,7 +152,7 @@ pub fn open_edit(app: &mut SolveApp, id: &str) -> bool {
     };
     let material = routing.setup.material_name.clone().unwrap_or_default();
     let machine = routing.setup.machine_name.clone().unwrap_or_default();
-    let form = EditTool::from_tool(tool, &routing.tools, &material, &machine);
+    let form = EditTool::from_tool(tool, &routing.tools, &material, &machine, app.preferences.length_decimals);
     app.dialog = Some(crate::dialogs::Dialog::new(Kind::RoutingToolEdit(form), Vec::new()));
     true
 }
@@ -181,26 +192,42 @@ pub fn rows(host: &mut impl ToolBody, s: &mut EditTool) {
     let targets: Vec<String> = keys.iter().map(|k| format!("{prefix}{k}")).collect();
     // One vector of fields, each borrowing its own row of the form: a `Vec::new` followed by the
     // pushes is the `vec_init_then_push` lint, and every row borrows a disjoint field of `s`.
+    let (unit, decimals) = (unit_name(s.units), s.decimals);
+    let per_minute = format!(" {unit}/min");
     let fields = vec![
         Field::text(keys[0], tr("routing_tool.name"), &mut s.name, "").target(&targets[0]),
         Field::value(keys[1], tr("routing_tool.kind"), kind_label).target(&targets[1]),
-        Field::numeric(keys[2], Numeric::Number(tr("routing_tool.diameter"), &mut s.diameter, 0.001..=1e6, 0.5, " mm")).target(&targets[2]),
+        Field::numeric(keys[2], Numeric::BoundedLength(tr("routing_tool.diameter"), &mut s.diameter, unit, decimals, 0.001..=1e6, 0.5))
+            .target(&targets[2]),
         Field::numeric(keys[3], Numeric::Number(tr("routing_tool.angle"), &mut s.angle_deg, 0.1..=179.9, 1.0, "°")).target(&targets[3]),
-        Field::numeric(keys[4], Numeric::Number(tr("routing_tool.tip_diameter"), &mut s.tip_diameter, 0.0..=1e6, 0.1, " mm")).target(&targets[4]),
+        Field::numeric(keys[4], Numeric::BoundedLength(tr("routing_tool.tip_diameter"), &mut s.tip_diameter, unit, decimals, 0.0..=1e6, 0.1))
+            .target(&targets[4]),
         Field::numeric(keys[5], Numeric::Unsigned(tr("routing_tool.flutes"), &mut s.flutes, 1..=64, 1.0, "")).target(&targets[5]),
-        Field::numeric(keys[6], Numeric::Number(tr("routing_tool.flute_length"), &mut s.flute_length, 0.0..=1e6, 0.5, " mm")).target(&targets[6]),
-        Field::numeric(keys[7], Numeric::Number(tr("routing_tool.corner_radius"), &mut s.corner_radius, 0.0..=1e6, 0.1, " mm")).target(&targets[7]),
-        Field::numeric(keys[8], Numeric::Number(tr("routing_tool.tip_radius"), &mut s.tip_radius, 0.0..=1e6, 0.1, " mm")).target(&targets[8]),
+        Field::numeric(keys[6], Numeric::BoundedLength(tr("routing_tool.flute_length"), &mut s.flute_length, unit, decimals, 0.0..=1e6, 0.5))
+            .target(&targets[6]),
+        Field::numeric(keys[7], Numeric::BoundedLength(tr("routing_tool.corner_radius"), &mut s.corner_radius, unit, decimals, 0.0..=1e6, 0.1))
+            .target(&targets[7]),
+        Field::numeric(keys[8], Numeric::BoundedLength(tr("routing_tool.tip_radius"), &mut s.tip_radius, unit, decimals, 0.0..=1e6, 0.1))
+            .target(&targets[8]),
         Field::numeric(keys[9], Numeric::Unsigned(tr("routing_tool.number"), &mut s.number, 1..=MAX_NUMBER, 1.0, "")).target(&targets[9]),
         Field::text(keys[10], tr("routing_tool.notes"), &mut s.notes, "").target(&targets[10]),
-        Field::numeric(keys[11], Numeric::Number(tr("routing_tool.feed"), &mut s.feed, 0.1..=1e6, 10.0, " mm/min")).target(&targets[11]),
-        Field::numeric(keys[12], Numeric::Number(tr("routing_tool.plunge_feed"), &mut s.plunge_feed, 0.1..=1e6, 10.0, " mm/min"))
+        Field::numeric(keys[11], Numeric::Number(tr("routing_tool.feed"), &mut s.feed, 0.001..=1e6, 10.0, &per_minute)).target(&targets[11]),
+        Field::numeric(keys[12], Numeric::Number(tr("routing_tool.plunge_feed"), &mut s.plunge_feed, 0.001..=1e6, 10.0, &per_minute))
             .target(&targets[12]),
         Field::numeric(keys[13], Numeric::Number(tr("routing_tool.rpm"), &mut s.rpm, 1.0..=1e7, 100.0, " rpm")).target(&targets[13]),
-        Field::numeric(keys[14], Numeric::Number(tr("routing_tool.pass_depth"), &mut s.pass_depth, 0.001..=1e6, 0.5, " mm")).target(&targets[14]),
+        Field::numeric(keys[14], Numeric::BoundedLength(tr("routing_tool.pass_depth"), &mut s.pass_depth, unit, decimals, 0.001..=1e6, 0.5))
+            .target(&targets[14]),
         Field::numeric(keys[15], Numeric::Number(tr("routing_tool.stepover"), &mut s.stepover, 0.001..=1.0, 0.05, "")).target(&targets[15]),
     ];
     host.show(fields);
+}
+
+/// A unit as the length field names it.
+fn unit_name(units: JobUnits) -> &'static str {
+    match units {
+        JobUnits::Mm => "mm",
+        JobUnits::In => "in",
+    }
 }
 
 /// The command OK runs.
@@ -347,6 +374,34 @@ mod tests {
         assert_eq!(tool["diameter"].as_f64(), Some(9.525), "{tool}");
         let feed = tool["cutting"].as_array().unwrap().iter().find_map(|c| c["feed"].as_f64());
         assert_eq!(feed, Some(1400.0), "the feed the form wrote: {tool}");
+    }
+
+    /// Review fix (P6.4): an inch tool's form shows its sizes in inches and its feeds in inches a
+    /// minute, and OK sends millimetres: a 1/4 in end mill at 1000 mm/min opens as 0.250 in and
+    /// 39.37 in/min, and 50 in/min typed in writes 1270 mm/min.
+    #[test]
+    fn an_inch_tool_shows_inches_and_writes_millimetres() {
+        let mut h = tooled();
+        h.app.session.execute("routing.tool.add", &json!({"name": "Quarter inch", "kind": "end_mill", "diameter": 6.35})).unwrap();
+        let id = tool_by_name(&mut h, "Quarter inch")["id"].as_str().unwrap().to_string();
+        assert!(open_edit(&mut h.app, &id));
+        h.frames(3);
+        let opened = form(&h);
+        assert_eq!(opened.units, JobUnits::In, "the tool's own units");
+        assert!((opened.feed - 1000.0 / 25.4).abs() < 1e-9, "the feed in inches a minute: {}", opened.feed);
+        assert!(!h.widgets("0.250 in").is_empty(), "the diameter shows as 0.250 in");
+        assert!(!h.widgets("39.37 in/min").is_empty(), "the feed shows in inches a minute");
+        if let Some(Kind::RoutingToolEdit(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            s.feed = 50.0;
+        }
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let tool = tool_by_name(&mut h, "Quarter inch");
+        let feed = tool["cutting"].as_array().unwrap().iter().find_map(|c| c["feed"].as_f64()).unwrap();
+        assert!((feed - 1270.0).abs() < 1e-9, "sent in mm a minute: {tool}");
+        assert_eq!(tool["diameter"].as_f64(), Some(6.35), "the diameter unchanged, in mm");
     }
 
     /// A shape the engine cannot cut — a V-bit whose flat tip is as wide as the bit — is refused,

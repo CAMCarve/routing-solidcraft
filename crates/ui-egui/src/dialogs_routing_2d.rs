@@ -454,6 +454,18 @@ pub struct RoutingToolpath {
     /// The 3D kinds' Preview toggle: off when the dialog opens, and their computes wait on it (3D
     /// computes are slow). A 2D kind previews regardless, and holds this unused.
     pub preview: bool,
+    /// When editing a toolpath whose own tool the design no longer holds (deleted or renamed in
+    /// the Tool Database; the toolpath keeps its copy): that tool's name. The picker then leads
+    /// with it, chosen, and OK sends no `tool`, so the toolpath keeps cutting with its own tool
+    /// rather than whichever of the design's tools happens to come first.
+    pub kept_tool: Option<String>,
+    /// The same for the V-carve family's clearing tool: its picker offers "none", this kept tool
+    /// (chosen), then the design's; kept, OK sends no `clear_tool`.
+    pub kept_clear: Option<String>,
+    /// When editing, the toolpath's own sources as picks in the view, which the pick box opens
+    /// on: while the picks are still exactly these, OK sends no `sources` and the toolpath keeps
+    /// its own (a "whole sketch" source stays one, taking in profiles drawn later).
+    held_picks: Vec<Sel>,
     slots: Vec<Slot>,
 }
 
@@ -464,14 +476,38 @@ impl RoutingToolpath {
         // under `inlay`): flattened, the rows read their keys wherever the design holds them.
         let held = serde_json::to_value((def.default)()).ok().map(flatten_held);
         let slots = flat_rows(def).map(|r| slot(r, held.as_ref().and_then(|v| v.get(r.key)))).collect();
-        Self { def, id: None, name: String::new(), tool: 0, clear: 0, canvas: 0, preview: false, slots }
+        Self {
+            def,
+            id: None,
+            name: String::new(),
+            tool: 0,
+            clear: 0,
+            canvas: 0,
+            preview: false,
+            kept_tool: None,
+            kept_clear: None,
+            held_picks: Vec::new(),
+            slots,
+        }
     }
 
     /// The form an existing toolpath opens on: its definition's keys are the commands' keys.
     fn from_def(def: &'static KindDef, held: &Value, id: u64, name: &str) -> Self {
         let held = flatten_held(held.clone());
         let slots = flat_rows(def).map(|r| slot(r, held.get(r.key))).collect();
-        Self { def, id: Some(id), name: name.to_string(), tool: 0, clear: 0, canvas: 0, preview: false, slots }
+        Self {
+            def,
+            id: Some(id),
+            name: name.to_string(),
+            tool: 0,
+            clear: 0,
+            canvas: 0,
+            preview: false,
+            kept_tool: None,
+            kept_clear: None,
+            held_picks: Vec::new(),
+            slots,
+        }
     }
 
     /// Whether this dialog previews live: the 2D kinds and the V-carve family always do; the 3D
@@ -533,19 +569,25 @@ impl RoutingToolpath {
         if !self.name.trim().is_empty() {
             p.insert("name".into(), json!(self.name.trim()));
         }
-        if let Some(t) = tool_options(app, self.def).get(self.tool) {
-            p.insert("tool".into(), json!(t.name.clone()));
+        // A kept tool leads the picker: chosen, it sends nothing, and the toolpath keeps its own.
+        let kept = usize::from(self.kept_tool.is_some());
+        if let Some(t) = self.tool.checked_sub(kept).and_then(|i| tool_options(app, self.def).into_iter().nth(i)) {
+            p.insert("tool".into(), json!(t.name));
         }
         if self.def.clear {
             // "None" sends null rather than nothing: on an update, leaving the key out would keep
             // the toolpath's own clearing tool (the engine's three-valued `clear_tool`: absent
-            // keeps, null cuts with the V-bit alone, a name picks that tool).
-            match clear_tool_options(app).get(self.clear.wrapping_sub(1)) {
-                Some(t) => {
-                    p.insert("clear_tool".into(), json!(t.name.clone()));
-                }
-                None => {
-                    p.insert("clear_tool".into(), Value::Null);
+            // keeps, null cuts with the V-bit alone, a name picks that tool). A kept clearing tool
+            // stands second, after "none": chosen, it sends nothing, so the toolpath keeps it.
+            let kept = usize::from(self.kept_clear.is_some());
+            if !(kept == 1 && self.clear == 1) {
+                match self.clear.checked_sub(1 + kept).and_then(|i| clear_tool_options(app).into_iter().nth(i)) {
+                    Some(t) => {
+                        p.insert("clear_tool".into(), json!(t.name));
+                    }
+                    None => {
+                        p.insert("clear_tool".into(), Value::Null);
+                    }
                 }
             }
         }
@@ -654,11 +696,12 @@ fn tools_where(app: &SolveApp, accepts: &[ToolKind]) -> Vec<ToolOpt> {
         .filter(|t| accepts.contains(&t.geometry.kind))
         .map(|t| {
             let mut label = format!("{} — Ø{} {}", t.name, number(t.geometry.diameter / units.mm()), unit_name(units));
+            // The feed in the job's units a minute, as the diameter is in the job's units.
             if !material.is_empty()
                 && let Some(c) = t.cutting.iter().find(|c| c.material == material)
                 && c.feed > 0.0
             {
-                label.push_str(&format!(" — F{} mm/min", number(c.feed)));
+                label.push_str(&format!(" — F{} {}/min", number(c.feed / units.mm()), unit_name(units)));
             }
             ToolOpt { name: t.name.clone(), label }
         })
@@ -683,21 +726,10 @@ fn number(v: f64) -> String {
     if text.is_empty() || text == "-" { "0".into() } else { text.to_string() }
 }
 
-/// The tool kinds as a person reads them, for the no-suitable-tool line.
+/// The tool kinds as a person reads them, for the no-suitable-tool line: each kind's name from
+/// the catalogs, the Tool Database's own words.
 fn tool_kind_names(kinds: &[ToolKind]) -> String {
-    let names: Vec<&str> = kinds
-        .iter()
-        .map(|k| match k {
-            ToolKind::EndMill => "end mill",
-            ToolKind::BallNose => "ball nose",
-            ToolKind::BullNose => "bull nose",
-            ToolKind::TaperedBallNose => "tapered ball nose",
-            ToolKind::VBit => "V-bit",
-            ToolKind::Drill => "drill",
-            ToolKind::ThreadMill => "thread mill",
-            ToolKind::Laser => "laser",
-        })
-        .collect();
+    let names: Vec<&str> = kinds.iter().map(|k| solidcraft_ui_text::tr_by_id(crate::routing_tools_panel::kind_key(*k))).collect();
     names.join(", ")
 }
 
@@ -722,14 +754,33 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
     }
     let mut s = RoutingToolpath::from_def(def, &held, tp.id.0, &tp.name);
     // The toolpath holds the tool it cut with, by the library name it came from: the picker
-    // opens on that tool when the design still has it.
-    let held_name = tp.kind.tool().library_name.as_deref();
-    s.tool = tool_options(app, def).iter().position(|t| held_name.is_some_and(|n| t.name.eq_ignore_ascii_case(n))).unwrap_or(0);
+    // opens on that tool when the design still has it. When it does not (the tool was deleted or
+    // renamed), the picker leads with the toolpath's own tool, chosen, and OK keeps it — it never
+    // falls back on another tool.
+    let own = tp.kind.tool();
+    let held_name = own.library_name.as_deref();
+    match tool_options(app, def).iter().position(|t| held_name.is_some_and(|n| t.name.eq_ignore_ascii_case(n))) {
+        Some(i) => s.tool = i,
+        None => {
+            s.kept_tool = Some(held_name.map_or_else(|| own.name(), str::to_string));
+            s.tool = 0;
+        }
+    }
     // The clearing picker opens the same way: the held `clear_tool`'s name when the design still
-    // has it, and "none" when it is null or absent (the V-bit alone).
+    // has it, "none" when it is null or absent (the V-bit alone), and the held tool kept when the
+    // design no longer has it.
     if def.clear {
-        let held_clear = held.get("clear_tool").and_then(|c| c.get("library_name")).and_then(Value::as_str);
-        s.clear = clear_tool_options(app).iter().position(|t| held_clear.is_some_and(|n| t.name.eq_ignore_ascii_case(n))).map_or(0, |i| i + 1);
+        let held_clear = held.get("clear_tool").filter(|c| c.is_object());
+        let held_clear_name =
+            held_clear.and_then(|c| c.get("library_name").and_then(Value::as_str).or_else(|| c.get("name").and_then(Value::as_str)));
+        match (held_clear, clear_tool_options(app).iter().position(|t| held_clear_name.is_some_and(|n| t.name.eq_ignore_ascii_case(n)))) {
+            (None, _) => s.clear = 0,
+            (Some(_), Some(i)) => s.clear = i + 1,
+            (Some(_), None) => {
+                s.kept_clear = Some(held_clear_name.unwrap_or_default().to_string());
+                s.clear = 1;
+            }
+        }
     }
     // The picture picker opens the same way: the toolpath's canvas source's id when the design
     // still has the canvas, and "none" when the toolpath cuts a body.
@@ -740,7 +791,44 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
         });
         s.canvas = canvas_options(app).iter().position(|(id, _)| held_canvas.is_some_and(|h| h == *id)).map_or(0, |i| i + 1);
     }
-    Some((DialogKind::RoutingToolpath(s), inputs_for(def)))
+    // The pick box opens on the toolpath's own sources, so the form shows what it cuts.
+    s.held_picks = held_picks(app, &tp.sources);
+    let mut inputs = inputs_for(def);
+    if let Some(input) = inputs.first_mut() {
+        input.items = s.held_picks.clone();
+    }
+    Some((DialogKind::RoutingToolpath(s), inputs))
+}
+
+/// A toolpath's sources as the picks in the view that make them: a profile source's loops as
+/// their profiles (every profile of the sketch for a "whole sketch" source), a curve source's
+/// curves, a body. Empty when any source cannot be shown as a pick — a lost sketch, a loop the
+/// sketch no longer bounds — so the pick box opens empty and OK keeps the sources as they are.
+/// A canvas is the picture drop-down's, not a pick.
+fn held_picks(app: &SolveApp, sources: &[SourceRef]) -> Vec<Sel> {
+    let model = app.session.model.state();
+    let mut out = Vec::new();
+    for source in sources {
+        match source {
+            SourceRef::Profiles { sketch, loops } => {
+                let Some(ss) = model.sketch(*sketch) else { return Vec::new() };
+                if loops.is_empty() {
+                    out.extend((0..ss.profiles.len()).map(|index| Sel::Profile { sketch: *sketch, index }));
+                    continue;
+                }
+                for curves in loops {
+                    let Some(index) = ss.profiles.iter().position(|p| &p.outer_curves == curves) else { return Vec::new() };
+                    out.push(Sel::Profile { sketch: *sketch, index });
+                }
+            }
+            SourceRef::Curves { sketch, curves } => {
+                out.extend(curves.iter().map(|id| Sel::SketchCurve { id: id.clone(), sketch: Some(*sketch) }));
+            }
+            SourceRef::Body { name, .. } => out.push(Sel::Body { name: name.clone() }),
+            SourceRef::Canvas { .. } => {}
+        }
+    }
+    out
 }
 
 /// Opens the Edit form for a toolpath — the Toolpaths folder's double-click and row menu (P6.2):
@@ -784,14 +872,22 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     let units = app.session.doc.routing.as_ref().map_or_default(|r| r.setup.job.as_ref().map_or_default(|j| j.units));
     let decimals = app.preferences.length_decimals;
     let options = tool_options(app, def);
-    let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
+    // A kept tool (the toolpath's own, which the design no longer holds) leads the picker.
+    let kept_label = s.kept_tool.as_ref().map(|name| tr!("routing.2d.kept_tool", name = name.as_str()));
+    let labels: Vec<&str> = kept_label.iter().map(String::as_str).chain(options.iter().map(|o| o.label.as_str())).collect();
     // The clearing picker's options, when the kind has one: "none" (the V-bit alone) leads, then
     // the design's flat end mills (or bull noses). With none in the design, only "none" shows —
     // which is a cutting choice (the V-bit alone), not a missing tool.
     let clear_opts = def.clear.then(|| clear_tool_options(app));
+    let kept_clear_label = s.kept_clear.as_ref().map(|name| tr!("routing.2d.kept_tool", name = name.as_str()));
     let clear_labels: Vec<&str> = clear_opts
         .as_ref()
-        .map(|opts| std::iter::once(tr("routing.vcarve.none")).chain(opts.iter().map(|o| o.label.as_str())).collect())
+        .map(|opts| {
+            std::iter::once(tr("routing.vcarve.none"))
+                .chain(kept_clear_label.iter().map(String::as_str))
+                .chain(opts.iter().map(|o| o.label.as_str()))
+                .collect()
+        })
         .unwrap_or_default();
     // The 3D kinds' picture picker: "none" (the kind cuts its body pick, or has no source yet)
     // leads, then the design's pictures by name. A canvas has no view pick, so for Photo V-Carve
@@ -847,7 +943,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     // name's `&mut s.name` are taken once every read of the form is done, so no borrow overlaps.
     let mut fields = Vec::new();
     let no_tool;
-    if options.is_empty() {
+    if labels.is_empty() {
         no_tool = tr!("routing.2d.no_tool", kinds = tool_kind_names(def.accepts()).as_str());
         fields.push(Field::hint("routing_2d_no_tool", &no_tool).target("dialog:routing_2d:tool"));
     } else {
@@ -881,7 +977,9 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
 /// with its own reason, and OK stays enabled (plan §5.4, 3.6).
 pub fn commands(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Result<Vec<(String, Value)>, String> {
     let mut p = s.params(app)?;
-    let sources = sources_json(app, s, picks);
+    // An edit whose picks are still the toolpath's own sends none: the toolpath keeps them as
+    // they are held (a whole-sketch source stays one).
+    let sources = if s.id.is_some() && picks == s.held_picks.as_slice() { Vec::new() } else { sources_json(app, s, picks) };
     if !sources.is_empty() {
         p.insert("sources".into(), Value::Array(sources));
     }
@@ -1084,7 +1182,8 @@ mod tests {
         h.frames(2);
         set(&mut h, "depth", Slot::Number(7.5));
         h.frames(2);
-        h.app.dialog.as_mut().unwrap().inputs[0].items.push(Sel::Profile { sketch, index: 0 });
+        // The pick box opens on the toolpath's own source (the whole sketch: its one profile).
+        assert_eq!(h.app.dialog.as_ref().unwrap().inputs[0].items, [Sel::Profile { sketch, index: 0 }], "the form shows what it cuts");
         h.step(&json!({"key": "Enter"})).unwrap();
         h.settle();
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
@@ -1095,6 +1194,64 @@ mod tests {
             (Some(id), Some(7.5), Some(false), Some(2)),
             "the edit keeps what the form does not show"
         );
+    }
+
+    /// Review fix (P5.3a): an edit of a toolpath whose tool the design no longer holds (deleted in
+    /// the Tool Database; the toolpath keeps its copy) keeps that tool. The picker leads with it,
+    /// chosen, and OK sends no `tool`: the toolpath cuts on with its own Ø6.35 end mill, never
+    /// the first of the design's tools (the Ø12 one). Picking a design tool swaps it, by choice.
+    #[test]
+    fn an_edit_keeps_a_tool_the_design_no_longer_holds() {
+        let (mut h, sketch) = routed();
+        h.app.session.execute("routing.tool.add", &json!({"name": "Wide", "kind": "end_mill", "diameter": 12.0})).unwrap();
+        let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
+        let made = h.app.session.execute(PROFILE, &json!({"tool": "Bit", "sources": sources, "depth": 4.0})).unwrap();
+        let id = made["toolpath"]["id"].as_u64().unwrap();
+        h.app.session.execute("routing.tool.delete", &json!({"tool": "Bit"})).unwrap();
+        let Some((kind, inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
+        let s = match &kind {
+            DialogKind::RoutingToolpath(s) => s.clone(),
+            _ => panic!("the toolpath opens on its own kind"),
+        };
+        assert_eq!((s.kept_tool.as_deref(), s.tool), (Some("Bit"), 0), "the picker leads with the toolpath's own tool, chosen");
+        assert!(s.params(&h.app).unwrap().get("tool").is_none(), "kept: no tool is sent");
+        h.app.dialog = Some(crate::dialogs::Dialog::new(kind, inputs));
+        h.frames(2);
+        assert!(handle_at("dialog:routing_2d:tool").is_some(), "the picker shows, with the kept tool");
+        set(&mut h, "depth", Slot::Number(5.0));
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let list = h.app.session.execute("routing.list", &json!({})).unwrap();
+        let tp = &list["toolpaths"][0];
+        assert_eq!((tp["kind"]["depth"].as_f64(), tp["kind"]["tool"]["diameter"].as_f64()), (Some(5.0), Some(6.35)), "{tp}");
+        let Some((DialogKind::RoutingToolpath(mut s), _)) = edit(&h.app, id) else { panic!("the toolpath opens") };
+        s.tool = 1;
+        assert_eq!(s.params(&h.app).unwrap().get("tool"), Some(&json!("Wide")), "the design's tool, when picked");
+    }
+
+    /// Review fix (P5.3a): an edit's pick box opens on the toolpath's own sources, and OK with
+    /// them untouched sends no `sources`: a whole-sketch source stays one. A changed pick sends
+    /// the picks.
+    #[test]
+    fn an_edit_shows_its_sources_and_keeps_them_untouched() {
+        let (mut h, sketch) = routed();
+        let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
+        let made = h.app.session.execute(PROFILE, &json!({"tool": "Bit", "sources": sources, "depth": 4.0})).unwrap();
+        let id = made["toolpath"]["id"].as_u64().unwrap();
+        let Some((DialogKind::RoutingToolpath(s), inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
+        let held = inputs[0].items.clone();
+        assert_eq!(held, [Sel::Profile { sketch, index: 0 }]);
+        let cmds = commands(&h.app, &s, &held).unwrap();
+        assert!(cmds[0].1.get("sources").is_none(), "untouched: the held sources are kept: {:?}", cmds[0].1);
+        let cmds = commands(&h.app, &s, &[]).unwrap();
+        assert!(cmds[0].1.get("sources").is_none(), "nothing picked sends nothing either: {:?}", cmds[0].1);
+        let made = h.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Other"})).unwrap();
+        let second = made["sketch"].as_u64().unwrap();
+        h.app.session.execute("sketch.rectangle.two_point", &json!({"p0": [60, 10], "p1": [80, 20]})).unwrap();
+        h.app.session.execute("sketch.finish", &json!({})).unwrap();
+        let cmds = commands(&h.app, &s, &[Sel::Profile { sketch: second, index: 0 }]).unwrap();
+        assert_eq!(cmds[0].1["sources"][0]["sketch"], json!(second), "a changed pick sends the picks");
     }
 
     /// An inch job shows the lengths in inches (6 mm as 0.2362 in, the kit's fourth digit for

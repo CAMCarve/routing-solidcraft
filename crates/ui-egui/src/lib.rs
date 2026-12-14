@@ -1044,6 +1044,9 @@ pub struct SolveApp {
     /// A toolpath regeneration computing beside the window, tracked for its adoption
     /// ([`routing_tick`]).
     pub(crate) routing_regenerating: Option<routing_tick::Regenerating>,
+    /// A G-code export waiting on that regeneration to compute what it writes
+    /// ([`dialogs_routing_export::resume`]).
+    pub(crate) routing_export_pending: Option<dialogs_routing_export::Pending>,
     /// A drawing view being drawn on a worker (see [`drawing_jobs`]).
     drawing_job: Option<drawing_jobs::Drawing>,
     /// A drawing being read for the Insert SVG/DXF window, on a worker (see
@@ -1606,6 +1609,7 @@ impl SolveApp {
             verifying: None,
             thickness_measuring: None,
             routing_regenerating: None,
+            routing_export_pending: None,
             drawing_job: None,
             insert_read: None,
             insert_remeasure: None,

@@ -17,6 +17,7 @@ use crate::routing_overlay::RowStatus;
 use crate::ui_kit;
 use crate::ui_kit::BackingTooltipExt as _;
 use solidcraft_engine::Sel;
+use solidcraft_engine::feature_routing::{Op, Setup, Tool, ToolSnapshot};
 use solidcraft_theme::Tokens;
 
 /// The panel's title: the `routing.list` command's own name, so the toolbar's Toolpaths button and
@@ -32,8 +33,15 @@ pub struct ToolpathsPanel {
     pub picked: Option<u64>,
     /// The estimates for (design revision, computation count): per toolpath id, the seconds its
     /// kept result estimates, `None` while nothing is kept for it or the writer refuses it.
-    /// Recomputed only when the design or the kept results change.
+    /// Looked at again only when the design or the kept results change.
     estimates: Option<(u64, usize, Vec<(u64, Option<f64>)>)>,
+    /// Each toolpath's estimate and what it was worked out from — the kept result, the setup and
+    /// the tools at the job's feeds — so a design change that moves none of them (an edit
+    /// elsewhere) does not write the toolpath's program again on the window thread.
+    estimated: std::collections::HashMap<u64, Estimated>,
+    /// How many estimates have been worked out, for the tests that prove one was reused.
+    #[cfg(test)]
+    worked_out: usize,
     /// The last refusal and the revision it ran on: it stays while the design is as it was.
     pub error: Option<String>,
     refused_at: Option<u64>,
@@ -285,11 +293,11 @@ fn actions(ui: &mut egui::Ui, gate: &Gate) -> Option<Action> {
         for (action, label) in [
             (Action::MoveUp, tr!("browser.toolpath_move_up")),
             (Action::MoveDown, tr!("browser.toolpath_move_down")),
-            (Action::Edit, "Edit"),
-            (Action::Duplicate, "Duplicate"),
-            (Action::Delete, "Delete"),
+            (Action::Edit, tr!("routing_panel.edit")),
+            (Action::Duplicate, tr!("routing_panel.duplicate")),
+            (Action::Delete, tr!("routing_panel.delete")),
             (Action::Regenerate, tr!("browser.toolpath_regenerate")),
-            (Action::Export, "Export…"),
+            (Action::Export, tr!("routing_panel.export")),
         ] {
             if let Some(action) = button(ui, action, label) {
                 clicked = Some(action);
@@ -331,17 +339,29 @@ fn rows_of(app: &SolveApp, estimates: &[(u64, Option<f64>)]) -> Vec<RowData> {
         .collect()
 }
 
-/// The seconds `ops` take as the exporter would write them: each tool at the job's feeds (the
-/// export's own step), then [`estimate_ops`] over the program the writer would produce.
-fn estimate(
-    setup: &solidcraft_engine::feature_routing::Setup,
-    tools: &solidcraft_engine::feature_routing::ToolSnapshot,
-    ops: &[solidcraft_engine::feature_routing::Op],
-) -> Option<f64> {
-    let mut ops: Vec<_> = ops.to_vec();
-    for op in &mut ops {
-        tools.feeds_for_job(&mut op.tool, setup);
-    }
+/// One toolpath's estimate, and what it was worked out from.
+struct Estimated {
+    ops: std::sync::Arc<Vec<Op>>,
+    setup: Setup,
+    fed: Vec<Tool>,
+    seconds: Option<f64>,
+}
+
+/// Each operation's tool at the job's feeds: the export's own step.
+fn fed_tools(setup: &Setup, tools: &ToolSnapshot, ops: &[Op]) -> Vec<Tool> {
+    ops.iter()
+        .map(|op| {
+            let mut tool = op.tool.clone();
+            tools.feeds_for_job(&mut tool, setup);
+            tool
+        })
+        .collect()
+}
+
+/// The seconds `ops` take as the exporter would write them: each with its tool at the job's feeds
+/// (`fed`), then [`estimate_ops`] over the program the writer would produce.
+fn estimate(setup: &Setup, ops: &[Op], fed: &[Tool]) -> Option<f64> {
+    let ops: Vec<Op> = ops.iter().zip(fed).map(|(op, tool)| Op { tool: tool.clone(), ..op.clone() }).collect();
     solidcraft_engine::feature_routing::estimate_ops(&ops, setup).ok().map(|e| e.seconds)
 }
 
@@ -353,16 +373,31 @@ fn refresh_estimates(d: &mut ToolpathsPanel, app: &SolveApp) {
         return;
     }
     let mut out: Vec<(u64, Option<f64>)> = Vec::new();
+    let mut kept = std::collections::HashMap::new();
     if let Some(routing) = app.session.doc.routing.as_ref() {
         for tp in &routing.job.toolpaths {
-            let seconds = tp
-                .inputs
-                .as_ref()
-                .and_then(|inputs| app.session.routing_paths.get(tp.id, inputs))
-                .and_then(|ops| estimate(&routing.setup, &routing.tools, &ops));
-            out.push((tp.id.0, seconds));
+            let Some(ops) = tp.inputs.as_ref().and_then(|inputs| app.session.routing_paths.get(tp.id, inputs)) else {
+                out.push((tp.id.0, None));
+                continue;
+            };
+            let fed = fed_tools(&routing.setup, &routing.tools, &ops);
+            let last = d.estimated.remove(&tp.id.0).filter(|e| std::sync::Arc::ptr_eq(&e.ops, &ops) && e.setup == routing.setup && e.fed == fed);
+            let entry = match last {
+                Some(e) => e,
+                None => {
+                    #[cfg(test)]
+                    {
+                        d.worked_out += 1;
+                    }
+                    let seconds = estimate(&routing.setup, &ops, &fed);
+                    Estimated { ops, setup: routing.setup.clone(), fed, seconds }
+                }
+            };
+            out.push((tp.id.0, entry.seconds));
+            kept.insert(tp.id.0, entry);
         }
     }
+    d.estimated = kept;
     d.estimates = Some((key.0, key.1, out));
 }
 
@@ -383,11 +418,13 @@ fn table(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[
     est_width = est_width.max(ui_kit::ContentWidth::monospace(ui, &total_text));
     status_width += t.font_body + t.space_4;
     let columns = vec![
-        ui_kit::Column::new("Order", 0.0),
-        ui_kit::Column::new("Name", 1.0).flex().min_content_width(ui_kit::ContentWidth::label(ui, "Name") + t.space_4),
-        ui_kit::Column::new("Tool", 0.0).min_content_width(tool_width.min(available * 0.3)),
-        ui_kit::Column::new("Est. time", 0.0).min_content_width(est_width.min(available * 0.3)),
-        ui_kit::Column::new("Status", 0.0).min_content_width(status_width.min(available * 0.4)),
+        ui_kit::Column::new(tr!("routing_panel.column.order"), 0.0),
+        ui_kit::Column::new(tr!("routing_panel.column.name"), 1.0)
+            .flex()
+            .min_content_width(ui_kit::ContentWidth::label(ui, tr!("routing_panel.column.name")) + t.space_4),
+        ui_kit::Column::new(tr!("routing_panel.column.tool"), 0.0).min_content_width(tool_width.min(available * 0.3)),
+        ui_kit::Column::new(tr!("routing_panel.column.estimate"), 0.0).min_content_width(est_width.min(available * 0.3)),
+        ui_kit::Column::new(tr!("routing_panel.column.status"), 0.0).min_content_width(status_width.min(available * 0.4)),
     ];
     // Every column stays reachable: a narrow panel scrolls the table sideways.
     let mut click: Option<(u64, bool)> = None;
@@ -543,6 +580,30 @@ mod tests {
         h.frames(4);
         assert!(h.widget("Up to date").is_some(), "the computed row's state");
         assert_eq!(kept(&h), 1, "the computed toolpath's estimate is kept: {:?}", h.app.routing_panel.as_ref().unwrap().estimates);
+    }
+
+    /// Review fix (P6.3): an estimate writes the toolpath's program, so it is worked out once per
+    /// kept result — an edit elsewhere in the design reuses it — and again when the result, the
+    /// setup or a tool's feeds change.
+    #[test]
+    fn an_estimate_is_worked_out_once_per_kept_result() {
+        let (mut h, sketch) = routed();
+        let id = make_profile(&mut h, sketch, "Outside", 4.0);
+        h.app.session.execute("routing.toolpath.regenerate", &json!({"wait": true})).unwrap();
+        open_panel(&mut h);
+        h.frames(2);
+        let worked = |h: &Harness| h.app.routing_panel.as_ref().map_or(0, |d| d.worked_out);
+        let first = worked(&h);
+        assert_eq!(first, 1, "one estimate for the one kept result");
+        h.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Elsewhere"})).unwrap();
+        h.app.session.execute("sketch.circle.center", &json!({"center": [80, 40], "radius": 3})).unwrap();
+        h.app.session.execute("sketch.finish", &json!({})).unwrap();
+        h.frames(2);
+        assert_eq!(worked(&h), first, "an edit elsewhere reuses the estimate");
+        h.app.session.execute("routing.toolpath.profile", &json!({"id": id, "depth": 2.0})).unwrap();
+        h.app.session.execute("routing.toolpath.regenerate", &json!({"wait": true})).unwrap();
+        h.frames(2);
+        assert_eq!(worked(&h), first + 1, "a new result is estimated anew");
     }
 
     #[test]
