@@ -232,7 +232,7 @@ mod tests {
         assert_eq!(written, 1, "one file for the one ticked toolpath");
         let want = solidcraft_ui_text::format(
             "routing_export.done",
-            &[("count", &"1".to_string()), ("path", &crate::display_user_path(&out.to_string_lossy()).to_string())],
+            &[("count", "1"), ("path", crate::display_user_path(&out.to_string_lossy()))],
         );
         assert!(
             h.app.messages.iter().any(|m| m.text == want),
