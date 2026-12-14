@@ -109,6 +109,7 @@ pub mod dialogs_pulley;
 pub mod dialogs_rotate_member;
 pub mod dialogs_routing_2d;
 pub mod dialogs_routing_setup;
+pub mod dialogs_routing_vcarve;
 pub mod dialogs_save_mesh;
 pub mod dialogs_scan_align;
 pub mod dialogs_sdf;
