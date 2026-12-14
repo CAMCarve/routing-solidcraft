@@ -16,6 +16,7 @@ use crate::SolveApp;
 use crate::routing_overlay::RowStatus;
 use crate::ui_kit;
 use crate::ui_kit::BackingTooltipExt as _;
+use solidcraft_engine::Sel;
 use solidcraft_theme::Tokens;
 
 /// The panel's title: the `routing.list` command's own name, so the toolbar's Toolpaths button and
@@ -167,6 +168,9 @@ fn act(app: &mut SolveApp, d: &mut ToolpathsPanel, action: Action, g: &Gate) {
                 Ok(reply) => {
                     // The pick follows the copy, right after the original in the cutting order.
                     d.picked = reply.get("toolpath").and_then(|tp| tp.get("id")).and_then(Value::as_u64).or(Some(id));
+                    if let Some(copy) = d.picked {
+                        crate::viewport::select(app, Some(Sel::Toolpath { id: copy }), false, false);
+                    }
                     d.error = None;
                     d.refused_at = None;
                 }
@@ -220,6 +224,16 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
     if d.refused_at.is_some_and(|rev| rev != app.session.revision) {
         d.error = None;
         d.refused_at = None;
+    }
+    // The selection is the pick's source (Routing plan §8.2): a toolpath picked in the view or
+    // in the Browser's row lights the panel's row the same way a panel row click does, and
+    // nothing selected takes the pick away.
+    let selected = app.session.selection.iter().find_map(|s| match s {
+        Sel::Toolpath { id } => Some(*id),
+        _ => None,
+    });
+    if selected != d.picked {
+        d.picked = selected;
     }
     let top = ui.cursor().top();
     let gate = Gate::new(app, d.picked);
@@ -430,6 +444,9 @@ fn table(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[
             let _ = crate::dialogs_routing_2d::open_edit(app, id);
         } else {
             d.picked = Some(id);
+            // The pick is the selection's too: the overlay highlights the lines and the
+            // Browser lights the row (Routing plan §8.2).
+            crate::viewport::select(app, Some(Sel::Toolpath { id }), false, false);
         }
     }
 }

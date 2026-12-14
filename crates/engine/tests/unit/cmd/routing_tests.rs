@@ -1249,6 +1249,39 @@ fn toolpath_create_and_update_touch_only_what_is_given() {
     refuse(&mut s, "routing.toolpath.profile", json!({"tool": "Bit"}));
 }
 
+/// A selected toolpath travels with the selection commands (Routing plan §8.2): `select.set`
+/// takes `{"type": "toolpath", "id": N}`, `selection.get` gives it back with the job's name, a
+/// stale id is inert, and deleting the toolpath drops the selection with it — the selection is
+/// not saved and is no undo step.
+#[test]
+fn toolpath_selection_round_trips_and_delete_drops_it() {
+    let (mut s, sketch) = routed_session();
+    let made = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0}));
+    let id = made["toolpath"]["id"].as_u64().unwrap();
+
+    run(&mut s, "select.set", json!({"items": [{"type": "toolpath", "id": id}]}));
+    let r = run(&mut s, "selection.get", json!({"detail": true}));
+    assert_eq!(r["count"], 1, "{r}");
+    let item = &r["items"][0];
+    assert_eq!(item["kind"], "toolpath", "{r}");
+    assert_eq!(item["id"], id, "{r}");
+    assert_eq!(item["name"], made["toolpath"]["name"], "the detail gives the job's name: {r}");
+
+    // A stale id is inert: selecting a toolpath that is not there is fine, and the detail simply
+    // carries no name.
+    run(&mut s, "select.set", json!({"items": [{"type": "toolpath", "id": 999}]}));
+    let r = run(&mut s, "selection.get", json!({"detail": true}));
+    assert_eq!(r["count"], 1, "{r}");
+    assert_eq!(r["items"][0]["kind"], "toolpath", "{r}");
+    assert!(r["items"][0].get("name").is_none(), "an id with no toolpath carries no name: {r}");
+
+    // Deleting the toolpath drops its selection: the stale pick is not resurrected.
+    run(&mut s, "select.set", json!({"items": [{"type": "toolpath", "id": id}]}));
+    run(&mut s, "routing.toolpath.delete", json!({"toolpath": id}));
+    let r = run(&mut s, "selection.get", json!({}));
+    assert_eq!(r["count"], 0, "the deleted toolpath's selection goes with it: {r}");
+}
+
 #[test]
 fn toolpath_sources_are_checked_before_anything_is_saved() {
     let (mut s, sketch) = routed_session();

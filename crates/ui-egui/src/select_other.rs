@@ -92,7 +92,9 @@ impl Category {
             Sel::Edge { .. } => Category::Edges,
             Sel::Vertex { .. } | Sel::PointCloudPoint { .. } => Category::Vertices,
             Sel::Body { .. } | Sel::Occurrence { .. } => Category::Bodies,
-            Sel::Plane { .. } | Sel::Axis { .. } | Sel::ConstructionPoint { .. } | Sel::Drawing { .. } => Category::Construction,
+            // rows_capped keeps toolpath rows out of the rows; the arm only keeps the match
+            // total, and groups the job's own objects with the model's non-geometry ones.
+            Sel::Plane { .. } | Sel::Axis { .. } | Sel::ConstructionPoint { .. } | Sel::Drawing { .. } | Sel::Toolpath { .. } => Category::Construction,
         }
     }
 
@@ -492,6 +494,9 @@ pub fn rows(app: &SolveApp, proj: &Proj, pos: Pos2) -> Vec<Row> {
 fn rows_capped(app: &SolveApp, proj: &Proj, pos: Pos2, through: bool) -> (Vec<Row>, usize) {
     let hits = if through { crate::viewport::pick_through(app, proj, pos) } else { crate::viewport::pick_all(app, proj, pos) };
     let mut found = crate::viewport::candidates(app, &hits);
+    // A drawn toolpath line is picked directly, not cycled (Routing plan §8.2): Select Other
+    // cycles the model's own geometry, and the eye hides a toolpath's lines from picks too.
+    found.retain(|(_, s)| !matches!(s, Sel::Toolpath { .. }));
     let dialog = app.dialog.as_ref().is_some_and(|d| d.wants_picks());
     // A body behind each face (a whole-object selection mode already turns faces into objects).
     if !dialog && crate::selection_mode::picks(app) == solidcraft_engine::PickMode::Faces {
@@ -639,6 +644,8 @@ fn rank(s: &Sel, sketching: bool) -> (u8, u8) {
         Sel::Plane { .. } => 8,
         Sel::Axis { .. } => 9,
         Sel::Drawing { .. } => 10,
+        // rows_capped keeps toolpath rows out of the rows; last if one ever leaks in.
+        Sel::Toolpath { .. } => 11,
     };
     let own = matches!(s, Sel::SketchPoint { .. } | Sel::SketchMidpoint { .. } | Sel::SketchCurve { .. });
     (if sketching && !own { 1 } else { 0 }, kind)
@@ -747,6 +754,15 @@ pub fn label(app: &SolveApp, sel: &Sel) -> String {
         Sel::Plane { name, .. } | Sel::Axis { name, .. } | Sel::ConstructionPoint { name, .. } => {
             crate::dialogs::component_origin_label(&app.session, app.preferences.origin_plane_names, name).unwrap_or_else(|| name.clone())
         }
+        // Unreachable while Select Other's rows keep toolpaths out; the job's own name if one
+        // ever shows, else a plain fallback.
+        Sel::Toolpath { id } => app
+            .session
+            .doc
+            .routing
+            .as_ref()
+            .and_then(|r| r.job.toolpaths.iter().find(|tp| tp.id.0 == *id))
+            .map_or_else(|| format!("Toolpath {id}"), |tp| tp.name.clone()),
     }
 }
 
@@ -781,6 +797,15 @@ fn icon(app: &SolveApp, sel: &Sel) -> &'static str {
         Sel::Profile { .. } => "sketch",
         Sel::Plane { .. } => "plane",
         Sel::Axis { .. } => "axis",
+        // Unreachable while Select Other's rows keep toolpaths out; the toolpath's own icon if
+        // one ever shows.
+        Sel::Toolpath { id } => app
+            .session
+            .doc
+            .routing
+            .as_ref()
+            .and_then(|r| r.job.toolpaths.iter().find(|tp| tp.id.0 == *id))
+            .map_or("routing_list", |tp| crate::browser::toolpath_icon(&tp.kind)),
     }
 }
 
@@ -926,7 +951,9 @@ fn hierarchy_for(app: &SolveApp, sel: &Sel) -> Vec<GroupSeg> {
             let comp = app.session.doc.feature(*id).map(|f| f.component).unwrap_or(0);
             component_chain(app, comp)
         }
-        Sel::Plane { .. } | Sel::Axis { .. } | Sel::ConstructionPoint { .. } | Sel::PointCloudPoint { .. } | Sel::Drawing { .. } => Vec::new(),
+        Sel::Plane { .. } | Sel::Axis { .. } | Sel::ConstructionPoint { .. } | Sel::PointCloudPoint { .. } | Sel::Drawing { .. } | Sel::Toolpath { .. } => {
+            Vec::new()
+        }
     }
 }
 
