@@ -114,6 +114,8 @@ enum Cancel {
     Verify,
     /// A Thickness analysis measuring beside the window.
     Thickness,
+    /// A toolpath regeneration computing beside the window.
+    RoutingRegenerate,
     /// A Motion Study step solving beside the window.
     MotionStudy,
     /// Opening a feature's editor.
@@ -245,6 +247,17 @@ pub fn current(app: &SolveApp) -> Vec<Row> {
             cancelling: m.job.progress.is_cancelled(),
             cancel: Some(Cancel::Thickness),
             ..Row::new(crate::thickness_job::key(m), command_name("inspect.thickness"))
+        });
+    }
+    // A toolpath regeneration computing beside the window, one step a toolpath; the frame it
+    // finishes, its results are adopted into the design (the Browser's rows flip by themselves).
+    if let Some(m) = &app.routing_regenerating {
+        rows.push(Row {
+            steps: Some(m.job.steps()),
+            completed: true,
+            cancelling: m.job.is_cancelled(),
+            cancel: Some(Cancel::RoutingRegenerate),
+            ..Row::new(crate::routing_tick::key(m), command_name("routing.toolpath.adopt"))
         });
     }
     // A Motion Study step solving: the step of how many, once it has taken long enough to show.
@@ -520,6 +533,13 @@ pub fn cancel(app: &mut SolveApp, key: &str) -> Result<(), String> {
         // when the analysis is run again.
         Cancel::Thickness => {
             if !crate::thickness_job::cancel(app) {
+                return Err(format!("no operation `{}` is under way", row.key));
+            }
+        }
+        // It stops at its next check: the toolpaths it computed are not adopted, and the
+        // design stays as it was.
+        Cancel::RoutingRegenerate => {
+            if !crate::routing_tick::cancel(app) {
                 return Err(format!("no operation `{}` is under way", row.key));
             }
         }
