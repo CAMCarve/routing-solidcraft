@@ -1123,8 +1123,9 @@ pub const SECTIONS: &[Section] = &[
     Section {
         tab: "ROUTING",
         panel: "TOOLPATHS",
-        promoted: 4,
+        promoted: 5,
         ids: &[
+            "routing.list",
             "routing.toolpath.profile",
             "routing.toolpath.pocket",
             "routing.toolpath.drill",
@@ -2702,7 +2703,10 @@ mod tests {
         }
         for (s, (cmds, n)) in lists {
             assert!(
-                n <= 4 || (s.tab == "SKETCH" && ((s.panel == "CONSTRAIN" && n == 7) || (s.panel == "CREATE" && n == 5))),
+                n <= 4
+                    || (s.tab == "SKETCH" && ((s.panel == "CONSTRAIN" && n == 7) || (s.panel == "CREATE" && n == 5)))
+                    // The Toolpaths panel's own button leads the section (§8.3), beside the four kinds.
+                    || (s.tab == "ROUTING" && s.panel == "TOOLPATHS" && n == 5),
                 "{}/{} promotes {n} commands",
                 s.tab,
                 s.panel
@@ -3181,9 +3185,9 @@ mod tests {
         let (toolpaths, n) = layout("ROUTING", "TOOLPATHS", &specs).unwrap();
         assert_eq!(
             toolpaths.iter().take(n).map(|c| c.id).collect::<Vec<_>>(),
-            ["routing.toolpath.profile", "routing.toolpath.pocket", "routing.toolpath.drill", "routing.toolpath.vcarve"]
+            ["routing.list", "routing.toolpath.profile", "routing.toolpath.pocket", "routing.toolpath.drill", "routing.toolpath.vcarve"]
         );
-        assert_eq!(toolpaths.len(), 13, "every 2D kind, the V-carves, the two 3D kinds and Photo V-carve");
+        assert_eq!(toolpaths.len(), 14, "the panel's button, every 2D kind, the V-carves, the two 3D kinds and Photo V-carve");
         let (output, _) = layout("ROUTING", "OUTPUT", &specs).unwrap();
         assert_eq!(output.iter().map(|c| c.id).collect::<Vec<_>>(), ["routing.toolpath.regenerate", "routing.export_gcode"]);
         for c in setup.iter().chain(&toolpaths).chain(&output) {
@@ -3195,7 +3199,7 @@ mod tests {
         h.step(&json!({"click":{"handle":"tab:ROUTING"}})).unwrap();
         h.frames(2);
         assert_eq!(h.app.ui.tab, "ROUTING");
-        for id in ["routing.job_setup", "routing.machine_setup", "routing.toolpath.profile", "routing.export_gcode"] {
+        for id in ["routing.job_setup", "routing.machine_setup", "routing.list", "routing.toolpath.profile", "routing.export_gcode"] {
             assert!(crate::scenario::handle_at(&format!("button:{id}")).is_some(), "{id} is a button on the Routing tab");
         }
         h.call("ui.prefs", json!({"hidden_toolbar_tabs": ["ROUTING"]}));
