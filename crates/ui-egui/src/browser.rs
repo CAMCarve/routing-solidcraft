@@ -1770,6 +1770,9 @@ impl Lit {
                     continue;
                 }
                 Sel::Occurrence { .. } | Sel::Drawing { .. } | Sel::PointCloudPoint { .. } => continue,
+                // A toolpath's row lights from the selection itself (the Toolpaths folder's rows
+                // are not tree entries); there is no `Thing` for it.
+                Sel::Toolpath { .. } => continue,
             };
             selected.insert(thing);
         }
@@ -1788,6 +1791,7 @@ impl Lit {
             Some(Hit::ConstructionPoint { name, .. }) => Some(Thing::Point(name.clone())),
             Some(Hit::PointCloudPoint { .. }) => None,
             Some(Hit::MemberEnd { .. } | Hit::Centreline { .. } | Hit::PatternOpening { .. }) => None,
+            Some(Hit::Toolpath { .. }) => None,
             None => {
                 app.viewport
                     .hover_feature
@@ -3567,7 +3571,7 @@ fn canvas_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &mut
 pub const TOOLPATHS: &str = "toolpaths";
 
 /// A toolpath's kind as its row's icon: the artwork of the command that makes it.
-fn toolpath_icon(kind: &solidcraft_engine::feature_routing::Kind) -> &'static str {
+pub(crate) fn toolpath_icon(kind: &solidcraft_engine::feature_routing::Kind) -> &'static str {
     use solidcraft_engine::feature_routing::Kind;
     match kind {
         Kind::Vcarve { .. } => "routing_vcarve",
@@ -3664,6 +3668,9 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
             .and_then(|s| s.why.clone())
             .map(|why| crate::ui_kit::StatusTip { warning: Some(why), ..Default::default() });
         let key = format!("toolpath:{id}");
+        // The row lights when the toolpath is selected — a panel row, a view click or another
+        // Browser row picked it (Routing plan §8.2).
+        let selected = app.session.selection.iter().any(|s| matches!(s, Sel::Toolpath { id: picked } if *picked == id));
         let r = node_row(
             rows,
             Spec { key: &key, ..Default::default() },
@@ -3675,6 +3682,7 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
                 handle: Some(&key),
                 name: true,
                 rename: true,
+                selected,
                 dim: hidden || !shown || !enabled,
                 icon_badge: Some(toolpath_badge(state)),
                 secondary: &tool,
@@ -3684,6 +3692,11 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
                 ..Default::default()
             },
         );
+        if r.clicked {
+            // A row click picks the toolpath, as the panel's rows do: the selection is the
+            // pick's source (Routing plan §8.2).
+            crate::viewport::select(app, Some(Sel::Toolpath { id }), false, false);
+        }
         if r.eye {
             // The eye is the overlay's: a view choice kept in the session, never an undo step.
             if hidden {

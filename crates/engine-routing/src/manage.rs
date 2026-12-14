@@ -10,7 +10,7 @@ use serde_json::Value;
 use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{ToolpathList, ToolpathSaved};
-use solidcraft_engine::{Result, Session};
+use solidcraft_engine::{Result, Sel, Session};
 use solidcraft_feature_routing::{ToolpathDef, ToolpathId};
 
 use crate::toolpaths::{checked_name, entry_of, find_toolpath};
@@ -84,6 +84,9 @@ pub(crate) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
     job.remove(id);
     let left: Vec<_> = job.toolpaths.iter().map(|t| t.id).collect();
     s.routing_paths.retain_toolpaths(&left);
+    // A selection of the deleted toolpath goes with it: the selection is not saved and is no
+    // undo step, so it is simply dropped (Routing plan §8.2).
+    s.selection.retain(|sel| !matches!(sel, Sel::Toolpath { id: gone } if *gone == id.0));
     listed(s, DELETE)
 }
 

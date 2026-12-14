@@ -2810,6 +2810,7 @@ fn sel_hash(x: &Sel) -> u64 {
         Sel::PlacedSketchPoint { sketch, id, path } => (sketch, id, path).hash(&mut h),
         Sel::ExternalSketchCurve { sketch, id } | Sel::ExternalSketchPoint { sketch, id } => (sketch, id).hash(&mut h),
         Sel::Profile { sketch, index } => (sketch, index).hash(&mut h),
+        Sel::Toolpath { id } => id.hash(&mut h),
     }
     h.finish()
 }
