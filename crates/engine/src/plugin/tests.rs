@@ -2244,6 +2244,53 @@ mod native {
         assert_eq!((figure(&one, "host_calls"), figure(&two, "host_calls")), (1, 2));
         assert!(figure(&two, "fuel_consumed") > figure(&one, "fuel_consumed"), "a second command costs fuel: {one} then {two}");
     }
+    /// P9.1: a plugin drives a whole job through the commands its manifest lists and nothing
+    /// else — no command group, no folder grant, no hash: the stock, the tool, a sketch with a
+    /// closed rectangle on the stock's plane, the profile toolpath over that rectangle, the
+    /// regenerate that waits, and the list that reads the job back. The fixture passes 0 as each
+    /// call's reply area, so the entry's result is the last command's reply: the run's own result
+    /// says the toolpath is up to date, and the design and the undo history say the rest.
+    #[test]
+    fn a_plugin_drives_a_whole_routing_job_through_routing_commands() {
+        let root = solidcraft_io::vfs::temp_dir().join(format!("solidcraft-plugin-routing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("sample");
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = json!({"id":"sample","name":"Sample","version":"0.1.0","capabilities":["commands@0.2"],"runtime":{
+            "module":"plugin.wasm","entries":[{"name":"make","effect":"edit"}],
+            "commands":["routing.job_setup","routing.tool.add","sketch.create","sketch.rectangle.center","sketch.finish","routing.toolpath.profile","routing.toolpath.regenerate","routing.list"],
+            "limits":{"fuel":100000,"memory_mib":1,"deadline_ms":5000}}});
+        std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+        let (package, version) = API.split_once('@').unwrap();
+        let source = include_str!("routing_fixture.wat").replace("\r\n", "\n").replace("__PACKAGE__", package).replace("__VERSION__", version);
+        std::fs::write(dir.join("plugin.wasm"), wat::parse_str(source).unwrap()).unwrap();
+        let path = dir.to_string_lossy().into_owned();
+        // The engine's own test binaries run without the cam and routing families: `cmd::family`
+        // gives them nothing unless `solidcraft_engine_app::install` ran first. The app crate's
+        // `session` runs that install, as every program does through its `main`.
+        let mut s = solidcraft_engine_app::session();
+        let approval = s.execute("plugin.inspect", &json!({"path":path})).unwrap()["approval"].clone();
+        let undo = s.undo.len();
+        let reply = s.execute("plugin.run", &json!({"path":path,"approval":approval,"entry":"make","params":{}})).unwrap();
+        // The entry's result is `routing.list`'s reply — the job read back through the plugin's
+        // own call: one toolpath, up to date, over the one source it cuts.
+        let toolpaths = reply["result"]["toolpaths"].as_array().unwrap();
+        assert_eq!(toolpaths.len(), 1, "{reply}");
+        assert_eq!(toolpaths[0]["name"], json!("Profile 1"), "{reply}");
+        assert_eq!(toolpaths[0]["state"], json!("up_to_date"), "{reply}");
+        assert_eq!(toolpaths[0]["sources"], json!(1), "{reply}");
+        assert_eq!(reply["result"]["tools"].as_array().unwrap().len(), 1, "{reply}");
+        // The design carries the job: the same list outside the plugin, and the whole run is one
+        // undo step that takes the job with it.
+        let list = s.execute("routing.list", &json!({})).unwrap();
+        assert_eq!(list["toolpaths"].as_array().unwrap().len(), 1, "{list}");
+        assert_eq!(list["toolpaths"][0]["state"], json!("up_to_date"), "{list}");
+        assert_eq!(s.undo.len(), undo + 1);
+        s.execute("edit.undo", &json!({})).unwrap();
+        let after = s.execute("routing.list", &json!({})).unwrap();
+        assert!(after["toolpaths"].as_array().unwrap().is_empty(), "one undo removes the whole job: {after}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
     #[test]
     fn component_file_reads_and_writes_need_a_host_grant_even_when_declared() {
         for write in [false, true] {
