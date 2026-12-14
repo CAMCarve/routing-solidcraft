@@ -1,0 +1,15 @@
+[
+ {"note": "P5.4: a 3D roughing from a body. A block, the dialog opened without previewing (the Preview toggle is the user's to turn — 3D computes are slow), the body picked in the view (a face stands for its body), OK computing beside the window, regenerate. The toolpath ends up to date."},
+ {"call": "ui.set", "params": {"tab": "ROUTING"}},
+ {"call": "engine.execute", "params": {"command": "routing.tool.add", "params": {"name": "Bit", "kind": "end_mill", "diameter": 6.35, "pass_depth": 2.0, "stepover": 0.4}}},
+ {"call": "engine.execute", "params": {"command": "solid.box", "params": {"length": 60, "width": 40, "height": 12, "corner": [0, 0, 0], "body_name": "Block"}}},
+ {"call": "ui.camera", "params": {"target": [30, 20, 6], "distance": 200}},
+ {"start": "routing.toolpath.roughing_3d"},
+ {"frames": 3},
+ {"click": {"world": [30, 20, 12]}},
+ {"frames": 2},
+ {"widget": "OK"},
+ {"until": {"dialog": null, "toolpaths": 1}},
+ {"call": "engine.execute", "params": {"command": "routing.toolpath.regenerate", "params": {"wait": true}}},
+ {"expect": {"toolpath_state": "up_to_date"}}
+]

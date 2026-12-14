@@ -969,7 +969,10 @@ fn approx(got: f64, want: &Value, what: &str) -> Result<(), String> {
 /// open, or a word its kind must contain), `tool` (null or command id), `status` (null, or a
 /// substring of the status line), `sketching` (bool),
 /// `selection` (count), `glyphs` ({constraint id: count}, none overlapping one another or a dimension value), `param` ({name: value}), `sketch_status` (solved|…), `dof`, `query`
-/// ({command, params?, path, value}: a command's result).
+/// ({command, params?, path, value}: a command's result),
+/// `toolpaths` (count in the routing job), `toolpath_state` (a state word — `up_to_date`,
+/// `stale`, `never_computed`, `needs_attention` — every toolpath stands in, or the list of
+/// states in cutting order).
 pub fn check(h: &mut Harness, e: &Value) -> Result<(), String> {
     let doc = h.call("document.inspect", json!({"measure": true}))["result"].clone();
     let ui = h.call("ui.inspect", json!({}))["result"].clone();
@@ -1008,6 +1011,38 @@ pub fn check(h: &mut Harness, e: &Value) -> Result<(), String> {
                     .collect();
                 if v.as_u64() != Some(bad.len() as u64) {
                     return Err(format!("errors: {bad:?}"));
+                }
+            }
+            "toolpaths" => {
+                // {"toolpaths": n}: the routing job's toolpath count.
+                let list = h.call("engine.execute", json!({"command": "routing.list", "params": {}}))["result"]["toolpaths"].clone();
+                let got = list.as_array().map_or(0, Vec::len);
+                if v.as_u64() != Some(got as u64) {
+                    return Err(format!("toolpaths: got {got}, want {v}"));
+                }
+            }
+            "toolpath_state" => {
+                // {"toolpath_state": "up_to_date"}: every toolpath stands in that state; a list:
+                // the states in cutting order, exactly.
+                let list = h.call("engine.execute", json!({"command": "routing.list", "params": {}}))["result"]["toolpaths"].clone();
+                let states: Vec<String> = list
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|tp| tp["state"].as_str().map(str::to_string))
+                    .collect();
+                let ok = match v {
+                    Value::Array(want) => {
+                        let want: Vec<&str> = want.iter().filter_map(Value::as_str).collect();
+                        states.iter().map(String::as_str).eq(want.into_iter())
+                    }
+                    w => {
+                        let want = w.as_str().unwrap_or_default();
+                        !states.is_empty() && states.iter().all(|s| s == want)
+                    }
+                };
+                if !ok {
+                    return Err(format!("toolpath states: got {states:?}, want {v}"));
                 }
             }
             "shown_handles" | "hidden_handles" => {
