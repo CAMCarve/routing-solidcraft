@@ -33,6 +33,7 @@ pub mod bench_support;
 pub use solidcraft_ui_kit::blur;
 pub mod bom_panel;
 pub mod routing_panel;
+pub mod routing_tools_panel;
 mod boundary_curves;
 pub mod broken_view_preview;
 pub mod browser;
@@ -111,6 +112,7 @@ pub mod dialogs_rotate_member;
 pub mod dialogs_routing_2d;
 pub mod dialogs_routing_3d;
 pub mod dialogs_routing_setup;
+pub mod dialogs_routing_tool;
 pub mod dialogs_routing_vcarve;
 pub mod dialogs_save_mesh;
 pub mod dialogs_scan_align;
@@ -1083,6 +1085,8 @@ pub struct SolveApp {
     pub bom: Option<bom_panel::BomPanel>,
     /// The Toolpaths panel (P6.3), when open.
     pub routing_panel: Option<routing_panel::ToolpathsPanel>,
+    /// The Tool Database panel (P6.4), when open.
+    pub routing_tools_panel: Option<routing_tools_panel::ToolsPanel>,
     material_card_review: Option<material_card_review::ReviewWindow>,
     /// Context menus, rename box and Properties window.
     pub menu: context_menu::MenuState,
@@ -1624,6 +1628,7 @@ impl SolveApp {
             design_report: None,
             bom: None,
             routing_panel: None,
+            routing_tools_panel: None,
             material_card_review: None,
             menu: context_menu::MenuState::default(),
             gesture: mouse_gesture::State::default(),
@@ -4026,6 +4031,17 @@ impl SolveApp {
                 routing_panel::set_focus_pending(self, true);
             } else {
                 routing_panel::open(self);
+            }
+            return;
+        }
+        // The ribbon's Tool Libraries button: the Tool Database panel (§8.4, P6.4). `routing.library.list`
+        // is read-only; the panel's own library reads run it through `run`, which this intercept does
+        // not see.
+        if id == "routing.library.list" {
+            if routing_tools_panel::available(self) {
+                routing_tools_panel::set_focus_pending(self, true);
+            } else {
+                routing_tools_panel::open(self);
             }
             return;
         }

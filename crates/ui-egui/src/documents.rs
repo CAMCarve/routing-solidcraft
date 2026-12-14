@@ -84,6 +84,8 @@ struct DocWork {
     bom: Option<crate::bom_panel::BomPanel>,
     /// The Toolpaths panel, as the BOM's: it belongs to the design it was opened on.
     toolpaths: Option<crate::routing_panel::ToolpathsPanel>,
+    /// The Tool Database panel, as the Toolpaths': it belongs to the design it was opened on.
+    tools: Option<crate::routing_tools_panel::ToolsPanel>,
     params: Option<crate::params_dialog::ParamsDialog>,
     design_properties: Option<crate::design_properties::DesignProperties>,
     dialog: Option<crate::dialogs::Dialog>,
@@ -157,6 +159,7 @@ fn free_forms_off_window(forms: Vec<solidcraft_kernel::LetGoForm>) {
 fn take_work(app: &mut SolveApp, presenting: bool) -> DocWork {
     let bom = app.bom.take();
     let toolpaths = app.routing_panel.take();
+    let tools = app.routing_tools_panel.take();
     // Parameters and Design Properties hold no part of a feature still computing, so they follow
     // the preference alone. Without it they close as their close buttons close them: what was
     // typed and not applied goes.
@@ -170,11 +173,12 @@ fn take_work(app: &mut SolveApp, presenting: bool) -> DocWork {
         app.tool = None;
         crate::drawing_workspace::close_panel(app);
         let tab = app.preferences.remember_toolbar_tab.then(|| (app.ui.tab.clone(), app.ui.ribbon_context.clone(), app.ui.mode_return_tab.clone()));
-        return DocWork { bom, toolpaths, params, design_properties, tab, ..DocWork::default() };
+        return DocWork { bom, toolpaths, tools, params, design_properties, tab, ..DocWork::default() };
     }
     DocWork {
         bom,
         toolpaths,
+        tools,
         params,
         design_properties,
         dialog: app.dialog.take(),
@@ -191,10 +195,12 @@ fn take_work(app: &mut SolveApp, presenting: bool) -> DocWork {
 fn put_work(app: &mut SolveApp, work: DocWork) {
     app.bom = work.bom;
     app.routing_panel = work.toolpaths;
+    app.routing_tools_panel = work.tools;
     app.params = work.params;
     app.design_properties = work.design_properties;
     crate::bom_panel::set_focus_pending(app, true);
     crate::routing_panel::set_focus_pending(app, true);
+    crate::routing_tools_panel::set_focus_pending(app, true);
     // Session::invalidate_view accounts for the tab's view-only revision jump.
     // Keep the editor's original source counters paired: restore_editor accepts
     // that view delta while still refusing any changed authoring context.
@@ -2892,6 +2898,7 @@ fn take_in_active(app: &mut SolveApp, mut session: Session, fresh: bool) -> bool
     app.tool = None;
     app.bom = None;
     app.routing_panel = None;
+    app.routing_tools_panel = None;
     crate::design_properties::close_object(app);
     crate::sketch_attachment_ui::clear(app);
     app.session.replace_design(session);
@@ -3547,6 +3554,7 @@ fn close_with_next(app: &mut SolveApp, i: usize, force: bool, discard: bool, nex
         app.tool = None;
         app.bom = None;
         app.routing_panel = None;
+        app.routing_tools_panel = None;
         let mut old = app.session.replace_design_keeping_old(Session::default());
         old.release_for_close();
         *app.forms_prototype = Default::default();

@@ -195,6 +195,7 @@ pub const DOCUMENTED: &[&str] = &[
     "pulley.insert",
     "routing.export_gcode",
     "routing.job_setup",
+    "routing.library.list",
     "routing.list",
     "routing.machine_setup",
     "routing.toolpath.chamfer",
