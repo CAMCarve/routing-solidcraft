@@ -710,6 +710,10 @@ crate::dialog_descriptor::dialog_descriptors! {
             /// The 2D toolpath dialogs (`dialogs_routing_2d`): Profile, Pocket, Drill, Chamfer,
             /// Quick Engrave, Fluting, Thread Mill, Prism.
             RoutingToolpath(crate::dialogs_routing_2d::RoutingToolpath),
+            /// Edit Tool (`dialogs_routing_tool`): a design tool's geometry and cutting data.
+            RoutingToolEdit(crate::dialogs_routing_tool::EditTool),
+            /// The tool-library name forms (`dialogs_routing_tool`): Open and New.
+            RoutingToolLibrary(crate::dialogs_routing_tool::Library),
             /// Shaft Spline: a splined shaft, its hub or both (`dialogs_shaft_spline`).
             ShaftSpline(Box<crate::dialogs_shaft_spline::Spline>),
             /// Insert Design: how the picked design comes in (`dialogs_insert_design`).
@@ -2385,6 +2389,9 @@ impl Dialog {
             Kind::Gear(g) => return !(cfg!(target_arch = "wasm32") && g.helix_angle != 0.0),
             // A setup is written by OK alone: nothing to build before it.
             Kind::RoutingSetup(_) => return false,
+            // Edit Tool and the library name forms are written by OK alone, like a setup: the rows
+            // are the tool's own values, and there is nothing to build before the write.
+            Kind::RoutingToolEdit(_) | Kind::RoutingToolLibrary(_) => return false,
             // A toolpath dialog previews its cut through the shared routing cache (plan §5.4,
             // 3.6): the kind's command plus `paths`, run on a scratch copy. The 3D kinds'
             // computes are slow: their form opens without previewing, and `previews()` follows
@@ -4724,6 +4731,8 @@ fn title(k: &Kind) -> &'static str {
         Kind::Gear(g) => crate::dialogs_gear::title(g),
         Kind::RoutingSetup(s) => crate::dialogs_routing_setup::title(s),
         Kind::RoutingToolpath(s) => crate::dialogs_routing_2d::title(s),
+        Kind::RoutingToolEdit(s) => crate::dialogs_routing_tool::title(s),
+        Kind::RoutingToolLibrary(s) => crate::dialogs_routing_tool::title_lib(s),
         Kind::ShaftSpline(_) => crate::dialogs_shaft_spline::title(),
         Kind::InsertDesign(_) => crate::dialogs_insert_design::title(),
         Kind::Plastic(k) => k.title(),
@@ -11654,6 +11663,8 @@ fn feature_commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)>, 
         Kind::Gear(g) => return crate::dialogs_gear::commands(g),
         Kind::RoutingSetup(s) => return crate::dialogs_routing_setup::commands(s),
         Kind::RoutingToolpath(s) => return crate::dialogs_routing_2d::commands(app, s, sels(d, 0)),
+        Kind::RoutingToolEdit(s) => return crate::dialogs_routing_tool::commands(s),
+        Kind::RoutingToolLibrary(s) => return crate::dialogs_routing_tool::commands_lib(s),
         Kind::ShaftSpline(k) => return crate::dialogs_shaft_spline::commands_with(app, k, &d.inputs),
         Kind::Plastic(k) => return crate::dialogs_plastic::commands(app, k, &d.inputs, &d.extra),
         Kind::Frame(k) => return crate::dialogs_frame::commands(app, k, &d.inputs, &d.extra),
