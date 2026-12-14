@@ -16,16 +16,21 @@
 //!
 //! The form and its state ([`RoutingToolpath`]) are shared with the V-carve family
 //! (`dialogs_routing_vcarve`, P5.3b), whose kinds add a second picker — the clearing tool — and
-//! whose engine kinds hold their rows nested (`params`, `inlay`), which [`flatten_held`] lifts.
+//! whose engine kinds hold their rows nested (`params`, `inlay`), which [`flatten_held`] lifts,
+//! and with the 3D and picture kinds (`dialogs_routing_3d`, P5.3c), whose sources are one body or
+//! one canvas (a picture's drop-down, never a view pick for the canvas), whose picture rows nest
+//! under the engine's `image` object (`flatten_held` lifts it, [`insert_at`] writes it back), and
+//! whose slow computes wait on a Preview toggle the form opens off.
 
 use serde_json::{Map, Value, json};
 use solidcraft_engine::Sel;
-use solidcraft_engine::feature_routing::{JobType, Kind, ToolKind};
+use solidcraft_engine::feature_routing::{JobType, Kind, SourceRef, ToolKind};
 use solidcraft_ui_text::tr;
 
 use crate::SolveApp;
 use crate::dialogs::Kind as DialogKind;
 use crate::dialogs::tool_body::ToolBody;
+use crate::dialogs_routing_3d::canvas_options;
 use crate::selection::{self, SelInput};
 use crate::tool_form::{Field, Numeric};
 
@@ -65,13 +70,17 @@ pub(crate) enum Input {
     Toggle,
 }
 
-/// When a row is shown: always, only on a double-sided job, or only with another row's value.
+/// When a row is shown: always, only on a double-sided job, only with another row's value, or —
+/// for the 3D kinds — only while their source is a body or a canvas (the Model and Picture
+/// sections, never both).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Shown {
     Always,
     DoubleSided,
     WhenIs(&'static str, &'static str),
     WhenIsNot(&'static str, &'static str),
+    BodySource,
+    CanvasSource,
 }
 
 /// One row: the engine's key, its label key, its input, and a help line's locale key (shown under
@@ -111,6 +120,25 @@ pub(crate) enum Source {
     Curves,
     /// Circles, picked as profiles or as curves (Drill, Thread Mill).
     Circles,
+    /// One body, picked in the view (3D Roughing, 3D Finishing); the picture picker can take
+    /// precedence over the pick, the way a 3D kind cuts either a body or a canvas.
+    Body,
+    /// A canvas (a picture in the design), chosen from a drop-down — there is no view pick for a
+    /// canvas (Photo V-Carve).
+    Canvas,
+}
+
+impl Source {
+    /// Whether the kind's source is a canvas now: Photo V-Carve's always is (its picture picker is
+    /// the only source), and a 3D kind's is when its picture picker holds a picture (which takes
+    /// precedence over the body pick, the engine refusing an `image` given for a body).
+    pub(crate) fn is_canvas(&self, canvas: usize) -> bool {
+        match self {
+            Source::Canvas => true,
+            Source::Body => canvas > 0,
+            _ => false,
+        }
+    }
 }
 
 /// One dialog kind: its command, title, sections, the tool kinds it cuts with, what its sources
@@ -127,6 +155,10 @@ pub(crate) struct KindDef {
     /// nose) that clears the floor where the carve is capped. The engine's own rule
     /// (`clear_tool_given`).
     pub(crate) clear: bool,
+    /// The 3D kinds' Preview toggle: their computes are slow (body sampling can take a minute or
+    /// more on a curved body), so the form opens without previewing and computes nothing until the
+    /// toggle is on. The 2D kinds preview as the form opens, with no toggle.
+    pub(crate) preview_toggle: bool,
     pub(crate) default: fn() -> Kind,
 }
 
@@ -296,6 +328,7 @@ const KINDS: &[KindDef] = &[
         sections: PROFILE_SECTIONS,
         source: Source::Profiles,
         clear: false,
+        preview_toggle: false,
         default: || Kind::Profile(Default::default()),
     },
     KindDef {
@@ -304,6 +337,7 @@ const KINDS: &[KindDef] = &[
         sections: POCKET_SECTIONS,
         source: Source::Profiles,
         clear: false,
+        preview_toggle: false,
         default: || Kind::Pocket(Default::default()),
     },
     KindDef {
@@ -312,6 +346,7 @@ const KINDS: &[KindDef] = &[
         sections: DRILL_SECTIONS,
         source: Source::Circles,
         clear: false,
+        preview_toggle: false,
         default: || Kind::Drill(Default::default()),
     },
     KindDef {
@@ -320,6 +355,7 @@ const KINDS: &[KindDef] = &[
         sections: CHAMFER_SECTIONS,
         source: Source::Profiles,
         clear: false,
+        preview_toggle: false,
         default: || Kind::Chamfer(Default::default()),
     },
     KindDef {
@@ -328,6 +364,7 @@ const KINDS: &[KindDef] = &[
         sections: QUICK_ENGRAVE_SECTIONS,
         source: Source::Curves,
         clear: false,
+        preview_toggle: false,
         default: || Kind::QuickEngrave(Default::default()),
     },
     KindDef {
@@ -336,6 +373,7 @@ const KINDS: &[KindDef] = &[
         sections: FLUTING_SECTIONS,
         source: Source::Curves,
         clear: false,
+        preview_toggle: false,
         default: || Kind::Fluting(Default::default()),
     },
     KindDef {
@@ -344,6 +382,7 @@ const KINDS: &[KindDef] = &[
         sections: THREAD_MILL_SECTIONS,
         source: Source::Circles,
         clear: false,
+        preview_toggle: false,
         default: || Kind::ThreadMill(Default::default()),
     },
     KindDef {
@@ -352,18 +391,19 @@ const KINDS: &[KindDef] = &[
         sections: PRISM_SECTIONS,
         source: Source::Profiles,
         clear: false,
+        preview_toggle: false,
         default: || Kind::Prism(Default::default()),
     },
 ];
 
-/// The kind's definition for its command: this file's kinds and the V-carve family's
-/// (`dialogs_routing_vcarve`), which share the form.
+/// The kind's definition for its command: this file's kinds, the V-carve family's
+/// (`dialogs_routing_vcarve`) and the 3D and picture kinds' (`dialogs_routing_3d`), which share
+/// the form.
 pub(crate) fn def_of_command(command: &str) -> Option<&'static KindDef> {
-    KINDS.iter().chain(crate::dialogs_routing_vcarve::KINDS.iter()).find(|k| k.command == command)
+    KINDS.iter().chain(crate::dialogs_routing_vcarve::KINDS.iter()).chain(crate::dialogs_routing_3d::KINDS.iter()).find(|k| k.command == command)
 }
 
-/// The kind's definition for a held kind, if a toolpath dialog of this family makes it (the 3D
-/// kinds have a dialog of their own, P5.3c).
+/// The kind's definition for a held kind, if a toolpath dialog of this family makes it.
 pub(crate) fn def_of_kind(kind: &Kind) -> Option<&'static KindDef> {
     let command = match kind {
         Kind::Profile(_) => PROFILE,
@@ -376,7 +416,9 @@ pub(crate) fn def_of_kind(kind: &Kind) -> Option<&'static KindDef> {
         Kind::Prism(_) => PRISM,
         Kind::Vcarve { .. } => crate::dialogs_routing_vcarve::VCARVE,
         Kind::Inlay { .. } => crate::dialogs_routing_vcarve::INLAY,
-        _ => return None,
+        Kind::Roughing3d(_) => crate::dialogs_routing_3d::ROUGHING_3D,
+        Kind::Finishing3d(_) => crate::dialogs_routing_3d::FINISHING_3D,
+        Kind::PhotoVcarve(_) => crate::dialogs_routing_3d::PHOTO_VCARVE,
     };
     def_of_command(command)
 }
@@ -406,6 +448,12 @@ pub struct RoutingToolpath {
     /// The clearing picker's selection: 0 is "none" (the V-bit alone), otherwise the place in
     /// [`clear_tool_options`] plus one. A kind without a clearing picker holds 0, unused.
     pub clear: usize,
+    /// The picture picker's selection: 0 is "none" (a 3D kind cuts its body pick), otherwise the
+    /// place in [`crate::dialogs_routing_3d::canvas_options`] plus one. A 2D kind holds 0, unused.
+    pub canvas: usize,
+    /// The 3D kinds' Preview toggle: off when the dialog opens, and their computes wait on it (3D
+    /// computes are slow). A 2D kind previews regardless, and holds this unused.
+    pub preview: bool,
     slots: Vec<Slot>,
 }
 
@@ -416,14 +464,21 @@ impl RoutingToolpath {
         // under `inlay`): flattened, the rows read their keys wherever the design holds them.
         let held = serde_json::to_value((def.default)()).ok().map(flatten_held);
         let slots = flat_rows(def).map(|r| slot(r, held.as_ref().and_then(|v| v.get(r.key)))).collect();
-        Self { def, id: None, name: String::new(), tool: 0, clear: 0, slots }
+        Self { def, id: None, name: String::new(), tool: 0, clear: 0, canvas: 0, preview: false, slots }
     }
 
     /// The form an existing toolpath opens on: its definition's keys are the commands' keys.
     fn from_def(def: &'static KindDef, held: &Value, id: u64, name: &str) -> Self {
         let held = flatten_held(held.clone());
         let slots = flat_rows(def).map(|r| slot(r, held.get(r.key))).collect();
-        Self { def, id: Some(id), name: name.to_string(), tool: 0, clear: 0, slots }
+        Self { def, id: Some(id), name: name.to_string(), tool: 0, clear: 0, canvas: 0, preview: false, slots }
+    }
+
+    /// Whether this dialog previews live: the 2D kinds and the V-carve family always do; the 3D
+    /// kinds only with their Preview toggle on, so nothing computes until the user asks (their
+    /// computes are slow — a body's sampling can take a minute or more on a curved body).
+    pub fn previews(&self) -> bool {
+        !self.def.preview_toggle || self.preview
     }
 
     fn slot_at(&self, key: &str) -> Option<&Slot> {
@@ -452,6 +507,10 @@ impl RoutingToolpath {
             Shown::DoubleSided => double_sided(app),
             Shown::WhenIs(key, value) => self.value_of(key).as_ref().and_then(Value::as_str) == Some(value),
             Shown::WhenIsNot(key, value) => self.value_of(key).as_ref().and_then(Value::as_str) != Some(value),
+            // The 3D kinds' Model and Picture sections: the source is one body or one canvas, so
+            // the two sections never show together.
+            Shown::BodySource => !self.def.source.is_canvas(self.canvas),
+            Shown::CanvasSource => self.def.source.is_canvas(self.canvas),
         }
     }
 
@@ -469,7 +528,7 @@ impl RoutingToolpath {
             {
                 return Err(tr!("routing.2d.not_a_number", field = tr(r.label)));
             }
-            p.insert(r.key.into(), slot_value(r, s));
+            insert_at(&mut p, r.key, slot_value(r, s));
         }
         if !self.name.trim().is_empty() {
             p.insert("name".into(), json!(self.name.trim()));
@@ -504,7 +563,9 @@ fn double_sided(app: &SolveApp) -> bool {
 
 /// A held kind's rows at the top level: the 2D kinds serialize flat, the V-carve family's hold
 /// the carve's rows under `params` and an inlay's own under `inlay` (the engine's `Kind`'s shape).
-/// The other keys (`type`, the tools, `part`, `clear_tool`) are already where they belong.
+/// The 3D kinds' picture rides as an `image` object, lifted into `image.`-prefixed keys the way
+/// [`insert_at`] writes them back. The other keys (`type`, the tools, `part`, `clear_tool`) are
+/// already where they belong.
 fn flatten_held(mut held: Value) -> Value {
     let Some(obj) = held.as_object_mut() else { return held };
     for key in ["params", "inlay"] {
@@ -512,7 +573,26 @@ fn flatten_held(mut held: Value) -> Value {
             obj.extend(nested);
         }
     }
+    if let Some(Value::Object(image)) = obj.get("image").cloned() {
+        for (key, value) in image {
+            obj.insert(format!("image.{key}"), value);
+        }
+    }
     held
+}
+
+/// Insert a row's value at its key: a key holding a `.` names a field of a nested object (the 3D
+/// kinds' picture rows are the engine's `image` object — `image.width` writes over `image`'s
+/// `width`, and [`flatten_held`] lifts it back for the form to read).
+fn insert_at(p: &mut Map<String, Value>, key: &str, value: Value) {
+    let Some((head, rest)) = key.split_once('.') else {
+        p.insert(key.into(), value);
+        return;
+    };
+    let entry = p.entry(head).or_insert_with(|| Value::Object(Map::new()));
+    if let Value::Object(obj) = entry {
+        insert_at(obj, rest, value);
+    }
 }
 
 /// A row's slot from a held value, or the row's first place when the design holds nothing.
@@ -628,7 +708,7 @@ pub fn start(_app: &SolveApp, id: &str) -> Option<(DialogKind, Vec<SelInput>)> {
 }
 
 /// The form editing a toolpath opens on: its definition's keys are the commands' keys. `None`
-/// when the design holds no such toolpath, or it is not one of this file's kinds. This is the
+/// when the design holds no such toolpath, or it is not one the toolpath dialogs make. This is the
 /// entry point the Toolpaths folder (P6.2) and panel (P6.3) open Edit with.
 pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInput>)> {
     let routing = app.session.doc.routing.as_ref()?;
@@ -651,6 +731,15 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
         let held_clear = held.get("clear_tool").and_then(|c| c.get("library_name")).and_then(Value::as_str);
         s.clear = clear_tool_options(app).iter().position(|t| held_clear.is_some_and(|n| t.name.eq_ignore_ascii_case(n))).map_or(0, |i| i + 1);
     }
+    // The picture picker opens the same way: the toolpath's canvas source's id when the design
+    // still has the canvas, and "none" when the toolpath cuts a body.
+    if matches!(def.source, Source::Body | Source::Canvas) {
+        let held_canvas = tp.sources.iter().find_map(|s| match s {
+            SourceRef::Canvas { canvas } => Some(*canvas),
+            _ => None,
+        });
+        s.canvas = canvas_options(app).iter().position(|(id, _)| held_canvas.is_some_and(|h| h == *id)).map_or(0, |i| i + 1);
+    }
     Some((DialogKind::RoutingToolpath(s), inputs_for(def)))
 }
 
@@ -660,6 +749,10 @@ fn inputs_for(def: &KindDef) -> Vec<SelInput> {
         Source::Profiles => ("ui.profiles", selection::PROFILES),
         Source::Curves => ("ui.curves", selection::CURVES),
         Source::Circles => ("ui.profiles", selection::PROFILES | selection::CURVES),
+        // One body — a 3D kind cuts one model.
+        Source::Body => return vec![SelInput::new("ui.bodies", selection::BODIES, false)],
+        // A canvas has no view pick: the picture's drop-down is the source.
+        Source::Canvas => return Vec::new(),
     };
     vec![SelInput::new(label, accept, true)]
 }
@@ -688,6 +781,14 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     let clear_labels: Vec<&str> = clear_opts
         .as_ref()
         .map(|opts| std::iter::once(tr("routing.vcarve.none")).chain(opts.iter().map(|o| o.label.as_str())).collect())
+        .unwrap_or_default();
+    // The 3D kinds' picture picker: "none" (the kind cuts its body pick, or has no source yet)
+    // leads, then the design's pictures by name. A canvas has no view pick, so for Photo V-Carve
+    // this drop-down is the source; for the two 3D kinds it takes precedence over the body pick.
+    let canvas_opts = matches!(def.source, Source::Body | Source::Canvas).then(|| canvas_options(app));
+    let canvas_labels: Vec<&str> = canvas_opts
+        .as_ref()
+        .map(|opts| std::iter::once(tr("routing.vcarve.none")).chain(opts.iter().map(|(_, name)| name.as_str())).collect())
         .unwrap_or_default();
     // Which rows show, and each row's choice labels and target, worked out before the loop:
     // `shown` reads the slots the loop borrows, and a field's labels and target must outlive it.
@@ -744,6 +845,14 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     if def.clear {
         fields.push(Field::choice("clear_tool", tr("routing.vcarve.clear_tool"), &mut s.clear, &clear_labels).target("dialog:routing_2d:clear_tool"));
     }
+    if canvas_opts.is_some() {
+        fields.push(Field::choice("canvas", tr("routing.3d.picture"), &mut s.canvas, &canvas_labels).target("dialog:routing_2d:canvas"));
+    }
+    if def.preview_toggle {
+        // The 3D kinds compute nothing until this is on: their computes are slow, and the dialog
+        // opens without previewing.
+        fields.push(Field::toggle("preview", tr("routing.3d.preview"), &mut s.preview).target("dialog:routing_2d:preview"));
+    }
     for (sec, children) in def.sections.iter().zip(buckets) {
         if !children.is_empty() {
             fields.push(Field::section(sec.id, tr(sec.label), true, children));
@@ -761,7 +870,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
 /// with its own reason, and OK stays enabled (plan §5.4, 3.6).
 pub fn commands(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Result<Vec<(String, Value)>, String> {
     let mut p = s.params(app)?;
-    let sources = sources_json(app, s.def, picks);
+    let sources = sources_json(app, s, picks);
     if !sources.is_empty() {
         p.insert("sources".into(), Value::Array(sources));
     }
@@ -774,8 +883,24 @@ pub fn commands(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Result<Ve
 /// The picks as the command's `sources`: profile picks become the curve ids bounding each one's
 /// outer loop, curve picks their curve ids, grouped per sketch the way `SourceRef` holds them. A
 /// pick the design can no longer resolve is left out; the engine's own `check_found` refuses a
-/// source that is lost.
-fn sources_json(app: &SolveApp, def: &KindDef, picks: &[Sel]) -> Vec<Value> {
+/// source that is lost. A 3D kind's source is one body or one canvas: the picture's drop-down
+/// takes precedence over the body pick (a canvas source is the picture as a relief), and a body
+/// pick becomes `{"type": "body", "name": …}`.
+fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value> {
+    let def = s.def;
+    if matches!(def.source, Source::Body | Source::Canvas) {
+        let mut out = Vec::new();
+        if let Some((id, _)) = crate::dialogs_routing_3d::canvas_options(app).get(s.canvas.wrapping_sub(1)) {
+            out.push(json!({"type": "canvas", "canvas": id}));
+        } else if def.source == Source::Body {
+            for sel in picks {
+                if let Sel::Body { name } = sel {
+                    out.push(json!({"type": "body", "name": name}));
+                }
+            }
+        }
+        return out;
+    }
     let mut loops: Vec<(u64, Vec<Vec<String>>)> = Vec::new();
     let mut curves: Vec<(u64, Vec<String>)> = Vec::new();
     let add_loop =
