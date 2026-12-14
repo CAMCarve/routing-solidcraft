@@ -119,7 +119,8 @@ pub fn ticks_along(path: &[Vec3], spacing: f64) -> Vec<Tick> {
     let mut next = spacing / 2.0;
     let mut travelled = 0.0;
     for w in path.windows(2) {
-        let (a, b) = (w[0], w[1]);
+        // `windows(2)` always yields two points; the pattern keeps the walk free of indexing.
+        let [a, b] = w else { continue };
         let (dx, dy, dz) = (b.x - a.x, b.y - a.y, b.z - a.z);
         let len = (dx * dx + dy * dy + dz * dz).sqrt();
         if len <= 1e-6 {
@@ -305,16 +306,22 @@ mod tests {
         // The same walk as `with_direction_ticks`' oracle: along +X, 100 mm at Z -1, stations
         // every 20 mm sit at 10, 30, 50, 70, 90 — half a spacing in first — each pointing the
         // way the line runs. Reversed travel reverses every direction.
-        let line: Vec<Vec3> = (0..=100).map(|x| v3(x as f64, 0.0, -1.0)).collect();
+        let line: Vec<Vec3> = (0..=100).map(|x| v3(f64::from(x), 0.0, -1.0)).collect();
         let ticks = ticks_along(&line, 20.0);
-        assert_eq!(ticks.iter().map(|t| t.at.x).collect::<Vec<_>>(), vec![10.0, 30.0, 50.0, 70.0, 90.0]);
+        assert_eq!(
+            ticks.iter().map(|t| t.at.x).collect::<Vec<_>>(),
+            vec![10.0, 30.0, 50.0, 70.0, 90.0]
+        );
         for t in &ticks {
             assert_eq!(t.direction, v3(1.0, 0.0, 0.0));
             assert_eq!(t.at.z, -1.0);
         }
         let back: Vec<Vec3> = line.iter().rev().copied().collect();
         let ticks = ticks_along(&back, 20.0);
-        assert_eq!(ticks.iter().map(|t| t.at.x).collect::<Vec<_>>(), vec![90.0, 70.0, 50.0, 30.0, 10.0]);
+        assert_eq!(
+            ticks.iter().map(|t| t.at.x).collect::<Vec<_>>(),
+            vec![90.0, 70.0, 50.0, 30.0, 10.0]
+        );
         for t in &ticks {
             assert_eq!(t.direction, v3(-1.0, 0.0, 0.0));
         }
@@ -327,9 +334,16 @@ mod tests {
         // leg, the last at its end.
         let l = vec![v3(0.0, 0.0, 0.0), v3(30.0, 0.0, 0.0), v3(30.0, 40.0, 0.0)];
         let ticks = ticks_along(&l, 20.0);
-        assert_eq!(ticks.iter().map(|t| (t.at.x, t.at.y)).collect::<Vec<_>>(), vec![(10.0, 0.0), (30.0, 0.0), (30.0, 20.0), (30.0, 40.0)]);
+        assert_eq!(
+            ticks.iter().map(|t| (t.at.x, t.at.y)).collect::<Vec<_>>(),
+            vec![(10.0, 0.0), (30.0, 0.0), (30.0, 20.0), (30.0, 40.0)]
+        );
         assert_eq!(ticks[0].direction, v3(1.0, 0.0, 0.0));
-        assert_eq!(ticks[1].direction, v3(1.0, 0.0, 0.0), "the joint's station takes the segment ending there");
+        assert_eq!(
+            ticks[1].direction,
+            v3(1.0, 0.0, 0.0),
+            "the joint's station takes the segment ending there"
+        );
         assert_eq!(ticks[2].direction, v3(0.0, 1.0, 0.0));
         assert_eq!(ticks[3].direction, v3(0.0, 1.0, 0.0));
     }
@@ -339,23 +353,46 @@ mod tests {
         // Duplicated points carry no tick and do not advance the walk: a 48 mm run after them
         // ticks at 12 and 36 (quarter positions, exact in binary floating point), and stops
         // (60 is past its end).
-        let jittery = vec![v3(0.0, 0.0, 0.0), v3(0.0, 0.0, 0.0), v3(48.0, 0.0, 0.0), v3(48.0, 0.0, 0.0)];
-        assert_eq!(ticks_along(&jittery, 24.0).iter().map(|t| t.at.x).collect::<Vec<_>>(), vec![12.0, 36.0]);
+        let jittery = vec![
+            v3(0.0, 0.0, 0.0),
+            v3(0.0, 0.0, 0.0),
+            v3(48.0, 0.0, 0.0),
+            v3(48.0, 0.0, 0.0),
+        ];
+        assert_eq!(
+            ticks_along(&jittery, 24.0)
+                .iter()
+                .map(|t| t.at.x)
+                .collect::<Vec<_>>(),
+            vec![12.0, 36.0]
+        );
         // A path shorter than half a spacing, or holding fewer than two points, gets none.
         assert!(ticks_along(&[v3(0.0, 0.0, 0.0), v3(9.0, 0.0, 0.0)], 20.0).is_empty());
         assert!(ticks_along(&[v3(0.0, 0.0, 0.0)], 20.0).is_empty());
         assert!(ticks_along(&[], 20.0).is_empty());
         // A closed loop gets its half-spacing-in station and every spacing after it: an 80 mm
         // round at a 50 spacing ticks at 25 (up the first side) and 75 (down the last).
-        let round = vec![v3(0.0, 0.0, 0.0), v3(20.0, 0.0, 0.0), v3(20.0, 20.0, 0.0), v3(0.0, 20.0, 0.0), v3(0.0, 0.0, 0.0)];
+        let round = vec![
+            v3(0.0, 0.0, 0.0),
+            v3(20.0, 0.0, 0.0),
+            v3(20.0, 20.0, 0.0),
+            v3(0.0, 20.0, 0.0),
+            v3(0.0, 0.0, 0.0),
+        ];
         let ticks = ticks_along(&round, 50.0);
-        assert_eq!(ticks.iter().map(|t| (t.at.x, t.at.y)).collect::<Vec<_>>(), vec![(20.0, 5.0), (0.0, 5.0)]);
+        assert_eq!(
+            ticks.iter().map(|t| (t.at.x, t.at.y)).collect::<Vec<_>>(),
+            vec![(20.0, 5.0), (0.0, 5.0)]
+        );
         assert_eq!(ticks[0].direction, v3(0.0, 1.0, 0.0));
         assert_eq!(ticks[1].direction, v3(0.0, -1.0, 0.0));
         // A spacing that is not positive and finite gives nothing, as with_direction_ticks says.
-        let line: Vec<Vec3> = (0..=100).map(|x| v3(x as f64, 0.0, -1.0)).collect();
+        let line: Vec<Vec3> = (0..=100).map(|x| v3(f64::from(x), 0.0, -1.0)).collect();
         for spacing in [0.0, -5.0, f64::NAN, f64::INFINITY] {
-            assert!(ticks_along(&line, spacing).is_empty(), "spacing {spacing} gives no stations");
+            assert!(
+                ticks_along(&line, spacing).is_empty(),
+                "spacing {spacing} gives no stations"
+            );
         }
     }
 }

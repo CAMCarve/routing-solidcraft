@@ -98,7 +98,8 @@ mod tests {
         run(h, "sketch.rectangle.two_point", json!({"p0": [10, 10], "p1": [50, 20]}));
         run(h, "sketch.finish", json!({}));
         let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
-        let made = run(h, "routing.toolpath.profile", json!({"tool": "Bit", "sources": sources, "depth": 3.0, "ramp_angle_deg": 0.0, "material_side": 1}));
+        let made =
+            run(h, "routing.toolpath.profile", json!({"tool": "Bit", "sources": sources, "depth": 3.0, "ramp_angle_deg": 0.0, "material_side": 1}));
         made["toolpath"]["id"].as_u64().unwrap()
     }
 

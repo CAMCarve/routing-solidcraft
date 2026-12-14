@@ -94,7 +94,9 @@ impl Category {
             Sel::Body { .. } | Sel::Occurrence { .. } => Category::Bodies,
             // rows_capped keeps toolpath rows out of the rows; the arm only keeps the match
             // total, and groups the job's own objects with the model's non-geometry ones.
-            Sel::Plane { .. } | Sel::Axis { .. } | Sel::ConstructionPoint { .. } | Sel::Drawing { .. } | Sel::Toolpath { .. } => Category::Construction,
+            Sel::Plane { .. } | Sel::Axis { .. } | Sel::ConstructionPoint { .. } | Sel::Drawing { .. } | Sel::Toolpath { .. } => {
+                Category::Construction
+            }
         }
     }
 
@@ -951,9 +953,12 @@ fn hierarchy_for(app: &SolveApp, sel: &Sel) -> Vec<GroupSeg> {
             let comp = app.session.doc.feature(*id).map(|f| f.component).unwrap_or(0);
             component_chain(app, comp)
         }
-        Sel::Plane { .. } | Sel::Axis { .. } | Sel::ConstructionPoint { .. } | Sel::PointCloudPoint { .. } | Sel::Drawing { .. } | Sel::Toolpath { .. } => {
-            Vec::new()
-        }
+        Sel::Plane { .. }
+        | Sel::Axis { .. }
+        | Sel::ConstructionPoint { .. }
+        | Sel::PointCloudPoint { .. }
+        | Sel::Drawing { .. }
+        | Sel::Toolpath { .. } => Vec::new(),
     }
 }
 
