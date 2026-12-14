@@ -1463,6 +1463,20 @@ pub fn check(h: &mut Harness, e: &Value) -> Result<(), String> {
                     return Err(format!("browser selection: {}", r["result"]));
                 }
             }
+            "browser_order" => {
+                // The labels must appear on screen in this order, each after the one before it:
+                // the Toolpaths folder's rows, in cutting order, and nothing else.
+                let r = h.call("ui.browser", json!({}));
+                let labels: Vec<String> =
+                    r["result"]["rows"].as_array().into_iter().flatten().filter_map(|x| x["label"].as_str().map(str::to_string)).collect();
+                let mut at = 0;
+                for want in v.as_array().into_iter().flatten().filter_map(Value::as_str) {
+                    match labels[at..].iter().position(|l| l == want) {
+                        Some(p) => at += p + 1,
+                        None => return Err(format!("browser order: `{want}` missing or out of order in {labels:?}")),
+                    }
+                }
+            }
             "shortcuts" => {
                 for (id, want) in v.as_object().ok_or("shortcuts takes a command-to-key object")? {
                     let got = h.call("ui.shortcut", json!({"command": id}));

@@ -149,6 +149,10 @@ pub enum Target {
     Canvas {
         id: u64,
     },
+    /// A toolpath in the Browser's Toolpaths folder (its id).
+    Toolpath {
+        id: u64,
+    },
     /// A point cloud.
     PointCloud {
         id: u64,
@@ -377,6 +381,8 @@ pub enum RenameWhat {
     Group(u64),
     TimelineGroup(u64),
     Canvas(u64),
+    /// A toolpath in the Browser's Toolpaths folder (`routing.toolpath.rename`).
+    Toolpath(u64),
     View(String),
     /// A named selection, by name (#18716).
     Selection(String),
@@ -827,6 +833,7 @@ pub fn items(app: &SolveApp, target: &Target) -> Vec<Item> {
         Target::Group { id, scope } => crate::browser::group_items(app, *id, scope),
         Target::Folder { component, folder, scope } => crate::browser::folder_items(app, *component, folder, scope),
         Target::Canvas { id } => crate::browser::canvas_items(app, *id),
+        Target::Toolpath { id } => crate::browser::toolpath_items(app, *id),
         Target::PointCloud { id } => crate::browser::point_cloud_items(app, *id),
         Target::SketchLink { sketch, link } => sketch_link_items(app, *sketch, link),
         Target::SketchGroup { sketch, group } => sketch_group_row_items(app, *sketch, group),
@@ -3273,6 +3280,9 @@ pub fn start_rename(app: &mut SolveApp, what: RenameWhat, at: Pos2) {
         RenameWhat::Group(g) => crate::browser::group_name(app, *g).unwrap_or_default(),
         RenameWhat::TimelineGroup(g) => doc.timeline_groups.iter().find(|group| group.id == *g).map(|group| group.name.clone()).unwrap_or_default(),
         RenameWhat::Canvas(c) => doc.canvases.iter().find(|x| x.id == *c).map(|x| x.name.clone()).unwrap_or_default(),
+        RenameWhat::Toolpath(c) => {
+            doc.routing.as_ref().and_then(|r| r.job.toolpaths.iter().find(|t| t.id.0 == *c)).map(|t| t.name.clone()).unwrap_or_default()
+        }
         RenameWhat::View(v) => v.clone(),
         RenameWhat::Selection(v) => v.clone(),
         RenameWhat::SavedSection(s) => s.clone(),
@@ -3314,6 +3324,7 @@ pub(crate) fn commit_rename(app: &mut SolveApp, r: &Rename) -> Result<(), String
         RenameWhat::Group(g) => app.run("browser.rename_group", json!({ "group": g, "name": name })).map(|_| ()),
         RenameWhat::TimelineGroup(g) => app.run("timeline.rename_group", json!({ "group": g, "name": name })).map(|_| ()),
         RenameWhat::Canvas(c) => app.run("canvas.edit", json!({ "canvas": c, "name": name })).map(|_| ()),
+        RenameWhat::Toolpath(c) => app.run("routing.toolpath.rename", json!({ "toolpath": c, "name": name })).map(|_| ()),
         RenameWhat::View(v) => {
             let renamed = app.run("view.rename", json!({ "view": v, "name": name })).map(|_| ());
             if renamed.is_ok() {
@@ -3720,6 +3731,7 @@ pub fn check_target(app: &SolveApp, target: &Target) -> Result<(), String> {
         }
         Target::NamedSelection { name } => doc.named_selections.iter().any(|x| x.name == *name),
         Target::Canvas { id } => doc.canvases.iter().any(|c| c.id == *id),
+        Target::Toolpath { id } => doc.routing.as_ref().is_some_and(|r| r.job.toolpaths.iter().any(|t| t.id.0 == *id)),
         Target::PointCloud { id } => doc.point_clouds.iter().any(|c| c.id == *id),
         // Shown or hidden, the browser lists it, in the Analysis folder while it has any plane.
         Target::Section { plane } => app.session.section.iter().chain(&app.session.section_hidden).any(|c| c.id == *plane),

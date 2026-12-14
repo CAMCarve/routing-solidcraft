@@ -136,12 +136,29 @@ pub struct Regeneration {
     cancelled: AtomicBool,
     finished: AtomicBool,
     total: usize,
+    queue: Mutex<Vec<ToolpathId>>,
 }
 
 impl Regeneration {
     /// A regeneration of `total` toolpaths, none done.
     pub fn new(total: usize) -> Regeneration {
         Regeneration { total, ..Regeneration::default() }
+    }
+
+    /// A regeneration of the queue: the toolpaths it holds, in the order it computes them. The
+    /// Browser asks [`Regeneration::queued`] to tell a toolpath the job will reach (computing) from
+    /// one it will not.
+    pub fn from_queue<T>(queue: &[(ToolpathId, Fingerprint, T)]) -> Regeneration {
+        Regeneration {
+            total: queue.len(),
+            queue: Mutex::new(queue.iter().map(|(id, ..)| *id).collect()),
+            ..Regeneration::default()
+        }
+    }
+
+    /// The toolpaths the regeneration was queued with, in cutting order.
+    pub fn queued(&self) -> Vec<ToolpathId> {
+        self.queue.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// Records a toolpath's result.
@@ -239,5 +256,21 @@ mod tests {
             Ok(Vec::new())
         });
         assert!(job.finished() && job.results().is_empty());
+    }
+
+    /// `from_queue` keeps the ids the regeneration will reach, in the order it computes them —
+    /// what the Browser's rows ask to tell a toolpath the job will reach from one it will not.
+    #[test]
+    fn a_queued_regeneration_keeps_the_ids_it_will_reach() {
+        let queue: Vec<(ToolpathId, Fingerprint, u8)> = [1u8, 7, 3].into_iter().map(|n| (ToolpathId(n.into()), print(n), 0u8)).collect();
+        let job = Regeneration::from_queue(&queue);
+        assert_eq!(job.queued(), vec![ToolpathId(1), ToolpathId(7), ToolpathId(3)]);
+        assert_eq!(job.steps(), (0, 3), "nothing done yet");
+        assert!(!job.finished());
+        job.run(&queue, |_| Ok(Vec::new()));
+        assert_eq!(job.queued(), vec![ToolpathId(1), ToolpathId(7), ToolpathId(3)], "the queue stays the queue");
+        assert_eq!(job.steps(), (3, 3));
+        // `new` knows only the count: the Browser then sees no queue, and computes no row as computing.
+        assert!(Regeneration::new(2).queued().is_empty());
     }
 }

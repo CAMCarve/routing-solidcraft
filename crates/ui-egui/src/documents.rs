@@ -227,6 +227,9 @@ struct DocView {
     /// pastes them from `SolveApp::foreign_copy`.
     copied_bodies: Vec<String>,
     copied_placements: Vec<Vec<u64>>,
+    /// The toolpaths this design's Browser eyes hide (`SolveApp::toolpath_eye`): a view choice,
+    /// kept while the design is not the one shown, fresh on open.
+    toolpath_eye: std::collections::HashSet<u64>,
     cut: crate::edit_clipboard::CutSet,
     /// `SolveApp::own_clipboard_stamp`.
     own_clipboard_stamp: u64,
@@ -647,6 +650,7 @@ fn take_view(app: &mut SolveApp) -> DocView {
         timeline_followed: app.tree.timeline_followed.take(),
         copied_bodies: std::mem::take(&mut app.copied_bodies),
         copied_placements: std::mem::take(&mut app.copied_placements),
+        toolpath_eye: std::mem::take(&mut app.toolpath_eye),
         cut: std::mem::take(&mut app.cut),
         own_clipboard_stamp: app.own_clipboard_stamp,
         drawing: std::mem::take(&mut app.drawing_workspace),
@@ -663,6 +667,7 @@ fn put_view(app: &mut SolveApp, v: DocView) {
     app.tree.timeline_followed = v.timeline_followed;
     app.copied_bodies = v.copied_bodies;
     app.copied_placements = v.copied_placements;
+    app.toolpath_eye = v.toolpath_eye;
     app.cut = v.cut;
     app.own_clipboard_stamp = v.own_clipboard_stamp;
     app.drawing_workspace = v.drawing;
