@@ -2122,3 +2122,64 @@ pub struct ToolpathPhotoVcarveParams {
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub lift_length: Option<f64>,
 }
+
+/// Parameters for `routing.import_carvepath`: convert a design's Carvepath plugin metadata
+/// (`org.carvepath.job`, `org.carvepath.setup`, `org.carvepath.tools`, or the older
+/// `org.vcarve-plugin.job`) into the design's routing job.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ImportCarvepathParams {
+    /// Also delete the plugin's `"<name> toolpath"` drawing sketches, in the same undo step.
+    /// Absent or false: they are listed in `drawings` for a decision, and nothing is deleted.
+    #[serde(default)]
+    pub delete_drawings: Option<bool>,
+}
+
+/// A toolpath `routing.import_carvepath` left out of the job, and why.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ImportCarvepathSkipped {
+    /// The toolpath's name in the plugin's job.
+    pub name: String,
+    /// Why it was left out.
+    pub why: String,
+}
+
+/// An imported toolpath whose source needs picking again, and why: the sketch or picture it cut is
+/// not in the design, or a pick is gone. The toolpath is in the job and the list says so.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ImportCarvepathAttention {
+    /// The toolpath's name.
+    pub name: String,
+    /// Why its source needs picking again.
+    pub why: String,
+}
+
+/// A plugin drawing sketch (`"<toolpath name> toolpath"`) the import found for a toolpath it took.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ImportCarvepathDrawing {
+    /// The sketch's id in the design.
+    pub id: u64,
+    /// Its name.
+    pub name: String,
+}
+
+/// The result of `routing.import_carvepath`. The plugin's metadata is left in place, so the plugin
+/// still opens the design.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ImportCarvepathResult {
+    /// Toolpaths newly added to the job, in the plugin's cutting order.
+    pub imported: usize,
+    /// Toolpaths updated in place: the job already had one of that name, and its id, enabled state
+    /// and material side are kept.
+    pub updated: usize,
+    /// Toolpaths left out of the job, and why (a laser toolpath, a kind or parameters the design
+    /// does not take, a name the design does not take, a toolpath of the same name the plugin's own
+    /// list keeps only once).
+    pub skipped: Vec<ImportCarvepathSkipped>,
+    /// Imported toolpaths whose source needs picking again, and why.
+    pub needs_a_source: Vec<ImportCarvepathAttention>,
+    /// The plugin's drawing sketches the imported toolpaths had: the offer to delete them.
+    pub drawings: Vec<ImportCarvepathDrawing>,
+    /// The drawing sketches `delete_drawings` deleted (empty when it was not asked for).
+    pub drawings_deleted: Vec<String>,
+}

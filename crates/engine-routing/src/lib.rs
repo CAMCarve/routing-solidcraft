@@ -16,6 +16,7 @@
 //! one's tools into the design ([`libraries`]).
 
 mod export;
+mod import;
 pub mod libraries;
 mod manage;
 mod regenerate;
@@ -32,13 +33,14 @@ use solidcraft_doc::routing_fingerprint::{ToolpathState, toolpath_state};
 use solidcraft_engine::cmd::CommandSpec;
 use solidcraft_engine::params::{bad, bool_, num, str_};
 use solidcraft_engine::schema::routing::{
-    JobSetupParams, JobSetupResult, JobSetupState, LibraryImportParams, LibraryListParams, LibraryListed, LibraryNewParams, LibraryOpenParams,
-    LibraryOpened, LibrarySaveParams, LibrarySaved, ListParams, ListResult, MachineSetupParams, MachineSetupResult, MachineSetupState, RoutingDatum,
-    RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingJobType, RoutingJobUnits, RoutingModelPosition, RoutingResolution, RoutingSpindleStart,
-    RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams,
-    ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams,
-    ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams, ToolpathPrismParams, ToolpathProfileParams,
-    ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathThreadMillParams, ToolpathVcarveParams,
+    ImportCarvepathParams, ImportCarvepathResult, JobSetupParams, JobSetupResult, JobSetupState, LibraryImportParams, LibraryListParams,
+    LibraryListed, LibraryNewParams, LibraryOpenParams, LibraryOpened, LibrarySaveParams, LibrarySaved, ListParams, ListResult, MachineSetupParams,
+    MachineSetupResult, MachineSetupState, RoutingDatum, RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingJobType, RoutingJobUnits,
+    RoutingModelPosition, RoutingResolution, RoutingSpindleStart, RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero,
+    ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams, ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry,
+    ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams,
+    ToolpathPocketParams, ToolpathPrismParams, ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved,
+    ToolpathThreadMillParams, ToolpathVcarveParams,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
 use solidcraft_engine::{EngineError, Result, Session};
@@ -49,6 +51,7 @@ use solidcraft_feature_routing::{
 const JOB_SETUP: &str = "routing.job_setup";
 const MACHINE_SETUP: &str = "routing.machine_setup";
 const LIST: &str = "routing.list";
+pub(crate) const IMPORT_CARVEPATH: &str = "routing.import_carvepath";
 
 const JOB_SETUP_CONTRACT: TypedContract<JobSetupParams> = TypedContract::new();
 const MACHINE_SETUP_CONTRACT: TypedContract<MachineSetupParams> = TypedContract::new();
@@ -62,6 +65,7 @@ const LIBRARY_SAVE_CONTRACT: TypedContract<LibrarySaveParams> = TypedContract::n
 const LIBRARY_NEW_CONTRACT: TypedContract<LibraryNewParams> = TypedContract::new();
 const LIBRARY_IMPORT_CONTRACT: TypedContract<LibraryImportParams> = TypedContract::new();
 const LIBRARY_LIST_CONTRACT: TypedContract<LibraryListParams> = TypedContract::new();
+const IMPORT_CARVEPATH_CONTRACT: TypedContract<ImportCarvepathParams> = TypedContract::new();
 const TOOLPATH_PROFILE_CONTRACT: TypedContract<ToolpathProfileParams> = TypedContract::new();
 const TOOLPATH_POCKET_CONTRACT: TypedContract<ToolpathPocketParams> = TypedContract::new();
 const TOOLPATH_PATHS_CONTRACT: TypedContract<ToolpathPathsParams> = TypedContract::new();
@@ -427,6 +431,19 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<LibraryListed>)
         .params("no parameters -> folder, libraries: [{name, tools (count, null when unreadable), error?}], design_library")
         .read_only(),
+    CommandSpec::new(IMPORT_CARVEPATH, "Import Carvepath Data", solidcraft_engine::checked!("routing.import_carvepath", import::run_import_carvepath))
+        .icon("routing_import_carvepath")
+        .contract(&IMPORT_CARVEPATH_CONTRACT)
+        .output(output_schema_for::<ImportCarvepathResult>)
+        .params(
+            "delete_drawings? (bool: also delete the plugin's \"<name> toolpath\" drawing sketches, in the same undo step; absent or false: they are listed \
+             for a decision) -> imported (new), updated (a toolpath of the same name was already in the job, its id, on/off and side kept), skipped: \
+             [{name, why}] (a laser toolpath, a kind or parameters or name the design does not take), needs_a_source: [{name, why}] (imported, but its \
+             sketch or picture is not in the design or a pick is gone: pick a source again), drawings: [{id, name}], drawings_deleted: [names]. Reads \
+             the design's Carvepath plugin metadata (org.carvepath.job, or the older org.vcarve-plugin.job, org.carvepath.setup, org.carvepath.tools) \
+             into the routing job; anything that cannot be mapped is reported, not guessed; the plugin's metadata is left in place, so the plugin still \
+             opens the design",
+        ),
 ];
 
 /// What `routing.tool.add` takes; `.edit` takes the same.
