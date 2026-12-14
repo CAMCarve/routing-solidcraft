@@ -280,7 +280,7 @@ pub static COMMANDS: &[CommandSpec] = &[
             "path? (a folder, or a path ending .zip; absent: the files' text is returned), toolpaths? ([ids or names]; absent: \
              all), files? (toolpath|tool|job; default toolpath), numbered? (default true), name? (the job file's name; default \
              the design's) -> {path?, files: [{name, holds, bytes, gcode?}], warnings}: each toolpath computed from its sources \
-             as they are now, its tool at the job material's feeds, placed at the Job Setup's X0 Y0 and Z0, written for the \
+             as they are now (a result kept for those very inputs answers without computing), its tool at the job material's feeds, placed at the Job Setup's X0 Y0 and Z0, written for the \
              Machine Setup's controller; a double-sided job writes side 1's files, then side 2's (\"side 2 - \"); needs a Job \
              Setup; the design is unchanged",
         ),

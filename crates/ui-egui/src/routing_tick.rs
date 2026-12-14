@@ -45,11 +45,13 @@ pub fn tick(app: &mut SolveApp, ctx: &egui::Context) {
                 // The adoption writes the fingerprints: one undo step, labelled as the
                 // regeneration it completes. A refusal here is a bug worth seeing — the results
                 // stay for the next regenerate to adopt, and the row says why it failed.
-                let outcome = match app.run("routing.toolpath.adopt", json!({})) {
-                    Ok(_) => outcome,
-                    Err(why) => Outcome::Failed(why),
+                let (outcome, reply) = match app.run("routing.toolpath.adopt", json!({})) {
+                    Ok(reply) => (outcome, Some(reply)),
+                    Err(why) => (Outcome::Failed(why), None),
                 };
                 crate::operations::ended(app, &key(&m), outcome);
+                // A G-code export that waited on this regeneration writes now, from what it kept.
+                crate::dialogs_routing_export::resume(app, reply.as_ref());
             }
             // Another tab's job runs on for its own session, and this app owes it nothing: no
             // cancel, no row — it is picked up again when that design is shown.
@@ -64,6 +66,10 @@ pub fn tick(app: &mut SolveApp, ctx: &egui::Context) {
     {
         app.routing_regenerating = Some(Regenerating { job, serial: crate::operations::serial(), session: app.session.uid });
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    } else if app.routing_regenerating.is_none() && app.routing_export_pending.is_some() {
+        // An export waiting on a regeneration that some other call adopted first (a Regenerate
+        // click, the panel's Regenerate): nothing is left to wait for, so it goes on now.
+        crate::dialogs_routing_export::resume(app, None);
     }
 }
 

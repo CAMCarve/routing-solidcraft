@@ -9,6 +9,13 @@
 //! drawn faint, as the result it last had. The same build answers the Browser's rows with each
 //! toolpath's state ([`statuses`]), so a row and its lines cannot disagree.
 //!
+//! The window thread rebuilds only what changed. The states (each toolpath's fingerprint against
+//! its sources) are worked out again only when the design or its model changes, not when an eye,
+//! a regeneration's progress or the kept results move. A toolpath's lines are thinned once per
+//! computed result: while the result it keeps is the same one (the same `Arc`) and its turn-over
+//! for side 2 the same, its lines are the ones already built — so an edit elsewhere in the design
+//! does not thin a 3D finish's million moves again.
+//!
 //! [`RoutingPaths`]: solidcraft_engine::feature_routing::RoutingPaths
 
 use std::sync::Arc;
@@ -18,10 +25,10 @@ use serde_json::Value;
 use solidcraft_engine::Preview;
 use solidcraft_engine::Sel;
 use solidcraft_engine::Session;
-use solidcraft_engine::doc::Document;
 use solidcraft_engine::doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_state};
-use solidcraft_engine::feature_routing::display::display_lines;
-use solidcraft_engine::feature_routing::{Segment, Stroke, Tick, ticks_along};
+use solidcraft_engine::doc::{Document, ModelState};
+use solidcraft_engine::feature_routing::display::{display_lines, turn_of};
+use solidcraft_engine::feature_routing::{Op, Segment, Stroke, Tick, TurnOver, ticks_along};
 
 use crate::SolveApp;
 use crate::viewport::{Hit, Proj, seg_dist};
@@ -31,7 +38,15 @@ use crate::viewport::{Hit, Proj, seg_dist};
 pub(crate) struct Drawn {
     pub id: u64,
     pub up_to_date: bool,
-    pub lines: Vec<Segment>,
+    pub lines: Arc<Vec<Segment>>,
+}
+
+/// One toolpath's lines as last thinned, and what they were thinned from: the kept result (held,
+/// so its address names it while it lives) and the side-2 turn-over they were drawn back by.
+struct Thinned {
+    ops: Arc<Vec<Op>>,
+    turn: Option<TurnOver>,
+    lines: Arc<Vec<Segment>>,
 }
 
 /// How close to a drawn line a click may be and still pick its toolpath, pixels: the reach
@@ -50,7 +65,7 @@ const TICK_SIZE_PX: f32 = 4.5;
 pub(crate) fn toolpath_near(app: &SolveApp, proj: &Proj, pos: Pos2) -> Vec<Hit> {
     let mut best: Option<(f32, u64)> = None;
     for d in drawn(app).iter() {
-        for s in &d.lines {
+        for s in d.lines.iter() {
             let (Some(a), Some(b)) = (proj.to_screen(s.a), proj.to_screen(s.b)) else { continue };
             let dd = seg_dist(pos, a, b);
             if dd < TUBE_PX && best.is_none_or(|(best_dd, _)| dd < best_dd) {
@@ -88,18 +103,38 @@ pub(crate) struct ToolpathStatus {
 /// moves, and again when adoption takes it out.
 pub(crate) struct Cache {
     doc: Arc<Document>,
+    model: Arc<ModelState>,
     computations: usize,
     running: Option<(usize, usize, usize, bool)>,
     hidden: std::collections::HashSet<u64>,
     drawn: Arc<Vec<Drawn>>,
     statuses: Arc<Vec<ToolpathStatus>>,
+    /// Each toolpath's state, in cutting order, for this design and model.
+    states: Arc<Vec<(u64, ToolpathState)>>,
+    /// Each toolpath's thinned lines, by id: carried into the next build while they still hold.
+    thinned: Arc<std::collections::HashMap<u64, Thinned>>,
+}
+
+/// What a build works out, for [`Cache`].
+struct Built {
+    drawn: Vec<Drawn>,
+    statuses: Vec<ToolpathStatus>,
+    states: Arc<Vec<(u64, ToolpathState)>>,
+    thinned: std::collections::HashMap<u64, Thinned>,
 }
 
 /// The build `app` would cache now: the lines drawn with `hidden` as the eye's hidden set, and
-/// every toolpath's row state.
-fn build(app: &SolveApp, hidden: &std::collections::HashSet<u64>) -> (Vec<Drawn>, Vec<ToolpathStatus>) {
-    let Some(routing) = app.session.doc.routing.as_ref() else { return (Vec::new(), Vec::new()) };
+/// every toolpath's row state. `prev` is the last build: its states answer while the design and
+/// model are the same ones, and its lines while a toolpath's kept result and turn-over are.
+fn build(app: &SolveApp, hidden: &std::collections::HashSet<u64>, prev: Option<&Cache>) -> Built {
+    let Some(routing) = app.session.doc.routing.as_ref() else {
+        return Built { drawn: Vec::new(), statuses: Vec::new(), states: Arc::default(), thinned: Default::default() };
+    };
     let model = app.session.model.state();
+    let states = match prev {
+        Some(c) if Arc::ptr_eq(&c.doc, &app.session.doc) && Arc::ptr_eq(&c.model, &model) => Arc::clone(&c.states),
+        _ => Arc::new(routing.job.toolpaths.iter().map(|tp| (tp.id.0, toolpath_state(&app.session.doc, &model, &routing.setup, tp))).collect()),
+    };
     // A job under way computes its queue in order: a toolpath it holds and has not recorded is
     // computing; a finished job (adopted or not yet) says nothing, the fingerprints do.
     let running = app.session.routing_paths.running();
@@ -109,9 +144,10 @@ fn build(app: &SolveApp, hidden: &std::collections::HashSet<u64>) -> (Vec<Drawn>
     };
     let mut drawn = Vec::new();
     let mut statuses = Vec::new();
+    let mut thinned = std::collections::HashMap::new();
     for tp in routing.job.toolpaths.iter() {
-        let tp_state = toolpath_state(&app.session.doc, &model, &routing.setup, tp);
-        let (state, why) = match &tp_state {
+        let Some(tp_state) = states.iter().find(|(id, _)| *id == tp.id.0).map(|(_, st)| st) else { continue };
+        let (state, why) = match tp_state {
             ToolpathState::NeedsAttention(why) => (RowStatus::NeedsAttention, Some(why.clone())),
             ToolpathState::UpToDate => (RowStatus::UpToDate, None),
             ToolpathState::Stale => (RowStatus::Stale, None),
@@ -119,15 +155,27 @@ fn build(app: &SolveApp, hidden: &std::collections::HashSet<u64>) -> (Vec<Drawn>
         };
         let state = if queued.contains(&tp.id) && !done.contains(&tp.id) { RowStatus::Computing } else { state };
         statuses.push(ToolpathStatus { id: tp.id.0, state, why });
-        if !tp.enabled || hidden.contains(&tp.id.0) {
-            continue;
-        }
         let Some(inputs) = &tp.inputs else { continue };
         let Some(ops) = app.session.routing_paths.get(tp.id, inputs) else { continue };
+        let turn = turn_of(&routing.setup, tp);
+        let last = prev.and_then(|c| c.thinned.get(&tp.id.0)).filter(|t| Arc::ptr_eq(&t.ops, &ops) && t.turn == turn);
+        if !tp.enabled || hidden.contains(&tp.id.0) {
+            // Not drawn: its lines are not thinned now, but those already thinned are kept, so
+            // turning it back on draws them at once.
+            if let Some(t) = last {
+                thinned.insert(tp.id.0, Thinned { ops: Arc::clone(&t.ops), turn: t.turn, lines: Arc::clone(&t.lines) });
+            }
+            continue;
+        }
+        let lines = match last {
+            Some(t) => Arc::clone(&t.lines),
+            None => Arc::new(display_lines(&routing.setup, tp, &ops)),
+        };
         let up_to_date = matches!(tp_state, ToolpathState::UpToDate);
-        drawn.push(Drawn { id: tp.id.0, up_to_date, lines: display_lines(&routing.setup, tp, &ops) });
+        drawn.push(Drawn { id: tp.id.0, up_to_date, lines: Arc::clone(&lines) });
+        thinned.insert(tp.id.0, Thinned { ops, turn, lines });
     }
-    (drawn, statuses)
+    Built { drawn, statuses, states, thinned }
 }
 
 /// The build now: rebuilt when the design or the kept results change, else the last. `None` when
@@ -143,20 +191,32 @@ fn current(app: &SolveApp) -> Option<Arc<Cache>> {
         (Arc::as_ptr(job) as usize, done, total, job.finished())
     });
     let hidden = app.toolpath_eye.clone();
+    let model = app.session.model.state();
+    let cache_of = |b: Built, model: Arc<ModelState>, hidden| Cache {
+        doc: doc.clone(),
+        model,
+        computations,
+        running,
+        hidden,
+        drawn: Arc::new(b.drawn),
+        statuses: Arc::new(b.statuses),
+        states: b.states,
+        thinned: Arc::new(b.thinned),
+    };
     let Ok(mut cache) = app.viewport.routing_overlay.lock() else {
-        let (drawn, statuses) = build(app, &hidden);
-        return Some(Arc::new(Cache { doc: doc.clone(), computations, running, hidden, drawn: Arc::new(drawn), statuses: Arc::new(statuses) }));
+        return Some(Arc::new(cache_of(build(app, &hidden, None), model, hidden)));
     };
     if let Some(c) = cache.as_ref()
         && Arc::ptr_eq(&c.doc, doc)
+        && Arc::ptr_eq(&c.model, &model)
         && c.computations == computations
         && c.running == running
         && c.hidden == hidden
     {
         return Some(Arc::clone(c));
     }
-    let (drawn, statuses) = build(app, &hidden);
-    let fresh = Arc::new(Cache { doc: doc.clone(), computations, running, hidden, drawn: Arc::new(drawn), statuses: Arc::new(statuses) });
+    let built = build(app, &hidden, cache.as_deref());
+    let fresh = Arc::new(cache_of(built, model, hidden));
     *cache = Some(Arc::clone(&fresh));
     Some(fresh)
 }
@@ -175,7 +235,7 @@ pub(crate) fn statuses(app: &SolveApp) -> Arc<Vec<ToolpathStatus>> {
 /// drive, taken as a parameter so a test drives it without the session's own state.
 #[cfg(test)]
 pub(crate) fn drawn_for(app: &SolveApp, hidden: &std::collections::HashSet<u64>) -> Vec<Drawn> {
-    build(app, hidden).0
+    build(app, hidden, None).drawn
 }
 
 /// The toolpath lines a routing dialog's live preview computed: the `routing.toolpath.paths`
@@ -352,6 +412,33 @@ mod tests {
     /// Nothing is drawn until the toolpath is computed; then its plunge from the top and its cut
     /// round the rectangle, the tool's radius outside it, 3 mm down — and the same lines again
     /// while nothing changes.
+    /// Review fix (P6.1): an edit elsewhere in the design does not thin a toolpath's lines again
+    /// on the window thread — the build after it draws the very lines of the build before (the
+    /// same `Arc`) while the toolpath's kept result and turn-over are the same — and the states
+    /// are worked out again only for a new design or model, not for an eye. A new result for the
+    /// toolpath is thinned anew.
+    #[test]
+    fn an_unrelated_edit_reuses_the_thinned_lines() {
+        let (mut h, id) = routed(1);
+        let id = id.as_u64().unwrap();
+        run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
+        let lines = |h: &Harness| drawn(&h.app).iter().find(|d| d.id == id).map(|d| Arc::clone(&d.lines)).expect("drawn");
+        let before = lines(&h);
+        // An unrelated edit: a second sketch the toolpath does not cut.
+        run(&mut h, "sketch.create", json!({"plane": "XY", "name": "Elsewhere"}));
+        run(&mut h, "sketch.circle.center", json!({"center": [80, 40], "radius": 3}));
+        run(&mut h, "sketch.finish", json!({}));
+        assert!(Arc::ptr_eq(&before, &lines(&h)), "the same lines, not thinned again");
+        // An eye toggle elsewhere keeps the states of the build before.
+        let states = current(&h.app).map(|c| Arc::clone(&c.states)).unwrap();
+        h.app.toolpath_eye.insert(9999);
+        assert!(Arc::ptr_eq(&states, &current(&h.app).map(|c| Arc::clone(&c.states)).unwrap()), "an eye works out no state");
+        // A new result is thinned anew.
+        run(&mut h, "routing.toolpath.profile", json!({"id": id, "depth": 2.0}));
+        run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
+        assert!(!Arc::ptr_eq(&before, &lines(&h)), "a new result draws new lines");
+    }
+
     #[test]
     fn a_computed_toolpath_draws_its_moves() {
         let (mut h, _) = routed(1);

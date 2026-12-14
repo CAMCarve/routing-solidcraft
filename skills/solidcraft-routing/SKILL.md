@@ -55,4 +55,5 @@ leaves the design unchanged, and a write is one undo step. The command reference
   estimate the panel shows.
 - Export needs a job with toolpaths: without them the File menu's row is greyed and the dialog
   refuses.
-- Depths are from the job's Z zero: the surface cuts from the stock's top, the bed from the bed.
+- Depths are always measured down from the stock's top. Z zero (surface or bed) only moves the
+  program's Z0: never add the thickness to a depth.

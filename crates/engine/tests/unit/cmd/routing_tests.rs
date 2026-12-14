@@ -1997,6 +1997,47 @@ fn export_gcode_refuses_what_it_cannot_write() {
     }
 }
 
+/// The export answers from the result the session keeps for a toolpath's inputs as they are now —
+/// what a regeneration beside the window computed — giving the toolpath's own tool the job
+/// material's feeds as a fresh computation does: the same program, byte for byte, and nothing
+/// computed. The tools were picked for MDF and the job is now Oak, so the feeds are rewritten
+/// (F2000 for the end mill, Oak's), and the V-carve's clearing tool rides along as computed.
+#[test]
+fn export_answers_from_the_kept_result_with_the_same_program() {
+    let mut s = crate::session();
+    run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "material_name": "MDF"}));
+    run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 3.175, "pass_depth": 3.0, "feed": 1000.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "V", "kind": "v_bit", "diameter": 12.7, "angle_deg": 60.0, "feed": 800.0}));
+    let part = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Part"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [10, 10], "p1": [50, 30]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(
+        &mut s,
+        "routing.toolpath.profile",
+        json!({"name": "Outline", "tool": "Bit", "sources": all_profiles(part), "depth": 6.0, "ramp_angle_deg": 0.0}),
+    );
+    run(
+        &mut s,
+        "routing.toolpath.vcarve",
+        json!({"name": "Carve", "tool": "V", "clear_tool": "Bit", "sources": all_profiles(part), "max_depth": 1.5}),
+    );
+    run(&mut s, "routing.job_setup", json!({"material_name": "Oak"}));
+    run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "feed": 2000.0}));
+    run(&mut s, "routing.tool.edit", json!({"tool": "V", "feed": 1600.0}));
+
+    let program =
+        |s: &mut Session| run(s, "routing.export_gcode", json!({"files": "job", "name": "Panel"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    let before = s.routing_paths.computations();
+    let fresh = program(&mut s);
+    assert_eq!(s.routing_paths.computations(), before + 2, "nothing kept yet: both toolpaths computed");
+    assert!(fresh.contains("F2000"), "the job material's feed is written:\n{fresh}");
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    let counted = s.routing_paths.computations();
+    let kept = program(&mut s);
+    assert_eq!(s.routing_paths.computations(), counted, "the kept results answered: nothing was computed");
+    assert_eq!(kept, fresh, "the kept results write the same program");
+}
+
 /// The job's toolpath names in cutting order.
 fn order(s: &mut Session) -> Vec<String> {
     let listed = run(s, "routing.list", json!({}));

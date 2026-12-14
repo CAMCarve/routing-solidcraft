@@ -1,13 +1,22 @@
 //! File › Export G-code… and the Toolpaths panel's Export (Routing plan, phase 7): the design's
-//! toolpaths in cutting order, each ticked or not, and how the job's files are written — one per
-//! toolpath, one per tool, or one for the whole job. OK asks for a folder and runs
-//! `routing.export_gcode` with the ticked rows, which computes each toolpath from its sources as
-//! they are now; a design without a job, or with nothing ticked, refuses before the picker opens.
+//! toolpaths that are on, in cutting order, each ticked or not, and how the job's files are
+//! written — one per toolpath, one per tool, or one for the whole job. OK asks for a folder and
+//! runs `routing.export_gcode` with the ticked rows; a design without a job, or with nothing
+//! ticked, refuses before the picker opens. A toolpath that is off is not listed (the engine
+//! refuses to write one): a line under the rows says how many are off.
+//!
+//! The window thread never computes a toolpath (`solidcraft-performance`): the export answers
+//! from the results the session keeps for each toolpath's inputs as they are now, and when one
+//! is missing — never computed, stale, or computed in another session — OK first starts a
+//! regeneration beside the window ([`start`]); the frame the tick adopts it ([`resume`], from
+//! `routing_tick`), the files are written from what it kept. A toolpath the regeneration cannot
+//! compute stops the export with its reason, and stopping the regeneration stops the export.
 //!
 //! The rows snapshot the design when the window opens, as the Package window's do: the export names
 //! the ticked toolpaths by id, and the engine refuses a name the design lacks.
 
 use serde_json::{Value, json};
+use solidcraft_engine::doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_state};
 use solidcraft_ui_text::tr;
 
 use crate::SolveApp;
@@ -31,17 +40,29 @@ pub struct Row {
 /// The export form: which toolpaths go, how the files are grouped, and whether they are numbered.
 #[derive(Clone, Debug)]
 pub struct RoutingExport {
-    /// The design's toolpaths in cutting order.
+    /// The design's toolpaths that are on, in cutting order.
     pub rows: Vec<Row>,
+    /// How many toolpaths are off, and so not listed: the line under the rows says so.
+    pub off: usize,
     /// `SPLITS`' place: the export writes one file per toolpath, per tool, or one for the job.
     pub split: usize,
     /// Number each file after what it holds.
     pub numbered: bool,
 }
 
-/// Open the window over the design's toolpaths: the ticked ones are the job's on-toolpaths. The
-/// File menu's row and the Toolpaths panel's Export both gate on a job with toolpaths, and this
-/// holds the same gate: a design without one never opens the window.
+/// An export waiting on a regeneration beside the window: the form and folder it was asked with,
+/// and the session it belongs to. `retried` is set once a second regeneration has been asked for
+/// (one already under way when OK was pressed may not have held every ticked toolpath).
+pub struct Pending {
+    form: RoutingExport,
+    path: String,
+    session: u64,
+    retried: bool,
+}
+
+/// Open the window over the design's toolpaths that are on. The File menu's row and the Toolpaths
+/// panel's Export both gate on a job with toolpaths, and this holds the same gate: a design
+/// without one never opens the window.
 pub fn open(app: &mut SolveApp) -> bool {
     let Some(routing) = app.session.doc.routing.as_ref() else {
         return false;
@@ -53,9 +74,12 @@ pub fn open(app: &mut SolveApp) -> bool {
         .job
         .toolpaths
         .iter()
-        .map(|tp| Row { id: tp.id.0, label: format!("{} ({})", tp.name, tp.kind.tool().name()), checked: tp.enabled })
+        .filter(|tp| tp.enabled)
+        .map(|tp| Row { id: tp.id.0, label: format!("{} ({})", tp.name, tp.kind.tool().name()), checked: true })
         .collect();
-    app.dialog = Some(crate::dialogs::Dialog::new(Kind::RoutingExport(RoutingExport { rows, split: 0, numbered: true }), Vec::new()));
+    let off = routing.job.toolpaths.iter().filter(|tp| !tp.enabled).count();
+    let form = RoutingExport { rows, off, split: 0, numbered: true };
+    app.dialog = Some(crate::dialogs::Dialog::new(Kind::RoutingExport(form), Vec::new()));
     true
 }
 
@@ -67,33 +91,42 @@ pub fn title(_s: &RoutingExport) -> &'static str {
     "cmd.routing.export_gcode"
 }
 
+/// The ticked toolpaths' ids, in cutting order.
+fn ticked(s: &RoutingExport) -> Vec<u64> {
+    s.rows.iter().filter(|r| r.checked).map(|r| r.id).collect()
+}
+
 /// The parameters the engine's export takes for the folder at `path`: the ticked toolpaths by id,
 /// in cutting order, the file grouping and the numbering the form says. The job's name is left out
 /// — the engine keeps it after the design.
 pub fn params(s: &RoutingExport, path: &str) -> Value {
     json!({
         "path": path,
-        "toolpaths": s.rows.iter().filter(|r| r.checked).map(|r| r.id).collect::<Vec<u64>>(),
-        "files": SPLITS[s.split.min(SPLITS.len() - 1)],
+        "toolpaths": ticked(s),
+        "files": SPLITS.get(s.split).copied().unwrap_or("toolpath"),
         "numbered": s.numbered,
     })
 }
 
-/// The form's rows: the design's toolpaths in cutting order, each ticked or not, then how the
-/// files are written and whether they are numbered.
+/// The form's rows: the design's toolpaths that are on, in cutting order, each ticked or not, the
+/// line saying how many are off, then how the files are written and whether they are numbered.
 pub fn rows(host: &mut impl ToolBody, s: &mut RoutingExport) {
     for row in &mut s.rows {
         let id = format!("dialog:routing_export:toolpath:{}", row.id);
         host.show([Field::toggle(&id, &row.label, &mut row.checked).target(&id)]);
+    }
+    if s.off > 0 {
+        let note = solidcraft_ui_text::format("routing_export.off_not_listed", &[("count", &s.off.to_string())]);
+        host.show([Field::hint("dialog:routing_export:off", &note).target("dialog:routing_export:off")]);
     }
     let options = [tr("routing_export.split_toolpath"), tr("routing_export.split_tool"), tr("routing_export.split_job")];
     host.show([Field::choice("dialog:routing_export:split", tr("routing_export.split"), &mut s.split, &options)]);
     host.show([Field::toggle("dialog:routing_export:numbered", tr("routing_export.numbered"), &mut s.numbered)]);
 }
 
-/// OK: ask where to write, then run the engine's export over the ticked toolpaths. A design
-/// without a job, or with nothing ticked, refuses here and the window stays open with its reason;
-/// a failure of the command itself is said in the status, as the panel's export is.
+/// OK: ask where to write, then export the ticked toolpaths ([`start`]). A design without a job,
+/// or with nothing ticked, refuses here and the window stays open with its reason; a failure of
+/// the command itself is said in the status, as the panel's export is.
 pub fn run(app: &mut SolveApp, f: &RoutingExport) -> Result<(), String> {
     let job = app.session.doc.routing.as_ref().is_some_and(|r| r.setup.job.is_some());
     if !job {
@@ -109,12 +142,120 @@ pub fn run(app: &mut SolveApp, f: &RoutingExport) -> Result<(), String> {
         if app.session.document_id != document {
             return;
         }
-        match app.run("routing.export_gcode", params(&form, &path)) {
-            Ok(r) => report(app, &path, &r),
-            Err(e) => app.set_status(e.to_string(), true),
-        }
+        start(app, form, path);
     });
     Ok(())
+}
+
+/// The ticked toolpaths the session keeps no result for, for their inputs as they are now: the
+/// export would compute them on the window thread, so a regeneration computes them first. A
+/// toolpath the design no longer has is not counted: the engine refuses it with its own reason.
+fn unready(app: &SolveApp, ids: &[u64]) -> Vec<u64> {
+    let Some(routing) = app.session.doc.routing.as_ref() else { return Vec::new() };
+    let model = app.session.model.state();
+    ids.iter()
+        .copied()
+        .filter(|id| {
+            routing.job.toolpaths.iter().find(|t| t.id.0 == *id).is_some_and(|tp| {
+                fingerprint(&model, &app.session.doc.canvases, &routing.setup, tp)
+                    .ok()
+                    .and_then(|inputs| app.session.routing_paths.get(tp.id, &inputs))
+                    .is_none()
+            })
+        })
+        .collect()
+}
+
+/// Export `form` into the folder at `path`: at once when every ticked toolpath's result is kept,
+/// else after a regeneration beside the window computes the missing ones ([`resume`]).
+pub(crate) fn start(app: &mut SolveApp, form: RoutingExport, path: String) {
+    if unready(app, &ticked(&form)).is_empty() {
+        write(app, &form, &path);
+        return;
+    }
+    match app.run("routing.toolpath.regenerate", json!({})) {
+        Ok(reply) => {
+            app.routing_export_pending = Some(Pending { form, path, session: app.session.uid, retried: false });
+            app.set_localized_status(tr("routing_export.computing").to_string(), false);
+            // Nothing started (every missing toolpath needs attention): settle it now.
+            if reply["running"] != true {
+                resume(app, Some(&reply));
+            }
+        }
+        Err(e) => app.set_status(e.to_string(), true),
+    }
+}
+
+/// Carry on an export that waited on a regeneration: called by the tick once it has adopted the
+/// regeneration (with the adoption's reply), or when none is under way. Writes the files when
+/// every ticked toolpath's result is now kept; asks once more when a regeneration that was already
+/// running did not hold them all; otherwise stops with the reason of each toolpath left. A stopped
+/// regeneration stops the export. An export of another tab's design waits for that design.
+pub(crate) fn resume(app: &mut SolveApp, reply: Option<&Value>) {
+    let Some(mut p) = app.routing_export_pending.take() else { return };
+    if p.session != app.session.uid {
+        app.routing_export_pending = Some(p);
+        return;
+    }
+    if reply.is_some_and(|r| r["cancelled"] == true) {
+        app.set_localized_status(tr("routing_export.stopped").to_string(), true);
+        return;
+    }
+    let mut left = unready(app, &ticked(&p.form));
+    let mut reply = reply.cloned();
+    if !left.is_empty() && !p.retried {
+        p.retried = true;
+        if let Ok(again) = app.run("routing.toolpath.regenerate", json!({})) {
+            if again["running"] == true {
+                app.routing_export_pending = Some(p);
+                return;
+            }
+            // Computed in place (a build without worker threads) or adopted on the way in.
+            left = unready(app, &ticked(&p.form));
+            reply = Some(again);
+        }
+    }
+    if left.is_empty() {
+        write(app, &p.form, &p.path);
+        return;
+    }
+    let why = left_reasons(app, &left, reply.as_ref());
+    app.set_localized_status(solidcraft_ui_text::format("routing_export.not_computed", &[("toolpaths", &why)]), true);
+}
+
+/// Each toolpath left uncomputed, by name, with why: the regeneration's own reason when its reply
+/// gives one, else the toolpath's state.
+fn left_reasons(app: &SolveApp, left: &[u64], reply: Option<&Value>) -> String {
+    let Some(routing) = app.session.doc.routing.as_ref() else { return String::new() };
+    let model = app.session.model.state();
+    let from_reply = |id: u64| -> Option<String> {
+        let r = reply?;
+        ["failed", "skipped", "discarded"]
+            .iter()
+            .find_map(|list| r[*list].as_array()?.iter().find(|e| e["id"].as_u64() == Some(id)).and_then(|e| e["why"].as_str()).map(str::to_string))
+    };
+    left.iter()
+        .filter_map(|id| routing.job.toolpaths.iter().find(|t| t.id.0 == *id))
+        .map(|tp| {
+            let why = from_reply(tp.id.0).or_else(|| match toolpath_state(&app.session.doc, &model, &routing.setup, tp) {
+                ToolpathState::NeedsAttention(why) => Some(why),
+                _ => None,
+            });
+            match why {
+                Some(why) => format!("{}: {why}", tp.name),
+                None => tp.name.clone(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Run the engine's export over `form` into `path`, and say how it went.
+fn write(app: &mut SolveApp, form: &RoutingExport, path: &str) {
+    match app.run("routing.export_gcode", params(form, path)) {
+        Ok(r) => report(app, path, &r),
+        Err(e) => app.set_status(e.to_string(), true),
+    }
 }
 
 /// The status once written: how many files, and where. A warning goes to the log, as the
@@ -125,7 +266,7 @@ pub(crate) fn report(app: &mut SolveApp, path: &str, r: &Value) {
     app.set_localized_status(solidcraft_ui_text::format("routing_export.done", &[("count", &count), ("path", &shown)]), false);
     if let Some(warnings) = r["warnings"].as_array() {
         for w in warnings.iter().filter_map(Value::as_str) {
-            app.session.echo(format!("Export: {w}"));
+            app.session.echo(solidcraft_ui_text::format("routing_export.warning", &[("warning", w)]));
         }
     }
 }
@@ -178,6 +319,7 @@ mod tests {
                 Row { id: 9, label: "Pocket (Bit)".into(), checked: false },
                 Row { id: 11, label: "Drill (Bit)".into(), checked: true },
             ],
+            off: 0,
             split: 1,
             numbered: false,
         };
@@ -228,6 +370,9 @@ mod tests {
         h.step(&json!({"key": "Enter"})).unwrap();
         h.settle();
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        // Nothing was computed yet: the export waits on a regeneration beside the window, and
+        // writes the frame the tick adopts it.
+        settle_export(&mut h);
         let written = std::fs::read_dir(&out).unwrap().count();
         assert_eq!(written, 1, "one file for the one ticked toolpath");
         let want = solidcraft_ui_text::format("routing_export.done", &[("count", "1"), ("path", crate::display_user_path(&out.to_string_lossy()))]);
@@ -236,6 +381,111 @@ mod tests {
             "the status says how many and where: {:?}",
             h.app.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
         );
+    }
+
+    /// Draws frames until a waiting export has written (or stopped), however long the worker
+    /// takes; the bound only stops a hung test.
+    fn settle_export(h: &mut Harness) {
+        let start = std::time::Instant::now();
+        while h.app.routing_export_pending.is_some() || h.app.routing_regenerating.is_some() {
+            assert!(start.elapsed() < std::time::Duration::from_secs(60), "the export never finished");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            h.frames(1);
+        }
+    }
+
+    fn statuses(h: &Harness) -> Vec<String> {
+        h.app.messages.iter().map(|m| m.text.clone()).collect()
+    }
+
+    /// Review fix (P7.1): the window thread never computes a toolpath for the export. A job never
+    /// computed is computed by a regeneration beside the window — `start` returns with nothing
+    /// written and the computation counted on the worker — and the files are written the frame
+    /// the tick adopts it, from what it kept: nothing more is computed.
+    #[test]
+    fn an_export_of_uncomputed_toolpaths_computes_beside_the_window_then_writes() {
+        let (mut h, sketch) = routed();
+        make_profile(&mut h, sketch, "Cut", 4.0);
+        make_profile(&mut h, sketch, "Trace", 2.0);
+        assert!(open(&mut h.app));
+        let s = form(&h);
+        let out = h.dir.join("later");
+        std::fs::create_dir_all(&out).unwrap();
+        start(&mut h.app, s, out.to_string_lossy().into_owned());
+        assert!(h.app.routing_export_pending.is_some(), "the export waits on the regeneration");
+        assert!(h.app.session.routing_paths.running().is_some(), "a regeneration runs beside the window");
+        settle_export(&mut h);
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 2, "both toolpaths written: {:?}", statuses(&h));
+        assert_eq!(h.app.session.routing_paths.computations(), 2, "only the regeneration computed, once per toolpath");
+    }
+
+    /// With every ticked toolpath's result kept, the export writes at once: no regeneration.
+    #[test]
+    fn an_export_of_computed_toolpaths_writes_at_once() {
+        let (mut h, sketch) = routed();
+        make_profile(&mut h, sketch, "Cut", 4.0);
+        h.app.session.execute("routing.toolpath.regenerate", &json!({"wait": true})).unwrap();
+        let counted = h.app.session.routing_paths.computations();
+        assert!(open(&mut h.app));
+        let s = form(&h);
+        let out = h.dir.join("now");
+        std::fs::create_dir_all(&out).unwrap();
+        start(&mut h.app, s, out.to_string_lossy().into_owned());
+        assert!(h.app.routing_export_pending.is_none() && h.app.session.routing_paths.running().is_none(), "nothing to wait for");
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 1);
+        assert_eq!(h.app.session.routing_paths.computations(), counted, "the kept result answered");
+    }
+
+    /// A toolpath the regeneration cannot compute stops the export with its name and reason, and
+    /// nothing is written.
+    #[test]
+    fn a_toolpath_that_cannot_be_computed_stops_the_export_with_its_reason() {
+        let (mut h, sketch) = routed();
+        make_profile(&mut h, sketch, "Cut", 4.0);
+        assert!(open(&mut h.app));
+        let s = form(&h);
+        // The sketch goes: the toolpath's source is lost, so it needs attention and is skipped.
+        h.app.session.execute("timeline.delete", &json!({"feature": sketch.to_string()})).unwrap();
+        let out = h.dir.join("never");
+        std::fs::create_dir_all(&out).unwrap();
+        start(&mut h.app, s, out.to_string_lossy().into_owned());
+        settle_export(&mut h);
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0, "nothing written");
+        let said = statuses(&h);
+        assert!(said.iter().any(|m| m.contains("Cut:")), "the status names the toolpath and why: {said:?}");
+    }
+
+    /// Stopping the regeneration stops the export: nothing is written.
+    #[test]
+    fn stopping_the_regeneration_stops_the_export() {
+        let (mut h, sketch) = routed();
+        make_profile(&mut h, sketch, "Cut", 4.0);
+        assert!(open(&mut h.app));
+        let s = form(&h);
+        let out = h.dir.join("stopped");
+        std::fs::create_dir_all(&out).unwrap();
+        start(&mut h.app, s, out.to_string_lossy().into_owned());
+        h.frames(1);
+        assert!(crate::routing_tick::cancel(&mut h.app), "the regeneration is under way");
+        settle_export(&mut h);
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0, "nothing written");
+        assert!(statuses(&h).iter().any(|m| m == tr("routing_export.stopped")), "{:?}", statuses(&h));
+    }
+
+    /// A toolpath that is off is not listed (the engine would refuse it): the line under the rows
+    /// says how many are off.
+    #[test]
+    fn a_toolpath_that_is_off_is_not_listed() {
+        let (mut h, sketch) = routed();
+        make_profile(&mut h, sketch, "Cut", 4.0);
+        let off = make_profile(&mut h, sketch, "Spare", 2.0);
+        h.app.session.execute("routing.toolpath.enable", &json!({"toolpath": off, "enabled": false})).unwrap();
+        assert!(open(&mut h.app));
+        let s = form(&h);
+        assert_eq!(s.rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(), ["Cut (Bit)"]);
+        assert_eq!(s.off, 1);
+        h.frames(3);
+        assert!(crate::scenario::handle_at("dialog:routing_export:off").is_some(), "the line says one is off");
     }
 
     /// With nothing ticked the run refuses before the folder picker opens, and the window stays
