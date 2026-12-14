@@ -1,68 +1,98 @@
 {
   "en": {
     "file_menu.export_gcode": "Export G-code",
+    "routing_export.computing": "Computing the toolpaths to export…",
     "routing_export.done": "Wrote {count} files to {path}.",
     "routing_export.none_selected": "Tick at least one toolpath to write.",
+    "routing_export.not_computed": "Export stopped: these toolpaths could not be computed: {toolpaths}",
     "routing_export.numbered": "Number each file",
+    "routing_export.off_not_listed": "Toolpaths turned off, not listed: {count}. Turn one on to export it.",
     "routing_export.ok": "Export…",
     "routing_export.split": "Write as",
     "routing_export.split_job": "One file for the job",
     "routing_export.split_tool": "One file per tool",
-    "routing_export.split_toolpath": "One file per toolpath"
+    "routing_export.split_toolpath": "One file per toolpath",
+    "routing_export.stopped": "Export stopped: the toolpaths' computation was stopped.",
+    "routing_export.warning": "Export: {warning}"
   },
   "ar": {
     "file_menu.export_gcode": "تصدير G-code",
+    "routing_export.computing": "جارٍ حساب مسارات التشغيل للتصدير…",
     "routing_export.done": "تمت كتابة {count} ملفات إلى {path}.",
     "routing_export.none_selected": "حدّد مسار تشغيل واحدًا على الأقل للكتابة.",
+    "routing_export.not_computed": "توقف التصدير: تعذّر حساب مسارات التشغيل هذه: {toolpaths}",
     "routing_export.numbered": "ترقيم كل ملف",
+    "routing_export.off_not_listed": "مسارات تشغيل متوقفة غير مدرجة: {count}. شغّل أحدها لتصديره.",
     "routing_export.ok": "تصدير…",
     "routing_export.split": "طريقة الكتابة",
     "routing_export.split_job": "ملف واحد للمهمة بأكملها",
     "routing_export.split_tool": "ملف واحد لكل أداة",
-    "routing_export.split_toolpath": "ملف واحد لكل مسار تشغيل"
+    "routing_export.split_toolpath": "ملف واحد لكل مسار تشغيل",
+    "routing_export.stopped": "توقف التصدير: أُوقف حساب مسارات التشغيل.",
+    "routing_export.warning": "التصدير: {warning}"
   },
   "he": {
     "file_menu.export_gcode": "ייצוא G-code",
+    "routing_export.computing": "מחשב את נתיבי החיתוך לייצוא…",
     "routing_export.done": "נכתבו {count} קבצים אל {path}.",
     "routing_export.none_selected": "סמן לפחות מסלול כלי אחד לייצוא.",
+    "routing_export.not_computed": "הייצוא נעצר: לא ניתן היה לחשב את נתיבי החיתוך האלה: {toolpaths}",
     "routing_export.numbered": "מספר כל קובץ",
+    "routing_export.off_not_listed": "נתיבי חיתוך כבויים שאינם מופיעים: {count}. הפעל נתיב כדי לייצא אותו.",
     "routing_export.ok": "ייצוא…",
     "routing_export.split": "צורת הכתיבה",
     "routing_export.split_job": "קובץ אחד לכל העבודה",
     "routing_export.split_tool": "קובץ אחד לכלי",
-    "routing_export.split_toolpath": "קובץ אחד לכל מסלול כלי"
+    "routing_export.split_toolpath": "קובץ אחד לכל מסלול כלי",
+    "routing_export.stopped": "הייצוא נעצר: חישוב נתיבי החיתוך הופסק.",
+    "routing_export.warning": "ייצוא: {warning}"
   },
   "ja": {
     "file_menu.export_gcode": "Gコードを書き出し",
+    "routing_export.computing": "エクスポートする工具経路を計算しています…",
     "routing_export.done": "{count} 個のファイルを {path} に書き出しました。",
     "routing_export.none_selected": "書き出す工具経路を少なくとも1つ選んでください。",
+    "routing_export.not_computed": "エクスポートを中止しました：次の工具経路を計算できませんでした：{toolpaths}",
     "routing_export.numbered": "各ファイルに番号を付ける",
+    "routing_export.off_not_listed": "オフのため一覧にない工具経路：{count}。エクスポートするにはオンにしてください。",
     "routing_export.ok": "書き出し…",
     "routing_export.split": "書き出し方",
     "routing_export.split_job": "ジョブ全体の1ファイル",
     "routing_export.split_tool": "工具ごとの1ファイル",
-    "routing_export.split_toolpath": "工具経路ごとの1ファイル"
+    "routing_export.split_toolpath": "工具経路ごとの1ファイル",
+    "routing_export.stopped": "エクスポートを中止しました：工具経路の計算が停止されました。",
+    "routing_export.warning": "エクスポート：{warning}"
   },
   "vi": {
     "file_menu.export_gcode": "Xuất G-code",
+    "routing_export.computing": "Đang tính các đường dao để xuất…",
     "routing_export.done": "Đã ghi {count} tệp vào {path}.",
     "routing_export.none_selected": "Hãy chọn ít nhất một đường chạy dao để ghi.",
+    "routing_export.not_computed": "Đã dừng xuất: không tính được các đường dao này: {toolpaths}",
     "routing_export.numbered": "Đánh số từng tệp",
+    "routing_export.off_not_listed": "Đường dao đang tắt, không được liệt kê: {count}. Hãy bật để xuất.",
     "routing_export.ok": "Xuất…",
     "routing_export.split": "Ghi thành",
     "routing_export.split_job": "Một tệp cho cả công việc",
     "routing_export.split_tool": "Mỗi dao một tệp",
-    "routing_export.split_toolpath": "Mỗi đường chạy dao một tệp"
+    "routing_export.split_toolpath": "Mỗi đường chạy dao một tệp",
+    "routing_export.stopped": "Đã dừng xuất: việc tính đường dao đã bị dừng.",
+    "routing_export.warning": "Xuất: {warning}"
   },
   "zh": {
     "file_menu.export_gcode": "导出 G 代码",
+    "routing_export.computing": "正在计算要导出的刀具路径…",
     "routing_export.done": "已将 {count} 个文件写入 {path}。",
     "routing_export.none_selected": "请至少勾选一个要写入的刀具路径。",
+    "routing_export.not_computed": "导出已停止：无法计算以下刀具路径：{toolpaths}",
     "routing_export.numbered": "为每个文件编号",
+    "routing_export.off_not_listed": "已关闭、未列出的刀具路径：{count}。打开后即可导出。",
     "routing_export.ok": "导出…",
     "routing_export.split": "写入方式",
     "routing_export.split_job": "整个作业一个文件",
     "routing_export.split_tool": "每把刀具一个文件",
-    "routing_export.split_toolpath": "每个刀具路径一个文件"
+    "routing_export.split_toolpath": "每个刀具路径一个文件",
+    "routing_export.stopped": "导出已停止：刀具路径的计算已被停止。",
+    "routing_export.warning": "导出：{warning}"
   }
 }

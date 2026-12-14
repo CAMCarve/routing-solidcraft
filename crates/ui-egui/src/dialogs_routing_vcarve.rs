@@ -256,7 +256,7 @@ mod tests {
         h.frames(2);
         set(&mut h, "max_depth", Slot::Number(7.5));
         h.frames(2);
-        h.app.dialog.as_mut().unwrap().inputs[0].items.push(Sel::Profile { sketch, index: 0 });
+        assert_eq!(h.app.dialog.as_ref().unwrap().inputs[0].items, [Sel::Profile { sketch, index: 0 }], "the form shows what it cuts");
         h.step(&json!({"key": "Enter"})).unwrap();
         h.settle();
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
@@ -268,6 +268,30 @@ mod tests {
             "the edit keeps what the form does not show"
         );
         assert_eq!(tp["kind"]["clear_tool"]["library_name"].as_str(), Some("Bit"), "and the clearing tool");
+    }
+
+    /// Review fix (P5.3b): an edit of a V-carve whose clearing tool the design no longer holds
+    /// keeps it. The clearing picker offers "none", the kept tool (chosen), then the design's;
+    /// kept, OK sends no `clear_tool`, so the toolpath keeps clearing with it.
+    #[test]
+    fn an_edit_keeps_a_clearing_tool_the_design_no_longer_holds() {
+        let (mut h, sketch) = routed();
+        let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
+        let made = h.app.session.execute(VCARVE, &json!({"tool": "V", "sources": sources, "max_depth": 4.0, "clear_tool": "Bit"})).unwrap();
+        let id = made["toolpath"]["id"].as_u64().unwrap();
+        h.app.session.execute("routing.tool.delete", &json!({"tool": "Bit"})).unwrap();
+        let Some((DialogKind::RoutingToolpath(mut s), _)) = crate::dialogs_routing_2d::edit(&h.app, id) else { panic!("the toolpath opens") };
+        assert_eq!((s.kept_clear.as_deref(), s.clear), (Some("Bit"), 1), "the kept clearing tool, chosen");
+        assert_eq!(s.kept_tool, None, "the V-bit is still the design's");
+        assert!(!s.params(&h.app).unwrap().contains_key("clear_tool"), "kept: no clearing tool sent");
+        s.clear = 0;
+        assert_eq!(s.params(&h.app).unwrap().get("clear_tool"), Some(&Value::Null), "none: the V-bit alone");
+        s.clear = 2;
+        assert_eq!(s.params(&h.app).unwrap().get("clear_tool"), Some(&json!("Bull")), "the design's first clearing tool after the kept one");
+        let p = s.params(&h.app).unwrap();
+        h.app.session.execute(VCARVE, &Value::Object(p)).unwrap();
+        let list = h.app.session.execute("routing.list", &json!({})).unwrap();
+        assert_eq!(list["toolpaths"][0]["kind"]["clear_tool"]["library_name"].as_str(), Some("Bull"));
     }
 
     /// An inlay with the part "both" previews the plug beside the pocket: the engine places it,
