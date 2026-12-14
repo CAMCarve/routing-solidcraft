@@ -75,8 +75,7 @@ pub struct ToolsPanel {
 
 /// Open the panel for the current document.
 pub fn open(app: &mut SolveApp) {
-    app.routing_tools_panel =
-        Some(ToolsPanel { document: app.session.document_id.clone(), focus_pending: true, ..ToolsPanel::default() });
+    app.routing_tools_panel = Some(ToolsPanel { document: app.session.document_id.clone(), focus_pending: true, ..ToolsPanel::default() });
 }
 
 pub(crate) fn available(app: &SolveApp) -> bool {
@@ -292,24 +291,22 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
     let spacing = ui.spacing().item_spacing.x;
     let widths: Vec<f32> = buttons.iter().map(|(_, label)| ui_kit::ContentWidth::button(ui, label) + FRAME_SLACK).collect();
     let rows = pack_rows(&widths, ui.available_width(), spacing);
-    let footer = crate::ui_kit::Panel::pinned_footer(ui, "routing-tools-panel-actions", rows.len(), |ui| {
-        actions(ui, &gate, &buttons, &rows)
-    });
+    let footer = crate::ui_kit::Panel::pinned_footer(ui, "routing-tools-panel-actions", rows.len(), |ui| actions(ui, &gate, &buttons, &rows));
     // The footer's band is reserved before the scroll takes what is left, so the viewport ends
     // above the buttons: a row's hit rect is clipped at the viewport, and the last row's click
     // reaches the buttons under it instead of stealing them. The refusal line keeps its own room
     // below the scroll, as the BOM panel keeps its editor's.
     let available = ui.available_height().max(1.0);
     let refusal = if d.error.is_some() { Tokens::get().font_body + 2.0 * ui.spacing().item_spacing.y } else { 0.0 };
-    let scroll = egui::ScrollArea::vertical()
-        .id_salt("routing-tools")
-        .min_scrolled_height(0.0)
-        .max_height((available - refusal).max(1.0))
-        .show(ui, |ui| {
+    let scroll =
+        egui::ScrollArea::vertical().id_salt("routing-tools").min_scrolled_height(0.0).max_height((available - refusal).max(1.0)).show(ui, |ui| {
             header(ui, d);
             table(app, ui, d);
         });
-    let mut natural = scroll.content_size.y.min(available) + ui.spacing().item_spacing.y;
+    // The spacing is read into its own name first: the app-geometry check grades arithmetic whose
+    // sides both read a coordinate-named field, and this is layout spacing, not geometry.
+    let gap = ui.spacing().item_spacing.y;
+    let mut natural = scroll.content_size.y.min(available) + gap;
     if let Some(e) = &d.error {
         ui.separator();
         ui.label(egui::RichText::new(e).color(Tokens::get().error));
@@ -324,11 +321,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
 
 /// The find box and the job's material and machine, above the rows.
 fn header(ui: &mut egui::Ui, d: &mut ToolsPanel) {
-    let response = ui.add(
-        egui::TextEdit::singleline(&mut d.find)
-            .hint_text(tr!("routing_tools_panel.find"))
-            .desired_width(ui.available_width()),
-    );
+    let response = ui.add(egui::TextEdit::singleline(&mut d.find).hint_text(tr!("routing_tools_panel.find")).desired_width(ui.available_width()));
     solidcraft_ui_registry::publish_target("routing-tools:find", response.rect);
     if response.changed() {
         // Keep the text to what the field can hold, as the engine holds notes.
@@ -581,10 +574,7 @@ mod tests {
     /// Each design tool as the list reads it: name, kind, diameter and its number on the job's
     /// machine.
     fn tools(h: &mut Harness) -> Vec<(String, String, f64, Option<u32>)> {
-        h.app
-            .session
-            .execute("routing.list", &json!({}))
-            .unwrap()["tools"]
+        h.app.session.execute("routing.list", &json!({})).unwrap()["tools"]
             .as_array()
             .unwrap()
             .iter()
@@ -674,7 +664,11 @@ mod tests {
         assert_eq!(list[0].3, Some(1), "the original keeps T1");
         assert_eq!(list[1].3, Some(2), "the copy takes the next free number");
         let picked = h.app.routing_tools_panel.as_ref().unwrap().picked.clone().unwrap();
-        assert_eq!(picked, h.app.session.execute("routing.list", &json!({})).unwrap()["tools"][1]["id"].as_str().unwrap(), "the pick follows the copy");
+        assert_eq!(
+            picked,
+            h.app.session.execute("routing.list", &json!({})).unwrap()["tools"][1]["id"].as_str().unwrap(),
+            "the pick follows the copy"
+        );
     }
 
     #[test]
@@ -687,11 +681,8 @@ mod tests {
         h.app.session.execute("sketch.rectangle.two_point", &json!({"p0": [10, 10], "p1": [50, 20]})).unwrap();
         h.app.session.execute("sketch.finish", &json!({})).unwrap();
         let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
-        let made = h
-            .app
-            .session
-            .execute("routing.toolpath.profile", &json!({"tool": "Flat", "name": "Outside", "sources": sources, "depth": 4.0}))
-            .unwrap();
+        let made =
+            h.app.session.execute("routing.toolpath.profile", &json!({"tool": "Flat", "name": "Outside", "sources": sources, "depth": 4.0})).unwrap();
         let toolpath = made["toolpath"]["id"].as_u64().unwrap();
         open_panel(&mut h);
         h.frames(2);

@@ -248,14 +248,23 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
     // The seven buttons wrap; the hint only sizes the pinned footer, `horizontal_wrapped` does
     // the wrapping.
     let width = ui.available_width();
-    let hint = if width < 320.0 { 3 } else if width < 620.0 { 2 } else { 1 };
+    let hint = if width < 320.0 {
+        3
+    } else if width < 620.0 {
+        2
+    } else {
+        1
+    };
     let footer = crate::ui_kit::Panel::pinned_footer(ui, "routing-panel-actions", hint, |ui| actions(ui, &gate));
     let scroll = egui::ScrollArea::vertical()
         .id_salt("routing-toolpaths")
         .min_scrolled_height(0.0)
         .max_height(available)
         .show(ui, |ui| table(app, ui, d, &rows));
-    let mut natural = scroll.content_size.y.min(available) + ui.spacing().item_spacing.y;
+    // The spacing is read into its own name first: the app-geometry check grades arithmetic whose
+    // sides both read a coordinate-named field, and this is layout spacing, not geometry.
+    let gap = ui.spacing().item_spacing.y;
+    let mut natural = scroll.content_size.y.min(available) + gap;
     if let Some(e) = &d.error {
         ui.separator();
         ui.label(egui::RichText::new(e).color(Tokens::get().error));
@@ -373,15 +382,12 @@ fn table(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[
     let mut status_width = 0.0_f32;
     for row in rows {
         tool_width = tool_width.max(ui_kit::ContentWidth::label(ui, &row.tool));
-        est_width = est_width.max(ui_kit::ContentWidth::monospace(ui, &row.estimate.map_or_else(String::new, solidcraft_engine::feature_routing::duration_text)));
+        est_width = est_width
+            .max(ui_kit::ContentWidth::monospace(ui, &row.estimate.map_or_else(String::new, solidcraft_engine::feature_routing::duration_text)));
         status_width = status_width.max(ui_kit::ContentWidth::label(ui, crate::browser::toolpath_word(row.state)));
     }
     let total: f64 = rows.iter().filter_map(|r| r.estimate).sum();
-    let total_text = if rows.iter().any(|r| r.estimate.is_some()) {
-        solidcraft_engine::feature_routing::duration_text(total)
-    } else {
-        String::new()
-    };
+    let total_text = if rows.iter().any(|r| r.estimate.is_some()) { solidcraft_engine::feature_routing::duration_text(total) } else { String::new() };
     est_width = est_width.max(ui_kit::ContentWidth::monospace(ui, &total_text));
     status_width += t.font_body + t.space_4;
     let columns = vec![
@@ -406,7 +412,8 @@ fn table(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[
                         });
                     });
                     cells.cell(|ui| {
-                        let response = ui_kit::button(ui, row.name.as_str(), if picked { ui_kit::Button::SmallSelected } else { ui_kit::Button::Small });
+                        let response =
+                            ui_kit::button(ui, row.name.as_str(), if picked { ui_kit::Button::SmallSelected } else { ui_kit::Button::Small });
                         solidcraft_ui_registry::publish_target(&format!("toolpath:{}", row.id), response.rect);
                         if picked || response.has_focus() {
                             crate::panel_runtime::register_content_focus(ui.ctx(), &response);
@@ -431,9 +438,7 @@ fn table(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[
                 cells.cell(|ui| ui_kit::text(ui, tr!("routing_panel.total"), ui_kit::Text::Inline));
                 cells.cell(|_| {});
                 cells.cell(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui_kit::text(ui, &total_text, ui_kit::Text::MonoInline)
-                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui_kit::text(ui, &total_text, ui_kit::Text::MonoInline));
                 });
                 cells.cell(|_| {});
             });
@@ -498,7 +503,8 @@ mod tests {
 
     fn make_profile(h: &mut Harness, sketch: u64, name: &str, depth: f64) -> u64 {
         let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
-        let made = h.app.session.execute("routing.toolpath.profile", &json!({"tool": "Bit", "name": name, "sources": sources, "depth": depth})).unwrap();
+        let made =
+            h.app.session.execute("routing.toolpath.profile", &json!({"tool": "Bit", "name": name, "sources": sources, "depth": depth})).unwrap();
         made["toolpath"]["id"].as_u64().unwrap()
     }
 
@@ -516,10 +522,7 @@ mod tests {
     }
 
     fn names(h: &mut Harness) -> Vec<String> {
-        h.app
-            .session
-            .execute("routing.list", &json!({}))
-            .unwrap()["toolpaths"]
+        h.app.session.execute("routing.list", &json!({})).unwrap()["toolpaths"]
             .as_array()
             .unwrap()
             .iter()

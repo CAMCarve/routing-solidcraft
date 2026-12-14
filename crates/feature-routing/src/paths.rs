@@ -149,11 +149,7 @@ impl Regeneration {
     /// Browser asks [`Regeneration::queued`] to tell a toolpath the job will reach (computing) from
     /// one it will not.
     pub fn from_queue<T>(queue: &[(ToolpathId, Fingerprint, T)]) -> Regeneration {
-        Regeneration {
-            total: queue.len(),
-            queue: Mutex::new(queue.iter().map(|(id, ..)| *id).collect()),
-            ..Regeneration::default()
-        }
+        Regeneration { total: queue.len(), queue: Mutex::new(queue.iter().map(|(id, ..)| *id).collect()), ..Regeneration::default() }
     }
 
     /// The toolpaths the regeneration was queued with, in cutting order.
