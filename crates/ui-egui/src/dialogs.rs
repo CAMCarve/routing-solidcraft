@@ -714,6 +714,8 @@ crate::dialog_descriptor::dialog_descriptors! {
             RoutingToolEdit(crate::dialogs_routing_tool::EditTool),
             /// The tool-library name forms (`dialogs_routing_tool`): Open and New.
             RoutingToolLibrary(crate::dialogs_routing_tool::Library),
+            /// Export G-code (`dialogs_routing_export`): the design's toolpaths to write, and how.
+            RoutingExport(crate::dialogs_routing_export::RoutingExport),
             /// Shaft Spline: a splined shaft, its hub or both (`dialogs_shaft_spline`).
             ShaftSpline(Box<crate::dialogs_shaft_spline::Spline>),
             /// Insert Design: how the picked design comes in (`dialogs_insert_design`).
@@ -2392,6 +2394,9 @@ impl Dialog {
             // Edit Tool and the library name forms are written by OK alone, like a setup: the rows
             // are the tool's own values, and there is nothing to build before the write.
             Kind::RoutingToolEdit(_) | Kind::RoutingToolLibrary(_) => return false,
+            // Export writes its files through its own command after the folder picker; nothing
+            // to build before it.
+            Kind::RoutingExport(_) => return false,
             // A toolpath dialog previews its cut through the shared routing cache (plan §5.4,
             // 3.6): the kind's command plus `paths`, run on a scratch copy. The 3D kinds'
             // computes are slow: their form opens without previewing, and `previews()` follows
@@ -4733,6 +4738,7 @@ fn title(k: &Kind) -> &'static str {
         Kind::RoutingToolpath(s) => crate::dialogs_routing_2d::title(s),
         Kind::RoutingToolEdit(s) => crate::dialogs_routing_tool::title(s),
         Kind::RoutingToolLibrary(s) => crate::dialogs_routing_tool::title_lib(s),
+        Kind::RoutingExport(s) => crate::dialogs_routing_export::title(s),
         Kind::ShaftSpline(_) => crate::dialogs_shaft_spline::title(),
         Kind::InsertDesign(_) => crate::dialogs_insert_design::title(),
         Kind::Plastic(k) => k.title(),
@@ -7139,6 +7145,7 @@ pub(crate) fn action_labels(kind: &Kind) -> (&'static str, &'static str) {
         Kind::UrdfExport(_) => ("Export URDF…", "Cancel"),
         Kind::SdfExport(_) => ("Export SDF Model…", "Cancel"),
         Kind::Package(_) => ("package.button", "Cancel"),
+        Kind::RoutingExport(_) => ("routing_export.ok", "Cancel"),
         Kind::ViewDxf { .. } | Kind::Sheet(crate::dialogs_sheet::Sm::ExportDxf { .. }) => ("Export DXF…", "Cancel"),
         // A new section is kept by Save or thrown away by Done; a section opened again is
         // changed by Save or left as it was by Cancel.
@@ -9265,6 +9272,9 @@ pub(crate) fn run_dialog(app: &mut SolveApp, d: &Dialog) -> Result<(), String> {
     }
     if let Kind::Package(f) = &d.kind {
         return crate::dialogs_package::run(app, f);
+    }
+    if let Kind::RoutingExport(f) = &d.kind {
+        return crate::dialogs_routing_export::run(app, f);
     }
     if let Kind::InsertDesign(f) = &d.kind {
         return crate::dialogs_insert_design::run(app, f);
@@ -11655,7 +11665,13 @@ fn feature_commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)>, 
         Kind::Surface(k) => return crate::dialogs_surface::commands(app, k, &d.inputs, &d.extra),
         Kind::SketchModify(k) => return crate::sketch_modify_ui::commands(app, k, &d.inputs, &d.extra),
         Kind::SaveMesh(k) => return crate::dialogs_save_mesh::commands(k, &d.inputs),
-        Kind::UrdfExport(_) | Kind::SdfExport(_) | Kind::Package(_) | Kind::ViewDxf { .. } | Kind::ViewNavigator(_) | Kind::InsertDesign(_) => {
+        Kind::UrdfExport(_)
+        | Kind::SdfExport(_)
+        | Kind::Package(_)
+        | Kind::RoutingExport(_)
+        | Kind::ViewDxf { .. }
+        | Kind::ViewNavigator(_)
+        | Kind::InsertDesign(_) => {
             return Ok(Vec::new());
         }
         Kind::InsertDrawing(p) => return crate::dialogs_insert_drawing::commands(p),
