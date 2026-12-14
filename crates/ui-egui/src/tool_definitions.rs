@@ -199,6 +199,8 @@ pub(super) fn fields(d: &mut Dialog) -> Option<Vec<Field<'_>>> {
         | Kind::Gear(_)
         | Kind::RoutingSetup(_)
         | Kind::RoutingToolpath(_)
+        | Kind::RoutingToolEdit(_)
+        | Kind::RoutingToolLibrary(_)
         | Kind::Generator(_)
         | Kind::Note(_)
         | Kind::ModelGdt(_)
