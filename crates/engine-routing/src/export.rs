@@ -1,12 +1,15 @@
 //! `routing.export_gcode`: the design's toolpaths as G-code files for the job's machine.
 //!
 //! The command reads the toolpaths, computes each from its sources as they are now (the same
-//! computation `routing.toolpath.paths` reports), gives each Tool Database tool the job
+//! computation `routing.toolpath.paths` reports; a result the session keeps for those very inputs
+//! answers without computing), gives each Tool Database tool the job
 //! material's feeds, and hands the operations to the model's export (`export_files`: checks,
 //! placement on the machine, files and programs). It writes the files into a folder or a `.zip`,
 //! or returns their text when no path is given. It never changes the design.
 
 use serde_json::Value;
+use solidcraft_doc::routing::RoutingJob;
+use solidcraft_doc::routing_fingerprint::fingerprint;
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{GcodeExport, GcodeFile, RoutingExportSplit};
 use solidcraft_engine::{EngineError, Result, Session};
@@ -44,12 +47,13 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
     require_job(&routing.setup).map_err(|e| bad(cmd, e.0))?;
     let chosen = chosen(&routing.job.toolpaths, p, cmd)?;
     let mut ops: Vec<(String, Op, solidcraft_feature_routing::setup::Side)> = Vec::new();
+    let model = s.model.state();
     for def in chosen {
         check_found(s, &def.sources, cmd)?;
-        let mut def = def.clone();
-        routing.tools.feeds_for_job(def.kind.tool_mut(), &routing.setup);
-        for op in computed(s, &def, cmd)? {
-            ops.push((def.name.clone(), op, def.side));
+        let mut fed = def.clone();
+        routing.tools.feeds_for_job(fed.kind.tool_mut(), &routing.setup);
+        for op in kept_or_computed(s, &model, &routing, def, &fed, cmd)? {
+            ops.push((fed.name.clone(), op, fed.side));
         }
     }
     let (files, warnings) = export_files(ops, &routing.setup, split, &job_name, numbered).map_err(|e| bad(cmd, e.0))?;
@@ -65,6 +69,38 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
         warnings,
     };
     serde_json::to_value(reply).map_err(|e| EngineError::Internal(cmd.to_string(), e.to_string()))
+}
+
+/// `def`'s operations for the export: the result the session keeps for `def`'s inputs as they are
+/// now, when it keeps one — the very computation, so a regeneration that ran beside the window
+/// spares the export computing again — with the job material's feeds given to the toolpath's own
+/// tool, as `fed` has them; otherwise computed now from `fed`. The feeds move no point of the cut
+/// (`feeds_for_job` writes the feed, plunge feed, speed and power alone), so both ways write the
+/// same program.
+fn kept_or_computed(
+    s: &Session,
+    model: &solidcraft_doc::ModelState,
+    routing: &RoutingJob,
+    def: &ToolpathDef,
+    fed: &ToolpathDef,
+    cmd: &str,
+) -> Result<Vec<Op>> {
+    let kept = fingerprint(model, &s.doc.canvases, &routing.setup, def).ok().and_then(|inputs| s.routing_paths.get(def.id, &inputs));
+    let Some(kept) = kept else {
+        s.routing_paths.counted();
+        return computed(s, fed, cmd);
+    };
+    let held = def.kind.tool();
+    Ok(kept
+        .iter()
+        .map(|op| {
+            let mut op = op.clone();
+            if op.tool == *held {
+                op.tool = fed.kind.tool().clone();
+            }
+            op
+        })
+        .collect())
 }
 
 /// The toolpaths a call names (`toolpaths`: ids or names, as `routing.toolpath.paths` finds
