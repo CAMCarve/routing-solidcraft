@@ -20,10 +20,11 @@ use solidcraft_engine::Session;
 use solidcraft_engine::doc::Document;
 use solidcraft_engine::doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_state};
 use solidcraft_engine::feature_routing::display::display_lines;
-use solidcraft_engine::feature_routing::{Segment, Stroke};
+use solidcraft_engine::feature_routing::{Segment, Stroke, Tick, ticks_along};
+use solidcraft_engine::Sel;
 
 use crate::SolveApp;
-use crate::viewport::Proj;
+use crate::viewport::{Hit, Proj, seg_dist};
 
 /// One toolpath as drawn: its lines, and whether they are the result of its design as it is now.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +32,33 @@ pub(crate) struct Drawn {
     pub id: u64,
     pub up_to_date: bool,
     pub lines: Vec<Segment>,
+}
+
+/// How close to a drawn line a click may be and still pick its toolpath, pixels: the reach
+/// `dialogs_frame`'s tube has.
+const TUBE_PX: f32 = 8.0;
+
+/// The spacing between direction ticks on screen, pixels, and the arrowhead's size: fixed in
+/// screen space, so the ticks read the same at any zoom (Routing plan §8.2).
+const TICK_SPACING_PX: f32 = 28.0;
+const TICK_SIZE_PX: f32 = 4.5;
+
+/// The drawn toolpath line nearest `pos`, within [`TUBE_PX`]: what a click on the overlay picks
+/// (Routing plan §8.2). The distance is screen-space over the decimated lines, as
+/// `dialogs_frame::tube_near` does for a centreline; a toolpath the eye hides or that is off is
+/// not drawn, so it is not picked either. Ties go to the earlier toolpath in the cutting order.
+pub(crate) fn toolpath_near(app: &SolveApp, proj: &Proj, pos: Pos2) -> Vec<Hit> {
+    let mut best: Option<(f32, u64)> = None;
+    for d in drawn(app).iter() {
+        for s in &d.lines {
+            let (Some(a), Some(b)) = (proj.to_screen(s.a), proj.to_screen(s.b)) else { continue };
+            let dd = seg_dist(pos, a, b);
+            if dd < TUBE_PX && best.is_none_or(|(best_dd, _)| dd < best_dd) {
+                best = Some((dd, d.id));
+            }
+        }
+    }
+    best.map_or_else(Vec::new, |(_, id)| vec![Hit::Toolpath { id }])
 }
 
 /// What one toolpath's Browser row says about its state: a word plus a glyph, never colour alone.
@@ -182,21 +210,52 @@ pub(crate) fn draw(app: &SolveApp, painter: &Painter, proj: &Proj) {
         return;
     }
     let t = solidcraft_theme::Tokens::get();
+    // The selected toolpaths draw highlighted — thicker, in the selection colour (Routing plan
+    // §8.2): a row picked in the panel, a line clicked in the view, a Browser row.
+    let selected: std::collections::HashSet<u64> = app
+        .session
+        .selection
+        .iter()
+        .filter_map(|s| match s {
+            Sel::Toolpath { id } => Some(*id),
+            _ => None,
+        })
+        .collect();
     for d in drawn.iter() {
         if editing.is_some_and(|id| id == d.id) {
             continue;
         }
+        let is_sel = selected.contains(&d.id);
         let faint = |c: egui::Color32| if d.up_to_date { c } else { c.gamma_multiply(0.35) };
+        let ink = |c: egui::Color32| if is_sel { t.sel_edge } else { faint(c) };
+        // A selected toolpath's lines thicken: the cuts and plunges by a full pixel, the thin
+        // dashes by half, so the highlight reads without swallowing the drawing.
+        let width = |base: f32, delta: f32| if is_sel { base + delta } else { base };
         let line = |s: Stroke| match s {
-            Stroke::Cut => Line::new(1.5, faint(t.accent)),
-            Stroke::Plunge => Line::new(1.5, faint(t.preview_cut)),
-            Stroke::Rapid => Line::new(1.0, faint(t.construction_geom)),
+            Stroke::Cut => Line::new(width(1.5, 1.0), ink(t.accent)),
+            Stroke::Plunge => Line::new(width(1.5, 1.0), ink(t.preview_cut)),
+            Stroke::Rapid => Line::new(width(1.0, 0.5), ink(t.construction_geom)),
         };
-        for (stroke, points) in runs(&d.lines, proj) {
-            if stroke == Stroke::Rapid {
-                painter.extend(Shape::dashed_line(&points, line(stroke), 4.0, 3.0));
+        let rr = runs(&d.lines, proj);
+        for (stroke, points) in rr.iter() {
+            if *stroke == Stroke::Rapid {
+                painter.extend(Shape::dashed_line(points, line(*stroke), 4.0, 3.0));
             } else {
-                painter.add(Shape::line(points, line(stroke)));
+                painter.add(Shape::line(points.clone(), line(*stroke)));
+            }
+        }
+        // Direction ticks: arrowheads along the cuts at a fixed screen spacing. Where along the
+        // path they sit is the maths crate's ([`ticks_along`]), walked over the projected run so
+        // the spacing is the screen's; the arrowhead is painted here, the same wings
+        // `with_direction_ticks` draws into a line.
+        for (stroke, points) in rr.iter() {
+            if *stroke != Stroke::Cut || points.len() < 2 {
+                continue;
+            }
+            let path: Vec<cad_values::Vec3> = points.iter().map(|p| cad_values::Vec3::new(p.x as f64, p.y as f64, 0.0)).collect();
+            let tick_ink = line(Stroke::Cut).color;
+            for tick in ticks_along(&path, TICK_SPACING_PX as f64) {
+                draw_tick(painter, tick, tick_ink);
             }
         }
     }
@@ -214,6 +273,23 @@ pub(crate) fn draw(app: &SolveApp, painter: &Painter, proj: &Proj) {
             }
         }
     }
+}
+
+/// One direction tick's arrowhead: the tip at the station and the wings a tick's size behind it,
+/// either side — the geometry [`with_direction_ticks`] draws into a line, painted here in screen
+/// space. The direction comes from the maths crate's station; a direction that projects to
+/// nothing draws no arrowhead.
+fn draw_tick(painter: &Painter, tick: Tick, ink: egui::Color32) {
+    let dir = egui::Vec2::new(tick.direction.x as f32, tick.direction.y as f32);
+    let len = dir.length();
+    if !(len > 1e-6) {
+        return;
+    }
+    let dir = dir / len;
+    let tip = Pos2::new(tick.at.x as f32, tick.at.y as f32);
+    let back = tip - dir * TICK_SIZE_PX;
+    let side = egui::Vec2::new(-dir.y, dir.x) * TICK_SIZE_PX * 0.5;
+    painter.add(Shape::line(vec![back + side, tip, back - side], Line::new(1.0, ink)));
 }
 
 /// The segments as screen polylines: each run of joined segments of one kind, projected. A point
@@ -321,5 +397,34 @@ mod tests {
         let (lo, hi) = span(&d[0], 1);
         // Within the display's thinning (0.02 mm) of the cut as drawn on side 1.
         assert!((lo - (10.0 - r)).abs() <= 0.021 && (hi - (20.0 + r)).abs() <= 0.021, "{lo}..{hi}");
+    }
+
+    /// A top view of the sheet, as `brush_3d`'s tests set one up.
+    fn top_proj(h: &mut Harness) -> Proj {
+        h.step(&json!({"call": "ui.view", "params": {"view": "top"}})).unwrap();
+        h.step(&json!({"call": "ui.camera", "params": {"target": [30, 15, 0], "distance": 120}})).unwrap();
+        crate::viewport::projection(&h.app, h.app.viewport.rect.unwrap())
+    }
+
+    /// A click on a drawn line picks its toolpath, a click far from every line picks nothing,
+    /// and a toolpath turned off is not drawn and so not picked either (Routing plan §8.2).
+    #[test]
+    fn clicks_near_drawn_lines_pick_their_toolpath() {
+        let (mut h, id) = routed(1);
+        run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
+        let proj = top_proj(&mut h);
+        let want = id.as_u64().unwrap();
+        let d = drawn(&h.app);
+        let cut = d[0].lines.iter().find(|s| s.stroke == Stroke::Cut).expect("the computed profile cuts");
+        let at = proj.to_screen(cut.a).expect("the sheet is in the top view");
+        let hits = toolpath_near(&h.app, &proj, at);
+        assert_eq!(hits, vec![Hit::Toolpath { id: want }], "a click on the line picks its toolpath");
+        // A click well off the job picks nothing.
+        let far = Pos2::new(at.x + 400.0, at.y + 400.0);
+        assert!(toolpath_near(&h.app, &proj, far).is_empty(), "a click far from every line picks nothing");
+        // The toolpath off: not drawn, so not picked either.
+        run(&mut h, "routing.toolpath.enable", json!({"toolpath": id, "enabled": false}));
+        assert!(drawn(&h.app).is_empty());
+        assert!(toolpath_near(&h.app, &proj, at).is_empty(), "an off toolpath is not picked");
     }
 }

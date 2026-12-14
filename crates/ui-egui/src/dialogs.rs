@@ -1364,7 +1364,7 @@ pub(crate) fn fits(a: Accept, s: &Sel) -> bool {
         Sel::ExternalSketchPoint { .. } => a & selection::EXTERNAL_POINTS != 0,
         // A point on another copy of a part: a joint's origin there.
         Sel::PlacedSketchPoint { .. } => a & selection::SNAP_POINTS != 0,
-        Sel::Drawing { .. } | Sel::SketchMidpoint { .. } | Sel::SketchConstraint { .. } | Sel::Occurrence { .. } => false,
+        Sel::Drawing { .. } | Sel::SketchMidpoint { .. } | Sel::SketchConstraint { .. } | Sel::Occurrence { .. } | Sel::Toolpath { .. } => false,
     }
 }
 
@@ -5358,6 +5358,14 @@ pub(crate) fn selection_label(s: &Session, names: crate::prefs::OriginPlaneNames
         Sel::Drawing { object, .. } => format!("Drawing object {object}"),
         Sel::Occurrence { path } if path.is_empty() => s.doc.name.clone(),
         Sel::Occurrence { path } => s.occurrence_placement(path).map(|p| p.name).unwrap_or_else(|_| "Component".into()),
+        // Toolpaths never go into a dialog's inputs (`fits` refuses them); the job's own name if
+        // one is ever shown, a plain fallback if the job has moved on.
+        Sel::Toolpath { id } => s
+            .doc
+            .routing
+            .as_ref()
+            .and_then(|r| r.job.toolpaths.iter().find(|tp| tp.id.0 == *id))
+            .map_or_else(|| format!("Toolpath {id}"), |tp| tp.name.clone()),
         Sel::Vertex { point, .. } => {
             let state = crate::open_meshing::session_world(s);
             match s.active_sketch.and_then(|id| state.sketch(id)) {

@@ -180,6 +180,11 @@ impl<'a> Context<'a> {
             }
             // What these are (origin, direction, position) comes from the measurement above.
             Sel::Plane { .. } | Sel::Axis { .. } | Sel::ConstructionPoint { .. } | Sel::Drawing { .. } => {}
+            Sel::Toolpath { id } => {
+                if let Some(tp) = self.s.doc.routing.as_ref().and_then(|r| r.job.toolpaths.iter().find(|tp| tp.id.0 == *id)) {
+                    v.insert("name".into(), json!(tp.name));
+                }
+            }
         }
     }
 
@@ -307,7 +312,9 @@ fn anchor_of(s: &Session, sel: &Sel) -> Option<Vec3> {
         Sel::ExternalSketchCurve { sketch, id } => sketch_curve_point(s, Some(*sketch), id),
         // An occurrence: where it is placed in the world.
         Sel::Occurrence { path } => s.occurrence_placement(path).ok().map(|p| solidcraft_doc::apply_point(&p.world, Vec3::ZERO)),
-        Sel::Feature { .. } | Sel::SketchConstraint { .. } | Sel::Profile { .. } | Sel::Drawing { .. } => None,
+        // A toolpath names no point of its own: a note anchored to the selection falls to the
+        // next item that does (or the origin).
+        Sel::Feature { .. } | Sel::SketchConstraint { .. } | Sel::Profile { .. } | Sel::Drawing { .. } | Sel::Toolpath { .. } => None,
     }
 }
 

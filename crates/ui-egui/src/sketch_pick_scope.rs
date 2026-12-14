@@ -61,7 +61,9 @@ pub(crate) fn inside(app: &SolveApp, hit: &Hit) -> bool {
         | Hit::Face { .. }
         | Hit::Plane { .. }
         | Hit::ConstructionPoint { .. }
-        | Hit::PointCloudPoint { .. } => false,
+        | Hit::PointCloudPoint { .. }
+        // A drawn toolpath line is not the sketch's geometry: the scoped pick leaves it out.
+        | Hit::Toolpath { .. } => false,
         // The handles of a dialog that is open; `applies` leaves those dialogs alone anyway.
         Hit::MemberEnd { .. } | Hit::Centreline { .. } | Hit::PatternOpening { .. } => true,
     }

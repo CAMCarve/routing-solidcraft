@@ -776,6 +776,11 @@ pub enum Hit {
     PatternOpening {
         handle: usize,
     },
+    /// A toolpath of the routing job's overlay, by its id: a click on one of its drawn lines
+    /// selects the toolpath's row (Routing plan §8.2).
+    Toolpath {
+        id: u64,
+    },
 }
 
 impl ViewportState {
@@ -6607,6 +6612,7 @@ pub fn same_target(a: &Hit, b: &Hit) -> bool {
         | (Hit::ConstructionPoint { name: a, feature: f }, Hit::ConstructionPoint { name: b, feature: g }) => a == b && f == g,
         (Hit::PointCloudPoint { cloud: a, index: i, .. }, Hit::PointCloudPoint { cloud: b, index: j, .. }) => a == b && i == j,
         (Hit::MemberEnd { feature: f, line: l, end: e, .. }, Hit::MemberEnd { feature: g, line: m, end: k, .. }) => f == g && l == m && e == k,
+        (Hit::Toolpath { id: a }, Hit::Toolpath { id: b }) => a == b,
         _ => false,
     }
 }
@@ -7128,6 +7134,13 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, options: PickOptions<'_>) -
         && !hits.iter().any(|h| matches!(h, Hit::SketchPoint { .. }))
     {
         hits.push(far);
+    }
+    // The drawn toolpath lines: picked over the bodies they lie on (Routing plan §8.2), by
+    // screen-space distance over the decimated lines, as `dialogs_frame::tube_near` does for a
+    // centreline. A toolpath the eye hides, or that is off, is not drawn, so it is not picked.
+    // See-through mode gathers only what lies under the ray, so the tube is not its.
+    if !through {
+        hits.extend(crate::routing_overlay::toolpath_near(app, proj, pos));
     }
     // A section hides the material on the side any plane's normal points at: nothing there is
     // picked, and where the cut crosses a body its cap hides what lies behind it (#6328), as
@@ -8419,6 +8432,7 @@ pub fn hit_sel(h: &Hit) -> Option<Sel> {
         Hit::Axis { name, feature } => Sel::Axis { name: name.clone(), feature: *feature },
         Hit::ConstructionPoint { name, feature } => Sel::ConstructionPoint { name: name.clone(), feature: *feature },
         Hit::PointCloudPoint { cloud, index, point, .. } => Sel::PointCloudPoint { cloud: *cloud, index: *index, point: *point },
+        Hit::Toolpath { id } => Sel::Toolpath { id: *id },
         // Only the Frame Member dialog's path takes one (`dialogs_frame::end_pick`).
         Hit::MemberEnd { .. } | Hit::Centreline { .. } | Hit::PatternOpening { .. } => return None,
     })
@@ -8473,6 +8487,8 @@ pub(crate) fn sel_hit(app: &SolveApp, sel: &Sel) -> Option<Hit> {
             let at = crate::selection::line_midpoint(sk, sk.curve_index(id)?)?;
             Hit::SketchMidpoint { sketch, id: id.clone(), at }
         }
+        // A toolpath lights as its own row does, not as a body's: its lines are the overlay's.
+        Sel::Toolpath { id } => Hit::Toolpath { id: *id },
         Sel::Body { .. } | Sel::Feature { .. } | Sel::Occurrence { .. } | Sel::SketchConstraint { .. } | Sel::Drawing { .. } => return None,
     })
 }
@@ -9313,6 +9329,7 @@ pub(crate) fn hover_drawn(hover: &Option<Hit>) -> String {
         Some(Hit::Edge { body, index, mid, .. }) => format!("edge {body:?} {index} {mid:?}"),
         Some(Hit::SketchCurve { sketch, id, straight, ink_frame: Some(placement), .. }) => format!("ink {sketch} {id:?} {straight} {placement:?}"),
         Some(Hit::SketchCurve { sketch, id, straight, .. }) => format!("curve {sketch} {id:?} {straight}"),
+        Some(Hit::Toolpath { id }) => format!("toolpath {id}"),
         other => format!("{other:?}"),
     }
 }
@@ -9446,6 +9463,10 @@ fn hash_sel(sel: &Sel, h: &mut impl Hasher) {
             cloud.hash(h);
             index.hash(h);
             hash_vec3(*point, h);
+        }
+        Sel::Toolpath { id } => {
+            19u8.hash(h);
+            id.hash(h);
         }
     }
 }
