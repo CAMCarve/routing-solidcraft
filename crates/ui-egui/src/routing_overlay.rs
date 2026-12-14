@@ -12,8 +12,11 @@
 use std::sync::Arc;
 
 use egui::{Painter, Pos2, Shape, Stroke as Line};
+use serde_json::Value;
+use solidcraft_engine::Preview;
+use solidcraft_engine::Session;
 use solidcraft_engine::doc::Document;
-use solidcraft_engine::doc::routing_fingerprint::{ToolpathState, toolpath_state};
+use solidcraft_engine::doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_state};
 use solidcraft_engine::feature_routing::display::display_lines;
 use solidcraft_engine::feature_routing::{Segment, Stroke};
 
@@ -68,15 +71,42 @@ fn build(app: &SolveApp) -> Vec<Drawn> {
     out
 }
 
+/// The toolpath lines a routing dialog's live preview computed: the `routing.toolpath.paths`
+/// command the dialog's commands run names its toolpath in its reply, the preview's document
+/// holds it (a create has already run on the scratch copy), and the scratch copy shares the
+/// session's routing-paths cache, so the result it kept is read back here — from the preview's
+/// own model and document, the inputs it computed from rather than the design's. `None` when the
+/// preview ran no paths command, refused, or nothing was kept for it: the dialog shows the
+/// refusal, and the view draws nothing extra.
+pub(crate) fn preview_lines(s: &Session, p: &Preview, cmds: &[(String, Value)]) -> Option<(u64, Vec<Segment>)> {
+    let reply = cmds.iter().zip(p.replies.iter()).find(|((c, _), _)| c == "routing.toolpath.paths")?.1;
+    let id = reply.get("toolpath").and_then(Value::as_u64)?;
+    let routing = p.doc.routing.as_ref()?;
+    let tp = routing.job.toolpaths.iter().find(|t| t.id.0 == id)?;
+    let inputs = fingerprint(&p.model.state(), &p.doc.canvases, &routing.setup, tp).ok()?;
+    let ops = s.routing_paths.get(tp.id, &inputs)?;
+    Some((id, display_lines(&routing.setup, tp, &ops)))
+}
+
 /// Draws the toolpaths over the view. Joined segments of one kind are drawn as one line, so a
-/// toolpath costs a shape per run, not per move.
+/// toolpath costs a shape per run, not per move. A routing dialog's live preview is drawn
+/// highlighted over them, and the toolpath it edits is left out, so its design's own result is
+/// not drawn twice beside the preview's.
 pub(crate) fn draw(app: &SolveApp, painter: &Painter, proj: &Proj) {
     let drawn = drawn(app);
-    if drawn.is_empty() {
+    let editing = match app.dialog.as_ref().map(|d| &d.kind) {
+        Some(crate::dialogs::Kind::RoutingToolpath(s)) => s.id,
+        _ => None,
+    };
+    let preview = app.preview.routing.as_ref();
+    if drawn.is_empty() && preview.is_none() {
         return;
     }
     let t = solidcraft_theme::Tokens::get();
     for d in drawn.iter() {
+        if editing.is_some_and(|id| id == d.id) {
+            continue;
+        }
         let faint = |c: egui::Color32| if d.up_to_date { c } else { c.gamma_multiply(0.35) };
         let line = |s: Stroke| match s {
             Stroke::Cut => Line::new(1.5, faint(t.accent)),
@@ -84,6 +114,20 @@ pub(crate) fn draw(app: &SolveApp, painter: &Painter, proj: &Proj) {
             Stroke::Rapid => Line::new(1.0, faint(t.construction_geom)),
         };
         for (stroke, points) in runs(&d.lines, proj) {
+            if stroke == Stroke::Rapid {
+                painter.extend(Shape::dashed_line(&points, line(stroke), 4.0, 3.0));
+            } else {
+                painter.add(Shape::line(points, line(stroke)));
+            }
+        }
+    }
+    if let Some((_, lines)) = preview {
+        let line = |s: Stroke| match s {
+            Stroke::Cut => Line::new(3.0, t.accent),
+            Stroke::Plunge => Line::new(3.0, t.preview_cut),
+            Stroke::Rapid => Line::new(1.5, t.construction_geom),
+        };
+        for (stroke, points) in runs(lines, proj) {
             if stroke == Stroke::Rapid {
                 painter.extend(Shape::dashed_line(&points, line(stroke), 4.0, 3.0));
             } else {

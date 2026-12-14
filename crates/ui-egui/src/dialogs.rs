@@ -707,6 +707,9 @@ crate::dialog_descriptor::dialog_descriptors! {
             Gear(crate::dialogs_gear::Gear),
             /// Job Setup and Machine Setup (`dialogs_routing_setup`).
             RoutingSetup(crate::dialogs_routing_setup::RoutingSetup),
+            /// The 2D toolpath dialogs (`dialogs_routing_2d`): Profile, Pocket, Drill, Chamfer,
+            /// Quick Engrave, Fluting, Thread Mill, Prism.
+            RoutingToolpath(crate::dialogs_routing_2d::RoutingToolpath),
             /// Shaft Spline: a splined shaft, its hub or both (`dialogs_shaft_spline`).
             ShaftSpline(Box<crate::dialogs_shaft_spline::Spline>),
             /// Insert Design: how the picked design comes in (`dialogs_insert_design`).
@@ -1922,6 +1925,7 @@ impl Dialog {
                     .or_else(|| crate::dialogs_part_size::start(app, id))
                     .or_else(|| crate::dialogs_gear::start(app, id))
                     .or_else(|| crate::dialogs_routing_setup::start(app, id))
+                    .or_else(|| crate::dialogs_routing_2d::start(app, id))
                     .or_else(|| crate::dialogs_pulley::start(app, id))
                     .or_else(|| crate::dialogs_generator::start(app, id))
                     .or_else(|| crate::model_notes::start(app, id))
@@ -2376,6 +2380,9 @@ impl Dialog {
             Kind::Gear(g) => return !(cfg!(target_arch = "wasm32") && g.helix_angle != 0.0),
             // A setup is written by OK alone: nothing to build before it.
             Kind::RoutingSetup(_) => return false,
+            // A toolpath dialog previews its cut through the shared routing cache (plan §5.4,
+            // 3.6): the kind's command plus `paths`, run on a scratch copy.
+            Kind::RoutingToolpath(_) => return true,
             Kind::Frame(_)
             | Kind::EndCap(_)
             | Kind::EndPlate(_)
@@ -4709,6 +4716,7 @@ fn title(k: &Kind) -> &'static str {
         Kind::InsertAirfoil(_) => crate::dialogs_insert_airfoil::title(),
         Kind::Gear(g) => crate::dialogs_gear::title(g),
         Kind::RoutingSetup(s) => crate::dialogs_routing_setup::title(s),
+        Kind::RoutingToolpath(s) => crate::dialogs_routing_2d::title(s),
         Kind::ShaftSpline(_) => crate::dialogs_shaft_spline::title(),
         Kind::InsertDesign(_) => crate::dialogs_insert_design::title(),
         Kind::Plastic(k) => k.title(),
@@ -6177,7 +6185,13 @@ fn awaiting_selection(error: &str) -> bool {
 
 /// A dialog's refusal that names what to pick ("select the plane first", "pick an axis").
 fn missing_pick(error: &str) -> bool {
-    awaiting_selection(error) || error.get(..5).is_some_and(|start| start.eq_ignore_ascii_case("pick "))
+    awaiting_selection(error)
+        || error.get(..5).is_some_and(|start| start.eq_ignore_ascii_case("pick "))
+        // A routing toolpath's required inputs: the engine's own words for what the form still
+        // needs — a tool, the sources. Guidance like "select a plane first", not a failure of
+        // the design, so nothing to report (#3292, #3773).
+        || error.contains("`tool` is required")
+        || error.contains("`sources` is required")
 }
 
 /// A refusal that is guidance, not a failure of the design, so the dialog offers nothing to
@@ -6406,8 +6420,13 @@ pub(crate) fn error_rows(app: &mut SolveApp, ctx: &egui::Context, d: &mut Dialog
         // first line showed, or none, and no Create Issue (#8454). The dialog scrolls a new one
         // into view once: on OK at once, a preview's once no field is being typed in (so the
         // field never moves away while it is typed in).
+        // A routing toolpath's form is the exception: it opens with its check refusing already
+        // (nothing picked yet), and scrolling that into view hides the form's top. Its preview's
+        // refusals never scroll it; a refusal on OK is #8454's case and scrolls as everywhere.
         let typing = ui.ctx().memory(|m| m.focused().is_some());
-        if reveal_refusal(d.error.as_ref() == Some(&error), typing, ui.data(|m| m.get_temp::<String>(shown_id)).as_deref(), &error) {
+        if !(matches!(d.kind, Kind::RoutingToolpath(_)) && d.error.is_none())
+            && reveal_refusal(d.error.as_ref() == Some(&error), typing, ui.data(|m| m.get_temp::<String>(shown_id)).as_deref(), &error)
+        {
             ui.scroll_to_rect(rect, None);
             ui.data_mut(|m| m.insert_temp(shown_id, error));
         }
@@ -7342,8 +7361,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         Kind::InsertDrawing(p) => {
             p.dpi == p.measured_dpi && (built.unwrap_or_else(|| apply_commands(app, &d).is_ok()) && app.preview.error.is_none())
         }
-        Kind::SketchModify(crate::sketch_modify_ui::Mod::Corner { .. }) => {
-            // Corner dialogs: preview errors are visual only; validation errors from
+        Kind::SketchModify(crate::sketch_modify_ui::Mod::Corner { .. }) | Kind::RoutingToolpath(_) => {
+            // Corner and toolpath dialogs: preview errors are visual only; validation errors from
             // `apply_commands` go to `d.error`. OK stays enabled when the preview fails.
             !has_ok || (built.unwrap_or_else(|| apply_commands(app, &d).is_ok()))
         }
@@ -11619,6 +11638,7 @@ fn feature_commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)>, 
         Kind::InsertAirfoil(a) => return crate::dialogs_insert_airfoil::commands(a),
         Kind::Gear(g) => return crate::dialogs_gear::commands(g),
         Kind::RoutingSetup(s) => return crate::dialogs_routing_setup::commands(s),
+        Kind::RoutingToolpath(s) => return crate::dialogs_routing_2d::commands(app, s, sels(d, 0)),
         Kind::ShaftSpline(k) => return crate::dialogs_shaft_spline::commands_with(app, k, &d.inputs),
         Kind::Plastic(k) => return crate::dialogs_plastic::commands(app, k, &d.inputs, &d.extra),
         Kind::Frame(k) => return crate::dialogs_frame::commands(app, k, &d.inputs, &d.extra),
