@@ -107,6 +107,9 @@ pub(crate) fn allowed(app: &SolveApp, h: &Hit) -> bool {
         // Sketch geometry is a sketch's curves, points and profiles only.
         Hit::Plane { .. } | Hit::Axis { .. } | Hit::ConstructionPoint { .. } => mode != PickMode::Sketch,
         Hit::PointCloudPoint { .. } => mode == PickMode::Faces && !off("vertices"),
+        // A drawn toolpath line is picked wherever it is drawn, over the body it lies on: the
+        // overlay's lines are the job's own (Routing plan §8.2), not the model's geometry.
+        Hit::Toolpath { .. } => true,
         Hit::MemberEnd { .. } | Hit::Centreline { .. } | Hit::PatternOpening { .. } => false,
     }
 }

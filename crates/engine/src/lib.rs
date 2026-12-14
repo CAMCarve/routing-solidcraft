@@ -428,6 +428,12 @@ pub enum Sel {
         index: usize,
         point: Vec3,
     },
+    /// A toolpath of the routing job, by its id: picked in the view's overlay or in a Toolpaths
+    /// row. Selection alone — it is not saved with the design, and the id names the job's own
+    /// entry, so it follows the job's order and its edits.
+    Toolpath {
+        id: u64,
+    },
 }
 
 impl Sel {
