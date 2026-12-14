@@ -743,6 +743,17 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
     Some((DialogKind::RoutingToolpath(s), inputs_for(def)))
 }
 
+/// Opens the Edit form for a toolpath — the Toolpaths folder's double-click and row menu (P6.2):
+/// the toolpath's kind's form on its own parameters. False when the design holds no such
+/// toolpath, or it is not one the toolpath dialogs make.
+pub fn open_edit(app: &mut SolveApp, toolpath_id: u64) -> bool {
+    let Some((kind, inputs)) = edit(app, toolpath_id) else {
+        return false;
+    };
+    app.dialog = Some(crate::dialogs::Dialog::new(kind, inputs));
+    true
+}
+
 /// The sources' pick box: many picks, the kind's own geometry.
 fn inputs_for(def: &KindDef) -> Vec<SelInput> {
     let (label, accept) = match def.source {

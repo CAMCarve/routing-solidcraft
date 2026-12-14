@@ -1175,6 +1175,9 @@ pub struct SolveApp {
     /// Component placements copied with Copy (by path): Paste places new instances of them in
     /// the active component, Paste New (Ctrl+Shift+V) independent copies.
     pub copied_placements: Vec<Vec<u64>>,
+    /// The toolpaths the Browser's eyes hide in this design: the overlay's visibility, a view
+    /// choice kept per design in the session (DocView), never in the design itself.
+    pub toolpath_eye: std::collections::HashSet<u64>,
     /// Components, timeline features and bodies cut with Cut: they stay until Paste moves them
     /// into a component.
     pub cut: edit_clipboard::CutSet,
@@ -1660,6 +1663,7 @@ impl SolveApp {
             copied_ink: Vec::new(),
             clipboard_text: None,
             copied_placements: Vec::new(),
+            toolpath_eye: std::collections::HashSet::new(),
             cut: Default::default(),
             clipboard_stamp: 0,
             own_clipboard_stamp: 0,

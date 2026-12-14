@@ -102,7 +102,7 @@ pub(crate) fn run_regenerate(s: &mut Session, p: &Value) -> Result<Value> {
         return value_of(&reply, cmd);
     }
 
-    let job = Arc::new(Regeneration::new(queue.len()));
+    let job = Arc::new(Regeneration::from_queue(&queue));
     s.routing_paths.start(Arc::clone(&job));
     let paths = Arc::clone(&s.routing_paths);
     let work = move || {
