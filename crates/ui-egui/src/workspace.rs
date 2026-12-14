@@ -1302,6 +1302,7 @@ pub const RIBBON_LABELS: &[(&str, &str)] = &[
     ("pointcloud.insert", "Point Clouds"),
     ("render.scene", "Scene"),
     ("routing.export_gcode", "G-code"),
+    ("routing.library.list", "Tool Library"),
     ("routing.machine_setup", "Machine"),
     ("routing.toolpath.regenerate", "Regenerate"),
     ("sheet.export_bend_table", "Bend Table"),
@@ -3199,7 +3200,9 @@ mod tests {
         h.step(&json!({"click":{"handle":"tab:ROUTING"}})).unwrap();
         h.frames(2);
         assert_eq!(h.app.ui.tab, "ROUTING");
-        for id in ["routing.job_setup", "routing.machine_setup", "routing.library.list", "routing.list", "routing.toolpath.profile", "routing.export_gcode"] {
+        for id in
+            ["routing.job_setup", "routing.machine_setup", "routing.library.list", "routing.list", "routing.toolpath.profile", "routing.export_gcode"]
+        {
             assert!(crate::scenario::handle_at(&format!("button:{id}")).is_some(), "{id} is a button on the Routing tab");
         }
         h.call("ui.prefs", json!({"hidden_toolbar_tabs": ["ROUTING"]}));

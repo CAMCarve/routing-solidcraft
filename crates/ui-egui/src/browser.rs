@@ -3633,12 +3633,9 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
     // Collect the rows' data first, the Canvases folder's way: the design's borrow must not
     // outlive the eye toggles, the renames and the Edit opens below, which take the app mutably.
     let tps: Vec<(u64, String, &'static str, bool, String)> = match app.session.doc.routing.as_ref() {
-        Some(routing) if !routing.job.toolpaths.is_empty() => routing
-            .job
-            .toolpaths
-            .iter()
-            .map(|tp| (tp.id.0, tp.name.clone(), toolpath_icon(&tp.kind), tp.enabled, tp.kind.tool().name()))
-            .collect(),
+        Some(routing) if !routing.job.toolpaths.is_empty() => {
+            routing.job.toolpaths.iter().map(|tp| (tp.id.0, tp.name.clone(), toolpath_icon(&tp.kind), tp.enabled, tp.kind.tool().name())).collect()
+        }
         _ => return,
     };
     let key = TOOLPATHS;
@@ -3664,9 +3661,7 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
         let hidden = app.toolpath_eye.contains(&id);
         let status = statuses.iter().find(|s| s.id == id);
         let state = status.map_or(crate::routing_overlay::RowStatus::NeverComputed, |s| s.state);
-        let tip = status
-            .and_then(|s| s.why.clone())
-            .map(|why| crate::ui_kit::StatusTip { warning: Some(why), ..Default::default() });
+        let tip = status.and_then(|s| s.why.clone()).map(|why| crate::ui_kit::StatusTip { warning: Some(why), ..Default::default() });
         let key = format!("toolpath:{id}");
         // The row lights when the toolpath is selected — a panel row, a view click or another
         // Browser row picked it (Routing plan §8.2).
@@ -3730,12 +3725,8 @@ pub fn toolpath_items(app: &SolveApp, id: u64) -> Vec<Item> {
         Item::action("routing.toolpath.duplicate", "Duplicate Toolpath", "copy").with(json!({ "toolpath": id })),
         Item::action("ui.rename", "Rename", "rename").key("F2").with(json!({ "toolpath": id })),
         Item::sep(),
-        Item::action(
-            "routing.toolpath.enable",
-            if tp.enabled { "Turn Off" } else { "Turn On" },
-            "activate",
-        )
-        .with(json!({ "toolpath": id, "enabled": !tp.enabled })),
+        Item::action("routing.toolpath.enable", if tp.enabled { "Turn Off" } else { "Turn On" }, "activate")
+            .with(json!({ "toolpath": id, "enabled": !tp.enabled })),
         Item::sep(),
         Item::action("routing.toolpath.move", "Move Up", "reorder")
             .with(json!({ "toolpath": id, "to": pos.saturating_sub(1) }))

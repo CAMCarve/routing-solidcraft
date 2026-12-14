@@ -26,11 +26,8 @@ fn routed() -> (Harness, u64) {
     run(&mut h, "sketch.rectangle.two_point", json!({"p0": [10, 10], "p1": [50, 20]}));
     run(&mut h, "sketch.finish", json!({}));
     let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
-    let made = run(
-        &mut h,
-        "routing.toolpath.profile",
-        json!({"tool": "Bit", "sources": sources, "depth": 3.0, "ramp_angle_deg": 0.0, "material_side": 1}),
-    );
+    let made =
+        run(&mut h, "routing.toolpath.profile", json!({"tool": "Bit", "sources": sources, "depth": 3.0, "ramp_angle_deg": 0.0, "material_side": 1}));
     (h, made["toolpath"]["id"].as_u64().unwrap())
 }
 
@@ -148,8 +145,5 @@ fn a_double_click_opens_the_toolpath_for_editing() {
     h.frames(2);
     h.step(&json!({"click": {"handle": format!("row:toolpath:{id}")}, "double": true})).unwrap();
     h.frames(2);
-    assert!(
-        matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::RoutingToolpath(_))),
-        "the edit form opened"
-    );
+    assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::RoutingToolpath(_))), "the edit form opened");
 }

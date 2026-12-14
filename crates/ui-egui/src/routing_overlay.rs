@@ -16,12 +16,12 @@ use std::sync::Arc;
 use egui::{Painter, Pos2, Shape, Stroke as Line};
 use serde_json::Value;
 use solidcraft_engine::Preview;
+use solidcraft_engine::Sel;
 use solidcraft_engine::Session;
 use solidcraft_engine::doc::Document;
 use solidcraft_engine::doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_state};
 use solidcraft_engine::feature_routing::display::display_lines;
 use solidcraft_engine::feature_routing::{Segment, Stroke, Tick, ticks_along};
-use solidcraft_engine::Sel;
 
 use crate::SolveApp;
 use crate::viewport::{Hit, Proj, seg_dist};
