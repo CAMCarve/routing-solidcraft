@@ -1,5 +1,6 @@
 //! `routing.toolpath.regenerate`: computes the toolpaths whose inputs changed, or that were never
-//! computed, in the background, and adopts what finished.
+//! computed, in the background, and adopts what finished. `routing.toolpath.adopt` is the window's
+//! per-frame tick's call: it adopts a finished background regeneration without queuing anything.
 //!
 //! A call first adopts the session's finished regeneration: each result whose toolpath's inputs
 //! still match the fingerprint it was computed from is kept (`RoutingPaths`) and its fingerprint
@@ -28,6 +29,7 @@ use crate::toolpaths::{computed_in, find_toolpath};
 use crate::{opt_bool, reject_unknown_fields, value_of};
 
 pub(crate) const REGENERATE: &str = "routing.toolpath.regenerate";
+pub(crate) const ADOPT: &str = "routing.toolpath.adopt";
 const KEYS: &[&str] = &["toolpath", "wait", "cancel"];
 
 pub(crate) fn run_regenerate(s: &mut Session, p: &Value) -> Result<Value> {
@@ -117,6 +119,19 @@ pub(crate) fn run_regenerate(s: &mut Session, p: &Value) -> Result<Value> {
     } else {
         reply.running = true;
     }
+    value_of(&reply, cmd)
+}
+
+/// `routing.toolpath.adopt`: adopts the session's finished background regeneration into the
+/// design, without queuing or computing anything — the window's per-frame tick's call, and the
+/// answer for a script that wants the results to land now. A regeneration still under way is
+/// left alone (`running` says so); a cancelled run adopts nothing ([`adopt_finished`]).
+pub(crate) fn run_adopt(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = ADOPT;
+    reject_unknown_fields(p, cmd, &[])?;
+    let mut reply = RegenerateResult::default();
+    adopt_finished(s, &mut reply);
+    reply.running = s.routing_paths.running().is_some_and(|job| !job.finished());
     value_of(&reply, cmd)
 }
 

@@ -1758,6 +1758,11 @@ fn optional_toolpath_key_schema(_: &mut SchemaGenerator) -> Schema {
     })
 }
 
+/// `routing.toolpath.adopt` takes no parameters.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct RegenerateAdoptParams {}
+
 /// One toolpath in `routing.toolpath.regenerate`'s reply.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct RegeneratedToolpath {

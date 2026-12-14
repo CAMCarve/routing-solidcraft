@@ -411,6 +411,7 @@ pub use solidcraft_ui_kit::ribbon;
 #[cfg(test)]
 mod round_pick_tests;
 pub(crate) mod routing_overlay;
+pub(crate) mod routing_tick;
 mod row_rename;
 mod rule_editor;
 #[cfg(test)]
@@ -1036,6 +1037,9 @@ pub struct SolveApp {
     verifying: Option<verify_job::Verifying>,
     /// A Thickness analysis measuring beside the window ([`thickness_job`]).
     pub(crate) thickness_measuring: Option<thickness_job::Measuring>,
+    /// A toolpath regeneration computing beside the window, tracked for its adoption
+    /// ([`routing_tick`]).
+    pub(crate) routing_regenerating: Option<routing_tick::Regenerating>,
     /// A drawing view being drawn on a worker (see [`drawing_jobs`]).
     drawing_job: Option<drawing_jobs::Drawing>,
     /// A drawing being read for the Insert SVG/DXF window, on a worker (see
@@ -1593,6 +1597,7 @@ impl SolveApp {
             host_save_left_dirty: Default::default(),
             verifying: None,
             thickness_measuring: None,
+            routing_regenerating: None,
             drawing_job: None,
             insert_read: None,
             insert_remeasure: None,
@@ -5871,6 +5876,7 @@ impl SolveApp {
         also_export::tick(self, ctx);
         verify_job::tick(self);
         thickness_job::tick(self, ctx);
+        routing_tick::tick(self, ctx);
         timeline::tick_import_checks(self, ctx);
         timeline::tick_open_rebuild(self, ctx);
         timeline::tick_feature_checks(self, ctx);
