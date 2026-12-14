@@ -1,0 +1,56 @@
+{
+  "en": {
+    "cmd.routing_list": "Toolpaths",
+    "routing_panel.every_toolpath_off": "Nothing to write: every toolpath is off.",
+    "routing_panel.no_job_setup": "This design has no Job Setup: set the Job Setup, then export.",
+    "routing_panel.no_selection": "Select a toolpath first.",
+    "routing_panel.no_toolpaths": "This design has no toolpaths to export.",
+    "routing_panel.nothing_to_regenerate": "Nothing to regenerate: every toolpath is up to date.",
+    "routing_panel.total": "Total"
+  },
+  "ar": {
+    "cmd.routing_list": "مسارات التشغيل",
+    "routing_panel.every_toolpath_off": "لا شيء للكتابة: جميع مسارات التشغيل موقفة.",
+    "routing_panel.no_job_setup": "هذا التصميم لا يحتوي على إعداد الوظيفة: عيّن إعداد الوظيفة ثم قم بالتصدير.",
+    "routing_panel.no_selection": "حدّد مسار تشغيل أولاً.",
+    "routing_panel.no_toolpaths": "لا يحتوي هذا التصميم على مسارات تشغيل للتصدير.",
+    "routing_panel.nothing_to_regenerate": "لا شيء لإعادة توليده: جميع مسارات التشغيل محدَّثة.",
+    "routing_panel.total": "المجموع"
+  },
+  "he": {
+    "cmd.routing_list": "נתיבי חיתוך",
+    "routing_panel.every_toolpath_off": "אין מה לכתוב: כל נתיבי החיתוך מושתקים.",
+    "routing_panel.no_job_setup": "לעיצוב אין הגדרת עבודה: הגדר את הגדרת העבודה ואז ייצא.",
+    "routing_panel.no_selection": "בחר נתיב חיתוך תחילה.",
+    "routing_panel.no_toolpaths": "בעיצוב אין נתיבי חיתוך לייצוא.",
+    "routing_panel.nothing_to_regenerate": "אין מה לחדש: כל נתיבי החיתוך מעודכנים.",
+    "routing_panel.total": "סה״כ"
+  },
+  "ja": {
+    "cmd.routing_list": "工具経路",
+    "routing_panel.every_toolpath_off": "書き出すものがありません：すべての工具経路がオフです。",
+    "routing_panel.no_job_setup": "このデザインにはジョブ設定がありません：ジョブ設定を行ってからエクスポートしてください。",
+    "routing_panel.no_selection": "まず工具経路を選択してください。",
+    "routing_panel.no_toolpaths": "このデザインにはエクスポートする工具経路がありません。",
+    "routing_panel.nothing_to_regenerate": "再生成するものがありません：すべての工具経路は最新です。",
+    "routing_panel.total": "合計"
+  },
+  "vi": {
+    "cmd.routing_list": "Đường dao",
+    "routing_panel.every_toolpath_off": "Không có gì để ghi: mọi đường dao đều đã tắt.",
+    "routing_panel.no_job_setup": "Thiết kế này chưa có Cấu hình Job: hãy đặt Cấu hình Job rồi xuất.",
+    "routing_panel.no_selection": "Hãy chọn một đường dao trước.",
+    "routing_panel.no_toolpaths": "Thiết kế này không có đường dao nào để xuất.",
+    "routing_panel.nothing_to_regenerate": "Không có gì để tạo lại: mọi đường dao đều đã mới nhất.",
+    "routing_panel.total": "Tổng"
+  },
+  "zh": {
+    "cmd.routing_list": "刀具路径",
+    "routing_panel.every_toolpath_off": "没有可写入的内容：所有刀具路径均已关闭。",
+    "routing_panel.no_job_setup": "此设计没有作业设置：请先设置作业设置，再导出。",
+    "routing_panel.no_selection": "请先选择一条刀具路径。",
+    "routing_panel.no_toolpaths": "此设计没有可导出的刀具路径。",
+    "routing_panel.nothing_to_regenerate": "没有可重新生成的内容：所有刀具路径均为最新。",
+    "routing_panel.total": "总计"
+  }
+}
