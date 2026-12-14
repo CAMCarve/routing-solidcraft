@@ -94,8 +94,6 @@ struct Gate {
     stale: usize,
     /// The design has a Job Setup: the export has somewhere to put the program.
     job: bool,
-    /// At least one toolpath is on: the export has something to write.
-    enabled_any: bool,
 }
 
 impl Gate {
@@ -110,7 +108,7 @@ impl Gate {
             .iter()
             .filter(|tp| statuses.iter().find(|s| s.id == tp.id.0).is_none_or(|s| matches!(s.state, RowStatus::Stale | RowStatus::NeverComputed)))
             .count();
-        Self { ids, pos, stale, job: routing.setup.job.is_some(), enabled_any: routing.job.toolpaths.iter().any(|tp| tp.enabled) }
+        Self { ids, pos, stale, job: routing.setup.job.is_some() }
     }
 }
 
@@ -142,7 +140,6 @@ fn can(action: Action, g: &Gate) -> (bool, Option<String>) {
         }
         Action::Export if g.ids.is_empty() => (false, Some(tr!("routing_panel.no_toolpaths").to_string())),
         Action::Export if !g.job => (false, Some(tr!("routing_panel.no_job_setup").to_string())),
-        Action::Export if !g.enabled_any => (false, Some(tr!("routing_panel.every_toolpath_off").to_string())),
         Action::Export => (true, None),
     }
 }
@@ -191,15 +188,10 @@ fn act(app: &mut SolveApp, d: &mut ToolpathsPanel, action: Action, g: &Gate) {
             }
         }
         Action::Regenerate => run(app, d, "routing.toolpath.regenerate", json!({})),
+        // The export form asks which toolpaths go and how the files are written; a design it
+        // refuses never opens the window, as the gate above greys the button out.
         Action::Export => {
-            let document = d.document.clone();
-            app.pick_folder("", move |app, path| {
-                if let Some(path) = path
-                    && app.session.document_id == document
-                {
-                    let _ = app.run("routing.export_gcode", json!({"path": path}));
-                }
-            });
+            crate::dialogs_routing_export::open(app);
         }
     }
 }
@@ -610,6 +602,23 @@ mod tests {
             let (enabled, _) = super::can(action, &gate);
             assert!(enabled, "{action:?} can act on the picked row");
         }
+    }
+
+    /// The footer's Export opens the export form over the job's toolpaths, as the File menu's row
+    /// does: which rows go and how the files are written are asked there, not here.
+    #[test]
+    fn export_opens_the_form_over_the_jobs_toolpaths() {
+        let (mut h, sketch) = routed();
+        make_profile(&mut h, sketch, "Cut", 4.0);
+        let mut d = super::ToolpathsPanel::default();
+        let gate = super::Gate::new(&h.app, None);
+        super::act(&mut h.app, &mut d, super::Action::Export, &gate);
+        h.frames(2);
+        let rows = match h.app.dialog.as_ref().map(|d| &d.kind) {
+            Some(crate::dialogs::Kind::RoutingExport(s)) => s.rows.len(),
+            _ => panic!("the Export button opens the export form"),
+        };
+        assert_eq!(rows, 1);
     }
 
     #[test]
