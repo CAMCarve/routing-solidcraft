@@ -201,6 +201,9 @@ pub struct Built {
     pub align_motion: Option<solidcraft_engine::doc::Mat>,
     /// The members of a previewed Frame Member (`dialogs_frame::centrelines`).
     pub centrelines: Vec<crate::dialogs_frame::Centreline>,
+    /// The toolpath a routing dialog's preview computed (`routing_overlay::preview_lines`), with
+    /// its display lines: the view draws them highlighted while the dialog is open.
+    pub routing: Option<(u64, Vec<solidcraft_engine::feature_routing::Segment>)>,
     /// The cable routes of the solved pose; `None` leaves the model's own lines in view.
     pub routes: Option<Vec<(String, Vec<Vec3>)>>,
     /// The model the preview evaluated, with the commands it ran and the design's revision: OK
@@ -391,6 +394,9 @@ pub struct PreviewState {
     pub mirror_decided: Option<u64>,
     /// The members of the previewed Frame Member, for Remove Tube in its dialog.
     pub centrelines: Vec<crate::dialogs_frame::Centreline>,
+    /// The toolpath a routing dialog's preview computed, with its display lines
+    /// ([`Built::routing`]): drawn highlighted by [`crate::routing_overlay::draw`].
+    pub routing: Option<(u64, Vec<solidcraft_engine::feature_routing::Segment>)>,
     /// The sampled lines of a joint preview (including an empty set if none resolve).
     pub routes: Option<Vec<(String, Vec<Vec3>)>>,
     /// Flange corners from the successful preview of the current inputs only.
@@ -621,6 +627,7 @@ impl PreviewState {
         self.mirror_decided = None;
         self.points.clear();
         self.centrelines.clear();
+        self.routing = None;
         self.flange_corners.clear();
         self.sketches.clear();
         self.busy = false;
@@ -747,6 +754,7 @@ impl PreviewState {
                 self.points = b.points;
                 self.set_pose(b.joints);
                 self.centrelines = b.centrelines;
+                self.routing = b.routing;
                 self.flange_corners = if self.error.is_none() { b.flange_corners } else { Vec::new() };
                 self.flange_faces = if self.error.is_none() { b.flange_faces } else { Vec::new() };
                 self.hovered_corner = None;
@@ -800,6 +808,7 @@ impl PreviewState {
                 self.points.clear();
                 self.pose = None;
                 self.centrelines.clear();
+                self.routing = None;
             }
         }
     }
@@ -1624,6 +1633,7 @@ pub(crate) fn compute_whole(s: &Session, cmds: &[(String, Value)], colors: Color
         b.grown = Some(grown.clone());
     }
     b.centrelines = crate::dialogs_frame::centrelines(&p);
+    b.routing = crate::routing_overlay::preview_lines(s, &p, cmds);
     b.placed = combine_freedom(cmds, &p);
     b.align_motion = crate::dialogs_align::world_motion(s, &p, cmds);
     if let Some((command, params)) = cmds.first() {
@@ -1845,6 +1855,7 @@ fn build_copies(before: &ModelState, after: &ModelState, sources: &[String], c: 
         plugin_view: None,
         align_motion: None,
         centrelines: Vec::new(),
+        routing: None,
         routes: None,
         evaluated: None,
     }
@@ -1945,6 +1956,7 @@ fn build_tool(before: &ModelState, after: &ModelState, c: Colors, op: &str) -> B
         plugin_view: None,
         align_motion: None,
         centrelines: Vec::new(),
+        routing: None,
         routes: None,
         evaluated: None,
     }
@@ -2381,6 +2393,7 @@ fn build_scene(
         plugin_view: None,
         align_motion: None,
         centrelines: Vec::new(),
+        routing: None,
         routes: None,
         evaluated: None,
     }
@@ -2986,6 +2999,7 @@ mod tests {
             plugin_view: None,
             align_motion: None,
             centrelines: Vec::new(),
+            routing: None,
             routes: None,
             evaluated: None,
         }
