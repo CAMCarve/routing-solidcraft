@@ -1025,16 +1025,11 @@ pub fn check(h: &mut Harness, e: &Value) -> Result<(), String> {
                 // {"toolpath_state": "up_to_date"}: every toolpath stands in that state; a list:
                 // the states in cutting order, exactly.
                 let list = h.call("engine.execute", json!({"command": "routing.list", "params": {}}))["result"]["toolpaths"].clone();
-                let states: Vec<String> = list
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|tp| tp["state"].as_str().map(str::to_string))
-                    .collect();
+                let states: Vec<String> = list.as_array().into_iter().flatten().filter_map(|tp| tp["state"].as_str().map(str::to_string)).collect();
                 let ok = match v {
                     Value::Array(want) => {
                         let want: Vec<&str> = want.iter().filter_map(Value::as_str).collect();
-                        states.iter().map(String::as_str).eq(want.into_iter())
+                        states.iter().map(String::as_str).eq(want)
                     }
                     w => {
                         let want = w.as_str().unwrap_or_default();
