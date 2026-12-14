@@ -1,0 +1,17 @@
+[
+ {"note": "P5.4: a Photo V-carve from a picture. A checkerboard picture inserted as a canvas, the dialog's picture drop-down taken — the drop-down is the only source (a canvas has no view pick), OK on the engine's defaults, regenerate. The grooves end up to date."},
+ {"call": "ui.set", "params": {"tab": "ROUTING"}},
+ {"call": "engine.execute", "params": {"command": "routing.tool.add", "params": {"name": "V", "kind": "v_bit", "diameter": 6.35, "angle_deg": 60.0}}},
+ {"make_image": "picture.png"},
+ {"call": "engine.execute", "params": {"command": "canvas.insert", "params": {"path": "$DIR/picture.png", "plane": "XY", "name": "Picture", "width": 100, "center": [100, 80]}}},
+ {"start": "routing.toolpath.photo_vcarve"},
+ {"frames": 3},
+ {"click": {"handle": "dialog:routing_2d:canvas"}},
+ {"frames": 3},
+ {"click": {"handle": "dialog:Picture:Picture"}},
+ {"frames": 2},
+ {"widget": "OK"},
+ {"until": {"dialog": null, "toolpaths": 1}},
+ {"call": "engine.execute", "params": {"command": "routing.toolpath.regenerate", "params": {"wait": true}}},
+ {"expect": {"toolpath_state": "up_to_date"}}
+]
