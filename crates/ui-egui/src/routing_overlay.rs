@@ -4,8 +4,10 @@
 //! It reads only what the session has already computed ([`RoutingPaths`]): the result kept for
 //! each toolpath's saved fingerprint. Nothing is computed here, on the window thread; a toolpath
 //! never computed draws nothing until regenerated. What is drawn is built once per design and set
-//! of kept results, and each frame only projects it. A toolpath turned off is not drawn; one whose
-//! design changed since it was computed (stale) is drawn faint, as the result it last had.
+//! of kept results, and each frame only projects it. A toolpath turned off is not drawn; one the
+//! Browser's eye hides is not drawn; one whose design changed since it was computed (stale) is
+//! drawn faint, as the result it last had. The same build answers the Browser's rows with each
+//! toolpath's state ([`statuses`]), so a row and its lines cannot disagree.
 //!
 //! [`RoutingPaths`]: solidcraft_engine::feature_routing::RoutingPaths
 
@@ -31,44 +33,120 @@ pub(crate) struct Drawn {
     pub lines: Vec<Segment>,
 }
 
-/// What one design draws with one set of kept results.
+/// What one toolpath's Browser row says about its state: a word plus a glyph, never colour alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowStatus {
+    /// A regeneration under way holds the toolpath and has not reached it yet. Once the job
+    /// finishes the fingerprint's truth takes over again, kept or not yet adopted (P6.5).
+    Computing,
+    UpToDate,
+    Stale,
+    NeverComputed,
+    NeedsAttention,
+}
+
+/// One toolpath's row state, in the job's cutting order.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ToolpathStatus {
+    pub id: u64,
+    pub state: RowStatus,
+    /// Why it needs attention — a source not found or a measurement refused — for the row's tip.
+    pub why: Option<String>,
+}
+
+/// What one design draws with one set of kept results, and what its rows say. Rebuilt when the
+/// design, the kept results, the running job or the eye changes; `running` is the job's address,
+/// its progress and whether it has finished, so a row flips from computing to its truth as the job
+/// moves, and again when adoption takes it out.
 pub(crate) struct Cache {
     doc: Arc<Document>,
     computations: usize,
+    running: Option<(usize, usize, usize, bool)>,
+    hidden: std::collections::HashSet<u64>,
     drawn: Arc<Vec<Drawn>>,
+    statuses: Arc<Vec<ToolpathStatus>>,
+}
+
+/// The build `app` would cache now: the lines drawn with `hidden` as the eye's hidden set, and
+/// every toolpath's row state.
+fn build(app: &SolveApp, hidden: &std::collections::HashSet<u64>) -> (Vec<Drawn>, Vec<ToolpathStatus>) {
+    let Some(routing) = app.session.doc.routing.as_ref() else { return (Vec::new(), Vec::new()) };
+    let model = app.session.model.state();
+    // A job under way computes its queue in order: a toolpath it holds and has not recorded is
+    // computing; a finished job (adopted or not yet) says nothing, the fingerprints do.
+    let running = app.session.routing_paths.running();
+    let (queued, done): (std::collections::HashSet<_>, std::collections::HashSet<_>) = match &running {
+        Some(job) if !job.finished() => (job.queued().into_iter().collect(), job.results().iter().map(|r| r.id).collect()),
+        _ => (std::collections::HashSet::new(), std::collections::HashSet::new()),
+    };
+    let mut drawn = Vec::new();
+    let mut statuses = Vec::new();
+    for tp in routing.job.toolpaths.iter() {
+        let tp_state = toolpath_state(&app.session.doc, &model, &routing.setup, tp);
+        let (state, why) = match &tp_state {
+            ToolpathState::NeedsAttention(why) => (RowStatus::NeedsAttention, Some(why.clone())),
+            ToolpathState::UpToDate => (RowStatus::UpToDate, None),
+            ToolpathState::Stale => (RowStatus::Stale, None),
+            ToolpathState::NeverComputed => (RowStatus::NeverComputed, None),
+        };
+        let state = if queued.contains(&tp.id) && !done.contains(&tp.id) { RowStatus::Computing } else { state };
+        statuses.push(ToolpathStatus { id: tp.id.0, state, why });
+        if !tp.enabled || hidden.contains(&tp.id.0) {
+            continue;
+        }
+        let Some(inputs) = &tp.inputs else { continue };
+        let Some(ops) = app.session.routing_paths.get(tp.id, inputs) else { continue };
+        let up_to_date = matches!(tp_state, ToolpathState::UpToDate);
+        drawn.push(Drawn { id: tp.id.0, up_to_date, lines: display_lines(&routing.setup, tp, &ops) });
+    }
+    (drawn, statuses)
+}
+
+/// The build now: rebuilt when the design or the kept results change, else the last. `None` when
+/// the design holds no toolpaths.
+fn current(app: &SolveApp) -> Option<Arc<Cache>> {
+    let doc = &app.session.doc;
+    if doc.routing.as_ref().is_none_or(|r| r.job.toolpaths.is_empty()) {
+        return None;
+    }
+    let computations = app.session.routing_paths.computations();
+    let running = app.session.routing_paths.running().as_ref().map(|job| {
+        let (done, total) = job.steps();
+        (Arc::as_ptr(job) as usize, done, total, job.finished())
+    });
+    let hidden = app.toolpath_eye.clone();
+    let Ok(mut cache) = app.viewport.routing_overlay.lock() else {
+        let (drawn, statuses) = build(app, &hidden);
+        return Some(Arc::new(Cache { doc: doc.clone(), computations, running, hidden, drawn: Arc::new(drawn), statuses: Arc::new(statuses) }));
+    };
+    if let Some(c) = cache.as_ref()
+        && Arc::ptr_eq(&c.doc, doc)
+        && c.computations == computations
+        && c.running == running
+        && c.hidden == hidden
+    {
+        return Some(Arc::clone(cache.as_ref().unwrap()));
+    }
+    let (drawn, statuses) = build(app, &hidden);
+    *cache = Some(Arc::new(Cache { doc: doc.clone(), computations, running, hidden, drawn: Arc::new(drawn), statuses: Arc::new(statuses) }));
+    Some(Arc::clone(cache.as_ref().unwrap()))
 }
 
 /// The toolpaths drawn now: built when the design or the kept results change, else the last.
 pub(crate) fn drawn(app: &SolveApp) -> Arc<Vec<Drawn>> {
-    let doc = &app.session.doc;
-    if doc.routing.as_ref().is_none_or(|r| r.job.toolpaths.is_empty()) {
-        return Arc::default();
-    }
-    let computations = app.session.routing_paths.computations();
-    let Ok(mut cache) = app.viewport.routing_overlay.lock() else { return Arc::new(build(app)) };
-    if let Some(c) = cache.as_ref()
-        && Arc::ptr_eq(&c.doc, doc)
-        && c.computations == computations
-    {
-        return c.drawn.clone();
-    }
-    let drawn = Arc::new(build(app));
-    *cache = Some(Cache { doc: doc.clone(), computations, drawn: drawn.clone() });
-    drawn
+    current(app).map_or_else(|| Arc::default(), |c| c.drawn.clone())
 }
 
-/// Every toolpath that is on and has a kept result for its saved fingerprint, in cutting order.
-fn build(app: &SolveApp) -> Vec<Drawn> {
-    let Some(routing) = app.session.doc.routing.as_ref() else { return Vec::new() };
-    let state = app.session.model.state();
-    let mut out = Vec::new();
-    for tp in routing.job.toolpaths.iter().filter(|t| t.enabled) {
-        let Some(inputs) = &tp.inputs else { continue };
-        let Some(ops) = app.session.routing_paths.get(tp.id, inputs) else { continue };
-        let up_to_date = matches!(toolpath_state(&app.session.doc, &state, &routing.setup, tp), ToolpathState::UpToDate);
-        out.push(Drawn { id: tp.id.0, up_to_date, lines: display_lines(&routing.setup, tp, &ops) });
-    }
-    out
+/// What the Browser's toolpath rows say now: one entry per toolpath, in cutting order.
+pub(crate) fn statuses(app: &SolveApp) -> Arc<Vec<ToolpathStatus>> {
+    current(app).map_or_else(|| Arc::default(), |c| c.statuses.clone())
+}
+
+/// The lines `app` draws with `hidden` as the eye's hidden set: the filter the Browser's eyes
+/// drive, taken as a parameter so a test drives it without the session's own state.
+#[cfg(test)]
+pub(crate) fn drawn_for(app: &SolveApp, hidden: &std::collections::HashSet<u64>) -> Vec<Drawn> {
+    build(app, hidden).0
 }
 
 /// The toolpath lines a routing dialog's live preview computed: the `routing.toolpath.paths`
