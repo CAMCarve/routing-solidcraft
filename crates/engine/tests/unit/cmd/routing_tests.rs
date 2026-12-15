@@ -1044,8 +1044,7 @@ fn profile_toolpath_measures_the_cut_through_paths() {
 fn laser_profile_toolpath_computes_through_paths() {
     let (mut s, sketch) = routed_session();
     run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1, "feed": 300.0, "passes": 2}));
-    let created =
-        run(&mut s, "routing.toolpath.laser_profile", json!({"tool": "Diode", "sources": all_profiles(sketch), "bridges": 0}));
+    let created = run(&mut s, "routing.toolpath.laser_profile", json!({"tool": "Diode", "sources": all_profiles(sketch), "bridges": 0}));
     assert_eq!(created["toolpath"]["name"], "Laser Profile 1", "the name not given: the next free one");
     assert_eq!(created["toolpath"]["kind"]["type"], "laser_profile");
     assert_eq!(created["toolpath"]["state"], "never_computed");
