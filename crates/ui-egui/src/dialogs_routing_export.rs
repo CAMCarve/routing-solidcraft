@@ -17,7 +17,6 @@
 
 use serde_json::{Value, json};
 use solidcraft_engine::doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_state};
-use solidcraft_ui_text::tr;
 
 use crate::SolveApp;
 use crate::dialogs::Kind;
@@ -135,9 +134,9 @@ pub fn rows(host: &mut impl ToolBody, s: &mut RoutingExport) {
         let note = solidcraft_ui_text::format("routing_export.off_not_listed", &[("count", &s.off.to_string())]);
         host.show([Field::hint("dialog:routing_export:off", &note).target("dialog:routing_export:off")]);
     }
-    let options = [tr("routing_export.split_toolpath"), tr("routing_export.split_tool"), tr("routing_export.split_job")];
-    host.show([Field::choice("dialog:routing_export:split", tr("routing_export.split"), &mut s.split, &options)]);
-    host.show([Field::toggle("dialog:routing_export:numbered", tr("routing_export.numbered"), &mut s.numbered)]);
+    let options = [tr!("routing_export.split_toolpath"), tr!("routing_export.split_tool"), tr!("routing_export.split_job")];
+    host.show([Field::choice("dialog:routing_export:split", tr!("routing_export.split"), &mut s.split, &options)]);
+    host.show([Field::toggle("dialog:routing_export:numbered", tr!("routing_export.numbered"), &mut s.numbered)]);
 }
 
 /// OK: ask where to write, then export the ticked toolpaths ([`start`]). A design without a job,
@@ -146,10 +145,10 @@ pub fn rows(host: &mut impl ToolBody, s: &mut RoutingExport) {
 pub fn run(app: &mut SolveApp, f: &RoutingExport) -> Result<(), String> {
     let job = app.session.doc.routing.as_ref().is_some_and(|r| r.setup.job.is_some());
     if !job {
-        return Err(tr("routing_panel.no_job_setup").to_string());
+        return Err(tr!("routing_panel.no_job_setup").to_string());
     }
     if !f.rows.iter().any(|r| r.checked) {
-        return Err(tr("routing_export.none_selected").to_string());
+        return Err(tr!("routing_export.none_selected").to_string());
     }
     let form = f.clone();
     let document = app.session.document_id.clone();
@@ -192,7 +191,7 @@ pub(crate) fn start(app: &mut SolveApp, form: RoutingExport, path: String) {
     match app.run("routing.toolpath.regenerate", json!({})) {
         Ok(reply) => {
             app.routing_export_pending = Some(Pending { form, path, session: app.session.uid, retried: false });
-            app.set_localized_status(tr("routing_export.computing").to_string(), false);
+            app.set_localized_status(tr!("routing_export.computing").to_string(), false);
             // Nothing started (every missing toolpath needs attention): settle it now.
             if reply["running"] != true {
                 resume(app, Some(&reply));
@@ -214,7 +213,7 @@ pub(crate) fn resume(app: &mut SolveApp, reply: Option<&Value>) {
         return;
     }
     if reply.is_some_and(|r| r["cancelled"] == true) {
-        app.set_localized_status(tr("routing_export.stopped").to_string(), true);
+        app.set_localized_status(tr!("routing_export.stopped").to_string(), true);
         return;
     }
     let mut left = unready(app, &ticked(&p.form));
@@ -355,7 +354,7 @@ mod tests {
         make_profile(&mut h, sketch, "Cut", 4.0);
         let row = export_row(&h);
         assert!(row.enabled, "the row offers once the job has a toolpath");
-        assert_eq!(row.label, format!("{}…", solidcraft_ui_text::tr("file_menu.export_gcode")));
+        assert_eq!(row.label, format!("{}…", tr!("file_menu.export_gcode")));
         crate::toolbar::run_file_row(&mut h.app, "export_gcode");
         h.frames(3);
         let s = form(&h);
@@ -534,7 +533,7 @@ mod tests {
         assert!(crate::routing_tick::cancel(&mut h.app), "the regeneration is under way");
         settle_export(&mut h);
         assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0, "nothing written");
-        assert!(statuses(&h).iter().any(|m| m == tr("routing_export.stopped")), "{:?}", statuses(&h));
+        assert!(statuses(&h).iter().any(|m| m == tr!("routing_export.stopped")), "{:?}", statuses(&h));
     }
 
     /// A toolpath that is off is not listed (the engine would refuse it): the line under the rows
@@ -568,6 +567,6 @@ mod tests {
         // A picker that would hang the test if it were ever reached.
         h.app.services.pick_folder = Some(Box::new(|_: &str| Box::pin(std::future::pending())));
         let err = run(&mut h.app, &s).unwrap_err();
-        assert_eq!(err, tr("routing_export.none_selected"));
+        assert_eq!(err, tr!("routing_export.none_selected"));
     }
 }

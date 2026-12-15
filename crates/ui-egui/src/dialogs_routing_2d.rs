@@ -925,7 +925,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     let clear_labels: Vec<&str> = clear_opts
         .as_ref()
         .map(|opts| {
-            std::iter::once(tr("routing.vcarve.none"))
+            std::iter::once(tr!("routing.vcarve.none"))
                 .chain(kept_clear_label.iter().map(String::as_str))
                 .chain(opts.iter().map(|o| o.label.as_str()))
                 .collect()
@@ -937,7 +937,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     let canvas_opts = matches!(def.source, Source::Body | Source::Canvas).then(|| canvas_options(app));
     let canvas_labels: Vec<&str> = canvas_opts
         .as_ref()
-        .map(|opts| std::iter::once(tr("routing.vcarve.none")).chain(opts.iter().map(|(_, name)| name.as_str())).collect())
+        .map(|opts| std::iter::once(tr!("routing.vcarve.none")).chain(opts.iter().map(|(_, name)| name.as_str())).collect())
         .unwrap_or_default();
     // Which rows show, and each row's choice labels and target, worked out before the loop:
     // `shown` reads the slots the loop borrows, and a field's labels and target must outlive it.
@@ -945,7 +945,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     let row_choices: Vec<Vec<&str>> = flat_rows(def)
         .map(|r| match r.input {
             Input::Choice(o) => o.iter().map(|(_, key)| tr(*key)).collect(),
-            Input::Side => vec![tr("routing.2d.side_one"), tr("routing.2d.side_two")],
+            Input::Side => vec![tr!("routing.2d.side_one"), tr!("routing.2d.side_two")],
             _ => Vec::new(),
         })
         .collect();
@@ -989,25 +989,26 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
         no_tool = tr!("routing.2d.no_tool", kinds = tool_kind_names(def.accepts()).as_str());
         fields.push(Field::hint("routing_2d_no_tool", &no_tool).target("dialog:routing_2d:tool"));
     } else {
-        fields.push(Field::choice("tool", tr("routing.2d.tool"), &mut s.tool, &labels).target("dialog:routing_2d:tool"));
+        fields.push(Field::choice("tool", tr!("routing.2d.tool"), &mut s.tool, &labels).target("dialog:routing_2d:tool"));
     }
     if def.clear {
-        fields.push(Field::choice("clear_tool", tr("routing.vcarve.clear_tool"), &mut s.clear, &clear_labels).target("dialog:routing_2d:clear_tool"));
+        fields
+            .push(Field::choice("clear_tool", tr!("routing.vcarve.clear_tool"), &mut s.clear, &clear_labels).target("dialog:routing_2d:clear_tool"));
     }
     if canvas_opts.is_some() {
-        fields.push(Field::choice("canvas", tr("routing.3d.picture"), &mut s.canvas, &canvas_labels).target("dialog:routing_2d:canvas"));
+        fields.push(Field::choice("canvas", tr!("routing.3d.picture"), &mut s.canvas, &canvas_labels).target("dialog:routing_2d:canvas"));
     }
     if def.preview_toggle {
         // The 3D kinds compute nothing until this is on: their computes are slow, and the dialog
         // opens without previewing.
-        fields.push(Field::toggle("preview", tr("routing.3d.preview"), &mut s.preview).target("dialog:routing_2d:preview"));
+        fields.push(Field::toggle("preview", tr!("routing.3d.preview"), &mut s.preview).target("dialog:routing_2d:preview"));
     }
     for (sec, children) in def.sections.iter().zip(buckets) {
         if !children.is_empty() {
             fields.push(Field::section(sec.id, tr(sec.label), true, children));
         }
     }
-    fields.push(Field::text("name", tr("routing.2d.name"), &mut s.name, "").target("dialog:routing_2d:name"));
+    fields.push(Field::text("name", tr!("routing.2d.name"), &mut s.name, "").target("dialog:routing_2d:name"));
     host.show(fields);
 }
 
