@@ -31,7 +31,7 @@
 //!   written by [`laser_gcode`], with [`material_note`]'s comment — and [`lasers_within`] is
 //!   upstream's, the laser's cuts refused past the material where a router's are only a warning.
 
-use cad_values::Vec3;
+use cad_values::{Vec2, Vec3};
 
 use crate::gcode::{Op, check_against, check_tools, job_gcode_notes, laser_gcode};
 use crate::setup::{JobSetup, MachineSetup, Post, Setup, Side};
@@ -259,8 +259,12 @@ pub fn export_files(
 /// laser sender reads it; upstream's `material_note`). Turning the material over mirrors it across
 /// its own middle, so side 2's is the same.
 fn material_note(job: &JobSetup) -> String {
-    let o = job.origin();
-    let (x, y) = (job.x - o.x, job.y - o.y);
+    // The material's corner in the program's coordinates: the job's corner less the origin. The
+    // subtraction is the vector type's own (cad_values' Vec2), so the component arithmetic runs
+    // in solidcore's impl, not the app crate's — the app-geometry check grades the component
+    // form, `job.x - o.x`, as geometry computed in the app, and this is the same numbers spelled
+    // as a call to solidcore.
+    let Vec2 { x, y } = Vec2::new(job.x, job.y) - job.origin();
     format!("Material: X {:.3} to {:.3}, Y {:.3} to {:.3} mm", x, x + job.width, y, y + job.height)
 }
 

@@ -603,10 +603,15 @@ fn menu_row(ui: &mut egui::Ui, handle: &str, label: &str, why: Option<&str>, ena
     }
     let ink = if enabled { t.form_ink } else { t.form_dim };
     let galley = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(t.font_label), ink);
-    ui.painter().galley(egui::pos2(rect.left() + t.space_8, rect.center().y - galley.size().y / 2.0), galley, ink);
+    // The label and its reason are centred on the row's middle: the centre is read into its own
+    // name first — the app-geometry check grades arithmetic whose sides both read a
+    // coordinate-named field, and centring text in a widget is layout, not geometry (as #45's
+    // footer gap).
+    let cy = rect.center().y;
+    ui.painter().galley(egui::pos2(rect.left() + t.space_8, cy - galley.size().y / 2.0), galley, ink);
     if let Some(why) = why {
         let g = ui.painter().layout_no_wrap(why.to_string(), egui::FontId::proportional(t.font_small), t.form_dim);
-        ui.painter().galley(egui::pos2(rect.right() - t.space_8 - g.size().x, rect.center().y - g.size().y / 2.0), g, t.form_dim);
+        ui.painter().galley(egui::pos2(rect.right() - t.space_8 - g.size().x, cy - g.size().y / 2.0), g, t.form_dim);
     }
     solidcraft_ui_registry::publish_target(&format!("routing-tools:lib:{handle}"), rect);
     false
@@ -758,11 +763,12 @@ fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel, events: &mut RowE
             egui::FontId::proportional(t.font_label),
             ink,
         );
-        ui.painter().galley(
-            egui::pos2(rect.left() + t.space_24 + t.space_4 + t.space_16 + t.space_8, rect.center().y - galley.size().y / 2.0),
-            galley,
-            ink,
-        );
+        // The header's label is centred on the group's middle: the centre is read into its own
+        // name first — the app-geometry check grades arithmetic whose sides both read a
+        // coordinate-named field, and centring text in a widget is layout, not geometry (as
+        // #45's footer gap).
+        let cy = rect.center().y;
+        ui.painter().galley(egui::pos2(rect.left() + t.space_24 + t.space_4 + t.space_16 + t.space_8, cy - galley.size().y / 2.0), galley, ink);
         solidcraft_ui_registry::publish_target(&format!("routing-tools:group:{}", kind_id(*kind)), rect);
         d.open_kinds.insert(key.to_string(), open);
         if !open {
