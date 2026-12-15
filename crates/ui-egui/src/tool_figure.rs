@@ -1,0 +1,210 @@
+//! The Edit Tool form's live 2-D profile: the tool's silhouette drawn from the geometry fields as
+//! they stand, with its diameter and flute length called out. It redraws every frame, so typing a
+//! sharper angle or a longer flute is seen at once. Nothing is computed from the design: the spec is
+//! the form's own values, in the tool's units.
+
+use cad_geom::det::DetMath;
+use solidcraft_engine::feature_routing::ToolKind;
+use solidcraft_theme::Tokens;
+
+use crate::routing_shared::number;
+
+/// What the figure draws: the kind and the geometry fields as the form holds them.
+#[derive(Clone, Copy, Debug)]
+pub struct Spec {
+    pub kind: ToolKind,
+    /// Cutting diameter, in the tool's units (a V-bit: its widest; a tapered ball nose: where the
+    /// taper ends).
+    pub diameter: f64,
+    pub angle_deg: f64,
+    pub tip_diameter: f64,
+    pub tip_radius: f64,
+    pub corner_radius: f64,
+    /// Cutting length; 0 when not known, and the figure draws a schematic body instead.
+    pub flute_length: f64,
+    /// The unit label the form's length fields show ("mm" or "in"), for the callouts.
+    pub unit: &'static str,
+    /// The places a length shows, the app's preference.
+    pub decimals: u8,
+}
+
+/// The figure's room: wide enough for the callouts beside the tool, tall enough for the shank.
+const WIDTH: f32 = 230.0;
+const HEIGHT: f32 = 210.0;
+
+/// Draw the profile in a band of `ui`'s width and the figure's own height, centred.
+pub fn show(ui: &mut egui::Ui, spec: &Spec) {
+    let t = Tokens::get();
+    let width = ui.available_width().min(WIDTH);
+    let (response, painter) = ui.allocate_painter(egui::vec2(width, HEIGHT), egui::Sense::hover());
+    let rect = response.rect;
+    solidcraft_ui_registry::publish_rect("dialog:routing_tool:figure", rect);
+    // The drawing space: the tool stands on a baseline near the bottom, its axis at the centre.
+    let axis = rect.center().x;
+    let baseline = rect.bottom() - 34.0;
+    let top = rect.top() + 10.0;
+    // The tool's own size in drawing units: the shank takes part of the top, the body the rest.
+    let diameter = (spec.diameter as f32).max(0.001);
+    let body_mm = if spec.flute_length > 0.0 { spec.flute_length as f32 } else { diameter * 3.0 };
+    let shank_mm = (body_mm * 0.35).max(4.0);
+    let total_mm = body_mm + shank_mm;
+    // Fit: the widest part is the diameter (the shank is narrower), the height the total.
+    let scale = ((rect.width() * 0.40) / diameter).min((baseline - top) / total_mm);
+    let body_w = diameter * scale;
+    let body_h = body_mm * scale;
+    let shank_w = (diameter * 0.625) * scale;
+    let shank_h = shank_mm * scale;
+    let body_top = baseline - body_h;
+    let shank_top = body_top - shank_h;
+    // The centre line, dashed, above and below the tool.
+    painter.extend(crate::ui_kit::dashed_line(
+        &[egui::pos2(axis, top - 4.0), egui::pos2(axis, baseline + 8.0)],
+        rect,
+        egui::Stroke::new(1.0, t.dialog_rule),
+        2.0,
+        4.0,
+    ));
+    let fill = t.control_fill;
+    let ink = t.form_ink;
+    // The shank.
+    let shank = egui::Rect::from_min_max(egui::pos2(axis - shank_w / 2.0, shank_top), egui::pos2(axis + shank_w / 2.0, body_top));
+    painter.rect(shank, t.radius_sm as f32, fill, egui::Stroke::new(1.5, ink), egui::StrokeKind::Inside);
+    // The body, per kind: a straight-sided cutter with its tip, or the laser's nozzle and beam.
+    match spec.kind {
+        ToolKind::EndMill => {
+            let body = egui::Rect::from_min_max(egui::pos2(axis - body_w / 2.0, body_top), egui::pos2(axis + body_w / 2.0, baseline));
+            painter.rect(body, t.radius_sm as f32, fill, egui::Stroke::new(1.5, ink), egui::StrokeKind::Inside);
+            flutes(&painter, axis, body_top, baseline, body_w, ink);
+        }
+        ToolKind::BallNose => {
+            let r = body_w / 2.0;
+            let straight = (body_h - r).max(0.0);
+            let centre = egui::pos2(axis, body_top + straight);
+            let mut path = vec2_path(axis - r, body_top);
+            path.push(egui::pos2(axis + r, body_top));
+            path.push(egui::pos2(axis + r, centre.y));
+            // The ball's half circle, from the right side round to the left.
+            for i in 1..=16 {
+                let a = std::f32::consts::PI * i as f32 / 16.0;
+                path.push(centre + egui::vec2(r * a.det_cos(), r * a.det_sin()));
+            }
+            path.push(egui::pos2(axis - r, body_top));
+            painter.add(egui::Shape::convex_polygon(path, fill, egui::Stroke::new(1.5, ink)));
+            flutes(&painter, axis, body_top, centre.y, body_w, ink);
+        }
+        ToolKind::BullNose => {
+            let r = (spec.corner_radius as f32 * scale).min(body_w / 2.0).min(body_h / 2.0);
+            let mut path = vec2_path(axis - body_w / 2.0, body_top);
+            path.push(egui::pos2(axis + body_w / 2.0, body_top));
+            path.push(egui::pos2(axis + body_w / 2.0, baseline - r));
+            path.push(egui::pos2(axis + body_w / 2.0 - r, baseline));
+            path.push(egui::pos2(axis - body_w / 2.0 + r, baseline));
+            path.push(egui::pos2(axis - body_w / 2.0, baseline - r));
+            painter.add(egui::Shape::convex_polygon(path, fill, egui::Stroke::new(1.5, ink)));
+            flutes(&painter, axis, body_top, baseline - r, body_w, ink);
+        }
+        ToolKind::TaperedBallNose => {
+            // The taper ends where the diameter is; the ball tip hangs below it at `tip_radius`.
+            let tip_r = (spec.tip_radius as f32 * scale).max(1.5);
+            let taper_h = (body_h - tip_r * 2.0).max(2.0);
+            let centre = egui::pos2(axis, body_top + taper_h + tip_r);
+            let mut path = vec2_path(axis - body_w / 2.0, body_top);
+            path.push(egui::pos2(axis + body_w / 2.0, body_top));
+            path.push(egui::pos2(axis + tip_r, body_top + taper_h));
+            for i in 1..=16 {
+                let a = std::f32::consts::PI * i as f32 / 16.0;
+                path.push(centre + egui::vec2(tip_r * a.det_cos(), tip_r * a.det_sin()));
+            }
+            path.push(egui::pos2(axis - tip_r, body_top + taper_h));
+            painter.add(egui::Shape::convex_polygon(path, fill, egui::Stroke::new(1.5, ink)));
+        }
+        ToolKind::VBit => {
+            // The angle opens the flanks from the widest point down to the flat tip (a point when
+            // the tip diameter is 0).
+            let tip = (spec.tip_diameter as f32 * scale).min(body_w);
+            let half_angle = (spec.angle_deg as f32).to_radians() / 2.0;
+            // The flank runs from the widest point down to the tip: the drop is the radial
+            // difference over the tangent of the half angle — a 90° bit's drop is its radius,
+            // tan 45° being 1. (Dividing by the half angle's radians instead drew the point 27%
+            // too deep at 90°; the drill below has always run the tangent.)
+            let drop = (((body_w - tip) / 2.0) / half_angle.det_tan()).min(body_h);
+            let mut path = vec2_path(axis - body_w / 2.0, body_top);
+            path.push(egui::pos2(axis + body_w / 2.0, body_top));
+            path.push(egui::pos2(axis + tip / 2.0, body_top + drop));
+            path.push(egui::pos2(axis - tip / 2.0, body_top + drop));
+            painter.add(egui::Shape::convex_polygon(path, fill, egui::Stroke::new(1.5, ink)));
+        }
+        ToolKind::Drill => {
+            // The body, then the point: two flanks meeting at the centre.
+            let point_h = (body_w / 2.0 / (118.0f32.to_radians() / 2.0).det_tan()).min(body_h * 0.4);
+            let mut path = vec2_path(axis - body_w / 2.0, body_top);
+            path.push(egui::pos2(axis + body_w / 2.0, body_top));
+            path.push(egui::pos2(axis + body_w / 2.0, baseline - point_h));
+            path.push(egui::pos2(axis, baseline));
+            path.push(egui::pos2(axis - body_w / 2.0, baseline - point_h));
+            painter.add(egui::Shape::convex_polygon(path, fill, egui::Stroke::new(1.5, ink)));
+            flutes(&painter, axis, body_top, baseline - point_h, body_w, ink);
+        }
+        ToolKind::ThreadMill => {
+            // The body, with a thread's notches stroked down each flank.
+            let body = egui::Rect::from_min_max(egui::pos2(axis - body_w / 2.0, body_top), egui::pos2(axis + body_w / 2.0, baseline));
+            painter.rect(body, t.radius_sm as f32, fill, egui::Stroke::new(1.5, ink), egui::StrokeKind::Inside);
+            let notches = 4;
+            let stroke = egui::Stroke::new(1.0, ink);
+            for i in 0..notches {
+                let y = body_top + body_h * (i + 1) as f32 / (notches + 1) as f32;
+                painter.line_segment([egui::pos2(axis + body_w / 2.0, y - 2.5), egui::pos2(axis + body_w / 2.0 - 3.5, y)], stroke);
+                painter.line_segment([egui::pos2(axis + body_w / 2.0 - 3.5, y), egui::pos2(axis + body_w / 2.0, y + 2.5)], stroke);
+                painter.line_segment([egui::pos2(axis - body_w / 2.0, y - 2.5), egui::pos2(axis - body_w / 2.0 + 3.5, y)], stroke);
+                painter.line_segment([egui::pos2(axis - body_w / 2.0 + 3.5, y), egui::pos2(axis - body_w / 2.0, y + 2.5)], stroke);
+            }
+        }
+        ToolKind::Laser => {
+            // The nozzle, the beam down to the work, and the work's surface.
+            let nozzle_w = diameter * 0.8 * scale;
+            let nozzle = egui::Rect::from_min_max(egui::pos2(axis - nozzle_w / 2.0, shank_top), egui::pos2(axis + nozzle_w / 2.0, body_top));
+            painter.rect(nozzle, t.radius_sm as f32, fill, egui::Stroke::new(1.5, ink), egui::StrokeKind::Inside);
+            painter.line_segment([egui::pos2(axis, body_top + 2.0), egui::pos2(axis, baseline - 6.0)], egui::Stroke::new(3.0, t.accent));
+            let work = egui::Rect::from_min_max(egui::pos2(axis - body_w, baseline - 6.0), egui::pos2(axis + body_w, baseline));
+            painter.rect_filled(work, 1.0, t.form_dim);
+        }
+    }
+    // The diameter callout under the tool: a rule with end ticks and the value.
+    let y = baseline + 14.0;
+    painter.line_segment([egui::pos2(axis - body_w / 2.0, y), egui::pos2(axis + body_w / 2.0, y)], egui::Stroke::new(1.0, t.form_dim));
+    painter.line_segment([egui::pos2(axis - body_w / 2.0, y - 4.0), egui::pos2(axis - body_w / 2.0, y + 4.0)], egui::Stroke::new(1.0, t.form_dim));
+    painter.line_segment([egui::pos2(axis + body_w / 2.0, y - 4.0), egui::pos2(axis + body_w / 2.0, y + 4.0)], egui::Stroke::new(1.0, t.form_dim));
+    let galley = painter.layout_no_wrap(
+        format!("Ø {} {}", number(spec.diameter, spec.decimals), spec.unit),
+        egui::FontId::monospace(t.font_small),
+        t.form_dim,
+    );
+    painter.galley(egui::pos2(axis - galley.size().x / 2.0, y + 6.0), galley, t.form_dim);
+    // The flute length beside the body, in the catalogue's word for it.
+    if spec.flute_length > 0.0 {
+        let x = axis + body_w / 2.0 + 12.0;
+        painter.line_segment([egui::pos2(x, body_top), egui::pos2(x, baseline)], egui::Stroke::new(1.0, t.form_dim));
+        let length = number(spec.flute_length, spec.decimals);
+        let galley = painter.layout_no_wrap(
+            tr!("routing_tools_panel.flute", length = &length),
+            egui::FontId::monospace(t.font_small),
+            t.form_dim,
+        );
+        painter.galley(egui::pos2(x + 6.0, (body_top + baseline) / 2.0 - galley.size().y / 2.0), galley, t.form_dim);
+    }
+}
+
+/// The two flute lines down an end mill's body.
+fn flutes(painter: &egui::Painter, axis: f32, top: f32, bottom: f32, body_w: f32, ink: egui::Color32) {
+    if body_w < 10.0 {
+        return;
+    }
+    let stroke = egui::Stroke::new(1.0, ink);
+    for dx in [-body_w / 4.0, body_w / 4.0] {
+        painter.line_segment([egui::pos2(axis + dx, top + 3.0), egui::pos2(axis + dx, bottom - 2.0)], stroke);
+    }
+}
+
+fn vec2_path(left: f32, top: f32) -> Vec<egui::Pos2> {
+    vec![egui::pos2(left, top)]
+}

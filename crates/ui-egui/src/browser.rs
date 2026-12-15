@@ -3742,6 +3742,22 @@ pub fn toolpath_items(app: &SolveApp, id: u64) -> Vec<Item> {
     ]
 }
 
+/// The menu of a tool in the Tool Database panel: the engine's own commands, each in the design's
+/// undo. Edit and Delete go through the panel (`ui.toolEdit`, `ui.toolDelete`); Copy runs the engine
+/// directly and the panel's pick follows the copy.
+pub fn tool_items(app: &SolveApp, id: &str) -> Vec<Item> {
+    let Some(routing) = app.session.doc.routing.as_ref() else { return Vec::new() };
+    if !routing.tools.tools.iter().any(|t| t.id == id) {
+        return Vec::new();
+    }
+    vec![
+        Item::action("ui.toolEdit", "Edit", "edit").with(json!({ "tool": id })),
+        Item::action("ui.toolCopy", "Copy", "copy").with(json!({ "tool": id })),
+        Item::sep(),
+        Item::action("ui.toolDelete", "Delete", "delete").with(json!({ "tool": id })),
+    ]
+}
+
 /// The menu of a point cloud.
 pub fn point_cloud_items(app: &SolveApp, id: u64) -> Vec<Item> {
     point_clouds::items(app, id)

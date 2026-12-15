@@ -143,6 +143,10 @@ impl ToolBody for DesktopToolBody<'_> {
         crate::tool_form::shaft_figure::show(self.ui, target, preview, view, look);
     }
 
+    fn tool_figure(&mut self, spec: &crate::tool_figure::Spec) {
+        crate::tool_figure::show(self.ui, spec);
+    }
+
     fn end_plate_ends(&mut self, labels: [&str; 2], enabled: [bool; 2]) -> [bool; 2] {
         crate::end_plate_canvas::ends_buttons(self.ui, labels, enabled)
     }
@@ -248,6 +252,10 @@ impl ToolBody for egui::Ui {
         look: &crate::tool_form::shaft_figure::Look<'_>,
     ) {
         crate::tool_form::shaft_figure::show(self, target, preview, view, look);
+    }
+
+    fn tool_figure(&mut self, spec: &crate::tool_figure::Spec) {
+        crate::tool_figure::show(self, spec);
     }
 
     fn font_families(&self) -> Option<Arc<Vec<String>>> {
