@@ -768,10 +768,7 @@ mod tests {
     fn fresh_names_walk_past_the_designs_tools() {
         let snap = ToolSnapshot {
             library: None,
-            tools: vec![
-                LibTool { name: "New tool".into(), ..LibTool::default() },
-                LibTool { name: "new tool 2".into(), ..LibTool::default() },
-            ],
+            tools: vec![LibTool { name: "New tool".into(), ..LibTool::default() }, LibTool { name: "new tool 2".into(), ..LibTool::default() }],
         };
         assert_eq!(snap.fresh_name("New tool"), "New tool 3", "any case, past both taken names");
         assert_eq!(snap.fresh_name("V bit"), "V bit", "a name the design does not hold");

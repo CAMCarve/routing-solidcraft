@@ -289,8 +289,7 @@ pub fn rows(host: &mut impl ToolBody, s: &mut EditTool) {
     // end mill; in edit mode the tool's own kind, shown read-only — the figure above draws from
     // `s.kind`, which the pick below updates for the next frame.
     let kinds = crate::routing_tools_panel::KINDS;
-    let labels: Vec<String> =
-        kinds.iter().map(|k| solidcraft_ui_text::tr_by_id(crate::routing_tools_panel::kind_key(*k)).to_string()).collect();
+    let labels: Vec<String> = kinds.iter().map(|k| solidcraft_ui_text::tr_by_id(crate::routing_tools_panel::kind_key(*k)).to_string()).collect();
     let options: Vec<&str> = labels.iter().map(String::as_str).collect();
     let mut pick = kinds.iter().position(|k| *k == s.kind).unwrap_or(0);
     let kind_field = if s.creating {
