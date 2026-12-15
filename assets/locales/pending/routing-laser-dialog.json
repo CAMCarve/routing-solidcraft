@@ -1,0 +1,74 @@
+{
+  "en": {
+    "cmd.routing.toolpath.laser_profile": "Laser Profile (experimental)",
+    "routing.laser.bridge_avoid_corners": "Avoid corners",
+    "routing.laser.bridge_count": "Bridges per shape",
+    "routing.laser.bridge_length": "Bridge length",
+    "routing.laser.bridge_spacing": "Bridge spacing",
+    "routing.laser.bridge_spacing_help": "One bridge every this far along each shape; 0 uses the bridges-per-shape count above.",
+    "routing.laser.bridges": "Bridges",
+    "routing.laser.each_pass": "Each pass over every shape",
+    "routing.laser.each_shape": "Every pass on one shape",
+    "routing.laser.order": "Pass order"
+  },
+  "ar": {
+    "cmd.routing.toolpath.laser_profile": "قطع محيطي بالليزر (تجريبي)",
+    "routing.laser.bridge_avoid_corners": "تجنب الزوايا",
+    "routing.laser.bridge_count": "عدد الجسور لكل شكل",
+    "routing.laser.bridge_length": "طول الجسر",
+    "routing.laser.bridge_spacing": "مسافة الجسور",
+    "routing.laser.bridge_spacing_help": "جسر واحد كل هذه المسافة على طول كل شكل؛ الصفر يستخدم عدد الجسور لكل شكل أعلاه.",
+    "routing.laser.bridges": "الجسور",
+    "routing.laser.each_pass": "مرور على كل الأشكال",
+    "routing.laser.each_shape": "كل المرورات على شكل واحد",
+    "routing.laser.order": "ترتيب المرور"
+  },
+  "he": {
+    "cmd.routing.toolpath.laser_profile": "חיתוך היקפי בלייזר (ניסיוני)",
+    "routing.laser.bridge_avoid_corners": "הימנעות מפינות",
+    "routing.laser.bridge_count": "גשרים לכל צורה",
+    "routing.laser.bridge_length": "אורך גשר",
+    "routing.laser.bridge_spacing": "מרווח גשרים",
+    "routing.laser.bridge_spacing_help": "גשר אחד בכל מרחק זה לאורך כל צורה; 0 משתמש במספר הגשרים לכל צורה שלמעלה.",
+    "routing.laser.bridges": "גשרים",
+    "routing.laser.each_pass": "מעבר על כל הצורות",
+    "routing.laser.each_shape": "כל המעברים על צורה אחת",
+    "routing.laser.order": "סדר המעברים"
+  },
+  "ja": {
+    "cmd.routing.toolpath.laser_profile": "レーザー輪郭切削 (試験的)",
+    "routing.laser.bridge_avoid_corners": "角を避ける",
+    "routing.laser.bridge_count": "形状ごとのブリッジ数",
+    "routing.laser.bridge_length": "ブリッジ長",
+    "routing.laser.bridge_spacing": "ブリッジ間隔",
+    "routing.laser.bridge_spacing_help": "各形状にこの間隔ごとにブリッジを1つ置きます; 0 は上の形状ごとのブリッジ数を使います。",
+    "routing.laser.bridges": "ブリッジ",
+    "routing.laser.each_pass": "1回ずつ全形状を切削",
+    "routing.laser.each_shape": "全回を1形状ずつ切削",
+    "routing.laser.order": "切削順"
+  },
+  "vi": {
+    "cmd.routing.toolpath.laser_profile": "Cắt biên dạng laser (thử nghiệm)",
+    "routing.laser.bridge_avoid_corners": "Tránh góc",
+    "routing.laser.bridge_count": "Số cầu trên mỗi hình",
+    "routing.laser.bridge_length": "Độ dài cầu",
+    "routing.laser.bridge_spacing": "Khoảng cách cầu",
+    "routing.laser.bridge_spacing_help": "Một cầu cách nhau từng khoảng này trên mỗi hình; 0 dùng số cầu trên mỗi hình ở trên.",
+    "routing.laser.bridges": "Cầu nối",
+    "routing.laser.each_pass": "Mỗi lượt trên mọi hình",
+    "routing.laser.each_shape": "Mọi lượt trên một hình",
+    "routing.laser.order": "Thứ tự lượt chạy"
+  },
+  "zh": {
+    "cmd.routing.toolpath.laser_profile": "激光轮廓切割（实验性）",
+    "routing.laser.bridge_avoid_corners": "避开角",
+    "routing.laser.bridge_count": "每个形状的桥位数",
+    "routing.laser.bridge_length": "桥位长度",
+    "routing.laser.bridge_spacing": "桥位间距",
+    "routing.laser.bridge_spacing_help": "每个形状每隔此距离留一个桥位；0 使用上方的每形状桥位数。",
+    "routing.laser.bridges": "桥位",
+    "routing.laser.each_pass": "逐遍切完所有形状",
+    "routing.laser.each_shape": "逐形切完所有遍",
+    "routing.laser.order": "切削顺序"
+  }
+}

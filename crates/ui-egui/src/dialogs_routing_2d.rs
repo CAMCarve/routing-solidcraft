@@ -1,5 +1,6 @@
-//! The 2D toolpath dialogs (Routing plan §5.4, P5.3a): Profile, Pocket, Drill, Chamfer, Quick
-//! Engrave, Fluting, Thread Mill and Prism — one form, the kind as data. Each opens on the
+//! The 2D toolpath dialogs (Routing plan §5.4, P5.3a; the Laser Profile joined after P8.1, which
+//! shipped the laser command with no dialog): Profile, Pocket, Drill, Chamfer, Quick Engrave,
+//! Fluting, Thread Mill, Prism and Laser Profile — one form, the kind as data. Each opens on the
 //! engine's own defaults for a fresh toolpath, or on a toolpath's held definition when editing
 //! it; OK sends the kind's command with every row the form shows, so the toolpath is exactly what
 //! the form says, plus `routing.toolpath.paths` for the same toolpath, so the live preview draws
@@ -24,7 +25,7 @@
 
 use serde_json::{Map, Value, json};
 use solidcraft_engine::Sel;
-use solidcraft_engine::feature_routing::{JobType, Kind, SourceRef, ToolKind};
+use solidcraft_engine::feature_routing::{JobType, Kind, LaserParams, SourceRef, ToolKind};
 use solidcraft_ui_text::tr;
 
 use crate::SolveApp;
@@ -42,6 +43,7 @@ pub const QUICK_ENGRAVE: &str = "routing.toolpath.quick_engrave";
 pub const FLUTING: &str = "routing.toolpath.fluting";
 pub const THREAD_MILL: &str = "routing.toolpath.thread_mill";
 pub const PRISM: &str = "routing.toolpath.prism";
+pub const LASER_PROFILE: &str = "routing.toolpath.laser_profile";
 
 /// The command that computes a toolpath's moves for the preview (its result lands in the
 /// session's shared cache, which the preview reads back).
@@ -200,6 +202,9 @@ const TAB_SHAPES: &[(&str, &str)] = &[("flat", "routing.2d.flat"), ("ramped", "r
 /// Fluting's ramp ends, the engine's `FluteRamp`.
 const RAMP_ENDS: &[(&str, &str)] =
     &[("full", "routing.2d.ramp_full"), ("start", "routing.2d.ramp_start"), ("end", "routing.2d.ramp_end"), ("both", "routing.2d.ramp_both")];
+/// The Laser Profile's pass orders, the engine's `PassOrder`: every shape one pass at a time, or
+/// every pass on one shape before the next.
+const LASER_ORDERS: &[(&str, &str)] = &[("each_pass", "routing.laser.each_pass"), ("each_shape", "routing.laser.each_shape")];
 
 pub(crate) const fn cut(rows: &'static [Row]) -> Section {
     section(CUT, "routing.2d.cut", rows)
@@ -320,6 +325,33 @@ const THREAD_MILL_SECTIONS: &[Section] = &[
 const PRISM_SECTIONS: &[Section] =
     &[cut(&[row("height", "ui.height", Input::Length(0.0, 500.0)), row("direction", "ui.direction", Input::Choice(DIRECTIONS))]), side_section()];
 
+/// The Laser Profile's bridges: the tabs that hold a cut part in the sheet, as the laser calls
+/// them. Its `step` (the offset's flattening step) has no row, as upstream's form has none: it is
+/// the maths' own, and the command still takes it.
+const BRIDGES: &str = "routing_laser:bridges";
+
+const LASER_SECTIONS: &[Section] = &[
+    cut(&[
+        row("side", "routing.2d.cut_side", Input::Choice(SIDES_3)),
+        row("allowance", "routing.2d.allowance", Input::Signed(-100.0, 100.0)),
+        row("order", "routing.laser.order", Input::Choice(LASER_ORDERS)),
+    ]),
+    section(
+        BRIDGES,
+        "routing.laser.bridges",
+        &[
+            row("bridges", "routing.laser.bridge_count", Input::Count(0, 10_000)),
+            Row {
+                help: Some("routing.laser.bridge_spacing_help"),
+                ..row("bridge_spacing", "routing.laser.bridge_spacing", Input::Length(0.0, 1000.0))
+            },
+            row("bridge_length", "routing.laser.bridge_length", Input::Length(0.0, 500.0)),
+            row("bridge_avoid_corners", "routing.laser.bridge_avoid_corners", Input::Toggle),
+        ],
+    ),
+    side_section(),
+];
+
 /// The kinds this file's dialogs make, in the ribbon's order.
 const KINDS: &[KindDef] = &[
     KindDef {
@@ -394,6 +426,15 @@ const KINDS: &[KindDef] = &[
         preview_toggle: false,
         default: || Kind::Prism(Default::default()),
     },
+    KindDef {
+        command: LASER_PROFILE,
+        title: "cmd.routing.toolpath.laser_profile",
+        sections: LASER_SECTIONS,
+        source: Source::Profiles,
+        clear: false,
+        preview_toggle: false,
+        default: || Kind::LaserProfile(LaserParams::default()),
+    },
 ];
 
 /// The kind's definition for its command: this file's kinds, the V-carve family's
@@ -419,9 +460,7 @@ pub(crate) fn def_of_kind(kind: &Kind) -> Option<&'static KindDef> {
         Kind::Roughing3d(_) => crate::dialogs_routing_3d::ROUGHING_3D,
         Kind::Finishing3d(_) => crate::dialogs_routing_3d::FINISHING_3D,
         Kind::PhotoVcarve(_) => crate::dialogs_routing_3d::PHOTO_VCARVE,
-        // The laser has no toolpath dialog (phase 8, P8.1): its row opens nothing, and its
-        // parameters are edited through `routing.toolpath.laser_profile`.
-        Kind::LaserProfile(_) => return None,
+        Kind::LaserProfile(_) => LASER_PROFILE,
     };
     def_of_command(command)
 }
@@ -1072,6 +1111,7 @@ mod tests {
         h.app.session.execute("routing.tool.add", &json!({"name": "V", "kind": "v_bit", "diameter": 6.35, "angle_deg": 60.0})).unwrap();
         h.app.session.execute("routing.tool.add", &json!({"name": "Drill", "kind": "drill", "diameter": 3.175})).unwrap();
         h.app.session.execute("routing.tool.add", &json!({"name": "TM", "kind": "thread_mill", "diameter": 6.35})).unwrap();
+        h.app.session.execute("routing.tool.add", &json!({"name": "Laser", "kind": "laser", "diameter": 0.1})).unwrap();
         let sketch = h.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Part"})).unwrap()["sketch"].as_u64().unwrap();
         h.app.session.execute("sketch.rectangle.two_point", &json!({"p0": [10, 10], "p1": [50, 20]})).unwrap();
         h.app.session.execute("sketch.finish", &json!({})).unwrap();
@@ -1081,11 +1121,12 @@ mod tests {
     /// A design tool's name that suits the kind, the first of the design's the engine accepts.
     fn tool_for(def: &KindDef) -> &'static str {
         let accepts = def.accepts();
-        for name in ["Bit", "V", "Drill", "TM"] {
+        for name in ["Bit", "V", "Drill", "TM", "Laser"] {
             let kind = match name {
                 "Bit" => ToolKind::EndMill,
                 "V" => ToolKind::VBit,
                 "Drill" => ToolKind::Drill,
+                "Laser" => ToolKind::Laser,
                 _ => ToolKind::ThreadMill,
             };
             if accepts.contains(&kind) {
@@ -1159,6 +1200,74 @@ mod tests {
             h.app.session.execute("routing.list", &json!({})).unwrap()["toolpaths"].as_array().unwrap().is_empty(),
             "one undo step takes the toolpath away"
         );
+    }
+
+    /// The Laser Profile form writes the bridges and pass order it shows: the laser toolpath the
+    /// design holds is the one the form said, the power and the passes staying the tool's.
+    #[test]
+    fn the_laser_form_writes_the_toolpath_it_shows() {
+        let (mut h, sketch) = routed();
+        h.app.start(LASER_PROFILE);
+        h.frames(3);
+        assert_eq!(form(&h).value_of("side"), Some(json!("outside")), "the engine's default side");
+        assert_eq!(form(&h).value_of("order"), Some(json!("each_pass")), "the engine's default pass order");
+        assert_eq!(form(&h).value_of("bridges"), Some(json!(0)), "no bridges by default");
+        assert!(handle_at("dialog:routing_2d:bridges").is_some(), "the fields are drawn");
+        assert!(handle_at("dialog:routing_2d:order").is_some());
+        set(&mut h, "bridges", Slot::Count(4));
+        set(&mut h, "order", Slot::Choice(1));
+        set(&mut h, "bridge_length", Slot::Number(0.8));
+        if let Some(DialogKind::RoutingToolpath(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            s.name = " Cover ".into();
+            s.tool = 0;
+        }
+        h.frames(2);
+        // The pick: the rectangle's profile.
+        h.app.dialog.as_mut().unwrap().inputs[0].items.push(Sel::Profile { sketch, index: 0 });
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let list = h.app.session.execute("routing.list", &json!({})).unwrap();
+        let tp = &list["toolpaths"][0];
+        assert_eq!(
+            (
+                tp["name"].as_str(),
+                tp["kind"]["bridges"].as_u64(),
+                tp["kind"]["order"].as_str(),
+                tp["kind"]["bridge_length"].as_f64(),
+                tp["kind"]["bridge_avoid_corners"].as_bool(),
+            ),
+            (Some("Cover"), Some(4), Some("each_shape"), Some(0.8), Some(true)),
+            "the form's bridges and order are what the design holds"
+        );
+    }
+
+    /// A laser toolpath's Edit opens the laser form filled in from the toolpath — P8.1 left it
+    /// opening nothing: the bridges, order and length it holds are the form's, and the picker
+    /// opens on the tool it cut with.
+    #[test]
+    fn a_laser_toolpaths_edit_opens_filled_from_it() {
+        let (mut h, sketch) = routed();
+        let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
+        let made = h
+            .app
+            .session
+            .execute(LASER_PROFILE, &json!({"tool": "Laser", "sources": sources, "bridges": 3, "order": "each_shape", "bridge_length": 1.2}))
+            .unwrap();
+        let id = made["toolpath"]["id"].as_u64().unwrap();
+        let Some((kind, _inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
+        let s = match &kind {
+            DialogKind::RoutingToolpath(s) => s.clone(),
+            _ => panic!("the toolpath opens on its own kind"),
+        };
+        assert_eq!((s.id, s.name.as_str()), (Some(id), "Laser Profile 1"));
+        assert_eq!(
+            (s.value_of("bridges"), s.value_of("order"), s.value_of("bridge_length")),
+            (Some(json!(3)), Some(json!("each_shape")), Some(json!(1.2))),
+            "the form opens on the toolpath's held values"
+        );
+        assert_eq!(s.tool, 0, "the picker opens on the tool it cut with");
     }
 
     /// An edit reopens the form filled in from the toolpath, and OK changes only what the form
@@ -1344,6 +1453,8 @@ mod tests {
         assert_eq!(chamfer.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["V"], "only the V-bit");
         let thread = tool_options(&h.app, def_of_command(THREAD_MILL).unwrap());
         assert_eq!(thread.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["TM"], "only the thread mill");
+        let laser = tool_options(&h.app, def_of_command(LASER_PROFILE).unwrap());
+        assert_eq!(laser.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Laser"], "only the laser");
     }
 
     /// A value the form cannot hold is refused before the command runs; hostile values never
