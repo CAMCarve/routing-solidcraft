@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Laser</title>
+  <path d="M25 8L39 8L39 17L35 23L29 23L25 17Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M32 27L32 50" fill="none" stroke="#328bd3" stroke-width="4.25" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M16 50L48 50L48 57L16 57Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>

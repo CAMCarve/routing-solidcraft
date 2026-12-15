@@ -1,9 +1,12 @@
-//! Edit Tool (`routing.tool.edit`, Routing plan §8.4, P6.4) and the two tool-library name forms
-//! (`routing.library.open`, `routing.library.new`). Edit Tool is a row-table form in the
-//! [`crate::dialogs_routing_setup`] style: the picked tool's geometry and the cutting data for the
-//! job's material and machine, every row shown, and OK sends the fields the engine takes. The
-//! library forms name the library a library action works on: Open picks from the folder's libraries
-//! as [`crate::routing_tools_panel`] read them, New types a new name.
+//! Edit Tool (`routing.tool.edit`, Routing plan §8.4, P6.4, redesigned) and the two tool-library
+//! name forms (`routing.library.open`, `routing.library.new`). Edit Tool is a grouped form in the
+//! [`crate::dialogs_routing_setup`] style: the live 2-D profile of the tool on top, then its fields
+//! in three blocks — Tool, Geometry and Cutting data, the last labelled with the material and
+//! machine its numbers apply to — and OK sends the fields the engine takes. The same form opens in
+//! create mode from the Tool Database panel's New Tool: the fields start from the engine's own
+//! defaults and OK runs `routing.tool.add`. The library forms name the library a library action
+//! works on: Open picks from the folder's libraries as [`crate::routing_tools_panel`] read them,
+//! New types a new name.
 //!
 //! Nothing is computed here: the rows are the tool's own values, read through the design, and OK
 //! runs the engine's command, which refuses a shape it cannot cut and keeps the form open with its
@@ -16,18 +19,19 @@ use solidcraft_ui_text::tr;
 use crate::SolveApp;
 use crate::dialogs::Kind;
 use crate::dialogs::tool_body::ToolBody;
-use crate::tool_form::{Field, Numeric};
+use crate::tool_form::{Content, Field, Numeric};
 
 /// The tool number ceiling the engine keeps (1 to 9999).
 const MAX_NUMBER: u32 = 9999;
 
 /// The Edit Tool form: one design tool's geometry and the cutting data for the job's material and
-/// machine. Every row is shown; the engine refuses a shape it cannot cut and the form stays open.
-/// Lengths are held in mm and shown in the tool's own units (an inch tool in inches, fractions
-/// typed in); the feeds are held in the tool's units a minute, as shown, and sent in mm a minute.
+/// machine, or — in create mode — the engine's defaults for a new one. Every row is shown; the
+/// engine refuses a shape it cannot cut and the form stays open. Lengths are held in mm and shown
+/// in the tool's own units (an inch tool in inches, fractions typed in); the feeds are held in the
+/// tool's units a minute, as shown, and sent in mm a minute.
 #[derive(Clone, Debug)]
 pub struct EditTool {
-    /// The tool being edited; OK names it.
+    /// The tool being edited; OK names it. Empty in create mode.
     pub id: String,
     pub name: String,
     /// Read-only here: the engine keeps a tool's kind, and changing it is out of scope.
@@ -53,6 +57,11 @@ pub struct EditTool {
     pub rpm: f64,
     pub pass_depth: f64,
     pub stepover: f64,
+    /// Create mode: OK runs `routing.tool.add` and the form starts from the engine's defaults.
+    pub creating: bool,
+    /// The cutting-data block's heading, built when the form opens: the material and machine the
+    /// numbers apply to.
+    pub cutting_label: String,
 }
 
 impl EditTool {
@@ -82,15 +91,22 @@ impl EditTool {
             rpm: cutting.rpm,
             pass_depth: cutting.pass_depth,
             stepover: cutting.stepover,
+            creating: false,
+            cutting_label: cutting_heading(material, machine),
         }
     }
 
-    /// The parameters OK sends: the tool and every field the form shows. The kind and the units are
-    /// left out — the engine keeps them — so the write is exactly the geometry and cutting data the
-    /// form says.
+    /// The parameters OK sends: the tool and every field the form shows. The units are left out —
+    /// the engine keeps them — so the write is exactly the geometry and cutting data the form says.
+    /// In create mode there is no tool yet: the kind is named instead, and the engine gives the new
+    /// tool its id, its number's place and the design's own defaults for anything left out.
     pub fn params(&self) -> Result<Value, String> {
         let mut p = Map::new();
-        p.insert("tool".into(), json!(self.id));
+        if self.creating {
+            p.insert("kind".into(), json!(crate::routing_tools_panel::kind_id(self.kind)));
+        } else {
+            p.insert("tool".into(), json!(self.id));
+        }
         p.insert("name".into(), json!(self.name.trim()));
         p.insert("notes".into(), json!(self.notes));
         p.insert("diameter".into(), json!(self.diameter));
@@ -120,6 +136,26 @@ fn next_free_number(tools: &ToolSnapshot, machine: &str) -> u32 {
     let taken: Vec<u32> = tools.tools.iter().filter_map(|t| t.number_on(machine)).collect();
     let after = taken.iter().max().copied().unwrap_or(0).saturating_add(1);
     if after <= MAX_NUMBER { after } else { (1..=MAX_NUMBER).find(|n| !taken.contains(n)).unwrap_or(1) }
+}
+
+/// The first name past `base` that no design tool holds, the engine's own: `base`, else `base 2`,
+/// `base 3`, ...
+fn free_name(tools: &ToolSnapshot, base: &str) -> String {
+    let taken = |n: &str| tools.tools.iter().any(|t| t.name.trim().eq_ignore_ascii_case(n));
+    if !taken(base) {
+        return base.to_string();
+    }
+    (2..).map(|k| format!("{base} {k}")).find(|n| !taken(n)).unwrap_or_else(|| base.to_string())
+}
+
+/// The cutting-data block's heading: the material and machine its numbers apply to, or the plain
+/// heading when the job has set neither.
+fn cutting_heading(material: &str, machine: &str) -> String {
+    if material.is_empty() || machine.is_empty() {
+        tr!("routing_tool.section_cutting").to_string()
+    } else {
+        tr!("routing_tool.section_cutting_on", material = material, machine = machine)
+    }
 }
 
 /// A field key's label, for a refusal that names the field.
@@ -157,19 +193,71 @@ pub fn open_edit(app: &mut SolveApp, id: &str) -> bool {
     true
 }
 
-pub fn command_id(_s: &EditTool) -> &'static str {
-    "routing.tool.edit"
+/// Open Edit Tool in create mode: the fields start from the engine's own defaults for a new tool —
+/// an end mill, Ø 6.35 mm, two flutes, the default cutting data — the name from the first free
+/// one, the number from the next free one, and OK runs `routing.tool.add`. False when the design
+/// has no routing yet.
+pub fn open_create(app: &mut SolveApp) -> bool {
+    let Some(routing) = app.session.doc.routing.as_ref() else {
+        return false;
+    };
+    let material = routing.setup.material_name.clone().unwrap_or_default();
+    let machine = routing.setup.machine_name.clone().unwrap_or_default();
+    let units = JobUnits::Mm;
+    let form = EditTool {
+        id: String::new(),
+        name: free_name(&routing.tools, "New tool"),
+        kind: ToolKind::EndMill,
+        diameter: 6.35,
+        angle_deg: 90.0,
+        tip_diameter: 0.0,
+        flutes: 2,
+        flute_length: 0.0,
+        corner_radius: 0.0,
+        tip_radius: 0.0,
+        number: next_free_number(&routing.tools, &machine),
+        notes: String::new(),
+        units,
+        decimals: app.preferences.length_decimals,
+        feed: 1000.0 / units.mm(),
+        plunge_feed: 300.0 / units.mm(),
+        rpm: 18000.0,
+        pass_depth: 1.5,
+        stepover: 0.4,
+        creating: true,
+        cutting_label: cutting_heading(&material, &machine),
+    };
+    app.dialog = Some(crate::dialogs::Dialog::new(Kind::RoutingToolEdit(form), Vec::new()));
+    true
 }
 
-pub fn title(_s: &EditTool) -> &'static str {
-    "cmd.routing.tool.edit"
+pub fn command_id(s: &EditTool) -> &'static str {
+    if s.creating { "routing.tool.add" } else { "routing.tool.edit" }
 }
 
-/// The form's rows: name, kind (read-only), the geometry, the number, the notes, and the cutting
-/// data for the job's material and machine.
+pub fn title(s: &EditTool) -> &'static str {
+    if s.creating { "cmd.routing.tool.add" } else { "cmd.routing.tool.edit" }
+}
+
+/// The form's rows: the live profile on top, then name, kind (read-only) and the number under
+/// "Tool", the geometry and the notes under "Geometry", and the cutting data for the job's material
+/// and machine under their own heading.
 pub fn rows(host: &mut impl ToolBody, s: &mut EditTool) {
     let prefix = "dialog:routing_tool:";
     let kind_label = solidcraft_ui_text::tr_by_id(crate::routing_tools_panel::kind_key(s.kind));
+    // The live profile first: it draws from the fields below as they stand, and redraws every
+    // frame, so typing a sharper angle or a longer flute is seen at once.
+    host.tool_figure(&crate::tool_figure::Spec {
+        kind: s.kind,
+        diameter: s.diameter,
+        angle_deg: s.angle_deg,
+        tip_diameter: s.tip_diameter,
+        tip_radius: s.tip_radius,
+        corner_radius: s.corner_radius,
+        flute_length: s.flute_length,
+        unit: unit_name(s.units),
+        decimals: s.decimals,
+    });
     // The targets live in a vector that outlives the fields, as the setup form's do.
     let keys = [
         "name",
@@ -194,9 +282,15 @@ pub fn rows(host: &mut impl ToolBody, s: &mut EditTool) {
     // pushes is the `vec_init_then_push` lint, and every row borrows a disjoint field of `s`.
     let (unit, decimals) = (unit_name(s.units), s.decimals);
     let per_minute = format!(" {unit}/min");
+    // The heading is a local clone: the fields borrow `s` mutably beside it.
+    let cutting_label = s.cutting_label.clone();
     let fields = vec![
+        Field::content("figure_caption", Content::Caption(tr("routing_tools_panel.live_profile"))),
+        Field::content("heading_tool", Content::Heading(tr("routing_tool.section_tool"))),
         Field::text(keys[0], tr("routing_tool.name"), &mut s.name, "").target(&targets[0]),
         Field::value(keys[1], tr("routing_tool.kind"), kind_label).target(&targets[1]),
+        Field::numeric(keys[9], Numeric::Unsigned(tr("routing_tool.number"), &mut s.number, 1..=MAX_NUMBER, 1.0, "")).target(&targets[9]),
+        Field::content("heading_geometry", Content::Heading(tr("routing_tool.section_geometry"))),
         Field::numeric(keys[2], Numeric::BoundedLength(tr("routing_tool.diameter"), &mut s.diameter, unit, decimals, 0.001..=1e6, 0.5))
             .target(&targets[2]),
         Field::numeric(keys[3], Numeric::Number(tr("routing_tool.angle"), &mut s.angle_deg, 0.1..=179.9, 1.0, "°")).target(&targets[3]),
@@ -209,8 +303,8 @@ pub fn rows(host: &mut impl ToolBody, s: &mut EditTool) {
             .target(&targets[7]),
         Field::numeric(keys[8], Numeric::BoundedLength(tr("routing_tool.tip_radius"), &mut s.tip_radius, unit, decimals, 0.0..=1e6, 0.1))
             .target(&targets[8]),
-        Field::numeric(keys[9], Numeric::Unsigned(tr("routing_tool.number"), &mut s.number, 1..=MAX_NUMBER, 1.0, "")).target(&targets[9]),
         Field::text(keys[10], tr("routing_tool.notes"), &mut s.notes, "").target(&targets[10]),
+        Field::content("heading_cutting", Content::Heading(cutting_label.as_str())),
         Field::numeric(keys[11], Numeric::Number(tr("routing_tool.feed"), &mut s.feed, 0.001..=1e6, 10.0, &per_minute)).target(&targets[11]),
         Field::numeric(keys[12], Numeric::Number(tr("routing_tool.plunge_feed"), &mut s.plunge_feed, 0.001..=1e6, 10.0, &per_minute))
             .target(&targets[12]),
@@ -232,7 +326,7 @@ fn unit_name(units: JobUnits) -> &'static str {
 
 /// The command OK runs.
 pub fn commands(s: &EditTool) -> Result<Vec<(String, Value)>, String> {
-    Ok(vec![("routing.tool.edit".to_string(), s.params()?)])
+    Ok(vec![(command_id(s).to_string(), s.params()?)])
 }
 
 /// Which library form is open: Open picks among the folder's libraries, New names a new one.
@@ -361,6 +455,8 @@ mod tests {
         assert_eq!((opened.id.as_str(), opened.name.as_str(), opened.kind, opened.diameter), (id.as_str(), "Flat", ToolKind::EndMill, 6.35));
         assert_eq!(opened.number, 1, "the tool's number on the job's machine");
         assert_eq!(opened.feed, 1000.0, "the default cutting feed for the job's material");
+        assert!(!opened.creating, "edit mode");
+        assert_eq!(opened.cutting_label, "Cutting data — MDF on Shop", "the block's heading names the material and machine");
         // Change the diameter and the feed, then OK.
         if let Some(Kind::RoutingToolEdit(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
             s.diameter = 9.525;
@@ -374,6 +470,43 @@ mod tests {
         assert_eq!(tool["diameter"].as_f64(), Some(9.525), "{tool}");
         let feed = tool["cutting"].as_array().unwrap().iter().find_map(|c| c["feed"].as_f64());
         assert_eq!(feed, Some(1400.0), "the feed the form wrote: {tool}");
+    }
+
+    /// Create mode: New Tool opens the form on the engine's defaults, OK runs `routing.tool.add`,
+    /// and the tool joins the design — no blank tool is left behind on Cancel.
+    #[test]
+    fn create_mode_starts_from_the_defaults_and_ok_adds() {
+        let mut h = tooled();
+        assert!(open_create(&mut h.app));
+        h.frames(3);
+        let opened = form(&h);
+        assert!(opened.creating, "create mode");
+        assert!(opened.id.is_empty(), "no tool yet");
+        assert_eq!((opened.kind, opened.diameter, opened.flutes), (ToolKind::EndMill, 6.35, 2), "the engine's own defaults");
+        assert_eq!(opened.name, "New tool", "the first free name");
+        assert_eq!(opened.number, 2, "the next free number on the job's machine");
+        assert_eq!(tools_len(&mut h), 1, "nothing is created until OK");
+        if let Some(Kind::RoutingToolEdit(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            s.diameter = 9.525;
+        }
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        assert_eq!(tools_len(&mut h), 2, "OK created the tool");
+        let tool = tool_by_name(&mut h, "New tool");
+        assert_eq!(tool["diameter"].as_f64(), Some(9.525), "{tool}");
+        assert_eq!(tool["kind"].as_str(), Some("end_mill"), "{tool}");
+    }
+
+    /// A second create takes the next free name: the engine's own, `base 2`, `base 3`, ...
+    #[test]
+    fn a_second_create_takes_the_next_free_name() {
+        let mut h = tooled();
+        h.app.session.execute("routing.tool.add", &json!({"name": "New tool", "kind": "end_mill", "diameter": 6.35})).unwrap();
+        open_create(&mut h.app);
+        h.frames(2);
+        assert_eq!(form(&h).name, "New tool 2", "the engine's free-name rule");
     }
 
     /// Review fix (P6.4): an inch tool's form shows its sizes in inches and its feeds in inches a
@@ -430,5 +563,19 @@ mod tests {
         let dialog = h.app.dialog.as_ref().expect("the refused form stays open");
         assert!(dialog.error.as_deref().is_some_and(|e| e.contains("tip diameter")), "the engine's reason: {:?}", dialog.error);
         assert_eq!(tool_by_name(&mut h, "V")["tip_diameter"].as_f64(), Some(0.0), "nothing written");
+    }
+
+    /// The cutting block's heading names the material and machine its numbers apply to, or stays
+    /// plain when the job has set either one out.
+    #[test]
+    fn the_cutting_heading_names_the_material_and_machine() {
+        assert_eq!(cutting_heading("MDF", "Shop"), "Cutting data — MDF on Shop");
+        assert_eq!(cutting_heading("", "Shop"), "Cutting data");
+        assert_eq!(cutting_heading("MDF", ""), "Cutting data");
+        assert_eq!(cutting_heading("", ""), "Cutting data");
+    }
+
+    fn tools_len(h: &mut Harness) -> usize {
+        h.app.session.execute("routing.list", &json!({})).unwrap()["tools"].as_array().unwrap().len()
     }
 }
