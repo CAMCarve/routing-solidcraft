@@ -4197,6 +4197,21 @@ impl SolveApp {
         {
             self.last_command = Some((spec.id.to_string(), spec.label.to_string()));
         }
+        // The ribbon's G-code button starts the export form, as the File menu's row and the
+        // Toolpaths panel's Export open it, and `ui.start` starts it: which toolpaths go and how
+        // the files are written are asked there. Left to the generic path it ran the engine
+        // command with no `path` — the files computed, none written, the answer dropped — a
+        // button that looked dead. A design with nothing to export is told so, with the
+        // Toolpaths panel's own words.
+        if id == "routing.export_gcode" {
+            if !dialogs_routing_export::open(self) {
+                if let Some(why) = dialogs_routing_export::refusal(self) {
+                    self.set_status(why, true);
+                }
+                self.restore_command_tab();
+            }
+            return;
+        }
         if matches!(id, "form.pipe" | "form.surface") {
             forms_prototype::start_source(self, id == "form.pipe");
             return;

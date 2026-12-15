@@ -83,6 +83,22 @@ pub fn open(app: &mut SolveApp) -> bool {
     true
 }
 
+/// Why the form cannot open on this design, when [`open`] returns false: the Toolpaths panel's own
+/// words — the reason its Export button carries greyed. A person who starts the command with
+/// nothing to export (the ribbon's G-code button) is told this in the status line, instead of the
+/// button doing nothing.
+pub fn refusal(app: &SolveApp) -> Option<String> {
+    let no_toolpaths = || Some(tr!("routing_panel.no_toolpaths").to_owned());
+    let Some(routing) = app.session.doc.routing.as_ref() else { return no_toolpaths() };
+    if routing.job.toolpaths.is_empty() {
+        return no_toolpaths();
+    }
+    if routing.setup.job.is_none() {
+        return Some(tr!("routing_panel.no_job_setup").to_owned());
+    }
+    None
+}
+
 pub fn command_id(_s: &RoutingExport) -> &'static str {
     "routing.export_gcode"
 }
@@ -347,6 +363,55 @@ mod tests {
         assert_eq!(s.rows[0].label, "Cut (Bit)");
         assert!(s.rows[0].checked, "a toolpath starts as the job leaves it");
         assert_eq!((s.split, s.numbered), (0, true));
+    }
+
+    /// The ribbon's G-code button runs `app.start` through the ribbon's intent, not `ui.start`:
+    /// starting the command opens the form over the job's toolpaths. Left to the generic start
+    /// path it ran the engine command with no folder — the files computed, none written, the
+    /// answer dropped — and showed nothing.
+    #[test]
+    fn starting_the_command_starts_the_form() {
+        let (mut h, sketch) = routed();
+        make_profile(&mut h, sketch, "Cut", 4.0);
+        h.app.start("routing.export_gcode");
+        h.frames(2);
+        let s = form(&h);
+        assert_eq!(s.rows.len(), 1);
+        assert_eq!(s.rows[0].label, "Cut (Bit)");
+    }
+
+    /// The real button: the ROUTING tab's promoted G-code button, clicked where it sits in the
+    /// ribbon — the whole path a hand takes, down to the intent the button posts.
+    #[test]
+    fn the_ribbons_g_code_button_click_opens_the_form() {
+        let (mut h, sketch) = routed();
+        make_profile(&mut h, sketch, "Cut", 4.0);
+        h.call("ui.resize", json!({"width": 1800, "height": 900}));
+        h.call("ui.set", json!({"tab": "ROUTING"}));
+        h.frames(3);
+        h.step(&json!({"click": {"handle": "toolbar:routing.export_gcode"}})).unwrap();
+        h.frames(3);
+        let s = form(&h);
+        assert_eq!(s.rows[0].label, "Cut (Bit)");
+    }
+
+    /// Nothing to export — no routing at all, or a job without a toolpath — the status says so,
+    /// with the Toolpaths panel's own words, instead of the button doing nothing.
+    #[test]
+    fn starting_the_command_with_nothing_to_export_says_why() {
+        let mut h = Harness::new();
+        // The very words the Toolpaths panel's Export carries greyed, read in this thread's
+        // language — the harness has pinned it by now, so this is what the status line holds.
+        let want = solidcraft_ui_text::tr_by_id("routing_panel.no_toolpaths").to_owned();
+        h.app.start("routing.export_gcode");
+        h.frames(2);
+        assert!(h.app.dialog.is_none());
+        assert!(statuses(&h).contains(&want), "a design without routing says: {:?}", statuses(&h));
+        let (mut h, _sketch) = routed();
+        h.app.start("routing.export_gcode");
+        h.frames(2);
+        assert!(h.app.dialog.is_none());
+        assert!(statuses(&h).contains(&want), "a job without toolpaths says: {:?}", statuses(&h));
     }
 
     /// OK asks for a folder and writes one file per ticked toolpath; the status says how many and
