@@ -471,7 +471,7 @@ fn a_canvas_source_rides_the_fingerprint_by_its_picture() {
     let (doc, _) = two_sketches();
     let model = evaluated(&doc);
     let picture = crate::canvas::Canvas {
-        id: 9,
+        id: crate::ids::ObjectId::numbered(9),
         name: "Picture".into(),
         format: "png".into(),
         data: b"first picture".into(),

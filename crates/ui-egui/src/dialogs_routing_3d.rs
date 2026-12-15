@@ -20,9 +20,12 @@ pub const ROUGHING_3D: &str = "routing.toolpath.roughing_3d";
 pub const FINISHING_3D: &str = "routing.toolpath.finishing_3d";
 pub const PHOTO_VCARVE: &str = "routing.toolpath.photo_vcarve";
 
-/// One picture of the design, as the drop-down shows it: its id and its name.
+/// One picture of the design, as the drop-down shows it: its id and its name. The id is the
+/// canvas's number — canvas ids are numbered today, the way `Document::new_object_id` keeps them
+/// (#1017's stage 4 makes them random) — and a routing source carries the number; a random one
+/// would have nothing for a source to hold, so it drops out of the list.
 pub fn canvas_options(app: &SolveApp) -> Vec<(u64, String)> {
-    app.session.doc.canvases.iter().map(|c| (c.id, c.name.clone())).collect()
+    app.session.doc.canvases.iter().filter_map(|c| c.id.number().map(|n| (n, c.name.clone()))).collect()
 }
 
 /// Which way finishing's raster lines run, the engine's `RasterDir`.

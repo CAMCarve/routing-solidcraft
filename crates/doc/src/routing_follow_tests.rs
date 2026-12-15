@@ -399,7 +399,7 @@ fn a_toolpath_works_out_its_sources_in_order() {
 fn a_canvas_source_is_lost_when_its_canvas_is_deleted() {
     let (mut doc, _) = two_circles();
     let canvas = |id: u64| crate::canvas::Canvas {
-        id,
+        id: crate::ids::ObjectId::numbered(id),
         name: format!("Picture{id}"),
         format: "png".into(),
         data: b"bytes".into(),
@@ -421,7 +421,7 @@ fn a_canvas_source_is_lost_when_its_canvas_is_deleted() {
     let model = evaluated(&doc);
     let source = SourceRef::Canvas { canvas: 5 };
     assert_eq!(source_status(&doc, &model.state(), &source), SourceStatus::Found);
-    doc.canvases.retain(|c| c.id != 5);
+    doc.canvases.retain(|c| c.id != crate::ids::ObjectId::numbered(5));
     let SourceStatus::Lost(why) = source_status(&doc, &model.state(), &source) else {
         panic!("a deleted canvas is lost");
     };
