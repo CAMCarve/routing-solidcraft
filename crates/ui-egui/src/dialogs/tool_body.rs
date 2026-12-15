@@ -101,6 +101,10 @@ pub trait ToolBody {
     ) {
     }
 
+    /// The Edit Tool form's live 2-D profile, drawn where the form calls it; a host that can't
+    /// draws nothing.
+    fn tool_figure(&mut self, _spec: &crate::tool_figure::Spec) {}
+
     /// The Endplate Connector's Apply to N | Remove from N pair: which was clicked.
     fn end_plate_ends(&mut self, labels: [&str; 2], enabled: [bool; 2]) -> [bool; 2] {
         let (mut apply, mut remove) = (false, false);

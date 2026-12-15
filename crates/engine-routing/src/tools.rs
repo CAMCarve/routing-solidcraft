@@ -121,15 +121,6 @@ fn checked_name(name: &str, tools: &ToolSnapshot, except: Option<&str>, cmd: &st
     Ok(name.to_string())
 }
 
-/// The first name `base` gives that no design tool has: `base`, else `base 2`, `base 3`, ...
-fn free_name(tools: &ToolSnapshot, base: &str) -> String {
-    let taken = |n: &str| tools.tools.iter().any(|t| t.name.trim().eq_ignore_ascii_case(n));
-    if !taken(base) {
-        return base.to_string();
-    }
-    (2..).map(|k| format!("{base} {k}")).find(|n| !taken(n)).unwrap_or_else(|| base.to_string())
-}
-
 /// The number after the highest any design tool has on `machine`, else the lowest free one, within
 /// the range `number` takes (1 to 9999, review P4.2, nit 1); refused when every one is taken.
 fn next_number(tools: &ToolSnapshot, machine: &str, cmd: &str) -> Result<u32> {
@@ -304,7 +295,7 @@ pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
     let pair = JobPair::of(s);
     let name = match opt_str(p, "name", ADD)? {
         Some(n) => checked_name(&n, &tools, None, ADD)?,
-        None => free_name(&tools, "New tool"),
+        None => tools.fresh_name("New tool"),
     };
     let machine = pair.machine().to_string();
     let mut t = LibTool {
@@ -369,7 +360,7 @@ pub(crate) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
     };
     let name = match opt_str(p, "name", COPY)? {
         Some(n) => checked_name(&n, &tools, None, COPY)?,
-        None => free_name(&tools, &format!("{} copy", from.name.trim())),
+        None => tools.fresh_name(&format!("{} copy", from.name.trim())),
     };
     if name.chars().count() > MAX_NAME {
         return Err(bad(COPY, format!("the copy's name would be longer than {MAX_NAME} characters: give it one with `name`")));
