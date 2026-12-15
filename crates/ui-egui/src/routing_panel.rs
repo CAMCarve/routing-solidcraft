@@ -347,16 +347,7 @@ fn filter(ui: &mut egui::Ui, d: &mut ToolpathsPanel, attention: usize) {
     // the whole of it, and the find box beside it its left-over sliver — in a right-to-left row
     // the overflow even reaches past the panel's edge, taking the find box and the rows below it
     // out of reach of the pointer.
-    ui_kit::segmented(
-        ui,
-        &mut selected,
-        &labels,
-        ui_kit::Segments {
-            targets: &targets,
-            intrinsic: true,
-            ..Default::default()
-        },
-    );
+    ui_kit::segmented(ui, &mut selected, &labels, ui_kit::Segments { targets: &targets, intrinsic: true, ..Default::default() });
     d.filter = selected;
 }
 
@@ -390,10 +381,9 @@ fn new_menu(ui: &mut egui::Ui, action: &mut Option<Action>) {
             new_item(ui, cmd, label, action);
         }
         heading(ui, tr!("routing_panel.menu_vcarve"));
-        for (cmd, label) in [
-            ("routing.toolpath.vcarve", tr!("cmd.routing.toolpath.vcarve")),
-            ("routing.toolpath.inlay", tr!("cmd.routing.toolpath.inlay")),
-        ] {
+        for (cmd, label) in
+            [("routing.toolpath.vcarve", tr!("cmd.routing.toolpath.vcarve")), ("routing.toolpath.inlay", tr!("cmd.routing.toolpath.inlay"))]
+        {
             new_item(ui, cmd, label, action);
         }
         heading(ui, tr!("routing_panel.menu_3d"));
@@ -542,11 +532,7 @@ fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total:
         solidcraft_ui_registry::publish_target(&format!("routing-panel:eye:{}", row.id), eye_r);
         let at = |p: egui::Pos2| -> u8 {
             if grip_r.contains(p) {
-                if drag_ok {
-                    GRIP
-                } else {
-                    0
-                }
+                if drag_ok { GRIP } else { 0 }
             } else if eye_r.contains(p) {
                 EYE
             } else {
@@ -583,7 +569,13 @@ fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total:
             egui::Rect::from_center_size(egui::pos2(grip_r.right() + t.space_4 + t.space_8, line1_cy), egui::vec2(t.space_16, t.space_16));
         ui_kit::tint::icon(ui.painter(), icon_rect, row.icon, if row.enabled { 1.0 } else { 0.45 });
         // Line one: the name, then the estimate at the right.
-        let ink = if picked { t.selected_ink } else if row.enabled { t.form_ink } else { t.form_dim };
+        let ink = if picked {
+            t.selected_ink
+        } else if row.enabled {
+            t.form_ink
+        } else {
+            t.form_dim
+        };
         let dim = if picked { t.selected_ink } else { t.form_dim };
         let est = row.estimate.map_or_else(|| "—".to_string(), solidcraft_engine::feature_routing::duration_text);
         let mono = egui::FontId::monospace(t.font_small);
@@ -713,10 +705,7 @@ fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total:
             }
         }
         if let (Some(y), Some((_, _, r))) = (line_y, record.first()) {
-            ui.painter().line_segment(
-                [egui::pos2(r.left() + t.space_8, y), egui::pos2(r.right() - t.space_8, y)],
-                egui::Stroke::new(2.0, t.accent),
-            );
+            ui.painter().line_segment([egui::pos2(r.left() + t.space_8, y), egui::pos2(r.right() - t.space_8, y)], egui::Stroke::new(2.0, t.accent));
         }
         if stopped == Some(drag_id) {
             d.drag = None;
@@ -777,9 +766,7 @@ fn rows_of(app: &SolveApp, estimates: &[(u64, Option<f64>)], find: &str, filter:
         .iter()
         .enumerate()
         .filter(|(_, tp)| find.is_empty() || tp.name.to_lowercase().contains(&find))
-        .filter(|(_, tp)| {
-            filter != 1 || statuses.iter().find(|s| s.id == tp.id.0).is_some_and(|s| matches!(s.state, RowStatus::NeedsAttention))
-        })
+        .filter(|(_, tp)| filter != 1 || statuses.iter().find(|s| s.id == tp.id.0).is_some_and(|s| matches!(s.state, RowStatus::NeedsAttention)))
         .map(|(pos, tp)| {
             let status = statuses.iter().find(|s| s.id == tp.id.0);
             RowData {
@@ -954,8 +941,7 @@ mod tests {
         h.frames(4);
         assert_eq!(kept(&h), 1, "the computed toolpath's estimate is kept: {:?}", h.app.routing_panel.as_ref().unwrap().estimates);
         // The rows carry the estimates the panel keeps, so the check reads the kept cache.
-        let estimates: &[(u64, Option<f64>)] =
-            h.app.routing_panel.as_ref().and_then(|d| d.estimates.as_ref()).map_or(&[], |(_, _, e)| e);
+        let estimates: &[(u64, Option<f64>)] = h.app.routing_panel.as_ref().and_then(|d| d.estimates.as_ref()).map_or(&[], |(_, _, e)| e);
         let rows = super::rows_of(&h.app, estimates, "", 0);
         let outside = rows.iter().find(|r| r.name == "Outside").unwrap();
         assert!(matches!(outside.state, super::super::routing_overlay::RowStatus::UpToDate), "the computed row's state");
@@ -1145,11 +1131,7 @@ mod tests {
         h.app.session.execute("routing.toolpath.laser_profile", &json!({"tool": "Laser", "name": "Cut", "sources": sources})).unwrap();
         let rows = super::rows_of(&h.app, &[], "", 0);
         assert_eq!(rows.len(), 1, "the job's one toolpath");
-        assert_eq!(
-            rows[0].kind_word,
-            solidcraft_ui_text::tr_by_id("cmd.routing.toolpath.laser_profile"),
-            "the row's kind word is the command label"
-        );
+        assert_eq!(rows[0].kind_word, solidcraft_ui_text::tr_by_id("cmd.routing.toolpath.laser_profile"), "the row's kind word is the command label");
     }
 
     #[test]
