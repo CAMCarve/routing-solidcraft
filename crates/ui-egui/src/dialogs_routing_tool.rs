@@ -618,6 +618,7 @@ mod tests {
     /// plain when the job has set either one out.
     #[test]
     fn the_cutting_heading_names_the_material_and_machine() {
+        crate::i18n::install();
         assert_eq!(cutting_heading("MDF", "Shop"), "Cutting data — MDF on Shop");
         assert_eq!(cutting_heading("", "Shop"), "Cutting data");
         assert_eq!(cutting_heading("MDF", ""), "Cutting data");
