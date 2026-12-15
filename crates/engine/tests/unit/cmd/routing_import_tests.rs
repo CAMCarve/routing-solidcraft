@@ -2,9 +2,10 @@
 //! `org.carvepath.job` (or the older `org.vcarve-plugin.job`), the setups under
 //! `org.carvepath.setup` and the tool copy under `org.carvepath.tools` — converted into the
 //! design's routing job. Anything that cannot be mapped is reported, never guessed: a laser
-//! toolpath is skipped said, a sketch or picture gone from the design leaves the toolpath
-//! without a source and said, and the plugin's metadata is left in place. The import is one undo
-//! step; a refusal leaves the design byte-identical.
+//! toolpath is taken like any other (phase 8, P8.1, its tool checked to be a laser), a sketch or
+//! picture gone from the design leaves the toolpath without a source and said, and the plugin's
+//! metadata is left in place. The import is one undo step; a refusal leaves the design
+//! byte-identical.
 //!
 //! The fixtures here build the metadata the way the plugin writes it (its `job.rs`, `setup.rs`
 //! and `library.rs` shapes, verified against the plugin's source); a design saved by the
@@ -13,7 +14,7 @@
 use serde_json::{Value, json};
 
 use solidcraft_doc::routing::RoutingJob;
-use solidcraft_feature_routing::{SourceRef, ToolpathId};
+use solidcraft_feature_routing::{Kind, SourceRef, ToolKind, ToolpathId};
 
 use crate::Session;
 
@@ -249,7 +250,7 @@ fn import_takes_a_3d_toolpaths_body_and_says_for_a_picture() {
 }
 
 #[test]
-fn import_skips_laser_toolpaths_and_says_so() {
+fn import_takes_laser_toolpaths() {
     let (mut s, _sketch) = routed_session();
     set_metadata(
         &mut s,
@@ -261,26 +262,30 @@ fn import_skips_laser_toolpaths_and_says_so() {
         ]}),
     );
     let r = run(&mut s, "routing.import_carvepath", json!({}));
-    assert_eq!(r["imported"], 1, "{r}");
-    let skipped = r["skipped"].as_array().unwrap();
-    assert_eq!(skipped.len(), 1, "{r}");
-    assert_eq!(skipped[0]["name"], "Cut out");
-    assert!(skipped[0]["why"].as_str().unwrap().contains("laser"), "{}", skipped[0]["why"]);
+    assert_eq!(r["imported"], 2, "{r}");
+    assert_eq!(r["skipped"].as_array().unwrap().len(), 0, "{r}");
     let routing: &RoutingJob = s.doc.routing.as_ref().expect("routing");
-    assert_eq!(routing.job.toolpaths.len(), 1);
+    assert_eq!(routing.job.toolpaths.len(), 2);
     assert_eq!(routing.job.toolpaths[0].name, "Outer");
+    let Kind::LaserProfile(p) = &routing.job.toolpaths[1].kind else {
+        panic!("the laser toolpath is held as a laser profile: {:?}", routing.job.toolpaths[1].kind);
+    };
+    assert_eq!((p.tool.kind, p.tool.feed, p.tool.passes), (ToolKind::Laser, 300.0, 2));
+    assert_eq!(routing.job.toolpaths[1].sources.len(), 1, "the sketch's profiles are the source");
 }
 
 #[test]
-fn import_of_only_laser_toolpaths_is_refused() {
+fn import_takes_a_laser_toolpath_whose_tool_is_not_a_laser_as_said() {
     let (mut s, _sketch) = routed_session();
     set_metadata(
         &mut s,
         "org.carvepath.job",
         json!({"version": 4, "toolpaths": [
-            {"name": "Cut out", "sketch": "Field", "type": "laser_profile", "tool": {"kind": "laser", "diameter": 0.1}},
+            {"name": "Cut out", "sketch": "Field", "type": "laser_profile", "tool": {"kind": "end_mill", "diameter": 3.0}},
         ]}),
     );
+    // Refused outright: nothing else in the job, so the model's "the tool must be a laser" refusal
+    // leaves the import with nothing to take.
     refuse(&mut s, "routing.import_carvepath", json!({}));
 }
 

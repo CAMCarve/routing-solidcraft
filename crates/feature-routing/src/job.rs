@@ -25,8 +25,7 @@
 //!   on each toolpath (`ToolpathDef::inputs`, plan §5.1) rather than as a map keyed by id, so a
 //!   toolpath renumbered on load keeps its own fingerprint; its `seconds` map was not ported, the
 //!   estimate being worked out from the definitions when it is needed (`estimate_ops`).
-//! - [`Kind`] has no `LaserProfile` (phase 8, decision D4). `Kind::tool_mut` and
-//!   `Kind::use_library_tool` are the tool library's (P2.2), ported with it.
+//! - `Kind::tool_mut` and `Kind::use_library_tool` are the tool library's (P2.2), ported with it.
 //! - [`job_tools`] reads the definitions, where upstream read the computed operations: a computed
 //!   V-carve runs its clearing tool before the bit, which the definition does not show. The
 //!   export's grouping (P2.4) reads the computed runs.
@@ -37,6 +36,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::fingerprint::Fingerprint;
 use crate::image::{ImagePlace, PhotoParams};
+use crate::laser::LaserParams;
 use crate::ops::{
     ChamferParams, DrillParams, EngraveParams, FluteParams, InlayParams, PocketParams, PrismParams, ProfileParams, ThreadParams, VCarveParams,
 };
@@ -79,6 +79,7 @@ pub enum Kind {
     Roughing3d(RoughParams),
     Finishing3d(FinishParams),
     PhotoVcarve(PhotoParams),
+    LaserProfile(LaserParams),
 }
 
 impl Kind {
@@ -97,6 +98,7 @@ impl Kind {
             Kind::Roughing3d(p) => &p.tool,
             Kind::Finishing3d(p) => &p.tool,
             Kind::PhotoVcarve(p) => &p.tool,
+            Kind::LaserProfile(p) => &p.tool,
         }
     }
     /// The toolpath's main tool, to change (V-carve and inlay: the V-bit).
@@ -114,6 +116,7 @@ impl Kind {
             Kind::Roughing3d(p) => &mut p.tool,
             Kind::Finishing3d(p) => &mut p.tool,
             Kind::PhotoVcarve(p) => &mut p.tool,
+            Kind::LaserProfile(p) => &mut p.tool,
         }
     }
     /// The depth the toolpath is set to cut, mm, for the kinds that have one setting for it
@@ -141,6 +144,7 @@ impl Kind {
             Kind::Fluting(_) => &[BallNose, VBit, EndMill],
             Kind::ThreadMill(_) => &[ThreadMill],
             Kind::Roughing3d(_) | Kind::Finishing3d(_) => &[EndMill, BallNose, BullNose, TaperedBallNose],
+            Kind::LaserProfile(_) => &[Laser],
         }
     }
     pub fn label(&self) -> &'static str {
@@ -158,6 +162,7 @@ impl Kind {
             Kind::Roughing3d(_) => "3D Roughing",
             Kind::Finishing3d(_) => "3D Finishing",
             Kind::PhotoVcarve(_) => "Photo V-carve",
+            Kind::LaserProfile(_) => "Laser Profile",
         }
     }
     /// For 3D toolpaths: how the model is placed, and the finest tool

@@ -3587,6 +3587,7 @@ pub(crate) fn toolpath_icon(kind: &solidcraft_engine::feature_routing::Kind) -> 
         Kind::Roughing3d(_) => "routing_roughing_3d",
         Kind::Finishing3d(_) => "routing_finishing_3d",
         Kind::PhotoVcarve(_) => "routing_photo_vcarve",
+        Kind::LaserProfile(_) => "routing_laser",
     }
 }
 

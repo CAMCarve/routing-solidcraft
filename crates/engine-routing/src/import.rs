@@ -17,7 +17,8 @@
 //!   gone from the design, a picked profile or curve gone, or a picture that lives in the plugin's
 //!   folder rather than the design, leaves the toolpath without the source it needs: the toolpath
 //!   is imported and said to need a source again, never retargeted onto something else.
-//! - A laser toolpath has no native kind yet (phase 8, decision D4) and is skipped, said.
+//! - A laser toolpath is taken like any other (phase 8, P8.1): its kind parses as the design's
+//!   `Kind::LaserProfile`, and the model's checks (the tool must be a laser) run on it.
 //! - The plugin's metadata is left in place, so the plugin still opens the design. The toolpath
 //!   drawings the plugin made (`"<name> toolpath"` sketches) are offered, not deleted: the reply
 //!   lists them, and `delete_drawings` deletes them in the same undo step.
@@ -176,21 +177,15 @@ pub(crate) fn run_import_carvepath(s: &mut Session, p: &Value) -> Result<Value> 
     let mut next_new_id = s.doc.next_id;
     for tp in &plugin_job.toolpaths {
         let name = tp.name.trim().to_string();
-        // The kind: the plugin's object minus the picks, as the design's kind. A laser toolpath is
-        // said rather than taken (phase 8, decision D4); anything else that does not parse is said
-        // with the parser's reason.
-        let kind: Kind = match tp.kind.get("type").and_then(Value::as_str) {
-            Some("laser_profile") => {
-                skipped.push(ImportCarvepathSkipped { name: name.clone(), why: "laser toolpaths have no native kind yet (phase 8)".into() });
+        // The kind: the plugin's object minus the picks, as the design's kind. Anything that does
+        // not parse is said with the parser's reason (a laser parses as it always has: the design
+        // has taken laser toolpaths since phase 8, P8.1).
+        let kind: Kind = match serde_json::from_value(Value::Object(tp.kind.clone())) {
+            Ok(k) => k,
+            Err(e) => {
+                skipped.push(ImportCarvepathSkipped { name: name.clone(), why: format!("the design does not take this toolpath: {e}") });
                 continue;
             }
-            _ => match serde_json::from_value(Value::Object(tp.kind.clone())) {
-                Ok(k) => k,
-                Err(e) => {
-                    skipped.push(ImportCarvepathSkipped { name: name.clone(), why: format!("the design does not take this toolpath: {e}") });
-                    continue;
-                }
-            },
         };
         // The name: the design's own shape (not empty, not too long), checked against the job as it
         // is being built. A toolpath of the same name the design already holds is the update below,

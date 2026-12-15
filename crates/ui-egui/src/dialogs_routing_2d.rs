@@ -419,6 +419,9 @@ pub(crate) fn def_of_kind(kind: &Kind) -> Option<&'static KindDef> {
         Kind::Roughing3d(_) => crate::dialogs_routing_3d::ROUGHING_3D,
         Kind::Finishing3d(_) => crate::dialogs_routing_3d::FINISHING_3D,
         Kind::PhotoVcarve(_) => crate::dialogs_routing_3d::PHOTO_VCARVE,
+        // The laser has no toolpath dialog (phase 8, P8.1): its row opens nothing, and its
+        // parameters are edited through `routing.toolpath.laser_profile`.
+        Kind::LaserProfile(_) => return None,
     };
     def_of_command(command)
 }
