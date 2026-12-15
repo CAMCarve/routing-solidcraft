@@ -360,7 +360,7 @@ fn filter(ui: &mut egui::Ui, d: &mut ToolpathsPanel, attention: usize) {
     d.filter = selected;
 }
 
-/// The New menu: the thirteen kinds in their dialog modules' groups — 2D, V-carve, 3D. A row
+/// The New menu: the fourteen kinds in their dialog modules' groups — 2D, V-carve, 3D. A row
 /// starts the kind's command, so its dialog opens on the engine's own defaults, exactly as a
 /// ribbon button's does.
 fn new_menu(ui: &mut egui::Ui, action: &mut Option<Action>) {
@@ -385,6 +385,7 @@ fn new_menu(ui: &mut egui::Ui, action: &mut Option<Action>) {
             ("routing.toolpath.fluting", tr!("cmd.routing.toolpath.fluting")),
             ("routing.toolpath.prism", tr!("cmd.routing.toolpath.prism")),
             ("routing.toolpath.thread_mill", tr!("cmd.routing.toolpath.thread_mill")),
+            ("routing.toolpath.laser_profile", tr!("cmd.routing.toolpath.laser_profile")),
         ] {
             new_item(ui, cmd, label, action);
         }
@@ -509,6 +510,10 @@ fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total:
         return;
     }
     let height = t.font_body + t.font_small + t.space_12 + t.space_4;
+    // The grip drags only while every toolpath is drawn: a filtered list hides rows, and a landing
+    // point read against the hidden ones would put the dragged row past them (the owner's review
+    // of the first drag test). A filter that hides nothing keeps the reorder.
+    let drag_ok = rows.len() == total;
     // Every row's place and rect, for the drag's landing point once the rows are drawn.
     let mut record: Vec<(u64, usize, egui::Rect)> = Vec::with_capacity(rows.len());
     let mut stopped: Option<u64> = None;
@@ -537,7 +542,11 @@ fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total:
         solidcraft_ui_registry::publish_target(&format!("routing-panel:eye:{}", row.id), eye_r);
         let at = |p: egui::Pos2| -> u8 {
             if grip_r.contains(p) {
-                GRIP
+                if drag_ok {
+                    GRIP
+                } else {
+                    0
+                }
             } else if eye_r.contains(p) {
                 EYE
             } else {
@@ -552,9 +561,19 @@ fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total:
         } else if resp.hovered() {
             ui.painter().rect_filled(rect, t.control_radius, t.hover);
         }
-        // The grip: two columns of three dots, the drag's handle.
+        // The grip: two columns of three dots, the drag's handle. It reads as off while a filter
+        // hides rows, because a press on it then does nothing.
         let dragging = d.drag.as_ref().is_some_and(|(drag_id, _)| *drag_id == row.id);
-        let grip_ink = if resp.hovered() || dragging { t.text } else { t.text_dim };
+        let grip_ink = if !drag_ok {
+            // The off grip: the dim ink at the kit's disabled fade (the toggle's own, in
+            // `actions.rs`) — a press on it doing nothing reads as the grip being off, not as it
+            // being merely idle.
+            t.text_dim.gamma_multiply(0.35)
+        } else if resp.hovered() || dragging {
+            t.text
+        } else {
+            t.text_dim
+        };
         let centre = grip_r.center();
         for (dx, dy) in [(-2.0, -3.0), (2.0, -3.0), (-2.0, 0.0), (2.0, 0.0), (-2.0, 3.0), (2.0, 3.0)] {
             ui.painter().circle_filled(egui::pos2(centre.x + dx, centre.y + dy), 1.1, grip_ink);
@@ -725,8 +744,7 @@ fn kind_word(kind: &Kind) -> &'static str {
         Kind::Roughing3d(_) => tr!("cmd.routing.toolpath.roughing_3d"),
         Kind::Finishing3d(_) => tr!("cmd.routing.toolpath.finishing_3d"),
         Kind::PhotoVcarve(_) => tr!("cmd.routing.toolpath.photo_vcarve"),
-        // The laser's own surface is a later work package; until then its row names the kind.
-        Kind::LaserProfile(_) => "Laser",
+        Kind::LaserProfile(_) => tr!("cmd.routing.toolpath.laser_profile"),
     }
 }
 
@@ -1061,6 +1079,77 @@ mod tests {
         h.frames(2);
         assert_eq!(names(&mut h), ["Second", "First"], "the drag reorders the cutting order");
         assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
+    }
+
+    /// The grip is off while a filter hides rows: the landing point is read against the drawn
+    /// rows, and a drop below the last visible one would put the row past the hidden ones (the
+    /// owner's review). A drag under a filter moves nothing; clearing it reorders as before.
+    #[test]
+    fn a_drag_under_a_filter_moves_nothing() {
+        let (mut h, sketch) = routed();
+        let first = make_profile(&mut h, sketch, "First", 4.0);
+        make_profile(&mut h, sketch, "Second", 3.0);
+        let third = make_profile(&mut h, sketch, "Third", 2.0);
+        open_panel(&mut h);
+        h.frames(2);
+        assert_eq!(names(&mut h), ["First", "Second", "Third"]);
+        // The find box hides Second: the list no longer shows every toolpath, so the grips are off.
+        h.app.routing_panel.as_mut().unwrap().find = "ir".to_string();
+        h.frames(2);
+        let rows = super::rows_of(&h.app, &[], "ir", 0);
+        assert_eq!(rows.len(), 2, "First and Third hold \"ir\", Second does not");
+        let undo = h.app.session.undo.len();
+        h.step(&json!({"drag": [{"handle": format!("routing-panel:grip:{first}")}, {"handle": format!("toolpath:{third}")}]})).unwrap();
+        h.frames(2);
+        assert_eq!(names(&mut h), ["First", "Second", "Third"], "a drag under a filter moves nothing");
+        assert_eq!(h.app.session.undo.len(), undo, "and spends no undo step");
+        // Clearing the find box brings the grips back: the same drag lands First after Third.
+        h.app.routing_panel.as_mut().unwrap().find = String::new();
+        h.frames(2);
+        h.step(&json!({"drag": [{"handle": format!("routing-panel:grip:{first}")}, {"handle": format!("toolpath:{third}")}]})).unwrap();
+        h.frames(2);
+        assert_eq!(names(&mut h), ["Second", "Third", "First"], "the same drag reorders once every row is drawn");
+        assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
+    }
+
+    /// The New menu offers the laser too (#58 merged the ribbon button): its row opens the laser
+    /// form, the same dialog the ribbon's button opens.
+    #[test]
+    fn the_new_menu_offers_the_laser_too() {
+        let (mut h, _sketch) = routed();
+        open_panel(&mut h);
+        h.frames(2);
+        h.step(&json!({"click": {"handle": "routing-panel:new"}})).unwrap();
+        h.frames(2);
+        h.step(&json!({"click": {"handle": "routing-panel:new:routing.toolpath.laser_profile"}})).unwrap();
+        h.frames(2);
+        let s = match h.app.dialog.as_ref().map(|d| &d.kind) {
+            Some(crate::dialogs::Kind::RoutingToolpath(s)) => s,
+            _ => panic!("the New menu's laser row opens a toolpath form"),
+        };
+        assert_eq!(
+            crate::dialogs_routing_2d::title(s),
+            crate::dialogs_routing_2d::def_of_command(crate::dialogs_routing_2d::LASER_PROFILE).unwrap().title,
+            "the form that opens is the laser's"
+        );
+    }
+
+    /// A laser row names its kind with the command's translated label — the catalog's, as the
+    /// ribbon's button and the New menu carry it — not a hard-coded English word (the owner's
+    /// review).
+    #[test]
+    fn a_laser_row_names_its_kind_with_the_translated_label() {
+        let (mut h, sketch) = routed();
+        h.app.session.execute("routing.tool.add", &json!({"name": "Laser", "kind": "laser", "diameter": 0.1})).unwrap();
+        let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
+        h.app.session.execute("routing.toolpath.laser_profile", &json!({"tool": "Laser", "name": "Cut", "sources": sources})).unwrap();
+        let rows = super::rows_of(&h.app, &[], "", 0);
+        assert_eq!(rows.len(), 1, "the job's one toolpath");
+        assert_eq!(
+            rows[0].kind_word,
+            solidcraft_ui_text::tr_by_id("cmd.routing.toolpath.laser_profile"),
+            "the row's kind word is the command label"
+        );
     }
 
     #[test]
