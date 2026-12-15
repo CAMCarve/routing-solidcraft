@@ -12,9 +12,9 @@
 
 use cad_values::{Vec2, Vec3};
 use solidcore_toolpath::{
-    ChamferSpec, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, Pass, Path, PocketSpec, PrismSpec, ProfileSpec, Region, ThreadSpec, ToolSpec,
-    Toolpath, VBitSpec, VCarveResult, VCarveSpec, chamfer, chamfer_depth, drill, flute, inlay, inlay_plug_shift, layer_step, pocket, prism, profile,
-    quick_engrave, ramp_loop, thread_mill, vcarve_regions,
+    ChamferSpec, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, LaserSpec, Pass, Path, PocketSpec, PrismSpec, ProfileSpec, Region, ThreadSpec,
+    ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec, chamfer, chamfer_depth, drill, flute, inlay, inlay_plug_shift, laser_profile, layer_step,
+    pocket, prism, profile, quick_engrave, ramp_loop, thread_mill, vcarve_regions,
 };
 
 use solidcore_toolpath::{
@@ -25,6 +25,7 @@ use solidcore_toolpath::{
 
 use crate::image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
 use crate::job::InlayPart;
+use crate::laser::{LaserParams, PassOrder};
 use crate::ops::{
     ChamferParams, Direction, DrillParams, EngraveParams, Fill, FluteParams, FluteRamp, InlayParams, PocketParams, PocketStyle, PrismParams,
     ProfileParams, Side, TabShape, ThreadParams, VCarveParams,
@@ -93,7 +94,9 @@ pub enum Needs {
 /// The geometry a kind cuts.
 pub fn needs(kind: &Kind) -> Needs {
     match kind {
-        Kind::Profile(_) | Kind::Pocket(_) | Kind::Chamfer(_) | Kind::Prism(_) | Kind::Vcarve { .. } | Kind::Inlay { .. } => Needs::Regions,
+        Kind::Profile(_) | Kind::Pocket(_) | Kind::Chamfer(_) | Kind::Prism(_) | Kind::Vcarve { .. } | Kind::Inlay { .. } | Kind::LaserProfile(_) => {
+            Needs::Regions
+        }
         Kind::Drill(_) | Kind::ThreadMill(_) => Needs::Circles,
         Kind::QuickEngrave(_) | Kind::Fluting(_) => Needs::Lines,
         // A 3D toolpath made from an image reads the image, not a body.
@@ -330,6 +333,23 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
         Kind::PhotoVcarve(p) => {
             p.tool.validate("Photo V-carve")?;
             check_photo(p)?;
+        }
+        Kind::LaserProfile(p) => {
+            // The tool-kind refusal is upstream's, from the operation (its `profile`'s first
+            // check); the spec carries no kind (P2.1), so it lives here.
+            if p.tool.kind != ToolKind::Laser {
+                return err("laser profile: the tool must be a laser");
+            }
+            p.tool.validate("laser profile")?;
+            spec_laser(p).validate().map_err(|e| RoutingError(e.to_string()))?;
+            // The allowance's bound, as [`bounded`] gives it: a laser has no depth, pass count or
+            // ramp to bound, and the passes are the tool's (bounded by `Tool::validate`'s 100).
+            if p.allowance.abs() > MAX_ALLOWANCE_MM {
+                return err(format!(
+                    "the allowance is {} mm: an allowance is at most {MAX_ALLOWANCE_MM} mm in size; a larger one cuts far outside the part",
+                    p.allowance
+                ));
+            }
         }
     }
     Ok(())
@@ -741,6 +761,14 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
             result_within(&toolpath)?;
             Ok(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }])
         }
+        Kind::LaserProfile(p) => {
+            let regions = geometry.regions(kind.label())?;
+            // The passes are the tool's (at most 100, `Tool::validate`'s bound), so the result is
+            // read against the budget once computed, as the kinds without a depth-derived pass
+            // count are.
+            let toolpath = laser_profile(regions, &spec_laser(p)).map_err(|e| RoutingError(e.to_string()))?;
+            single(name, &p.tool, toolpath)
+        }
     }
 }
 
@@ -778,6 +806,26 @@ fn spec_profile(p: &ProfileParams) -> ProfileSpec {
         tab_length: p.tab_length,
         tab_thickness: p.tab_thickness,
         final_pass: p.final_pass,
+        step: p.step,
+    }
+}
+
+/// The laser parameters as the operation's spec: the same fields, the tool reduced to what the
+/// maths reads, and the passes beside it (upstream's `Tool::laser_passes`, the feature crate's).
+fn spec_laser(p: &LaserParams) -> LaserSpec {
+    LaserSpec {
+        tool: tool_spec(&p.tool),
+        passes: p.tool.laser_passes(),
+        side: side_spec(p.side),
+        allowance: p.allowance,
+        order: match p.order {
+            PassOrder::EachPass => solidcore_toolpath::PassOrder::EachPass,
+            PassOrder::EachShape => solidcore_toolpath::PassOrder::EachShape,
+        },
+        bridges: p.bridges,
+        bridge_spacing: p.bridge_spacing,
+        bridge_length: p.bridge_length,
+        bridge_avoid_corners: p.bridge_avoid_corners,
         step: p.step,
     }
 }

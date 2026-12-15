@@ -13,7 +13,7 @@
 //! operations live on `solidcore-toolpath`'s `Cutter`; the tool's geometry quantities the maths
 //! reads (`ToolSpec`'s five) are computed here and handed over at compute time (P4.3). Upstream's
 //! `> 0` checks let infinity through; those now also refuse it, under upstream's messages, as
-//! solidcore's `Cutter::validate` and `ToolSpec::validate` do. `laser_passes` is phase 8 (D4).
+//! solidcore's `Cutter::validate` and `ToolSpec::validate` do.
 //! The flank's `tan` goes through `cad_geom::det`, the same bits on every platform as solidcore's.
 
 use crate::{RoutingError, err};
@@ -124,6 +124,10 @@ impl Default for Tool {
 impl Tool {
     pub fn is_laser(&self) -> bool {
         self.kind == ToolKind::Laser
+    }
+    /// Laser: how many times round each shape (0 reads as 1).
+    pub fn laser_passes(&self) -> u32 {
+        self.passes.max(1)
     }
     pub fn radius(&self) -> f64 {
         self.diameter / 2.0

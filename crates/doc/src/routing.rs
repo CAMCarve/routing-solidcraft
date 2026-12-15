@@ -92,8 +92,8 @@ mod tests {
     use serde_json::{Value, json};
     use solidcraft_feature_routing::{
         ChamferParams, DrillParams, EngraveParams, FINGERPRINT_HEX_LEN, Fingerprint, FinishParams, FluteParams, InlayParams, InlayPart, JobSetup,
-        Kind, LibTool, MAX_CURVES_PER_LOOP, MAX_LOOPS, MachineSetup, PhotoParams, PocketParams, PrismParams, ProfileParams, RoughParams, SourceRef,
-        ThreadParams, Tool, ToolpathDef, ToolpathId, VCarveParams,
+        Kind, LaserParams, LibTool, MAX_CURVES_PER_LOOP, MAX_LOOPS, MachineSetup, PhotoParams, PocketParams, PrismParams, ProfileParams, RoughParams,
+        SourceRef, ThreadParams, Tool, ToolpathDef, ToolpathId, VCarveParams,
     };
 
     use super::*;
@@ -225,6 +225,15 @@ mod tests {
                 inputs: None,
                 kind: Kind::PhotoVcarve(PhotoParams::default()),
             },
+            ToolpathDef {
+                enabled: true,
+                side: Default::default(),
+                id: ToolpathId(14),
+                name: "Laser Profile 14".into(),
+                sources: vec![],
+                inputs: None,
+                kind: Kind::LaserProfile(LaserParams { bridges: 3, ..Default::default() }),
+            },
         ]
     }
 
@@ -260,7 +269,7 @@ mod tests {
         let text = doc.to_json();
         // The section is saved under "routing", with the job's toolpaths nested under it.
         let file: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(file["routing"]["job"]["toolpaths"].as_array().unwrap().len(), 13);
+        assert_eq!(file["routing"]["job"]["toolpaths"].as_array().unwrap().len(), 14);
         let back = Document::from_json(&text).unwrap();
         assert_eq!(back, doc);
     }

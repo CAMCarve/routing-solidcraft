@@ -26,8 +26,7 @@
 //! | [`Post`]              | `Post`                      |
 //!
 //! Deviations: upstream's `[f64; 2]` points are [`Vec2`]s and its `[f64; 3]` points are
-//! [`Vec3`]s. [`Setup`] has no `laser` field (the laser's output settings are phase 8, decision
-//! D4); a design saved with one reads with the field defaulted when phase 8 adds it. The dwell
+//! [`Vec3`]s. The dwell
 //! spelling is solidcore's `DwellWord`, one enum shared with the time estimate (upstream keeps a
 //! second `Dwell` here); [`Dialect::syntax`] takes its `m6` from [`Dialect::has_m6`], the one
 //! source, so the check and the spelling can't disagree. The legacy `spindle_delay` migration
@@ -564,12 +563,19 @@ pub struct Setup {
     /// without `.json`. None until one is loaded for the design.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library: Option<String>,
+    /// The laser's output settings (Machine Setup › Laser); None until saved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub laser: Option<crate::laser::LaserSetup>,
     /// The 3D model's thickness as last read by a 3D toolpath, mm: shown in the Job Setup.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_thickness: Option<f64>,
 }
 
 impl Setup {
+    /// The laser's settings, or the defaults (the xTool D1 Pro's) before any are saved.
+    pub fn laser_or_default(&self) -> crate::laser::LaserSetup {
+        self.laser.unwrap_or_default()
+    }
     /// The Machine Setup, or before one is saved the defaults, with G-code in the Job Setup's
     /// units (a job set up in inches gets inch G-code until the Machine Setup says otherwise).
     pub fn machine_or_default(&self) -> MachineSetup {
