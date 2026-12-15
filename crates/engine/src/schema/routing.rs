@@ -929,6 +929,16 @@ pub enum RoutingDirection {
     Conventional,
 }
 
+/// The order passes go in when a shape is cut more than once (the laser's).
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingPassOrder {
+    /// Each pass round every shape, then the next: shapes cool between passes.
+    EachPass,
+    /// Every pass on one shape, then the next shape.
+    EachShape,
+}
+
 /// The shape of a profile's holding tab.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -1091,6 +1101,65 @@ pub struct ToolpathProfileParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub final_pass: Option<f64>,
+    /// The offset's flattening step, mm, more than 0.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub step: Option<f64>,
+}
+
+/// Parameters for `routing.toolpath.laser_profile`: a laser profile toolpath, created or updated.
+/// The same create/update shape as `routing.toolpath.profile`; the tool must be a laser (the
+/// command refuses any other kind), and the cut has no depth — the laser cuts through in one go,
+/// its power and passes coming off the tool.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathLaserProfileParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Laser Profile N"; taken on update:
+    /// must be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The tool it cuts with: a design laser's id, name or number on the job's machine. Required
+    /// on create; absent on update: the toolpath keeps its tool.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// What it cuts, by persistent reference. Required on create (at least one); absent on
+    /// update: the toolpath keeps its sources. A laser profile cuts `profiles` sources.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2 (side 2 is drawn as seen
+    /// from above with side 1 up, and turned over to be cut). Absent on create: 1; on update:
+    /// kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
+    /// Which side of the region the cut is on.
+    #[serde(default)]
+    pub side: Option<RoutingSide>,
+    /// Material left on the part, mm; negative cuts into it; at most 1,000 mm in size.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_mm_schema")]
+    pub allowance: Option<f64>,
+    /// The order passes go in when a shape is cut more than once.
+    #[serde(default)]
+    pub order: Option<RoutingPassOrder>,
+    /// Bridges per closed shape (0: none), when `bridge_spacing` is 0.
+    #[serde(default)]
+    pub bridges: Option<u32>,
+    /// One bridge every this far along each shape, mm (0: `bridges` per shape instead).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub bridge_spacing: Option<f64>,
+    /// Uncut length of each bridge, mm, more than 0 when bridges are on.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub bridge_length: Option<f64>,
+    /// Move bridges, where there is room, onto straight stretches of the cut, off corners and
+    /// curves.
+    #[serde(default)]
+    pub bridge_avoid_corners: Option<bool>,
     /// The offset's flattening step, mm, more than 0.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]

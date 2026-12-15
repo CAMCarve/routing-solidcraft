@@ -29,16 +29,16 @@ use solidcraft_doc::routing_follow::{SourceStatus, source_status};
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{
     ComputedMove, ComputedOp, ComputedPass, RoutingDirection, RoutingFill, RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart, RoutingLineDir,
-    RoutingPocketStyle, RoutingRasterDir, RoutingSide, RoutingSourceRef, RoutingTabShape, RoutingToolpathState, ToolpathEntry, ToolpathPaths,
-    ToolpathSaved,
+    RoutingPassOrder, RoutingPocketStyle, RoutingRasterDir, RoutingSide, RoutingSourceRef, RoutingTabShape, RoutingToolpathState, ToolpathEntry,
+    ToolpathPaths, ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{Geometry, ModelSamples, Needs, check, compute, model_grid, needs, turned_picture};
 use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
-    Direction, Fill, FinishParams, FluteRamp, ImageRelief, InlayPart, Job, Kind, LineDir, Op, PhotoParams, PocketStyle, RasterDir, ReliefSource,
-    RoughParams, Side, SourceRef, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
+    Direction, Fill, FinishParams, FluteRamp, ImageRelief, InlayPart, Job, Kind, LineDir, Op, PassOrder, PhotoParams, PocketStyle, RasterDir,
+    ReliefSource, RoughParams, Side, SourceRef, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
 };
 use solidcraft_sketch::profile_by_curves;
 
@@ -46,6 +46,7 @@ use crate::tools::{JobPair, NAMED_IN_ERRORS, index_of, on_machine, snapshot};
 use crate::{opt_bool, opt_count, opt_enum, opt_num, opt_str, reject_unknown_fields, tool_kind_out, value_of};
 
 pub(crate) const PROFILE: &str = "routing.toolpath.profile";
+pub(crate) const LASER_PROFILE: &str = "routing.toolpath.laser_profile";
 pub(crate) const POCKET: &str = "routing.toolpath.pocket";
 pub(crate) const PATHS: &str = "routing.toolpath.paths";
 pub(crate) const DRILL: &str = "routing.toolpath.drill";
@@ -68,6 +69,8 @@ const SOURCE_STEP: f64 = 0.15;
 const MAX_NAME: usize = 100;
 /// The most holding tabs one profile may ask for: past it a pick is a mistake, not a cut.
 const MAX_TABS: u32 = 10_000;
+/// The most bridges one laser shape may ask for, as the tabs' bound above.
+const MAX_BRIDGES: u32 = 10_000;
 /// The most moves `paths` computes and reports in one call (review P4.3's finding 1, the last
 /// line of defence). Deliberately the same number as the work budget `compute` refuses a cut
 /// against before it computes the rest (review P4.3's re-review, finding 2): the budget's one-pass
@@ -94,6 +97,22 @@ const PROFILE_KEYS: &[&str] = &[
     "tab_length",
     "tab_thickness",
     "final_pass",
+    "step",
+];
+/// Every key `routing.toolpath.laser_profile` knows.
+const LASER_KEYS: &[&str] = &[
+    "id",
+    "name",
+    "tool",
+    "sources",
+    "material_side",
+    "side",
+    "allowance",
+    "order",
+    "bridges",
+    "bridge_spacing",
+    "bridge_length",
+    "bridge_avoid_corners",
     "step",
 ];
 /// Every key `routing.toolpath.pocket` knows.
@@ -125,6 +144,11 @@ const MAX_RADIAL_PASSES: u32 = 100;
 pub(crate) fn run_profile(s: &mut Session, p: &Value) -> Result<Value> {
     reject_unknown_fields(p, PROFILE, PROFILE_KEYS)?;
     toolpath_write(s, p, PROFILE, Kind::Profile(Default::default()), profile_fields)
+}
+
+pub(crate) fn run_laser_profile(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, LASER_PROFILE, LASER_KEYS)?;
+    toolpath_write(s, p, LASER_PROFILE, Kind::LaserProfile(Default::default()), laser_profile_fields)
 }
 
 pub(crate) fn run_pocket(s: &mut Session, p: &Value) -> Result<Value> {
@@ -496,6 +520,41 @@ fn profile_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     }
     if let Some(v) = opt_num(p, "final_pass", cmd)? {
         params.final_pass = v;
+    }
+    if let Some(v) = opt_num(p, "step", cmd)? {
+        params.step = v;
+    }
+    Ok(())
+}
+
+/// The laser parameters a call gives, written over the kind's (a create's default, an update's
+/// held ones). The model's own checks run on the kind before the write ([`toolpath_write`]), so
+/// no bound is repeated here: a value the spec refuses is refused with the model's message, and
+/// the tool's kind ("the tool must be a laser") with [`check`]'s.
+fn laser_profile_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::LaserProfile(params) = kind else {
+        return Err(EngineError::Internal(cmd.to_string(), "the kind is not a laser profile".into()));
+    };
+    if let Some(v) = opt_enum::<RoutingSide>(p, "side", cmd)? {
+        params.side = side(v);
+    }
+    if let Some(v) = opt_num(p, "allowance", cmd)? {
+        params.allowance = v;
+    }
+    if let Some(v) = opt_enum::<RoutingPassOrder>(p, "order", cmd)? {
+        params.order = pass_order(v);
+    }
+    if let Some(v) = opt_count(p, "bridges", cmd, 0, MAX_BRIDGES)? {
+        params.bridges = v as usize;
+    }
+    if let Some(v) = opt_num(p, "bridge_spacing", cmd)? {
+        params.bridge_spacing = v;
+    }
+    if let Some(v) = opt_num(p, "bridge_length", cmd)? {
+        params.bridge_length = v;
+    }
+    if let Some(v) = opt_bool(p, "bridge_avoid_corners", cmd)? {
+        params.bridge_avoid_corners = v;
     }
     if let Some(v) = opt_num(p, "step", cmd)? {
         params.step = v;
@@ -1181,6 +1240,13 @@ fn direction(v: RoutingDirection) -> Direction {
     match v {
         RoutingDirection::Climb => Direction::Climb,
         RoutingDirection::Conventional => Direction::Conventional,
+    }
+}
+
+fn pass_order(v: RoutingPassOrder) -> PassOrder {
+    match v {
+        RoutingPassOrder::EachPass => PassOrder::EachPass,
+        RoutingPassOrder::EachShape => PassOrder::EachShape,
     }
 }
 

@@ -69,6 +69,7 @@ render_remove_override = "render_from_material"
 routing_chamfer = "chamfer"
 routing_drill = "hole"
 routing_export_gcode = "export"
+routing_laser = "cut"
 routing_regenerate = "update"
 routing_thread_mill = "thread"
 

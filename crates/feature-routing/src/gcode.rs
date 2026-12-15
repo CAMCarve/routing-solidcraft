@@ -4,9 +4,10 @@
 //! spindle stops and either pauses for a manual change or writes the machine's own `T.. M6`.
 //!
 //! Ported from `CAMCarve/carvepath` `crates/engine` at `78e6a0c` (v0.4.1): `ops.rs` (`Out`,
-//! `job_gcode`, `job_gcode_post`, `job_gcode_notes`, `spindle_on`, `comment_text`) and the
-//! warnings of `setup.rs` (`check_against`, `check_tools`). The post itself (`Post`, `Syntax`,
-//! `Comment`, `Pause`, `Dialect::syntax`) is in [`crate::setup`], as upstream's is.
+//! `job_gcode`, `job_gcode_post`, `job_gcode_notes`, `spindle_on`, `comment_text`), `laser.rs`
+//! (`laser_gcode`, `n4`) and the warnings of `setup.rs` (`check_against`, `check_tools`). The post
+//! itself (`Post`, `Syntax`, `Comment`, `Pause`, `Dialect::syntax`) is in [`crate::setup`], as
+//! upstream's is.
 //!
 //! | Rust                  | Upstream                     |
 //! |-----------------------|------------------------------|
@@ -14,6 +15,7 @@
 //! | [`job_gcode`]         | `job_gcode`                  |
 //! | [`job_gcode_post`]    | `job_gcode_post`             |
 //! | [`job_gcode_notes`]   | `job_gcode_notes`            |
+//! | [`laser_gcode`]       | `laser_gcode`                |
 //! | [`estimate_ops`]      | `setup::estimate_ops`        |
 //! | [`check_against`]     | `setup::check_against`       |
 //! | [`check_tools`]       | `setup::check_tools`         |
@@ -37,17 +39,23 @@
 //!   `place_side` stays P4.3 (the inventory's P2.1 disposition), so it writes with
 //!   [`Post::from_setup`] and takes no `side`. Placement translates and mirrors points, which
 //!   cannot change a move's length, so the estimate is upstream's for every setup but a side-2
-//!   double-sided one, where the Z shift changes the retract heights. Upstream's all-laser branch
-//!   waits for the laser writer (phase 8, decision D4).
+//!   double-sided one, where the Z shift changes the retract heights. The all-laser branch is
+//!   upstream's: a job of nothing but lasers is estimated from the laser program, in GRBL's
+//!   spelling.
 //! - the time estimate is solidcore's `estimate`, which refuses invalid rapid speeds; `RAPID` is
 //!   the crate's own constant and valid, so the refusal is unreachable and reads as a default
 //!   estimate rather than a panic.
+//! - [`laser_gcode`] caps an arc's run at [`ARC_MAX_POINTS`], as [`job_gcode_notes`] does (the
+//!   same quadratic `fit_arc`); upstream's laser writer has no cap, and the goldens are far under
+//!   it. The port's number checks reach it too: the laser program carries no Z, no dwell and no
+//!   spindle speed, so it checks the S, the feed, the power and the X and Y it does emit.
 
+use crate::laser::LaserSetup;
 use crate::setup::{Comment, Pause, Post, SpindleStart, ToolChange, Units, ZZero};
 use crate::{JobSetup, RoutingError, Tool, ToolKind, err};
 use cad_values::Vec3;
 use solidcore_toolpath::{
-    ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM, Estimate, RAPID, Toolpath, arc_offsets, estimate, fit_arc, straight_down,
+    ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM, DwellWord, Estimate, RAPID, Toolpath, arc_offsets, estimate, fit_arc, straight_down,
 };
 
 /// The longest run of moves the writer will fit as one arc (upstream's `ARC_MAX_POINTS`,
@@ -388,11 +396,143 @@ pub fn job_gcode_notes(ops: &[Op], title: &str, post: &Post, only_tool: Option<&
     Ok(out.g)
 }
 
+/// A number as the laser's program writes it (upstream's `n4`): four decimals, the trailing
+/// zeros and the point dropped, so 20.05 reads "20.05" and 1000 reads "1000".
+fn n4(v: f64) -> String {
+    let s = format!("{v:.4}");
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s == "-0" { "0".into() } else { s.into() }
+}
+
+/// Laser operations (in machine coordinates, see `setup::place`) as one program: mm, absolute,
+/// no Z, no pauses (upstream's `laser_gcode`, laser.rs). `notes` go first as comments. Operations
+/// that aren't the laser's are left out; the exporter never sends them here.
+///
+/// Z is never moved — the focus is set by hand — and the power is S, a fraction of the laser
+/// setup's full-power `s_max`. Experimental, as the operation is: not yet tried on a real laser.
+pub fn laser_gcode(ops: &[Op], title: &str, ls: &LaserSetup, notes: &[String]) -> Result<String, RoutingError> {
+    let syntax = crate::setup::Syntax::GRBL;
+    let ops: Vec<&Op> = ops.iter().filter(|o| o.tool.is_laser()).collect();
+    // Every number the program would contain, as [`job_gcode_notes`] checks its own: the laser's
+    // program carries no Z, no dwell and no spindle speed, so these are the values it does.
+    if !ls.s_max.is_finite() {
+        return err("the laser's full-power S must be a finite number");
+    }
+    for o in &ops {
+        if !(o.tool.feed > 0.0 && o.tool.feed.is_finite()) {
+            return err(format!("{}: the tool's feeds must be positive numbers", o.name));
+        }
+        if !o.tool.power_pct.is_finite() {
+            return err(format!("{}: the laser's power must be a finite number", o.name));
+        }
+        for p in &o.toolpath.passes {
+            for mv in &p.moves {
+                if !(mv.to.x.is_finite() && mv.to.y.is_finite()) {
+                    return err(format!("{}: a move's coordinates must be finite numbers", o.name));
+                }
+            }
+        }
+    }
+    let mut out = Out { g: String::new(), syntax: &syntax, n: 0 };
+    for n in notes {
+        out.comment(n);
+    }
+    out.comment(title);
+    out.comment("LASER program: Z is never moved, so set the focus by hand. Not for a router.");
+    out.comment(&format!("generated by SolidCraft; mm; full power S{}", n4(ls.s_max)));
+    // The time estimate goes here once the program is written.
+    let estimate_at = out.g.len();
+    for o in &ops {
+        let t = &o.tool;
+        out.comment(&format!(
+            "{} - {}, {} pass{}, {}% at {} mm/min",
+            o.name,
+            t.name(),
+            t.laser_passes(),
+            if t.laser_passes() == 1 { "" } else { "es" },
+            n4(t.power_pct),
+            n4(t.feed)
+        ));
+    }
+    out.line("G21 G90 G17");
+    if ls.enable_steppers {
+        out.line("M17");
+    }
+    let on = if ls.dynamic_power { "M4" } else { "M3" };
+    out.line(&format!("{on} S0"));
+    let mut air = false;
+    for o in &ops {
+        let t = &o.tool;
+        out.comment(&format!("-- {} --", o.name));
+        let want_air = ls.air_assist_codes && t.air_assist;
+        if want_air != air {
+            out.line(if want_air { "M8" } else { "M9" });
+            air = want_air;
+        }
+        let s = (t.power_pct.clamp(0.0, 100.0) / 100.0 * ls.s_max).round();
+        for pass in &o.toolpath.passes {
+            let Some(first) = pass.start() else { continue };
+            out.line(&format!("G0 X{} Y{}", n4(first.x), n4(first.y)));
+            let mut at = Vec3 { x: first.x, y: first.y, z: 0.0 };
+            let mut set = false;
+            let mut k = 1;
+            while k < pass.moves.len() {
+                // Power and speed on the first cut of each pass: G0 between passes leaves them
+                // as they were, but a reader starting mid-file sees them.
+                let sf = if set { String::new() } else { format!(" S{s:.0} F{}", n4(t.feed)) };
+                // A run of cutting moves on one circle is one arc (G2/G3), the run capped as
+                // [`job_gcode_notes`]'s is (the module header); Z is dropped whole, the laser
+                // never moves it.
+                let run: Vec<Vec3> = std::iter::once(at)
+                    .chain(pass.moves[k..].iter().take_while(|m| !m.rapid).take(ARC_MAX_POINTS).map(|m| Vec3 { x: m.to.x, y: m.to.y, z: 0.0 }))
+                    .collect();
+                if let Some((e, c, ccw)) = fit_arc(&run, ARC_TOLERANCE_MM, ARC_MIN_STEPS, ARC_MAX_RADIUS_MM) {
+                    let end = run[e];
+                    let (i, j) = arc_offsets(at, c);
+                    out.line(&format!("{} X{} Y{} I{} J{}{sf}", if ccw { "G3" } else { "G2" }, n4(end.x), n4(end.y), n4(i), n4(j)));
+                    k += e;
+                    at = end;
+                } else {
+                    let q = pass.moves[k].to;
+                    let g = if pass.moves[k].rapid { "G0" } else { "G1" };
+                    let sf = if g == "G1" { sf } else { String::new() };
+                    out.line(&format!("{g} X{} Y{}{sf}", n4(q.x), n4(q.y)));
+                    k += 1;
+                    at = Vec3 { x: q.x, y: q.y, z: 0.0 };
+                    if g == "G0" {
+                        continue;
+                    }
+                }
+                set = true;
+            }
+        }
+    }
+    if air {
+        out.line("M9");
+    }
+    out.line("M5 S0");
+    if ls.return_home {
+        out.line("G0 X0 Y0");
+    }
+    out.line("M2");
+    // The estimate reads the program in GRBL's spelling, the laser's own (upstream's branch).
+    let e = estimate(&out.g, DwellWord::PSeconds, RAPID).unwrap_or_default();
+    let mut note = Out { g: String::new(), syntax: &syntax, n: 0 };
+    note.comment(&e.text());
+    out.g.insert_str(estimate_at, &note.g);
+    Ok(out.g)
+}
+
 /// How long `ops` take as a G-code program of their own, as the exporter writes it with this
 /// setup (upstream's `setup::estimate_ops`). Deviations, in the module header: no placement first
-/// (P4.3), no laser branch (D4), and the writer's feed refusal makes this a `Result` where
-/// upstream's cannot fail.
+/// (P4.3), and the writer's feed refusal makes this a `Result` where upstream's cannot fail.
 pub fn estimate_ops(ops: &[Op], setup: &crate::Setup) -> Result<Estimate, RoutingError> {
+    // A job of nothing but lasers is estimated from the laser program, in GRBL's spelling
+    // (upstream's branch).
+    if !ops.is_empty() && ops.iter().all(|o| o.tool.is_laser()) {
+        let program = laser_gcode(ops, "", &setup.laser_or_default(), &[])?;
+        return Ok(estimate(&program, DwellWord::PSeconds, RAPID).unwrap_or_default());
+    }
     let post = Post::from_setup(setup, crate::setup::MachineSetup::default().safe_z);
     let program = job_gcode_notes(ops, "", &post, None, &[])?;
     Ok(estimate(&program, post.syntax.dwell, RAPID).unwrap_or_default())
@@ -625,5 +765,83 @@ mod tests {
         // A non-finite feed refuses here too, with the same message.
         let bad = vec![op("Profile 1", Tool { feed: f64::INFINITY, ..Tool::default() }, vec![m(0.0, 0.0, 0.0, false)])];
         assert!(estimate_ops(&bad, &setup).is_err());
+    }
+
+    // The laser writer's tests, Carvepath's `laser.rs` writer tests under their names: the
+    // program's shape (no Z, power scaled off the setup's S), circles as arcs, and the air-assist
+    // codes. The geometry tests they sit beside upstream run in solidcore's `laser.rs`; the
+    // router-tool refusal runs in `compute`'s check.
+
+    fn laser_square(w: f64) -> solidcore_toolpath::Region {
+        use cad_geom::ring::Ring;
+        use cad_values::Vec2;
+        let v = |x: f64, y: f64| Vec2::new(x, y);
+        solidcore_toolpath::Region { outer: Ring::new(vec![v(0.0, 0.0), v(w, 0.0), v(w, w), v(0.0, w)]), holes: vec![] }
+    }
+
+    fn laser(passes: u32) -> Tool {
+        Tool { kind: ToolKind::Laser, diameter: 0.2, feed: 600.0, power_pct: 80.0, passes, ..Tool::default() }
+    }
+
+    fn laser_params(passes: u32) -> crate::LaserParams {
+        crate::LaserParams { tool: laser(passes), ..crate::LaserParams::default() }
+    }
+
+    /// The ops `compute` makes of one region and laser parameters, as the app makes them (P4.3).
+    fn laser_ops(region: solidcore_toolpath::Region, params: &crate::LaserParams) -> Vec<Op> {
+        use crate::compute::{Geometry, compute};
+        compute(&crate::Kind::LaserProfile(params.clone()), "Laser Profile 1", &Geometry::Regions(&[region])).unwrap()
+    }
+
+    #[test]
+    fn the_program_never_moves_z_and_scales_power() {
+        let ops = laser_ops(laser_square(20.0), &laser_params(2));
+        let g = laser_gcode(&ops, "test", &LaserSetup::default(), &[]).unwrap();
+        assert!(g.contains("LASER program"));
+        assert!(g.contains("M17\nM4 S0\n"));
+        // 80% of 1000.
+        assert!(g.contains(" S800 F600"));
+        let code: Vec<&str> = g.lines().filter(|l| !l.starts_with('(')).collect();
+        assert!(!code.iter().any(|l| l.contains('Z')), "{g}");
+        assert!(!code.iter().any(|l| l.starts_with("M3 ") || l.contains("M0") || l.contains("M6")));
+        assert!(g.trim_end().ends_with("M5 S0\nG0 X0 Y0\nM2"));
+        assert!(g.contains("Estimated"), "{g}");
+    }
+
+    #[test]
+    fn circles_become_arcs() {
+        use cad_geom::ring::Ring;
+        let n = 400;
+        // The 400-point circle as upstream's test built it (std trig, the scoped allow as the
+        // golden builder's disc).
+        #[allow(clippy::disallowed_methods)]
+        let circle: Vec<cad_values::Vec2> = (0..n)
+            .map(|k| {
+                let t = k as f64 / n as f64 * std::f64::consts::TAU;
+                cad_values::Vec2::new(30.0 + 10.0 * t.cos(), 30.0 + 10.0 * t.sin())
+            })
+            .collect();
+        let region = solidcore_toolpath::Region { outer: Ring::new(circle), holes: vec![] };
+        let params = crate::LaserParams { side: crate::Side::On, ..laser_params(1) };
+        let ops = laser_ops(region, &params);
+        let g = laser_gcode(&ops, "c", &LaserSetup::default(), &[]).unwrap();
+        let arcs = g.lines().filter(|l| l.starts_with("G2 ") || l.starts_with("G3 ")).count();
+        let lines = g.lines().filter(|l| l.starts_with("G1 ")).count();
+        assert!((1..=4).contains(&arcs) && lines < 10, "arcs {arcs}, lines {lines}\n{g}");
+    }
+
+    #[test]
+    fn air_assist_codes_only_when_set() {
+        let params = crate::LaserParams { tool: Tool { air_assist: true, ..laser(1) }, ..crate::LaserParams::default() };
+        let ops = laser_ops(laser_square(10.0), &params);
+        assert!(!laser_gcode(&ops, "t", &LaserSetup::default(), &[]).unwrap().contains("M8"));
+        let g = laser_gcode(
+            &ops,
+            "t",
+            &LaserSetup { air_assist_codes: true, enable_steppers: false, dynamic_power: false, ..LaserSetup::default() },
+            &[],
+        )
+        .unwrap();
+        assert!(g.contains("M8") && g.contains("M9") && g.contains("M3 S0") && !g.contains("M17"));
     }
 }
