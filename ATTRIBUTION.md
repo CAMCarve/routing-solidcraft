@@ -1259,6 +1259,14 @@ Original SolidCraft drawings, Open for owner review; no runtime assignments.
 | crates/look/icons/design/svg/model/weld_type_stake.svg | Nathan-Dane | original icon master (64 grid) | SolidCraft Brand and Interface Licence (LICENSE-BRAND) |
 | crates/look/icons/design/svg/model/weld_type_stud.svg | Nathan-Dane | original icon master (64 grid) | SolidCraft Brand and Interface Licence (LICENSE-BRAND) |
 | crates/look/icons/design/svg/model/weld_type_ultrasonic.svg | Nathan-Dane | original icon master (64 grid) | SolidCraft Brand and Interface Licence (LICENSE-BRAND) |
+| crates/look/icons/design/svg/model/tool_ball_nose.svg | SolidCraft contributors | two-tone modelling icon master (64 grid), original SolidCraft artwork | SolidCraft Brand Licence (LICENSE-BRAND) |
+| crates/look/icons/design/svg/model/tool_bull_nose.svg | SolidCraft contributors | two-tone modelling icon master (64 grid), original SolidCraft artwork | SolidCraft Brand Licence (LICENSE-BRAND) |
+| crates/look/icons/design/svg/model/tool_drill.svg | SolidCraft contributors | two-tone modelling icon master (64 grid), original SolidCraft artwork | SolidCraft Brand Licence (LICENSE-BRAND) |
+| crates/look/icons/design/svg/model/tool_end_mill.svg | SolidCraft contributors | two-tone modelling icon master (64 grid), original SolidCraft artwork | SolidCraft Brand Licence (LICENSE-BRAND) |
+| crates/look/icons/design/svg/model/tool_laser.svg | SolidCraft contributors | two-tone modelling icon master (64 grid), original SolidCraft artwork | SolidCraft Brand Licence (LICENSE-BRAND) |
+| crates/look/icons/design/svg/model/tool_tapered_ball_nose.svg | SolidCraft contributors | two-tone modelling icon master (64 grid), original SolidCraft artwork | SolidCraft Brand Licence (LICENSE-BRAND) |
+| crates/look/icons/design/svg/model/tool_thread_mill.svg | SolidCraft contributors | two-tone modelling icon master (64 grid), original SolidCraft artwork | SolidCraft Brand Licence (LICENSE-BRAND) |
+| crates/look/icons/design/svg/model/tool_v_bit.svg | SolidCraft contributors | two-tone modelling icon master (64 grid), original SolidCraft artwork | SolidCraft Brand Licence (LICENSE-BRAND) |
 | assets/platforms/linux/io.tangencylabs.solidcraft.workshop-links.desktop | SolidCraft contributors | Written for SolidCraft | Apache-2.0 |
 
 ## Code adapted from sibling projects
