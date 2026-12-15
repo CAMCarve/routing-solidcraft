@@ -14,7 +14,6 @@
 
 use serde_json::{Map, Value, json};
 use solidcraft_engine::feature_routing::{Cutting, Geometry, JobUnits, LibTool, ToolKind, ToolSnapshot};
-use solidcraft_ui_text::tr;
 
 use crate::SolveApp;
 use crate::dialogs::Kind;
@@ -293,39 +292,39 @@ pub fn rows(host: &mut impl ToolBody, s: &mut EditTool) {
     let options: Vec<&str> = labels.iter().map(String::as_str).collect();
     let mut pick = kinds.iter().position(|k| *k == s.kind).unwrap_or(0);
     let kind_field = if s.creating {
-        Field::choice(keys[1], tr("routing_tool.kind"), &mut pick, &options)
+        Field::choice(keys[1], tr!("routing_tool.kind"), &mut pick, &options)
     } else {
         let kind_label = solidcraft_ui_text::tr_by_id(crate::routing_tools_panel::kind_key(s.kind));
-        Field::value(keys[1], tr("routing_tool.kind"), kind_label)
+        Field::value(keys[1], tr!("routing_tool.kind"), kind_label)
     };
     let fields = vec![
-        Field::content("figure_caption", Content::Caption(tr("routing_tools_panel.live_profile"))),
-        Field::content("heading_tool", Content::Heading(tr("routing_tool.section_tool"))),
-        Field::text(keys[0], tr("routing_tool.name"), &mut s.name, "").target(&targets[0]),
+        Field::content("figure_caption", Content::Caption(tr!("routing_tools_panel.live_profile"))),
+        Field::content("heading_tool", Content::Heading(tr!("routing_tool.section_tool"))),
+        Field::text(keys[0], tr!("routing_tool.name"), &mut s.name, "").target(&targets[0]),
         kind_field.target(&targets[1]),
-        Field::numeric(keys[9], Numeric::Unsigned(tr("routing_tool.number"), &mut s.number, 1..=MAX_NUMBER, 1.0, "")).target(&targets[9]),
-        Field::content("heading_geometry", Content::Heading(tr("routing_tool.section_geometry"))),
-        Field::numeric(keys[2], Numeric::BoundedLength(tr("routing_tool.diameter"), &mut s.diameter, unit, decimals, 0.001..=1e6, 0.5))
+        Field::numeric(keys[9], Numeric::Unsigned(tr!("routing_tool.number"), &mut s.number, 1..=MAX_NUMBER, 1.0, "")).target(&targets[9]),
+        Field::content("heading_geometry", Content::Heading(tr!("routing_tool.section_geometry"))),
+        Field::numeric(keys[2], Numeric::BoundedLength(tr!("routing_tool.diameter"), &mut s.diameter, unit, decimals, 0.001..=1e6, 0.5))
             .target(&targets[2]),
-        Field::numeric(keys[3], Numeric::Number(tr("routing_tool.angle"), &mut s.angle_deg, 0.1..=179.9, 1.0, "°")).target(&targets[3]),
-        Field::numeric(keys[4], Numeric::BoundedLength(tr("routing_tool.tip_diameter"), &mut s.tip_diameter, unit, decimals, 0.0..=1e6, 0.1))
+        Field::numeric(keys[3], Numeric::Number(tr!("routing_tool.angle"), &mut s.angle_deg, 0.1..=179.9, 1.0, "°")).target(&targets[3]),
+        Field::numeric(keys[4], Numeric::BoundedLength(tr!("routing_tool.tip_diameter"), &mut s.tip_diameter, unit, decimals, 0.0..=1e6, 0.1))
             .target(&targets[4]),
-        Field::numeric(keys[5], Numeric::Unsigned(tr("routing_tool.flutes"), &mut s.flutes, 1..=64, 1.0, "")).target(&targets[5]),
-        Field::numeric(keys[6], Numeric::BoundedLength(tr("routing_tool.flute_length"), &mut s.flute_length, unit, decimals, 0.0..=1e6, 0.5))
+        Field::numeric(keys[5], Numeric::Unsigned(tr!("routing_tool.flutes"), &mut s.flutes, 1..=64, 1.0, "")).target(&targets[5]),
+        Field::numeric(keys[6], Numeric::BoundedLength(tr!("routing_tool.flute_length"), &mut s.flute_length, unit, decimals, 0.0..=1e6, 0.5))
             .target(&targets[6]),
-        Field::numeric(keys[7], Numeric::BoundedLength(tr("routing_tool.corner_radius"), &mut s.corner_radius, unit, decimals, 0.0..=1e6, 0.1))
+        Field::numeric(keys[7], Numeric::BoundedLength(tr!("routing_tool.corner_radius"), &mut s.corner_radius, unit, decimals, 0.0..=1e6, 0.1))
             .target(&targets[7]),
-        Field::numeric(keys[8], Numeric::BoundedLength(tr("routing_tool.tip_radius"), &mut s.tip_radius, unit, decimals, 0.0..=1e6, 0.1))
+        Field::numeric(keys[8], Numeric::BoundedLength(tr!("routing_tool.tip_radius"), &mut s.tip_radius, unit, decimals, 0.0..=1e6, 0.1))
             .target(&targets[8]),
-        Field::text(keys[10], tr("routing_tool.notes"), &mut s.notes, "").target(&targets[10]),
+        Field::text(keys[10], tr!("routing_tool.notes"), &mut s.notes, "").target(&targets[10]),
         Field::content("heading_cutting", Content::Heading(cutting_label.as_str())),
-        Field::numeric(keys[11], Numeric::Number(tr("routing_tool.feed"), &mut s.feed, 0.001..=1e6, 10.0, &per_minute)).target(&targets[11]),
-        Field::numeric(keys[12], Numeric::Number(tr("routing_tool.plunge_feed"), &mut s.plunge_feed, 0.001..=1e6, 10.0, &per_minute))
+        Field::numeric(keys[11], Numeric::Number(tr!("routing_tool.feed"), &mut s.feed, 0.001..=1e6, 10.0, &per_minute)).target(&targets[11]),
+        Field::numeric(keys[12], Numeric::Number(tr!("routing_tool.plunge_feed"), &mut s.plunge_feed, 0.001..=1e6, 10.0, &per_minute))
             .target(&targets[12]),
-        Field::numeric(keys[13], Numeric::Number(tr("routing_tool.rpm"), &mut s.rpm, 1.0..=1e7, 100.0, " rpm")).target(&targets[13]),
-        Field::numeric(keys[14], Numeric::BoundedLength(tr("routing_tool.pass_depth"), &mut s.pass_depth, unit, decimals, 0.001..=1e6, 0.5))
+        Field::numeric(keys[13], Numeric::Number(tr!("routing_tool.rpm"), &mut s.rpm, 1.0..=1e7, 100.0, " rpm")).target(&targets[13]),
+        Field::numeric(keys[14], Numeric::BoundedLength(tr!("routing_tool.pass_depth"), &mut s.pass_depth, unit, decimals, 0.001..=1e6, 0.5))
             .target(&targets[14]),
-        Field::numeric(keys[15], Numeric::Number(tr("routing_tool.stepover"), &mut s.stepover, 0.001..=1.0, 0.05, "")).target(&targets[15]),
+        Field::numeric(keys[15], Numeric::Number(tr!("routing_tool.stepover"), &mut s.stepover, 0.001..=1.0, 0.05, "")).target(&targets[15]),
     ];
     host.show(fields);
     // The create mode's pick is the kind OK sends: the panel's list holds it, so the choice's
@@ -421,9 +420,9 @@ pub fn rows_lib(host: &mut impl ToolBody, s: &mut Library) {
     let options: Vec<&str> = libs.iter().map(String::as_str).collect();
     let choose = s.mode == LibMode::Open && !libs.is_empty();
     let field = if choose {
-        Field::choice("name", tr("routing_tool.lib_name"), &mut s.pick, &options)
+        Field::choice("name", tr!("routing_tool.lib_name"), &mut s.pick, &options)
     } else {
-        Field::text("name", tr("routing_tool.lib_name"), &mut s.name, "")
+        Field::text("name", tr!("routing_tool.lib_name"), &mut s.name, "")
     };
     host.show([field.target(target)]);
 }
