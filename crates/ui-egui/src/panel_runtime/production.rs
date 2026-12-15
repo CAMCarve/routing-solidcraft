@@ -1546,11 +1546,12 @@ fn registry() -> PanelResult<PanelRegistry> {
                 },
             },
             default_size: Size {
-                // The Tool Database's rows are two lines with a toolbar above them: 250 × 320
-                // leaves the toolbar cramped and the list a couple of rows deep.
+                // The Toolpaths and Tool Database panels are two-line rows under a toolbar
+                // (Toolpaths carries a summary strip below the rows too): 250 × 320 leaves them
+                // cramped, and the approved wireframes' panels are 470 wide.
                 width: if product == Product::PartsLibrary {
                     crate::parts_library::CARD_WIDTH
-                } else if tools {
+                } else if toolpaths || tools {
                     470.0
                 } else {
                     crate::prefs::DEFAULT_BROWSER_WIDTH
@@ -1559,7 +1560,7 @@ fn registry() -> PanelResult<PanelRegistry> {
                     DOCK_TOTAL_HEIGHT + chrome_2d
                 } else if history || shots {
                     bottom_height
-                } else if tools {
+                } else if toolpaths || tools {
                     560.0
                 } else {
                     320.0

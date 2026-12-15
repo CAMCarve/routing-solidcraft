@@ -24,8 +24,8 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use crate::SolveApp;
+use crate::routing_shared::{chip, fit};
 use crate::ui_kit;
-use crate::ui_kit::BackingTooltipExt as _;
 use solidcraft_engine::feature_routing::{JobUnits, LibTool, ToolKind};
 use solidcraft_theme::Tokens;
 
@@ -34,7 +34,9 @@ use solidcraft_theme::Tokens;
 pub(crate) const TITLE_KEY: &str = "cmd.routing.library.list";
 
 /// The cutter kinds, in the engine's own order: the panel groups its rows by them in this order.
-const KINDS: &[ToolKind] = &[
+/// The eight cutter kinds, in the order the panel groups them and the Edit Tool form's create
+/// mode offers them.
+pub(crate) const KINDS: &[ToolKind] = &[
     ToolKind::EndMill,
     ToolKind::BallNose,
     ToolKind::BullNose,
@@ -502,29 +504,6 @@ fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel, gate: &Gat
     });
 }
 
-/// One of the job's chips: the material or the machine, or the field's name when the job has not
-/// set it; a click opens the setup that owns it.
-fn chip(ui: &mut egui::Ui, handle: &str, value: &str, placeholder: &str, open: impl FnOnce()) {
-    let t = Tokens::get();
-    let set = !value.is_empty();
-    let text = if set { value } else { placeholder };
-    let ink = if set { t.form_ink } else { t.form_dim };
-    let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(t.font_small), ink);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(galley.size().x + t.space_12, t.control_height - t.space_4), egui::Sense::click());
-    if response.clicked() {
-        response.request_focus();
-        open();
-    }
-    if response.hovered() {
-        ui.painter().rect_filled(rect, rect.height() / 2.0, t.hover);
-    } else {
-        ui.painter().rect_filled(rect, rect.height() / 2.0, t.overlay);
-    }
-    ui.painter().galley(egui::pos2(rect.center().x - galley.size().x / 2.0, rect.center().y - galley.size().y / 2.0), galley, ink);
-    solidcraft_ui_registry::publish_target(handle, rect);
-    response.backing_on_hover_text(if set { text.to_string() } else { placeholder.to_string() });
-}
-
 /// The kind filter beside the find box: "All kinds", or how many kinds are ticked, over a list of
 /// the eight kinds with how many tools each holds under the find box.
 fn kinds_filter(ui: &mut egui::Ui, app: &SolveApp, d: &mut ToolsPanel) {
@@ -700,7 +679,8 @@ fn cutting_line(tool: &LibTool, units: JobUnits, material: &str, machine: &str) 
         }
         return (line, true);
     }
-    let (feed, rpm, pass, stepover) = (number(cut.feed / units.mm()), number(cut.rpm), number(cut.pass_depth), number(cut.stepover * 100.0));
+    let (feed, rpm, pass, stepover) =
+        (number(cut.feed / units.mm()), number(cut.rpm), number(cut.pass_depth / units.mm()), number(cut.stepover * 100.0));
     let data = tr!("routing_tools_panel.cutting_data", feed = &feed, unit = unit, rpm = &rpm, pass = &pass, stepover = &stepover);
     if cut.material.is_empty() { (data, true) } else { (format!("{} · {data}", cut.material), true) }
 }
@@ -710,14 +690,10 @@ fn tool_name(app: &SolveApp, id: &str) -> String {
     app.session.doc.routing.as_ref().and_then(|r| r.tools.tools.iter().find(|t| t.id == id)).map(|t| t.name.clone()).unwrap_or_default()
 }
 
-/// A number as shown: up to three places, trailing zeros dropped (the 2D dialogs' own form).
+/// The panel's number places: up to three, trailing zeros dropped — the shared form, with the
+/// panel's places.
 fn number(v: f64) -> String {
-    if !v.is_finite() {
-        return v.to_string();
-    }
-    let text = format!("{v:.3}");
-    let text = text.trim_end_matches('0').trim_end_matches('.');
-    if text.is_empty() || text == "-" { "0".into() } else { text.to_string() }
+    crate::routing_shared::number(v, 3)
 }
 
 fn unit_name(units: JobUnits) -> &'static str {
@@ -734,15 +710,20 @@ fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel, events: &mut RowE
     let find = d.find.clone();
     let all = rows_of(app, &find);
     let visible: Vec<&RowData> = all.iter().filter(|r| d.kinds.is_empty() || d.kinds.contains(&r.kind)).collect();
-    events.visible = visible.iter().map(|r| r.id.clone()).collect();
     if all.is_empty() {
+        events.visible = Vec::new();
         ui.label(tr!("manage.empty"));
         return;
     }
     if visible.is_empty() {
+        events.visible = Vec::new();
         ui.label(tr!("routing_tools_panel.no_matches"));
         return;
     }
+    // The ids the arrows walk, collected as the rows are drawn below: the drawn order is the
+    // kinds' grouped order with the collapsed groups' rows left out, and walking the filtered
+    // list's storage order would jump over collapsed groups and land on rows nobody sees.
+    let mut drawn: Vec<String> = Vec::with_capacity(visible.len());
     for kind in KINDS {
         let group: Vec<&&RowData> = visible.iter().filter(|r| r.kind == *kind).collect();
         if group.is_empty() {
@@ -767,6 +748,11 @@ fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel, events: &mut RowE
         let icon =
             egui::Rect::from_center_size(egui::pos2(rect.left() + t.space_24 + t.space_4, rect.center().y), egui::vec2(t.space_16, t.space_16));
         ui_kit::tint::icon(ui.painter(), icon, kind_icon(*kind), 1.0);
+        // The header names the kind with the kind's own catalog label — the same string the New
+        // menu, the kind filter and the Edit Tool form carry — and brackets the count: "End mill
+        // (3)", not "End mills (3)". Pluralising each kind's name would make the header a
+        // different string from the kind's name everywhere else, and the count already carries
+        // the number. (Review decision, recorded with the panel's fixes.)
         let galley = ui.painter().layout_no_wrap(
             format!("{} ({})", solidcraft_ui_text::tr_by_id(key), group.len()),
             egui::FontId::proportional(t.font_label),
@@ -784,8 +770,10 @@ fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel, events: &mut RowE
         }
         for row in group {
             tool_row(ui, d, row, events, row_focus);
+            drawn.push(row.id.clone());
         }
     }
+    events.visible = drawn;
 }
 
 /// One tool's row: its silhouette, name, number and diameter over its cutting data for the job's
@@ -869,35 +857,6 @@ fn tool_row(ui: &mut egui::Ui, d: &mut ToolsPanel, row: &RowData, events: &mut R
         crate::panel_runtime::register_content_focus(ui.ctx(), &response);
     }
     solidcraft_ui_registry::publish_target(&format!("tool:{}", row.id), rect);
-}
-
-/// The text trimmed to fit `width`, ending in an ellipsis when it does not: the longest prefix
-/// that fits with the ellipsis, by binary search over the characters.
-fn fit(ui: &egui::Ui, text: &str, width: f32, font: egui::FontId) -> String {
-    let fits = |candidate: &str| {
-        // The colour does not change the galley's size; any theme colour measures the same.
-        let galley = ui.painter().layout_no_wrap(candidate.to_string(), font.clone(), Tokens::get().form_ink);
-        galley.size().x <= width
-    };
-    if fits(text) || width <= 8.0 {
-        return text.to_string();
-    }
-    let mut lo = 0usize;
-    let mut hi = text.chars().count();
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        let candidate: String = text.chars().take(mid).collect();
-        if fits(&format!("{candidate}…")) {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    if lo == 0 {
-        return "…".to_string();
-    }
-    let prefix: String = text.chars().take(lo).collect();
-    format!("{prefix}…")
 }
 
 #[cfg(test)]
@@ -1134,6 +1093,63 @@ mod tests {
             "Enter opens the form: {:?}",
             h.app.dialog.as_ref().and_then(|d| d.error.clone())
         );
+    }
+
+    /// The arrows walk the rows as they are drawn — in the kinds' grouped order, and never a
+    /// collapsed group's — not the filtered list's storage order (the review's bug): a design whose
+    /// tools were added in a different order than the groups draw them, then a collapsed group.
+    #[test]
+    fn the_arrows_walk_the_drawn_rows_not_the_stored_ones() {
+        let mut h = Harness::new();
+        h.app.session.execute("routing.job_setup", &json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "material_name": "MDF"})).unwrap();
+        h.app.session.execute("routing.machine_setup", &json!({"machine_name": "Shop"})).unwrap();
+        // Added in the reverse of the drawn order: the V-bit first, so the storage order is
+        // [V, Flat] while the rows draw Flat (end mills), then V (V-bits).
+        h.app.session.execute("routing.tool.add", &json!({"name": "V", "kind": "v_bit", "diameter": 6.0, "angle_deg": 60.0})).unwrap();
+        h.app.session.execute("routing.tool.add", &json!({"name": "Flat", "kind": "end_mill", "diameter": 6.35})).unwrap();
+        open_panel(&mut h);
+        h.frames(2);
+        let listed = h.app.session.execute("routing.list", &json!({})).unwrap()["tools"].clone();
+        let id_of =
+            |name: &str| listed.as_array().unwrap().iter().find(|t| t["name"].as_str() == Some(name)).unwrap()["id"].as_str().unwrap().to_string();
+        let (flat, v) = (id_of("Flat"), id_of("V"));
+        // Pick the first drawn row and go down: the next drawn row is V — not a clamp on the
+        // storage order's last row, which is where the old walk left the pick.
+        h.step(&json!({"click": {"handle": format!("tool:{flat}")}})).unwrap();
+        h.frames(2);
+        h.step(&json!({"key": "ArrowDown"})).unwrap();
+        h.frames(2);
+        assert_eq!(h.app.routing_tools_panel.as_ref().unwrap().picked.as_deref(), Some(v.as_str()), "Down follows the drawn order");
+        // Collapse the V-bit group: its row leaves the list, and the walk never lands on it.
+        h.step(&json!({"click": {"handle": "routing-tools:group:v_bit"}})).unwrap();
+        h.frames(2);
+        assert!(h.widget("V").is_none(), "the collapsed group's rows leave the list");
+        h.step(&json!({"click": {"handle": format!("tool:{flat}")}})).unwrap();
+        h.frames(2);
+        h.step(&json!({"key": "ArrowUp"})).unwrap();
+        h.frames(2);
+        assert_eq!(
+            h.app.routing_tools_panel.as_ref().unwrap().picked.as_deref(),
+            Some(flat.as_str()),
+            "Up from the first drawn row stays — the collapsed group's row is not above it"
+        );
+    }
+
+    /// The second line shows the cutting data in the tool's own units: an inch tool's pass depth
+    /// comes through its scale like its feed does (the review's bug: the millimetres showed under
+    /// an "in" label).
+    #[test]
+    fn an_inch_tools_cutting_line_is_in_inches() {
+        let mut h = Harness::new();
+        h.app.session.execute("routing.job_setup", &json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "material_name": "MDF"})).unwrap();
+        h.app.session.execute("routing.machine_setup", &json!({"machine_name": "Shop"})).unwrap();
+        h.app.session.execute("routing.tool.add", &json!({"name": "Quarter inch", "kind": "end_mill", "diameter": 6.35})).unwrap();
+        let routing = h.app.session.doc.routing.as_ref().unwrap();
+        let tool = &routing.tools.tools[0];
+        let (line, has) = super::cutting_line(tool, tool.units(), "MDF", "Shop");
+        assert!(has, "the tool has cutting data for the job's material");
+        assert!(line.contains("39.37 in/min"), "the feed in inches a minute: {line}");
+        assert!(line.contains("0.059 in/pass"), "the pass depth in inches, not millimetres: {line}");
     }
 
     #[test]

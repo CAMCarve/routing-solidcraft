@@ -7,6 +7,8 @@ use cad_geom::det::DetMath;
 use solidcraft_engine::feature_routing::ToolKind;
 use solidcraft_theme::Tokens;
 
+use crate::routing_shared::number;
+
 /// What the figure draws: the kind and the geometry fields as the form holds them.
 #[derive(Clone, Copy, Debug)]
 pub struct Spec {
@@ -121,7 +123,11 @@ pub fn show(ui: &mut egui::Ui, spec: &Spec) {
             // the tip diameter is 0).
             let tip = (spec.tip_diameter as f32 * scale).min(body_w);
             let half_angle = (spec.angle_deg as f32).to_radians() / 2.0;
-            let drop = (((body_w - tip) / 2.0) / half_angle.max(0.05)).min(body_h);
+            // The flank runs from the widest point down to the tip: the drop is the radial
+            // difference over the tangent of the half angle — a 90° bit's drop is its radius,
+            // tan 45° being 1. (Dividing by the half angle's radians instead drew the point 27%
+            // too deep at 90°; the drill below has always run the tangent.)
+            let drop = (((body_w - tip) / 2.0) / half_angle.det_tan()).min(body_h);
             let mut path = vec2_path(axis - body_w / 2.0, body_top);
             path.push(egui::pos2(axis + body_w / 2.0, body_top));
             path.push(egui::pos2(axis + tip / 2.0, body_top + drop));
@@ -174,12 +180,16 @@ pub fn show(ui: &mut egui::Ui, spec: &Spec) {
         t.form_dim,
     );
     painter.galley(egui::pos2(axis - galley.size().x / 2.0, y + 6.0), galley, t.form_dim);
-    // The flute length beside the body.
+    // The flute length beside the body, in the catalogue's word for it.
     if spec.flute_length > 0.0 {
         let x = axis + body_w / 2.0 + 12.0;
         painter.line_segment([egui::pos2(x, body_top), egui::pos2(x, baseline)], egui::Stroke::new(1.0, t.form_dim));
-        let galley =
-            painter.layout_no_wrap(format!("flute {}", number(spec.flute_length, spec.decimals)), egui::FontId::monospace(t.font_small), t.form_dim);
+        let length = number(spec.flute_length, spec.decimals);
+        let galley = painter.layout_no_wrap(
+            tr!("routing_tools_panel.flute", length = &length),
+            egui::FontId::monospace(t.font_small),
+            t.form_dim,
+        );
         painter.galley(egui::pos2(x + 6.0, (body_top + baseline) / 2.0 - galley.size().y / 2.0), galley, t.form_dim);
     }
 }
@@ -197,14 +207,4 @@ fn flutes(painter: &egui::Painter, axis: f32, top: f32, bottom: f32, body_w: f32
 
 fn vec2_path(left: f32, top: f32) -> Vec<egui::Pos2> {
     vec![egui::pos2(left, top)]
-}
-
-/// A number as shown: the app's places, trailing zeros dropped.
-fn number(v: f64, decimals: u8) -> String {
-    if !v.is_finite() {
-        return v.to_string();
-    }
-    let text = format!("{v:.decimals$}", decimals = usize::from(decimals));
-    let text = text.trim_end_matches('0').trim_end_matches('.');
-    if text.is_empty() || text == "-" { "0".into() } else { text.to_string() }
 }

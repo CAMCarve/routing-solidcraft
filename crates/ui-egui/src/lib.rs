@@ -147,6 +147,7 @@ mod font_literals_tests;
 pub mod fonts;
 pub mod forms_prototype;
 pub mod routing_panel;
+pub(crate) mod routing_shared;
 pub mod routing_tools_panel;
 pub use solidcraft_ui_kit::frame;
 pub mod frame_rate;
