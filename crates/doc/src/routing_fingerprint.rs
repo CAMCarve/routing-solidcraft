@@ -28,7 +28,7 @@ use solidcraft_feature_routing::{Fingerprint, Setup, SourceRef, ToolpathDef};
 
 use crate::canvas::Canvas;
 use crate::routing_follow::{SourceStatus, source_statuses};
-use crate::{Document, ModelState};
+use crate::{Document, ModelState, ids::ObjectId};
 
 /// The keys the fingerprint drops at any depth: the solver's flags. Carvepath's `settled` dropped
 /// them from the sketch's inspect output; a curve's or a point's `fixed` flag is the same thing
@@ -134,7 +134,7 @@ fn source_input(state: &ModelState, canvases: &[Canvas], source: &SourceRef, see
         // (the toolpath places the picture itself), so moving or fading it leaves the toolpath
         // up to date.
         SourceRef::Canvas { canvas } => {
-            let c = canvases.iter().find(|c| c.id == *canvas).ok_or_else(|| format!("canvas {canvas} is gone (it was deleted)"))?;
+            let c = canvases.iter().find(|c| c.id == ObjectId::numbered(*canvas)).ok_or_else(|| format!("canvas {canvas} is gone (it was deleted)"))?;
             let digest: String = Sha256::digest(c.data.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
             Ok(json!({
                 "type": "canvas",

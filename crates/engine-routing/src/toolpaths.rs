@@ -22,6 +22,7 @@ use serde_json::Value;
 use cad_values::Vec3;
 use solidcore_toolpath::{Gray, OnTop, Path, Region, SketchProfile, TurnOver, chain_paths, inked_regions};
 use solidcraft_doc::ModelState;
+use solidcraft_doc::ids::ObjectId;
 use solidcraft_doc::canvas::Canvas;
 use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
 use solidcraft_doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_state};
@@ -1000,7 +1001,7 @@ fn image_of(canvases: &[Canvas], tp: &ToolpathDef, cmd: &str) -> Result<Gray> {
     let [SourceRef::Canvas { canvas }] = tp.sources.as_slice() else {
         return Err(bad(cmd, format!("a {} made from a picture cuts one canvas: its source is the canvas, by id", tp.kind.label())));
     };
-    let c = canvases.iter().find(|c| c.id == *canvas).ok_or_else(|| bad(cmd, format!("canvas {canvas} is gone (it was deleted): pick it again")))?;
+    let c = canvases.iter().find(|c| c.id == ObjectId::numbered(*canvas)).ok_or_else(|| bad(cmd, format!("canvas {canvas} is gone (it was deleted): pick it again")))?;
     let (w, h, px) = solidcraft_engine::cmd::canvas_gray(c).map_err(|e| bad(cmd, format!("canvas `{}`: {e}", c.name)))?;
     Ok(Gray { w, h, px })
 }
