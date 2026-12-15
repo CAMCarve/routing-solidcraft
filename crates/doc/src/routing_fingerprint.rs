@@ -134,7 +134,8 @@ fn source_input(state: &ModelState, canvases: &[Canvas], source: &SourceRef, see
         // (the toolpath places the picture itself), so moving or fading it leaves the toolpath
         // up to date.
         SourceRef::Canvas { canvas } => {
-            let c = canvases.iter().find(|c| c.id == ObjectId::numbered(*canvas)).ok_or_else(|| format!("canvas {canvas} is gone (it was deleted)"))?;
+            let c =
+                canvases.iter().find(|c| c.id == ObjectId::numbered(*canvas)).ok_or_else(|| format!("canvas {canvas} is gone (it was deleted)"))?;
             let digest: String = Sha256::digest(c.data.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
             Ok(json!({
                 "type": "canvas",

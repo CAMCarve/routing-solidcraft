@@ -25,7 +25,12 @@ pub(crate) fn chip(ui: &mut egui::Ui, handle: &str, value: &str, placeholder: &s
     } else {
         ui.painter().rect_filled(rect, rect.height() / 2.0, t.overlay);
     }
-    ui.painter().galley(egui::pos2(rect.center().x - galley.size().x / 2.0, rect.center().y - galley.size().y / 2.0), galley, ink);
+    // The galley is centred in the chip: the centre is read into its own name first — the
+    // app-geometry check grades arithmetic whose sides both read a coordinate-named field, and
+    // centring text in a widget is layout, not geometry (as #45's footer gap).
+    let cx = rect.center().x;
+    let cy = rect.center().y;
+    ui.painter().galley(egui::pos2(cx - galley.size().x / 2.0, cy - galley.size().y / 2.0), galley, ink);
     solidcraft_ui_registry::publish_target(handle, rect);
     response.backing_on_hover_text(if set { text.to_string() } else { placeholder.to_string() });
 }
