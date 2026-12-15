@@ -1041,6 +1041,60 @@ fn profile_toolpath_measures_the_cut_through_paths() {
 }
 
 #[test]
+fn laser_profile_toolpath_computes_through_paths() {
+    let (mut s, sketch) = routed_session();
+    run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1, "feed": 300.0, "passes": 2}));
+    let created =
+        run(&mut s, "routing.toolpath.laser_profile", json!({"tool": "Diode", "sources": all_profiles(sketch), "bridges": 0}));
+    assert_eq!(created["toolpath"]["name"], "Laser Profile 1", "the name not given: the next free one");
+    assert_eq!(created["toolpath"]["kind"]["type"], "laser_profile");
+    assert_eq!(created["toolpath"]["state"], "never_computed");
+    assert_eq!(created["toolpath"]["sources"], 1);
+    let id = created["toolpath"]["id"].as_u64().expect("a toolpath has an id");
+
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": id.to_string()}));
+    assert_eq!(paths["name"], "Laser Profile 1");
+    assert!(paths["checks"].as_array().unwrap().is_empty(), "nothing the tools could not give: {paths}");
+    let ops = paths["ops"].as_array().unwrap();
+    assert_eq!(ops.len(), 1, "one operation for the one region");
+    let op = &ops[0];
+    assert_eq!(op["name"], "Laser Profile 1", "the single-operation kind takes the toolpath's name");
+    assert_eq!(op["tool"], "Diode", "the tool is the design's, as picked");
+    assert_eq!(op["tool_kind"], "laser");
+    assert!((op["diameter"].as_f64().unwrap() - 0.1).abs() < 1e-12, "the kerf is the tool's diameter");
+
+    // The laser cuts through in one go: two passes (the tool's), every move at Z 0.
+    let passes = op["passes"].as_array().unwrap();
+    assert_eq!(passes.len(), 2, "the tool's 2 passes round the one region");
+    for (i, pass) in passes.iter().enumerate() {
+        for m in pass["moves"].as_array().unwrap() {
+            assert_eq!(m["to"][2].as_f64().unwrap(), 0.0, "pass {i}: the laser never moves Z: {m}");
+            assert_eq!(m["rapid"], false, "every move of a cut pass is a cut");
+        }
+    }
+    // Extents: the rectangle offset outside by half the kerf (0.05). Both a miter and a rounded
+    // corner reach the same extremes, and the offset ring's straight runs are exact.
+    let (xmin, xmax, ymin, ymax, _, _) = extents(op);
+    assert!((xmin + 0.05).abs() < 1e-6, "{xmin}");
+    assert!((xmax - 100.05).abs() < 1e-6, "{xmax}");
+    assert!((ymin + 0.05).abs() < 1e-6, "{ymin}");
+    assert!((ymax - 50.05).abs() < 1e-6, "{ymax}");
+}
+
+#[test]
+fn laser_profile_refuses_a_router_tool() {
+    let (mut s, sketch) = routed_session();
+    // The session's tool is an end mill: a laser profile must refuse it, with the model's own
+    // message, and the design is unchanged.
+    let before = s.doc.to_json();
+    match s.execute("routing.toolpath.laser_profile", &json!({"tool": "Bit", "sources": all_profiles(sketch)})) {
+        Err(crate::EngineError::BadParams { .. }) => {}
+        other => panic!("a laser profile with a router tool should be refused: {other:?}"),
+    }
+    assert_eq!(s.doc.to_json(), before, "the refusal leaves the design unchanged");
+}
+
+#[test]
 fn pocket_toolpath_clears_the_region_through_paths() {
     let (mut s, sketch) = routed_session();
     let created =

@@ -38,9 +38,9 @@ use solidcraft_engine::schema::routing::{
     MachineSetupResult, MachineSetupState, RoutingDatum, RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingJobType, RoutingJobUnits,
     RoutingModelPosition, RoutingResolution, RoutingSpindleStart, RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero,
     ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams, ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry,
-    ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams,
-    ToolpathPocketParams, ToolpathPrismParams, ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved,
-    ToolpathThreadMillParams, ToolpathVcarveParams,
+    ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams, ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams,
+    ToolpathPhotoVcarveParams, ToolpathPocketParams, ToolpathPrismParams, ToolpathProfileParams, ToolpathQuickEngraveParams,
+    ToolpathRoughing3dParams, ToolpathSaved, ToolpathThreadMillParams, ToolpathVcarveParams,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
 use solidcraft_engine::{EngineError, Result, Session};
@@ -67,6 +67,7 @@ const LIBRARY_IMPORT_CONTRACT: TypedContract<LibraryImportParams> = TypedContrac
 const LIBRARY_LIST_CONTRACT: TypedContract<LibraryListParams> = TypedContract::new();
 const IMPORT_CARVEPATH_CONTRACT: TypedContract<ImportCarvepathParams> = TypedContract::new();
 const TOOLPATH_PROFILE_CONTRACT: TypedContract<ToolpathProfileParams> = TypedContract::new();
+const TOOLPATH_LASER_PROFILE_CONTRACT: TypedContract<ToolpathLaserProfileParams> = TypedContract::new();
 const TOOLPATH_POCKET_CONTRACT: TypedContract<ToolpathPocketParams> = TypedContract::new();
 const TOOLPATH_PATHS_CONTRACT: TypedContract<ToolpathPathsParams> = TypedContract::new();
 const REGENERATE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::RegenerateParams> = TypedContract::new();
@@ -142,6 +143,21 @@ pub static COMMANDS: &[CommandSpec] = &[
              (count >= 0), tab_spacing? (mm >= 0), tab_shape? (flat|ramped), tab_avoid_corners?, tab_length? (mm > 0), \
              tab_thickness? (mm > 0), final_pass? (mm >= 0), step? (mm > 0); the model's own checks before anything is saved, \
              a refusal leaving the design unchanged",
+        ),
+    CommandSpec::new(toolpaths::LASER_PROFILE, "Laser Profile (experimental)", solidcraft_engine::checked!("routing.toolpath.laser_profile", toolpaths::run_laser_profile))
+        .icon("routing_laser")
+        .contract(&TOOLPATH_LASER_PROFILE_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "Experimental: not yet tried on a real laser. Check the file, frame it and watch the first cut. \
+             a laser profile toolpath, created or updated -> toolpath (its id, name, kind as held, sources (count), state, why?); \
+             id? (update the toolpath it names; absent: create), name? (create: default the next free \"Laser Profile N\"; update: no \
+             other toolpath's), tool (create: required, a design laser's id, name or number on the job's machine; update: keeps \
+             the toolpath's when absent), sources (create: required, at least one `profiles` source; update: keeps when absent); \
+             kind fields, each writing only the one given: side? (outside|inside|on), allowance? (mm, negative cuts into the part), \
+             order? (each_pass|each_shape), bridges? (count >= 0), bridge_spacing? (mm >= 0), bridge_length? (mm > 0 when bridges \
+             are on), bridge_avoid_corners?, step? (mm > 0); the tool must be a laser, and the cut has no depth — the power and the \
+             passes come off the tool; the model's own checks before anything is saved, a refusal leaving the design unchanged",
         ),
     CommandSpec::new(toolpaths::POCKET, "Pocket", solidcraft_engine::checked!("routing.toolpath.pocket", toolpaths::run_pocket))
         .icon("routing_pocket")

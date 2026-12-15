@@ -27,12 +27,13 @@
 //!   decision of 2026-12-13), so [`place_side`] only moves it, where upstream's mirrored it
 //!   there. Its file titles
 //!   drop upstream's "Carvepath: " prefix (the writer's header already names the program that
-//!   made the file). `program`'s laser branch, `material_note` and `lasers_within` stay for P8
-//!   (the laser writer).
+//!   made the file). `program`'s laser branch is here too — a file of nothing but lasers is
+//!   written by [`laser_gcode`], with [`material_note`]'s comment — and [`lasers_within`] is
+//!   upstream's, the laser's cuts refused past the material where a router's are only a warning.
 
 use cad_values::Vec3;
 
-use crate::gcode::{Op, check_against, check_tools, job_gcode_notes};
+use crate::gcode::{Op, check_against, check_tools, job_gcode_notes, laser_gcode};
 use crate::setup::{JobSetup, MachineSetup, Post, Setup, Side};
 use crate::{RoutingError, err};
 
@@ -204,6 +205,9 @@ pub fn export_files(
     if ops.is_empty() {
         return err("nothing to write: no toolpaths to export");
     }
+    // Laser toolpaths must stay on the material, in the design's coordinates, before any of them
+    // is placed (upstream's rule and refusal).
+    lasers_within(ops.iter().map(|(n, o, _)| (o, n.as_str())), job)?;
     let double = job.double_sided();
     if !double && let Some((name, ..)) = ops.iter().find(|(_, _, side)| *side == Side::Two) {
         return err(format!(
@@ -220,7 +224,7 @@ pub fn export_files(
         these.extend(check_against(&mine, job));
         place_side(&mut mine, job, side);
         let post = Post::for_side(setup, MachineSetup::default().safe_z, side);
-        let keyed: Vec<(&str, String, bool)> = mine.iter().zip(&names).map(|(o, n)| (n.as_str(), o.tool.name(), false)).collect();
+        let keyed: Vec<(&str, String, bool)> = mine.iter().zip(&names).map(|(o, n)| (n.as_str(), o.tool.name(), o.tool.is_laser())).collect();
         let plan = file_plan(&keyed, split, job_name, numbered && split != Split::Job, double.then_some(side), extension);
         let count = plan.len();
         let notes: Vec<String> = these.iter().map(|w| format!("WARNING: {w}")).collect();
@@ -235,12 +239,69 @@ pub fn export_files(
             }
             // The side's warnings go in its first file.
             let notes: &[String] = if k == 0 { &notes } else { &[] };
-            let gcode = job_gcode_notes(&part, &title, &post, None, notes)?;
+            // A file holds one machine's operations (`file_plan` keeps them apart): a laser's go
+            // to the laser writer, with the material's position as a note (upstream's `program`).
+            let gcode = if !part.is_empty() && part.iter().all(|o| o.tool.is_laser()) {
+                let mut laser_notes: Vec<String> = notes.to_vec();
+                laser_notes.push(material_note(job));
+                laser_gcode(&part, &title, &setup.laser_or_default(), &laser_notes)?
+            } else {
+                job_gcode_notes(&part, &title, &post, None, notes)?
+            };
             files.push(ExportFile { name, holds, gcode });
         }
         warnings.extend(these);
     }
     Ok((files, warnings))
+}
+
+/// Where the material lies in the program's coordinates, for a sender to show the job on it (a
+/// laser sender reads it; upstream's `material_note`). Turning the material over mirrors it across
+/// its own middle, so side 2's is the same.
+fn material_note(job: &JobSetup) -> String {
+    let o = job.origin();
+    let (x, y) = (job.x - o.x, job.y - o.y);
+    format!("Material: X {:.3} to {:.3}, Y {:.3} to {:.3} mm", x, x + job.width, y, y + job.height)
+}
+
+/// Laser toolpaths must stay on the material: refuse any whose cut runs past the Job Setup's
+/// edges (in the design's coordinates). The beam's centre may sit half a kerf outside, as an
+/// outside cut along the very edge does (upstream's `lasers_within`).
+fn lasers_within<'a>(ops: impl IntoIterator<Item = (&'a Op, &'a str)>, job: &JobSetup) -> Result<(), RoutingError> {
+    let mut out = Vec::new();
+    for (o, name) in ops {
+        if !o.tool.is_laser() {
+            continue;
+        }
+        let tol = o.tool.diameter / 2.0 + 1e-3;
+        let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for m in o.toolpath.passes.iter().flat_map(|p| &p.moves).filter(|m| !m.rapid) {
+            for (i, v) in [m.to.x, m.to.y].into_iter().enumerate() {
+                lo[i] = lo[i].min(v);
+                hi[i] = hi[i].max(v);
+            }
+        }
+        if lo[0] > hi[0] {
+            continue;
+        }
+        if lo[0] < job.x - tol || lo[1] < job.y - tol || hi[0] > job.x + job.width + tol || hi[1] > job.y + job.height + tol {
+            out.push(format!(
+                "{name} runs X {:.1} to {:.1}, Y {:.1} to {:.1}; the material is X {:.1} to {:.1}, Y {:.1} to {:.1}",
+                lo[0],
+                hi[0],
+                lo[1],
+                hi[1],
+                job.x,
+                job.x + job.width,
+                job.y,
+                job.y + job.height
+            ));
+        }
+    }
+    if out.is_empty() {
+        return Ok(());
+    }
+    err(format!("a laser toolpath runs off the material ({}). Move the material or make it bigger in Setup › Job Setup, then export", out.join("; ")))
 }
 
 #[cfg(test)]
@@ -414,5 +475,56 @@ mod tests {
         assert!(e.0.contains("Tool"), "{}", e.0);
         let e = Split::parse("x").unwrap_err();
         assert!(e.0.contains("x"), "{}", e.0);
+    }
+
+    #[test]
+    fn a_laser_file_says_where_the_material_is() {
+        use crate::ToolKind;
+        // Drawn round the design's origin, X0 Y0 at the material's lower left: 0 to 100.
+        let job = JobSetup { x: -50.0, y: -50.0, width: 100.0, height: 80.0, thickness: 3.0, ..JobSetup::default() };
+        assert_eq!(material_note(&job), "Material: X 0.000 to 100.000, Y 0.000 to 80.000 mm");
+        // X0 Y0 in the middle: the material is round it.
+        let centred = JobSetup { datum: Datum::Center, ..job };
+        assert_eq!(material_note(&centred), "Material: X -50.000 to 50.000, Y -40.000 to 40.000 mm");
+
+        let laser = Op {
+            name: "t".into(),
+            tool: Tool { kind: ToolKind::Laser, diameter: 0.1, ..Tool::default() },
+            toolpath: Toolpath {
+                passes: vec![Pass {
+                    moves: vec![Move { to: Vec3::new(0.0, 0.0, 0.0), rapid: false }, Move { to: Vec3::new(10.0, 0.0, 0.0), rapid: false }],
+                }],
+                ..Toolpath::default()
+            },
+        };
+        let setup = Setup { job: Some(job), ..Setup::default() };
+        let (files, _) = export_files(vec![("t".into(), laser, Side::One)], &setup, Split::Job, "Job", false).unwrap();
+        assert!(files[0].gcode.contains("( Material: X 0.000 to 100.000, Y 0.000 to 80.000 mm )"), "{}", files[0].gcode);
+    }
+
+    #[test]
+    fn laser_cuts_must_stay_on_the_material() {
+        use crate::ToolKind;
+        let job = JobSetup { x: -50.0, y: -50.0, width: 100.0, height: 100.0, thickness: 3.0, ..JobSetup::default() };
+        let op = |kind: ToolKind, edge: f64| Op {
+            name: "t".into(),
+            tool: Tool { kind, diameter: 0.1, ..Tool::default() },
+            toolpath: Toolpath {
+                passes: vec![Pass {
+                    moves: vec![
+                        Move { to: Vec3::new(-edge, 0.0, 0.0), rapid: false },
+                        Move { to: Vec3::new(edge, 0.0, 0.0), rapid: false },
+                        Move { to: Vec3::new(80.0, 80.0, 1.0), rapid: true },
+                    ],
+                }],
+                ..Toolpath::default()
+            },
+        };
+        // An outside cut along the edge: half a kerf over.
+        assert!(lasers_within([(&op(ToolKind::Laser, 50.05), "a")], &job).is_ok(), "rapids don't count");
+        let e = lasers_within([(&op(ToolKind::Laser, 51.0), "Laser Profile 1")], &job).unwrap_err();
+        assert!(e.0.contains("Laser Profile 1"), "{}", e.0);
+        // A router's cut past the edge is still only a warning.
+        assert!(lasers_within([(&op(ToolKind::EndMill, 60.0), "b")], &job).is_ok());
     }
 }

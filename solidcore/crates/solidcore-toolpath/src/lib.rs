@@ -14,7 +14,8 @@
 //! [`tab_centres`], [`tab_intervals`] and [`apply_tabs`] / [`apply_ramped_tabs`] (holding tabs
 //! on a closed loop), [`Piece`] with [`raster_paths`], [`stay_down`], [`start_nearest`] and
 //! [`link_stays_in`] (clearing a pocket), [`profile`] and [`pocket`] (the two operations, each
-//! returning a [`Toolpath`] of [`Pass`]es of [`Move`]s), [`drill`] with [`DrillSpec`] (peck
+//! returning a [`Toolpath`] of [`Pass`]es of [`Move`]s), [`laser_profile`] with [`LaserSpec`]
+//! (the laser: the same geometry, tabs becoming bridges), [`drill`] with [`DrillSpec`] (peck
 //! drilling), [`quick_engrave`] with [`Fill`] and [`cut_width`] (engraving and fill), [`flute`]
 //! with [`FluteRamp`] (fluting ramps), [`thread_mill`] with [`ThreadSpec`] (helical thread
 //! paths), [`sketch_circles`] (the sketch's circles), [`vcarve_regions`] with [`VCarveSpec`] and [`VCarveResult`] (the
@@ -56,6 +57,7 @@ mod flute;
 mod heightmap;
 mod image;
 mod inlay;
+mod laser;
 mod medial;
 mod offset;
 mod on_top;
@@ -91,6 +93,7 @@ pub use image::{
 pub use inlay::{
     inlay, inlay_male_regions, inlay_plug_shift, InlayError, InlaySpec, INLAY_PLUG_GAP,
 };
+pub use laser::{laser_profile, LaserError, LaserSpec, PassOrder};
 pub use medial::{max_inscribed_radius, TriangulationError};
 pub use offset::{concentric_loops, inset, side_loops, Side, ToolSpec};
 pub use on_top::OnTop;

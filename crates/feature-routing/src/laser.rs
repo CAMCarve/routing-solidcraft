@@ -1,0 +1,145 @@
+//! Laser cutting: the Laser Profile toolpath's parameters, the laser tool a new one starts from,
+//! and the laser's output settings (the machine's Laser section).
+//!
+//! Ported from `CAMCarve/carvepath` `crates/engine/src/laser.rs` (`PassOrder`, `LaserParams`,
+//! `laser_tool`, `LaserSetup`), Apache-2.0. The field names, defaults, serde shapes and validation
+//! messages are upstream's; the maths is solidcore's (`solidcore-toolpath`'s `laser_profile`, the
+//! profile's geometry with the tabs becoming bridges), and the writer is `gcode.rs`'s
+//! `laser_gcode`.
+//!
+//! | Rust            | Upstream            |
+//! |-----------------|---------------------|
+//! | [`PassOrder`]   | `PassOrder`         |
+//! | [`LaserParams`] | `LaserParams`       |
+//! | [`laser_tool`]  | `laser_tool`        |
+//! | [`LaserSetup`]  | `LaserSetup`        |
+//!
+//! Experimental: not yet tried on a real laser. Check the file, frame it and watch the first cut.
+
+use serde::{Deserialize, Serialize};
+
+use crate::tool::{Tool, ToolKind};
+
+/// The order passes go in when a shape is cut more than once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PassOrder {
+    /// Each pass round every shape, then the next: shapes cool between passes.
+    #[default]
+    EachPass,
+    /// Every pass on one shape, then the next shape.
+    EachShape,
+}
+
+/// The Laser Profile toolpath's parameters. Upstream's `LaserParams`, the tool carried whole (the
+/// kerf, speed, power and passes read off it at compute and write time). `PartialEq`, as the
+/// feature crate's other parameter types carry it for `Kind`'s.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct LaserParams {
+    /// The laser: `diameter` its kerf, `feed` its speed, `power_pct`, `passes`, `air_assist`.
+    pub tool: Tool,
+    pub side: crate::ops::Side,
+    /// Material left on the part, mm (negative cuts into it).
+    pub allowance: f64,
+    pub order: PassOrder,
+    /// Bridges per closed shape (0: none), when `bridge_spacing` is 0.
+    pub bridges: usize,
+    /// One bridge every this far along each shape, mm (0: `bridges` per shape instead).
+    pub bridge_spacing: f64,
+    /// Uncut length of each bridge, mm.
+    pub bridge_length: f64,
+    /// Move bridges onto straight stretches, off corners and curves.
+    pub bridge_avoid_corners: bool,
+    pub step: f64,
+}
+
+impl Default for LaserParams {
+    /// Upstream's `LaserParams::default()`.
+    fn default() -> Self {
+        LaserParams {
+            tool: laser_tool(),
+            side: crate::ops::Side::Outside,
+            allowance: 0.0,
+            order: PassOrder::EachPass,
+            bridges: 0,
+            bridge_spacing: 0.0,
+            bridge_length: 0.5,
+            bridge_avoid_corners: true,
+            step: 0.15,
+        }
+    }
+}
+
+/// A laser with the values a new Laser Profile form starts from: a 10 W diode cutting 3 mm
+/// plywood slowly, which is a starting point only.
+pub fn laser_tool() -> Tool {
+    Tool { kind: ToolKind::Laser, diameter: 0.1, feed: 300.0, power_pct: 100.0, passes: 2, flutes: 1, ..Tool::default() }
+}
+
+/// The laser's output settings (Machine Setup › Laser). Written for the xTool D1 Pro; any GRBL
+/// laser in laser mode ($32=1) reads the same. Upstream's `LaserSetup`, held by [`Setup`](crate::Setup)
+/// as the design's saved half.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct LaserSetup {
+    /// The S value for full power (GRBL's $30; 1000 on the D1 Pro).
+    pub s_max: f64,
+    /// M4, power following speed so corners don't burn, rather than M3's constant power.
+    pub dynamic_power: bool,
+    /// Start with M17 (motors on), which the D1 Pro needs when it runs a file offline.
+    pub enable_steppers: bool,
+    /// Write M8/M9 round toolpaths with air assist on.
+    pub air_assist_codes: bool,
+    /// Go back to X0 Y0 at the end.
+    pub return_home: bool,
+}
+
+impl Default for LaserSetup {
+    /// Upstream's `LaserSetup::default()`.
+    fn default() -> Self {
+        LaserSetup { s_max: 1000.0, dynamic_power: true, enable_steppers: true, air_assist_codes: false, return_home: true }
+    }
+}
+
+impl LaserSetup {
+    /// Upstream's `LaserSetup::check`: the full-power S within what a GRBL laser accepts.
+    pub fn check(&self) -> Result<(), String> {
+        if !(self.s_max >= 1.0 && self.s_max <= 100_000.0) {
+            return Err("the laser's full-power S must be 1 to 100000".into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::float_cmp, clippy::panic)]
+    use super::*;
+
+    /// The defaults are upstream's, down to the last number (the D1 Pro's starting point).
+    #[test]
+    fn the_defaults_are_upstreams() {
+        let p = LaserParams::default();
+        assert_eq!(p.tool, laser_tool());
+        assert_eq!(p.side, crate::ops::Side::Outside);
+        assert_eq!(p.allowance, 0.0);
+        assert_eq!(p.order, PassOrder::EachPass);
+        assert_eq!(p.bridges, 0);
+        assert_eq!(p.bridge_spacing, 0.0);
+        assert_eq!(p.bridge_length, 0.5);
+        assert!(p.bridge_avoid_corners);
+        assert_eq!(p.step, 0.15);
+        let t = laser_tool();
+        assert!(t.is_laser());
+        assert_eq!((t.diameter, t.feed, t.power_pct, t.passes, t.flutes), (0.1, 300.0, 100.0, 2, 1));
+
+        let ls = LaserSetup::default();
+        assert_eq!(ls.s_max, 1000.0);
+        assert!(ls.dynamic_power && ls.enable_steppers && ls.return_home);
+        assert!(!ls.air_assist_codes, "M8 changes the power on some D1 Pro firmware: off by default");
+        assert!(ls.check().is_ok());
+        assert_eq!(LaserSetup { s_max: 0.5, ..ls }.check().unwrap_err(), "the laser's full-power S must be 1 to 100000");
+        assert!(LaserSetup { s_max: 100_001.0, ..ls }.check().is_err());
+    }
+}
