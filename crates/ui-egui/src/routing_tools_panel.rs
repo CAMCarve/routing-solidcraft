@@ -1,35 +1,37 @@
-//! The Tool Database panel (Routing plan §8.4, P6.4): the design's tools grouped by kind, with a
-//! find box, the job's material and machine from the setups, and the actions on the picked one. The
-//! ribbon's Tool Libraries button (`ui.start` of `routing.library.list`) opens it.
+//! The Tool Database panel (Routing plan §8.4, P6.4, redesigned): the design's tools grouped by
+//! kind, with a toolbar on top — the find box and the kind filter, the one primary action (New
+//! Tool, which opens the Edit form in create mode), the job's material and machine as chips, and
+//! the Library menu — and real two-line rows: the cutter's silhouette, its name, its number on the
+//! job's machine and its diameter, over its cutting data for the job's material (or the hint that
+//! it has none). The ribbon's Tool Libraries button (`ui.start` of `routing.library.list`) opens
+//! it.
 //!
-//! The tool actions are the engine's own commands, each in the design's undo: New (`routing.tool.add`),
-//! Copy, Edit (the [`crate::dialogs_routing_tool`] form) and Delete. The library actions — Open, New,
-//! Save and Import — reach the tool libraries kept in SolidCraft's per-user data folder, never a
-//! hard-coded path: Open and New name a library through a small form (Open lists the folder's
-//! libraries as `routing.library.list` reads them), Import picks a file through the app's file
-//! dialog, and Save writes the design's tools back to the library the design uses. A button that
-//! cannot act is greyed with its reason.
+//! The tool actions are the engine's own commands, each in the design's undo: New (the create form,
+//! which sends `routing.tool.add`), Copy, Edit (the [`crate::dialogs_routing_tool`] form) and
+//! Delete (asked twice: the first press arms the row, the second removes it). They live on the row
+//! menu (Edit / Copy / Delete, on right-click or the row's dots) and on the keyboard (arrows walk
+//! the rows, Enter edits, Delete asks). The library actions — Open, New, Save and Import — reach
+//! the tool libraries kept in SolidCraft's per-user data folder, never a hard-coded path, gathered
+//! under the Library menu, which names the library Save will write to and prints the reason an
+//! item is off beside it, in the menu.
 //!
 //! Nothing is computed here, on the window thread: the rows are the design's own tools, and the
 //! cutting data the Edit form shows is each tool's entry for the job's material and machine, fed
 //! through the tool's own fallbacks.
+
+use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
 use crate::SolveApp;
 use crate::ui_kit;
 use crate::ui_kit::BackingTooltipExt as _;
-use solidcraft_engine::feature_routing::{JobUnits, ToolKind};
+use solidcraft_engine::feature_routing::{JobUnits, LibTool, ToolKind};
 use solidcraft_theme::Tokens;
 
 /// The panel's title: the `routing.library.list` command's own name, so the ribbon's Tool Libraries
 /// button and the panel say the same word.
 pub(crate) const TITLE_KEY: &str = "cmd.routing.library.list";
-
-/// Slack a footer button gets over its measured label in the row packing: the frame's stroke and
-/// rounding add a hair to the laid-out width, and a button packed one or two pixels short wraps
-/// its last line.
-const FRAME_SLACK: f32 = 3.0;
 
 /// The cutter kinds, in the engine's own order: the panel groups its rows by them in this order.
 const KINDS: &[ToolKind] = &[
@@ -57,6 +59,35 @@ pub(crate) fn kind_key(kind: ToolKind) -> &'static str {
     }
 }
 
+/// The kind's own id — its serde name — for the filter's handles and the group state's keys.
+pub(crate) fn kind_id(kind: ToolKind) -> &'static str {
+    match kind {
+        ToolKind::EndMill => "end_mill",
+        ToolKind::BallNose => "ball_nose",
+        ToolKind::BullNose => "bull_nose",
+        ToolKind::TaperedBallNose => "tapered_ball_nose",
+        ToolKind::VBit => "v_bit",
+        ToolKind::Drill => "drill",
+        ToolKind::ThreadMill => "thread_mill",
+        ToolKind::Laser => "laser",
+    }
+}
+
+/// The kind's silhouette, from the icon catalog's model family: rows and group headers carry it,
+/// because a ball nose and an end mill differ by a fraction of a mm in the name.
+pub(crate) fn kind_icon(kind: ToolKind) -> &'static str {
+    match kind {
+        ToolKind::EndMill => "tool_end_mill",
+        ToolKind::BallNose => "tool_ball_nose",
+        ToolKind::BullNose => "tool_bull_nose",
+        ToolKind::TaperedBallNose => "tool_tapered_ball_nose",
+        ToolKind::VBit => "tool_v_bit",
+        ToolKind::Drill => "tool_drill",
+        ToolKind::ThreadMill => "tool_thread_mill",
+        ToolKind::Laser => "tool_laser",
+    }
+}
+
 /// The panel's state; the rows come from the design and the engine.
 #[derive(Default)]
 pub struct ToolsPanel {
@@ -66,11 +97,20 @@ pub struct ToolsPanel {
     pub picked: Option<String>,
     /// The find box's text: a row whose name does not hold it (any case) is hidden.
     find: String,
+    /// The kinds the filter ticks; empty shows every kind.
+    kinds: Vec<ToolKind>,
     /// Whether each kind's group is open; absent means open.
-    open_kinds: std::collections::BTreeMap<String, bool>,
+    open_kinds: BTreeMap<String, bool>,
     /// The last refusal and the revision it ran on: it stays while the design is as it was.
     pub error: Option<String>,
     refused_at: Option<u64>,
+    /// The tool a first Delete asked about: a second Delete removes it.
+    pending_delete: Option<String>,
+    /// Create mode's watch: the tool count before the form opened, so the pick can follow the tool
+    /// OK creates.
+    create_watch: Option<usize>,
+    /// The row the arrows just moved to: it takes the keyboard focus next frame.
+    request_row_focus: Option<String>,
 }
 
 /// Open the panel for the current document.
@@ -105,105 +145,75 @@ fn take_current(app: &mut SolveApp) -> Option<ToolsPanel> {
     app.routing_tools_panel.take().filter(|d| d.document == app.session.document_id)
 }
 
-/// One of the footer's buttons.
+/// One of the toolbar's or Library menu's actions.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Action {
     New,
-    Copy,
-    Edit,
-    Delete,
     LibOpen,
     LibNew,
     LibSave,
     LibImport,
 }
 
-/// What the panel can act on now: the tools in the design, the picked one's place, and where the
-/// tool libraries live.
+/// What the panel can act on now: the tools in the design, the job's material and machine, and
+/// where the tool libraries live.
 #[derive(Default)]
 struct Gate {
     ids: Vec<String>,
-    /// The picked tool's place, when one is picked and still in the design.
-    pos: Option<usize>,
     /// The design holds at least one tool: Save has something to write.
     has_tools: bool,
     /// The system has a per-user data folder: the library commands have somewhere to keep files.
     data_folder: bool,
+    /// The job's material and machine, trimmed; the chips show them.
+    material: Option<String>,
+    machine: Option<String>,
+    /// The tool library the design's tools came from: the Save item names it.
+    library: Option<String>,
 }
 
 impl Gate {
-    fn new(app: &SolveApp, picked: Option<&str>) -> Self {
+    fn new(app: &SolveApp) -> Self {
         let Some(routing) = app.session.doc.routing.as_ref() else {
             return Self { data_folder: solidcraft_engine::recovery::data_dir().is_some(), ..Self::default() };
         };
         let ids: Vec<String> = routing.tools.tools.iter().map(|t| t.id.clone()).collect();
-        let pos = picked.and_then(|id| ids.iter().position(|t| t == id));
         let has_tools = !ids.is_empty();
-        Self { ids, pos, has_tools, data_folder: solidcraft_engine::recovery::data_dir().is_some() }
+        let trim = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+        Self {
+            ids,
+            has_tools,
+            data_folder: solidcraft_engine::recovery::data_dir().is_some(),
+            material: trim(&routing.setup.material_name),
+            machine: trim(&routing.setup.machine_name),
+            library: routing.setup.library.clone(),
+        }
     }
 }
 
-/// Whether one of the footer's buttons can act now, and why it cannot — the panel greys a button
-/// out with the reason on hover, as the Toolpaths panel and the Browser's row menu do.
+/// Whether one of the Library menu's items can act now, and why it cannot — the menu prints the
+/// reason beside the item, in the menu, as the panel's greyed buttons did on hover.
 fn can(action: Action, g: &Gate) -> (bool, Option<String>) {
-    let unselected = || (false, Some(tr!("routing_tools_panel.no_selection").to_string()));
     match action {
         Action::New => (true, None),
-        Action::Copy | Action::Edit | Action::Delete => match g.pos {
-            None => unselected(),
-            Some(_) => (true, None),
-        },
         Action::LibOpen | Action::LibNew | Action::LibSave | Action::LibImport if !g.data_folder => {
             (false, Some(tr!("routing_tools_panel.no_data_folder").to_string()))
         }
         Action::LibSave if !g.has_tools => (false, Some(tr!("routing_tools_panel.no_tools_to_save").to_string())),
+        Action::LibSave if g.library.is_none() => (false, Some(tr!("routing_tools_panel.no_library").to_string())),
         _ => (true, None),
     }
 }
 
-/// Run one of the footer's buttons: the engine's own command, each in the design's undo. A refusal
-/// stays on the panel while the design is as it was.
-fn act(app: &mut SolveApp, d: &mut ToolsPanel, action: Action, g: &Gate) {
-    let id = g.pos.and_then(|pos| g.ids.get(pos).cloned());
+/// Run one of the toolbar's or menu's actions: the engine's own command, in the design's undo, or
+/// the form it opens. A refusal stays on the panel while the design is as it was.
+fn act(app: &mut SolveApp, d: &mut ToolsPanel, action: Action) {
     match action {
-        Action::New => match app.run("routing.tool.add", json!({})) {
-            Ok(reply) => {
-                // The pick follows the new tool.
-                d.picked = reply.get("tool").and_then(Value::as_str).map(str::to_string);
-                d.error = None;
-                d.refused_at = None;
-            }
-            Err(e) => refuse(d, app, e),
-        },
-        Action::Copy => {
-            let Some(id) = id else { return };
-            match app.run("routing.tool.copy", json!({"tool": id})) {
-                Ok(reply) => {
-                    // The pick follows the copy, right after the original in the design's order.
-                    d.picked = reply.get("tool").and_then(Value::as_str).map(str::to_string).or(Some(id));
-                    d.error = None;
-                    d.refused_at = None;
-                }
-                Err(e) => refuse(d, app, e),
-            }
-        }
-        Action::Edit => {
-            if let Some(id) = id {
-                let _ = crate::dialogs_routing_tool::open_edit(app, &id);
-            }
-        }
-        Action::Delete => {
-            let Some(id) = id else { return };
-            match app.run("routing.tool.delete", json!({"tool": id})) {
-                Ok(_) => {
-                    if d.picked.as_deref() == Some(id.as_str()) {
-                        d.picked = None;
-                    }
-                    d.error = None;
-                    d.refused_at = None;
-                }
-                Err(e) => refuse(d, app, e),
-            }
+        Action::New => {
+            // The create form: OK runs `routing.tool.add`, and the pick follows the tool (the watch
+            // below resolves it when the form closes).
+            let count = app.session.doc.routing.as_ref().map_or(0, |r| r.tools.tools.len());
+            d.create_watch = Some(count);
+            crate::dialogs_routing_tool::open_create(app);
         }
         Action::LibOpen => {
             // The form lists the folder's libraries as the engine reads them. `routing.library.list`
@@ -241,15 +251,7 @@ fn act(app: &mut SolveApp, d: &mut ToolsPanel, action: Action, g: &Gate) {
                             d.refused_at = None;
                         }
                     }
-                    Err(e) => {
-                        // Read the revision before the panel's mutable borrow: `refuse` needs it and
-                        // the panel it writes both reach `app`, so the read has to end first.
-                        let revision = app.session.revision;
-                        if let Some(d) = app.routing_tools_panel.as_mut() {
-                            d.error = Some(e.to_string());
-                            d.refused_at = Some(revision);
-                        }
-                    }
+                    Err(e) => note_refusal(app, e),
                 }
             });
         }
@@ -271,37 +273,119 @@ fn refuse(d: &mut ToolsPanel, app: &SolveApp, e: impl std::fmt::Display) {
     d.refused_at = Some(app.session.revision);
 }
 
+/// Record a refusal on the open panel, wherever it came from: the row menu's Copy runs here.
+pub(crate) fn note_refusal(app: &mut SolveApp, error: String) {
+    if let Some(d) = app.routing_tools_panel.as_mut().filter(|d| d.document == app.session.document_id) {
+        d.error = Some(error);
+        d.refused_at = Some(app.session.revision);
+    }
+}
+
+/// Record the copy the row menu made: the pick follows it. A stale refusal, if any, takes itself
+/// away when the design's revision moves on.
+pub(crate) fn note_copied(app: &mut SolveApp, copy_id: &str) {
+    if let Some(d) = app.routing_tools_panel.as_mut().filter(|d| d.document == app.session.document_id) {
+        d.picked = Some(copy_id.to_string());
+    }
+}
+
+/// The row menu's Delete, from the Browser-style menu handler: asked twice — the first press arms
+/// the row, the second removes it, as the panel's own keyboard Delete does.
+pub(crate) fn delete_asked(app: &mut SolveApp, id: &str) {
+    let Some(mut d) = take_current(app) else {
+        return;
+    };
+    apply_delete(&mut d, app, id);
+    app.routing_tools_panel = Some(d);
+}
+
+/// One Delete on `id`: the first press arms the row (and picks it, so the strip below names what
+/// the second will remove), the second runs the engine's command.
+fn apply_delete(d: &mut ToolsPanel, app: &mut SolveApp, id: &str) {
+    let armed = d.pending_delete.as_deref() == Some(id);
+    if !armed {
+        d.picked = Some(id.to_string());
+        d.pending_delete = Some(id.to_string());
+        return;
+    }
+    match app.run("routing.tool.delete", json!({"tool": id})) {
+        Ok(_) => {
+            if d.picked.as_deref() == Some(id) {
+                d.picked = None;
+            }
+            d.pending_delete = None;
+            d.error = None;
+            d.refused_at = None;
+        }
+        Err(e) => {
+            d.pending_delete = None;
+            refuse(d, app, e);
+        }
+    }
+}
+
+/// What the rows and the keyboard produced this frame.
+#[derive(Default)]
+struct RowEvents {
+    /// The row clicked (the pick follows it).
+    click: Option<String>,
+    /// The row double-clicked, or the row Enter committed on: the Edit form opens on it.
+    edit: Option<String>,
+    /// A right-click, or the row's dots: the row menu opens there.
+    menu: Option<(egui::Pos2, String)>,
+    /// Delete pressed on the picked row: the first press arms it, the second removes it.
+    delete: Option<String>,
+    /// Escape while a row holds the keyboard: the armed delete stands down.
+    stand_down: bool,
+    /// The visible rows in order, for the arrows to walk.
+    visible: Vec<String>,
+    /// A row holds the keyboard.
+    row_focused: bool,
+}
+
 fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
     // A refusal belongs to the design it ran on: the design moving on takes it away.
     if d.refused_at.is_some_and(|rev| rev != app.session.revision) {
         d.error = None;
         d.refused_at = None;
     }
+    // Create mode's watch: when the form closed and the design grew a tool, the pick follows it —
+    // the engine appends, so the new tool is the last in the design's order.
+    if let Some(count_before) = d.create_watch
+        && app.dialog.is_none()
+    {
+        let routing = app.session.doc.routing.as_ref();
+        let count = routing.map_or(0, |r| r.tools.tools.len());
+        if count > count_before {
+            d.picked = routing.and_then(|r| r.tools.tools.last()).map(|t| t.id.clone());
+        }
+        d.create_watch = None;
+    }
     let top = ui.cursor().top();
-    let gate = Gate::new(app, d.picked.as_deref());
-    // The picked tool that is gone takes the pick away.
+    let gate = Gate::new(app);
+    // The picked tool that is gone takes the pick away, and the delete it was waiting on with it.
     if d.picked.as_ref().is_some_and(|id| !gate.ids.contains(id)) {
         d.picked = None;
     }
-    // The eight buttons pack into rows of their measured natural widths, not a wrapped row: a
-    // `ui_kit::button`'s scoped child takes the row's remainder as its maximum width, so a button
-    // that does not fit has its label wrapped into a sliver instead of the whole button dropping
-    // to the next row. The packed rows count sizes the pinned footer's band exactly.
-    let buttons = footer_buttons();
-    let spacing = ui.spacing().item_spacing.x;
-    let widths: Vec<f32> = buttons.iter().map(|(_, label)| ui_kit::ContentWidth::button(ui, label) + FRAME_SLACK).collect();
-    let rows = pack_rows(&widths, ui.available_width(), spacing);
-    let footer = crate::ui_kit::Panel::pinned_footer(ui, "routing-tools-panel-actions", rows.len(), |ui| actions(ui, &gate, &buttons, &rows));
-    // The footer's band is reserved before the scroll takes what is left, so the viewport ends
-    // above the buttons: a row's hit rect is clipped at the viewport, and the last row's click
-    // reaches the buttons under it instead of stealing them. The refusal line keeps its own room
-    // below the scroll, as the BOM panel keeps its editor's.
+    if d.pending_delete.as_ref().is_some_and(|id| !gate.ids.contains(id) || d.picked.as_deref() != Some(id.as_str())) {
+        d.pending_delete = None;
+    }
+    // The row the arrows moved to last frame takes the keyboard this frame.
+    let row_focus = d.request_row_focus.take();
+
+    // The toolbar, pinned above the rows: the find box and the kind filter, then the one primary
+    // action, the job's chips and the Library menu.
+    let mut action = None;
+    toolbar(app, ui, d, &gate, &mut action);
+
+    // The rows scroll; the refusal and the delete ask keep their own room below, as the BOM panel
+    // keeps its editor's.
     let available = ui.available_height().max(1.0);
-    let refusal = if d.error.is_some() { Tokens::get().font_body + 2.0 * ui.spacing().item_spacing.y } else { 0.0 };
+    let strip = if d.error.is_some() || d.pending_delete.is_some() { Tokens::get().font_body + 2.0 * ui.spacing().item_spacing.y } else { 0.0 };
+    let mut events = RowEvents::default();
     let scroll =
-        egui::ScrollArea::vertical().id_salt("routing-tools").min_scrolled_height(0.0).max_height((available - refusal).max(1.0)).show(ui, |ui| {
-            header(ui, d);
-            table(app, ui, d);
+        egui::ScrollArea::vertical().id_salt("routing-tools").min_scrolled_height(0.0).max_height((available - strip).max(1.0)).show(ui, |ui| {
+            rows(app, ui, d, &mut events, row_focus.as_deref());
         });
     // The spacing is read into its own name first: the app-geometry check grades arithmetic whose
     // sides both read a coordinate-named field, and this is layout spacing, not geometry.
@@ -312,100 +396,264 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
         ui.label(egui::RichText::new(e).color(Tokens::get().error));
         natural += Tokens::get().font_body + ui.spacing().item_spacing.y * 2.0;
     }
-    if let Some(action) = footer.inner {
-        act(app, d, action, &gate);
+    if let Some(id) = &d.pending_delete {
+        let name = tool_name(app, id);
+        ui.separator();
+        ui.label(tr!("routing_tools_panel.press_again", name = &name));
+        natural += Tokens::get().font_body + ui.spacing().item_spacing.y * 2.0;
     }
-    natural += footer.response.rect.height();
+
+    // The keyboard on the rows: the arrows walk the pick, Enter edits it, Delete asks, Escape
+    // stands the ask down.
+    if events.row_focused {
+        let (down, up, enter, del, escape) = ui.input(|i| {
+            (
+                i.key_pressed(egui::Key::ArrowDown),
+                i.key_pressed(egui::Key::ArrowUp),
+                i.key_pressed(egui::Key::Enter),
+                i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
+                i.key_pressed(egui::Key::Escape),
+            )
+        });
+        if enter {
+            events.edit = d.picked.clone();
+        }
+        if del {
+            events.delete = d.picked.clone();
+        }
+        if escape {
+            events.stand_down = true;
+        }
+        if down || up {
+            let pos = d.picked.as_ref().and_then(|cur| events.visible.iter().position(|id| id == cur));
+            if let Some(pos) = pos {
+                let next = if down { pos.saturating_add(1).min(events.visible.len() - 1) } else { pos.saturating_sub(1) };
+                let id = events.visible[next].clone();
+                d.picked = Some(id.clone());
+                d.request_row_focus = Some(id);
+            }
+        }
+    }
+
+    // The row menu: right-click or the row's dots.
+    if let Some((at, id)) = events.menu {
+        crate::context_menu::open_for(app, at, crate::context_menu::Target::Tool { id });
+    }
+    if let Some(id) = events.edit {
+        let _ = crate::dialogs_routing_tool::open_edit(app, &id);
+    }
+    if let Some(id) = events.click {
+        d.picked = Some(id);
+    }
+    if events.stand_down {
+        d.pending_delete = None;
+    }
+    if let Some(id) = events.delete {
+        apply_delete(d, app, &id);
+    }
+    if let Some(action) = action {
+        act(app, d, action);
+    }
     crate::panel_runtime::report_content_extent(ui, top, natural, false);
 }
 
-/// The find box and the job's material and machine, above the rows.
-fn header(ui: &mut egui::Ui, d: &mut ToolsPanel) {
-    let response = ui.add(egui::TextEdit::singleline(&mut d.find).hint_text(tr!("routing_tools_panel.find")).desired_width(ui.available_width()));
-    solidcraft_ui_registry::publish_target("routing-tools:find", response.rect);
-    if response.changed() {
-        // Keep the text to what the field can hold, as the engine holds notes.
-        d.find = d.find.chars().take(256).collect();
-    }
-}
-
-/// The footer's eight buttons in order, each with its translated label: the four actions on the
-/// picked tool, then the four library actions.
-fn footer_buttons() -> [(Action, String); 8] {
-    [
-        (Action::New, tr!("cmd.routing.tool.add").to_string()),
-        (Action::Copy, tr!("cmd.routing.tool.copy").to_string()),
-        (Action::Edit, tr!("cmd.routing.tool.edit").to_string()),
-        (Action::Delete, tr!("cmd.routing.tool.delete").to_string()),
-        (Action::LibOpen, tr!("cmd.routing.library.open").to_string()),
-        (Action::LibNew, tr!("cmd.routing.library.new").to_string()),
-        (Action::LibSave, tr!("cmd.routing.library.save").to_string()),
-        (Action::LibImport, tr!("cmd.routing.library.import").to_string()),
-    ]
-}
-
-/// Packs button widths into rows greedily: a button that does not fit the current row drops whole
-/// to the next. A button wider than a whole row sits alone — the one case its label wraps, within
-/// the row's own width. Returns each row's button indices, in order.
-fn pack_rows(widths: &[f32], width: f32, spacing: f32) -> Vec<Vec<usize>> {
-    let mut rows: Vec<Vec<usize>> = Vec::new();
-    let mut row: Vec<usize> = Vec::new();
-    let mut used = 0.0;
-    for (index, &w) in widths.iter().enumerate() {
-        if !row.is_empty() && used + spacing + w > width {
-            rows.push(std::mem::take(&mut row));
-            used = 0.0;
-        } else if !row.is_empty() {
-            used += spacing;
-        }
-        row.push(index);
-        used += w;
-    }
-    if !row.is_empty() {
-        rows.push(row);
-    }
-    rows
-}
-
-fn actions(ui: &mut egui::Ui, gate: &Gate, buttons: &[(Action, String)], rows: &[Vec<usize>]) -> Option<Action> {
-    let mut clicked = None;
-    // One plain `horizontal` row per packed row: every button fits its row by measurement, so
-    // none is measured against a narrower remainder and squashed.
-    for row in rows {
-        ui.horizontal(|ui| {
-            for &index in row {
-                let (action, label) = &buttons[index];
-                let (enabled, why) = can(*action, gate);
-                let response = ui.push_id(format!("{action:?}"), |ui| ui_kit::button(ui, label.as_str(), ui_kit::Button::Enabled(enabled))).inner;
-                crate::panel_runtime::register_content_focus(ui.ctx(), &response);
-                let response = match why {
-                    Some(why) => response.backing_on_disabled_hover_text(why),
-                    None => response,
-                };
-                if enabled && response.clicked() {
-                    clicked = Some(*action);
-                }
+/// The toolbar: the find box and the kind filter on one row, the one primary action, the job's
+/// chips and the Library menu on the next. It is pinned above the scroll, so it never scrolls away.
+fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel, gate: &Gate, action: &mut Option<Action>) {
+    let t = Tokens::get();
+    // The find box and the kind filter: the wireframe's flex field beside a fixed button. The
+    // horizontal wrapper bounds the row's height — a bare right-to-left scope as the body's direct
+    // child would stretch to the body's full height, the way a centred horizontal layout fills the
+    // space it is given — and inside it the right-to-left layout keeps the filter's natural width
+    // at the row's right end with the find box filling what is left, so neither pushes the other
+    // off the edge.
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            kinds_filter(ui, app, d);
+            let (_, response) = ui_kit::text_field_reserving(ui, &mut d.find, tr!("routing_tools_panel.find"), 0.0);
+            solidcraft_ui_registry::publish_target("routing-tools:find", response.rect);
+            if response.changed() {
+                // Keep the text to what the field can hold, as the engine holds notes.
+                d.find = d.find.chars().take(256).collect();
             }
         });
-    }
-    clicked
+    });
+    // The primary action, the chips and the menu.
+    ui.horizontal(|ui| {
+        let new = ui.push_id("new-tool", |ui| ui_kit::button(ui, tr!("cmd.routing.tool.add"), ui_kit::Button::Primary)).inner;
+        crate::panel_runtime::register_content_focus(ui.ctx(), &new);
+        if new.clicked() {
+            *action = Some(Action::New);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // Right to left: the Library menu at the far right, then the machine chip, the material
+            // chip and the "Job:" label.
+            if let Some(a) = library_menu(ui, gate) {
+                *action = Some(a);
+            }
+            chip(ui, "routing-tools:chip:machine", gate.machine.as_deref().unwrap_or(""), tr!("routing.setup.machine_name"), || {
+                app.start("routing.machine_setup")
+            });
+            chip(ui, "routing-tools:chip:material", gate.material.as_deref().unwrap_or(""), tr!("routing.setup.material_name"), || {
+                app.start("routing.job_setup")
+            });
+            ui.label(egui::RichText::new(tr!("routing_tools_panel.job")).color(t.form_dim));
+        });
+    });
 }
 
-/// One row's data, collected before the table is drawn so the design's borrow does not outlive the
+/// One of the job's chips: the material or the machine, or the field's name when the job has not
+/// set it; a click opens the setup that owns it.
+fn chip(ui: &mut egui::Ui, handle: &str, value: &str, placeholder: &str, open: impl FnOnce()) {
+    let t = Tokens::get();
+    let set = !value.is_empty();
+    let text = if set { value } else { placeholder };
+    let ink = if set { t.form_ink } else { t.form_dim };
+    let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(t.font_small), ink);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(galley.size().x + t.space_12, t.control_height - t.space_4), egui::Sense::click());
+    if response.clicked() {
+        response.request_focus();
+        open();
+    }
+    if response.hovered() {
+        ui.painter().rect_filled(rect, rect.height() / 2.0, t.hover);
+    } else {
+        ui.painter().rect_filled(rect, rect.height() / 2.0, t.overlay);
+    }
+    ui.painter().galley(egui::pos2(rect.center().x - galley.size().x / 2.0, rect.center().y - galley.size().y / 2.0), galley, ink);
+    solidcraft_ui_registry::publish_target(handle, rect);
+    response.backing_on_hover_text(if set { text.to_string() } else { placeholder.to_string() });
+}
+
+/// The kind filter beside the find box: "All kinds", or how many kinds are ticked, over a list of
+/// the eight kinds with how many tools each holds under the find box.
+fn kinds_filter(ui: &mut egui::Ui, app: &SolveApp, d: &mut ToolsPanel) {
+    let label = if d.kinds.is_empty() {
+        tr!("routing_tools_panel.all_kinds").to_string()
+    } else {
+        let count = d.kinds.len().to_string();
+        tr!("routing_tools_panel.n_kinds", count = &count)
+    };
+    let response = ui_kit::button(ui, format!("{label} ▾"), ui_kit::Button::Ghost);
+    solidcraft_ui_registry::publish_target("routing-tools:kind_filter", response.rect);
+    let popup =
+        ui_kit::Container::new(ui.ctx(), ui_kit::Surface::Popup).menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    popup.show(|ui| {
+        ui.set_min_width(180.0);
+        // The counts are read before the rows borrow the panel mutably below.
+        let counts = kind_counts(app, &d.find);
+        let all = ui_kit::text_button(ui, tr!("routing_tools_panel.all_kinds"), !d.kinds.is_empty());
+        solidcraft_ui_registry::publish_target("routing-tools:kind_filter:all", all.rect);
+        if all.clicked() {
+            d.kinds.clear();
+        }
+        for kind in KINDS {
+            let count = counts.iter().find(|(k, _)| k == &kind_id(*kind)).map_or(0, |(_, n)| *n);
+            let label = format!("{} ({})", solidcraft_ui_text::tr_by_id(kind_key(*kind)), count);
+            let mut on = d.kinds.contains(kind);
+            let r = ui_kit::checkbox(ui, &label, &mut on);
+            solidcraft_ui_registry::publish_target(&format!("routing-tools:kind_filter:{}", kind_id(*kind)), r.rect);
+            if r.changed() {
+                if on {
+                    if !d.kinds.contains(kind) {
+                        d.kinds.push(*kind);
+                    }
+                } else {
+                    d.kinds.retain(|k| k != kind);
+                }
+            }
+        }
+    });
+}
+
+/// How many tools of each kind the design holds under the find box, the kind filter aside.
+fn kind_counts(app: &SolveApp, find: &str) -> Vec<(&'static str, usize)> {
+    let Some(routing) = app.session.doc.routing.as_ref() else { return Vec::new() };
+    let find = find.to_lowercase();
+    KINDS
+        .iter()
+        .map(|kind| {
+            let n =
+                routing.tools.tools.iter().filter(|t| t.geometry.kind == *kind && (find.is_empty() || t.name.to_lowercase().contains(&find))).count();
+            (kind_id(*kind), n)
+        })
+        .collect()
+}
+
+/// The Library menu button: the four rare library actions, with the reason an item is off printed
+/// beside it in the menu. Returns the action its row asked for.
+fn library_menu(ui: &mut egui::Ui, gate: &Gate) -> Option<Action> {
+    let response = ui_kit::button(ui, tr!("routing_tools_panel.library"), ui_kit::Button::Ghost);
+    solidcraft_ui_registry::publish_target("routing-tools:library", response.rect);
+    let popup =
+        ui_kit::Container::new(ui.ctx(), ui_kit::Surface::Popup).menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    let mut chosen = None;
+    popup.show(|ui| {
+        ui.set_min_width(240.0);
+        let mut row = |ui: &mut egui::Ui, handle: &str, action: Action, label: String| {
+            let (enabled, why) = can(action, gate);
+            if menu_row(ui, handle, &label, why.as_deref().filter(|_| !enabled), enabled) {
+                chosen = Some(action);
+            }
+        };
+        row(ui, "open", Action::LibOpen, tr!("cmd.routing.library.open").to_string());
+        row(ui, "new", Action::LibNew, tr!("cmd.routing.library.new").to_string());
+        row(ui, "import", Action::LibImport, tr!("cmd.routing.library.import").to_string());
+        ui.separator();
+        let label = match gate.library.as_deref() {
+            Some(name) => tr!("routing_tools_panel.save_to", name = name),
+            None => tr!("cmd.routing.library.save").to_string(),
+        };
+        row(ui, "save", Action::LibSave, label);
+    });
+    chosen
+}
+
+/// One row of the Library menu: the action's label at the left, and the reason it is off beside
+/// it when it is off. True when the row was clicked and can act.
+fn menu_row(ui: &mut egui::Ui, handle: &str, label: &str, why: Option<&str>, enabled: bool) -> bool {
+    let t = Tokens::get();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), t.control_height), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label.to_string()));
+    if enabled && response.clicked() {
+        response.request_focus();
+        return true;
+    }
+    if enabled && response.hovered() {
+        ui.painter().rect_filled(rect, t.control_radius, t.hover);
+    }
+    let ink = if enabled { t.form_ink } else { t.form_dim };
+    let galley = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(t.font_label), ink);
+    ui.painter().galley(egui::pos2(rect.left() + t.space_8, rect.center().y - galley.size().y / 2.0), galley, ink);
+    if let Some(why) = why {
+        let g = ui.painter().layout_no_wrap(why.to_string(), egui::FontId::proportional(t.font_small), t.form_dim);
+        ui.painter().galley(egui::pos2(rect.right() - t.space_8 - g.size().x, rect.center().y - g.size().y / 2.0), g, t.form_dim);
+    }
+    solidcraft_ui_registry::publish_target(&format!("routing-tools:lib:{handle}"), rect);
+    false
+}
+
+/// One row's data, collected before the rows are drawn so the design's borrow does not outlive the
 /// pick and the Edit open below.
 struct RowData {
     id: String,
     name: String,
     kind: ToolKind,
-    /// The diameter in the tool's own units, with the unit's name.
+    /// The diameter in the tool's own units, as "Ø 6.35".
     diameter: String,
     /// The tool's number on the job's machine, when it has one.
     number: Option<u32>,
+    /// The second line: the tool's cutting data for the job's material, or the hint that it has
+    /// none.
+    cutting: String,
+    /// Whether the second line shows real data (false: the hint, in the dimmer ink).
+    has_cutting: bool,
 }
 
 fn rows_of(app: &SolveApp, find: &str) -> Vec<RowData> {
     let Some(routing) = app.session.doc.routing.as_ref() else { return Vec::new() };
     let machine = routing.setup.machine_name.clone().unwrap_or_default();
+    let material = routing.setup.material_name.clone().unwrap_or_default();
     let find = find.to_lowercase();
     routing
         .tools
@@ -414,29 +662,52 @@ fn rows_of(app: &SolveApp, find: &str) -> Vec<RowData> {
         .filter(|t| find.is_empty() || t.name.to_lowercase().contains(&find))
         .map(|t| {
             let units = t.units();
+            let (cutting, has_cutting) = cutting_line(t, units, &material, &machine);
             RowData {
                 id: t.id.clone(),
                 name: t.name.clone(),
                 kind: t.geometry.kind,
-                diameter: format!("{} {}", number(t.geometry.diameter / units.mm()), unit_name(units)),
+                diameter: format!("Ø {}", number(t.geometry.diameter / units.mm())),
                 number: t.number_on(&machine),
+                cutting,
+                has_cutting,
             }
         })
         .collect()
 }
 
-/// The job's material and machine line, from the setups; empty when neither is named.
-fn job_line(app: &SolveApp) -> String {
-    let Some(routing) = app.session.doc.routing.as_ref() else { return String::new() };
-    let trim = |s: &Option<String>| s.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(material) = trim(&routing.setup.material_name) {
-        parts.push(format!("{}: {material}", tr!("routing.setup.material_name")));
+/// The row's second line: the tool's cutting data for the job's material — its entry naming that
+/// material, in the tool's own units — or the hint that the tool has none for it.
+fn cutting_line(tool: &LibTool, units: JobUnits, material: &str, machine: &str) -> (String, bool) {
+    let has_entry = tool.cutting.iter().any(|c| c.material.eq_ignore_ascii_case(material));
+    if !has_entry {
+        let why = if material.is_empty() {
+            tr!("routing_tools_panel.no_cutting").to_string()
+        } else {
+            tr!("routing_tools_panel.no_cutting_for", material = material)
+        };
+        return (why, false);
     }
-    if let Some(machine) = trim(&routing.setup.machine_name) {
-        parts.push(format!("{}: {machine}", tr!("routing.setup.machine_name")));
+    // The entry the Edit form would show: the material on the machine, else the material.
+    let cut = tool.cutting_for(material, machine);
+    let unit = unit_name(units);
+    if tool.geometry.kind == ToolKind::Laser {
+        let power = number(cut.power_pct);
+        let passes = cut.passes.to_string();
+        let mut line = tr!("routing_tools_panel.laser_data", power = &power, passes = &passes);
+        if cut.air_assist {
+            line.push_str(&format!(" · {}", tr!("routing_tools_panel.air_assist")));
+        }
+        return (line, true);
     }
-    parts.join(" · ")
+    let (feed, rpm, pass, stepover) = (number(cut.feed / units.mm()), number(cut.rpm), number(cut.pass_depth), number(cut.stepover * 100.0));
+    let data = tr!("routing_tools_panel.cutting_data", feed = &feed, unit = unit, rpm = &rpm, pass = &pass, stepover = &stepover);
+    if cut.material.is_empty() { (data, true) } else { (format!("{} · {data}", cut.material), true) }
+}
+
+/// The tool's name, for the delete ask's line.
+fn tool_name(app: &SolveApp, id: &str) -> String {
+    app.session.doc.routing.as_ref().and_then(|r| r.tools.tools.iter().find(|t| t.id == id)).map(|t| t.name.clone()).unwrap_or_default()
 }
 
 /// A number as shown: up to three places, trailing zeros dropped (the 2D dialogs' own form).
@@ -456,89 +727,177 @@ fn unit_name(units: JobUnits) -> &'static str {
     }
 }
 
-fn table(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
+/// The grouped, two-line rows: a collapsible header per kind that holds tools under the filters,
+/// then the rows themselves.
+fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel, events: &mut RowEvents, row_focus: Option<&str>) {
     let t = Tokens::get();
-    let available = ui.available_width();
     let find = d.find.clone();
-    let rows = rows_of(app, &find);
-    let mut name_width = 0.0_f32;
-    let mut dia_width = 0.0_f32;
-    let mut num_width = 0.0_f32;
-    for row in &rows {
-        name_width = name_width.max(ui_kit::ContentWidth::label(ui, &row.name));
-        dia_width = dia_width.max(ui_kit::ContentWidth::monospace(ui, &row.diameter));
-        num_width = num_width.max(ui_kit::ContentWidth::monospace(ui, &row.number.map_or_else(String::new, |n| format!("T{n}"))));
+    let all = rows_of(app, &find);
+    let visible: Vec<&RowData> = all.iter().filter(|r| d.kinds.is_empty() || d.kinds.contains(&r.kind)).collect();
+    events.visible = visible.iter().map(|r| r.id.clone()).collect();
+    if all.is_empty() {
+        ui.label(tr!("manage.empty"));
+        return;
     }
-    let columns = vec![
-        ui_kit::Column::new(tr!("routing_tools_panel.col_name"), 1.0)
-            .flex()
-            .min_content_width(ui_kit::ContentWidth::label(ui, tr!("routing_tools_panel.col_name")) + t.space_4),
-        ui_kit::Column::new(tr!("routing_tools_panel.col_diameter"), 0.0).min_content_width(dia_width.min(available * 0.3)),
-        ui_kit::Column::new(tr!("routing_tools_panel.col_number"), 0.0).min_content_width(num_width.min(available * 0.2)),
-    ];
-    // Every column stays reachable: a narrow panel scrolls the table sideways.
-    let mut click: Option<String> = None;
-    let mut double: Option<String> = None;
-    ui.scope(|ui| {
-        ui.set_max_width(available.min((ui.clip_rect().right() - ui.cursor().left() - Tokens::get().space_12 * 2.0).max(0.0)));
-        ui_kit::table_custom(ui, "routing-tools", &columns, tr!("manage.empty"), |ui, table| {
-            table.headers(ui, |_, _| false);
-            let job_line = job_line(app);
-            if !job_line.is_empty() {
-                // The job's material and machine, as a band above the grouped rows.
-                table.group(ui, "job", &job_line, rows.len(), &mut true);
-            }
-            for kind in KINDS {
-                let group: Vec<&RowData> = rows.iter().filter(|r| r.kind == *kind).collect();
-                if group.is_empty() {
-                    continue;
-                }
-                let key = kind_key(*kind);
-                let mut open = d.open_kinds.get(key).copied().unwrap_or(true);
-                let count = group.len();
-                table.group(ui, key, solidcraft_ui_text::tr_by_id(key), count, &mut open);
-                d.open_kinds.insert(key.to_string(), open);
-                if !open {
-                    continue;
-                }
-                for row in group {
-                    let picked = d.picked.as_deref() == Some(row.id.as_str());
-                    table.row(ui, row.id.as_str(), picked, |cells| {
-                        cells.cell(|ui| {
-                            let response =
-                                ui_kit::button(ui, row.name.as_str(), if picked { ui_kit::Button::SmallSelected } else { ui_kit::Button::Small });
-                            solidcraft_ui_registry::publish_target(&format!("tool:{}", row.id), response.rect);
-                            if picked || response.has_focus() {
-                                crate::panel_runtime::register_content_focus(ui.ctx(), &response);
-                            }
-                            if response.clicked() {
-                                click = Some(row.id.clone());
-                            }
-                            if response.double_clicked() {
-                                double = Some(row.id.clone());
-                            }
-                        });
-                        cells.cell(|ui| {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui_kit::text(ui, &row.diameter, ui_kit::Text::MonoInline)
-                            });
-                        });
-                        cells.cell(|ui| {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let text = row.number.map_or_else(|| "—".to_string(), |n| format!("T{n}"));
-                                ui_kit::text(ui, &text, ui_kit::Text::MonoInline)
-                            });
-                        });
-                    });
-                }
-            }
-        });
-    });
-    if let Some(id) = double {
-        let _ = crate::dialogs_routing_tool::open_edit(app, &id);
-    } else if let Some(id) = click {
-        d.picked = Some(id);
+    if visible.is_empty() {
+        ui.label(tr!("routing_tools_panel.no_matches"));
+        return;
     }
+    for kind in KINDS {
+        let group: Vec<&&RowData> = visible.iter().filter(|r| r.kind == *kind).collect();
+        if group.is_empty() {
+            continue;
+        }
+        let key = kind_key(*kind);
+        let mut open = d.open_kinds.get(key).copied().unwrap_or(true);
+        // The header: the fold, the kind's silhouette, its name and how many tools it holds.
+        let height = t.control_height + t.space_2;
+        let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), height));
+        let response = ui.interact(rect, egui::Id::unique(("routing-tools-group", kind_id(*kind))), egui::Sense::click());
+        ui.advance_cursor_after_rect(rect);
+        if response.clicked() {
+            open = !open;
+            response.request_focus();
+        }
+        let ink = if response.hovered() || response.has_focus() { t.form_ink } else { t.form_dim };
+        if response.hovered() {
+            ui.painter().rect_filled(rect, t.control_radius, t.hover);
+        }
+        ui_kit::disclosure(ui.painter(), egui::pos2(rect.left() + t.space_12, rect.center().y), open, ink);
+        let icon =
+            egui::Rect::from_center_size(egui::pos2(rect.left() + t.space_24 + t.space_4, rect.center().y), egui::vec2(t.space_16, t.space_16));
+        ui_kit::tint::icon(ui.painter(), icon, kind_icon(*kind), 1.0);
+        let galley = ui.painter().layout_no_wrap(
+            format!("{} ({})", solidcraft_ui_text::tr_by_id(key), group.len()),
+            egui::FontId::proportional(t.font_label),
+            ink,
+        );
+        ui.painter().galley(
+            egui::pos2(rect.left() + t.space_24 + t.space_4 + t.space_16 + t.space_8, rect.center().y - galley.size().y / 2.0),
+            galley,
+            ink,
+        );
+        solidcraft_ui_registry::publish_target(&format!("routing-tools:group:{}", kind_id(*kind)), rect);
+        d.open_kinds.insert(key.to_string(), open);
+        if !open {
+            continue;
+        }
+        for row in group {
+            tool_row(ui, d, row, events, row_focus);
+        }
+    }
+}
+
+/// One tool's row: its silhouette, name, number and diameter over its cutting data for the job's
+/// material. A click picks it, a double-click or Enter edits it, a right-click or its dots open
+/// the row menu.
+fn tool_row(ui: &mut egui::Ui, d: &mut ToolsPanel, row: &RowData, events: &mut RowEvents, row_focus: Option<&str>) {
+    let t = Tokens::get();
+    let picked = d.picked.as_deref() == Some(row.id.as_str());
+    let height = t.font_body + t.font_small + t.space_12 + t.space_4;
+    let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), height));
+    let id = egui::Id::unique(("routing-tools-row", row.id.as_str()));
+    let response = ui.interact(rect, id, egui::Sense::click());
+    ui.advance_cursor_after_rect(rect);
+    // The row is a button to the keyboard and the harness: its name is its accessible label.
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, row.name.clone()));
+    if picked {
+        ui.painter().rect_filled(rect, t.control_radius, t.selected_bg);
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, t.control_radius, t.hover);
+    }
+    let ink = if picked { t.selected_ink } else { t.form_ink };
+    // The kind's silhouette at the left.
+    let icon = egui::Rect::from_center_size(egui::pos2(rect.left() + t.space_8 + t.space_8, rect.center().y), egui::vec2(t.space_16, t.space_16));
+    ui_kit::tint::icon(ui.painter(), icon, kind_icon(row.kind), 1.0);
+    // Line one: the name, then the number and the diameter at the right, over room for the dots.
+    let text_left = rect.left() + t.space_8 + t.space_16 + t.space_8;
+    let gutter = t.space_24;
+    let line1 = rect.top() + t.space_4;
+    let name = fit(ui, &row.name, rect.right() - gutter - t.space_8 - text_left, egui::FontId::proportional(t.font_body));
+    let galley = ui.painter().layout_no_wrap(name, egui::FontId::proportional(t.font_body), ink);
+    ui.painter().galley(egui::pos2(text_left, line1), galley, ink);
+    let mono = egui::FontId::monospace(t.font_small);
+    let dim = if picked { t.selected_ink } else { t.form_dim };
+    let tno = row.number.map_or_else(|| "—".to_string(), |n| format!("T{n}"));
+    let g_tno = ui.painter().layout_no_wrap(tno, mono.clone(), dim);
+    let g_dia = ui.painter().layout_no_wrap(row.diameter.clone(), mono, dim);
+    let mut x = rect.right() - gutter - t.space_8;
+    // The width is read before the galley moves into the painter.
+    let dia_w = g_dia.size().x;
+    ui.painter().galley(egui::pos2(x - dia_w, line1), g_dia, dim);
+    x -= dia_w + t.space_12;
+    ui.painter().galley(egui::pos2(x - g_tno.size().x, line1), g_tno, dim);
+    // Line two: the cutting data for the job's material, or the hint that it has none.
+    let cut_ink = if row.has_cutting { dim } else { t.form_dim.lerp_to_gamma(t.control_fill, 0.4) };
+    let cutting = fit(ui, &row.cutting, rect.right() - gutter - t.space_8 - text_left, egui::FontId::proportional(t.font_small));
+    let galley = ui.painter().layout_no_wrap(cutting, egui::FontId::proportional(t.font_small), cut_ink);
+    ui.painter().galley(egui::pos2(text_left, line1 + t.font_body + t.space_2), galley, cut_ink);
+    // The dots at the right: the row menu's affordance, on hover and on the picked row.
+    let dots = egui::Rect::from_min_size(egui::pos2(rect.right() - gutter, rect.top()), egui::vec2(gutter, rect.height()));
+    if response.hovered() || picked {
+        let cx = dots.center().x;
+        let cy = rect.center().y;
+        for i in 0..3 {
+            ui.painter().circle_filled(egui::pos2(cx - 4.0 + i as f32 * 4.0, cy), 1.4, dim);
+        }
+    }
+    // The interactions.
+    if response.clicked() {
+        response.request_focus();
+        let at = response.interact_pointer_pos().unwrap_or(rect.center());
+        if dots.contains(at) {
+            events.menu = Some((at, row.id.clone()));
+        } else {
+            events.click = Some(row.id.clone());
+        }
+    }
+    if response.double_clicked() {
+        events.edit = Some(row.id.clone());
+    }
+    if response.secondary_clicked() {
+        let at = response.interact_pointer_pos().unwrap_or(rect.center());
+        events.menu = Some((at, row.id.clone()));
+    }
+    if response.has_focus() {
+        events.row_focused = true;
+    }
+    if row_focus == Some(row.id.as_str()) {
+        response.request_focus();
+    }
+    if picked || response.has_focus() {
+        crate::panel_runtime::register_content_focus(ui.ctx(), &response);
+    }
+    solidcraft_ui_registry::publish_target(&format!("tool:{}", row.id), rect);
+}
+
+/// The text trimmed to fit `width`, ending in an ellipsis when it does not: the longest prefix
+/// that fits with the ellipsis, by binary search over the characters.
+fn fit(ui: &egui::Ui, text: &str, width: f32, font: egui::FontId) -> String {
+    let fits = |candidate: &str| {
+        // The colour does not change the galley's size; any theme colour measures the same.
+        let galley = ui.painter().layout_no_wrap(candidate.to_string(), font.clone(), Tokens::get().form_ink);
+        galley.size().x <= width
+    };
+    if fits(text) || width <= 8.0 {
+        return text.to_string();
+    }
+    let mut lo = 0usize;
+    let mut hi = text.chars().count();
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let candidate: String = text.chars().take(mid).collect();
+        if fits(&format!("{candidate}…")) {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    if lo == 0 {
+        return "…".to_string();
+    }
+    let prefix: String = text.chars().take(lo).collect();
+    format!("{prefix}…")
 }
 
 #[cfg(test)]
@@ -565,7 +924,7 @@ mod tests {
         h.app
             .run_panel_command(
                 "panel.resize",
-                &json!({"target": {"type": "instance", "id": "tools"}, "size": {"width": 460, "height": 420}, "thickness_only": true}),
+                &json!({"target": {"type": "instance", "id": "tools"}, "size": {"width": 470, "height": 560}, "thickness_only": true}),
             )
             .unwrap();
         h.frames(4);
@@ -595,8 +954,8 @@ mod tests {
         open_panel(&mut h);
         h.frames(2);
         assert!(h.app.routing_tools_panel.is_some(), "ui.start of routing.library.list opens the panel");
-        // The rows are the design's own tools, as buttons; the kind groups and the job's material
-        // and machine line are painted above them (group headers are not accesskit widgets).
+        // The rows are the design's own tools, as buttons; the kind groups and the job's chips sit
+        // above them (group headers are not accesskit widgets).
         assert!(h.widget("Flat").is_some() && h.widget("Ball").is_some() && h.widget("V").is_some(), "all three rows are listed");
         // The find box hides the rows whose name does not hold its text.
         h.step(&json!({"click": {"handle": "routing-tools:find"}})).unwrap();
@@ -612,23 +971,20 @@ mod tests {
     }
 
     #[test]
-    fn new_then_edit_then_ok_changes_the_tool() {
+    fn new_opens_the_create_form_and_ok_makes_the_tool() {
+        // D6: New Tool opens the Edit form in create mode; OK runs `routing.tool.add`, and the pick
+        // follows the tool it made. No blank tool is left behind.
         let mut h = tooled();
         open_panel(&mut h);
         h.frames(2);
         let undo = h.app.session.undo.len();
         h.step(&json!({"widget": "New Tool"})).unwrap();
         h.frames(2);
-        assert_eq!(tools(&mut h).len(), 4, "New Tool adds a tool");
-        let made = h.app.routing_tools_panel.as_ref().unwrap().picked.clone().unwrap();
-        assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
-        // Edit opens the form on the new tool; changing its diameter and pressing OK writes it.
-        h.step(&json!({"widget": "Edit Tool"})).unwrap();
-        h.frames(2);
         let Some(crate::dialogs::Kind::RoutingToolEdit(form)) = h.app.dialog.as_ref().map(|d| &d.kind) else {
-            panic!("Edit Tool opens the form: {:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+            panic!("New Tool opens the create form: {:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
         };
-        assert_eq!(form.id, made, "the form opens on the picked tool");
+        assert!(form.creating, "the form is in create mode");
+        assert_eq!(tools(&mut h).len(), 3, "nothing is created until OK");
         if let Some(crate::dialogs::Kind::RoutingToolEdit(form)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
             form.diameter = 9.525;
         }
@@ -636,11 +992,72 @@ mod tests {
         h.step(&json!({"key": "Enter"})).unwrap();
         h.settle();
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
-        assert!(
-            tools(&mut h).iter().any(|(name, _, dia, _)| name == "New tool" && (*dia - 9.525).abs() < 1e-9),
-            "the edited tool: {:?}",
-            tools(&mut h)
+        assert_eq!(tools(&mut h).len(), 4, "OK created the tool");
+        assert!(tools(&mut h).iter().any(|(name, _, dia, _)| name == "New tool" && (*dia - 9.525).abs() < 1e-9), "the tool the form says");
+        assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
+        let picked = h.app.routing_tools_panel.as_ref().unwrap().picked.clone().unwrap();
+        assert_eq!(
+            picked,
+            h.app.session.execute("routing.list", &json!({})).unwrap()["tools"][3]["id"].as_str().unwrap(),
+            "the pick follows the new tool"
         );
+    }
+
+    #[test]
+    fn edit_from_the_row_menu_changes_the_tool() {
+        // The row menu's Edit opens the form on the row's tool; changing its diameter and pressing
+        // OK writes it.
+        let mut h = tooled();
+        open_panel(&mut h);
+        h.frames(2);
+        let flat = h.app.session.execute("routing.list", &json!({})).unwrap()["tools"][0]["id"].as_str().unwrap().to_string();
+        h.call("ui.menu", json!({"x": 400.0, "y": 400.0, "target": {"type": "tool", "id": flat}}));
+        h.frames(2);
+        h.call("ui.menuPick", json!({"item": "ui.toolEdit"}));
+        h.frames(2);
+        let Some(crate::dialogs::Kind::RoutingToolEdit(form)) = h.app.dialog.as_ref().map(|d| &d.kind) else {
+            panic!("the row menu's Edit opens the form: {:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        };
+        assert_eq!(form.id, flat);
+        if let Some(crate::dialogs::Kind::RoutingToolEdit(form)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            form.diameter = 9.525;
+        }
+        h.frames(2);
+        // The row menu opens the form while the panel still holds the keyboard, so a bare Enter is
+        // not the app's "nothing focused" apply; the OK button is the action that always writes it.
+        h.step(&json!({"widget": "OK"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        assert!(tools(&mut h).iter().any(|(name, _, dia, _)| name == "Flat" && (*dia - 9.525).abs() < 1e-9), "the edited tool");
+    }
+
+    #[test]
+    fn delete_asks_twice_and_the_toolpath_keeps_its_copy() {
+        // The shipped contract: a toolpath keeps its own `Tool` copy, so deleting the design's tool
+        // succeeds while toolpaths cut on. The first Delete arms the row, the second removes it.
+        let mut h = tooled();
+        let sketch = h.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Part"})).unwrap()["sketch"].as_u64().unwrap();
+        h.app.session.execute("sketch.rectangle.two_point", &json!({"p0": [10, 10], "p1": [50, 20]})).unwrap();
+        h.app.session.execute("sketch.finish", &json!({})).unwrap();
+        let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
+        let made =
+            h.app.session.execute("routing.toolpath.profile", &json!({"tool": "Flat", "name": "Outside", "sources": sources, "depth": 4.0})).unwrap();
+        let toolpath = made["toolpath"]["id"].as_u64().unwrap();
+        open_panel(&mut h);
+        h.frames(2);
+        let flat = h.app.session.execute("routing.list", &json!({})).unwrap()["tools"][0]["id"].as_str().unwrap().to_string();
+        h.call("ui.menu", json!({"x": 400.0, "y": 400.0, "target": {"type": "tool", "id": flat.clone()}}));
+        h.frames(2);
+        h.call("ui.menuPick", json!({"item": "ui.toolDelete"}));
+        h.frames(2);
+        assert_eq!(tools(&mut h).len(), 3, "the first Delete only arms the row");
+        h.call("ui.menu", json!({"x": 400.0, "y": 400.0, "target": {"type": "tool", "id": flat.clone()}}));
+        h.frames(2);
+        h.call("ui.menuPick", json!({"item": "ui.toolDelete"}));
+        h.frames(2);
+        assert_eq!(tools(&mut h).len(), 2, "the second removes it");
+        let list = h.app.session.execute("routing.list", &json!({})).unwrap();
+        assert!(list["toolpaths"].as_array().unwrap().iter().any(|tp| tp["id"].as_u64() == Some(toolpath)), "the toolpath stays");
     }
 
     #[test]
@@ -654,9 +1071,9 @@ mod tests {
         open_panel(&mut h);
         h.frames(2);
         let flat = h.app.session.execute("routing.list", &json!({})).unwrap()["tools"][0]["id"].as_str().unwrap().to_string();
-        h.step(&json!({"click": {"handle": format!("tool:{flat}")}})).unwrap();
+        h.call("ui.menu", json!({"x": 400.0, "y": 400.0, "target": {"type": "tool", "id": flat}}));
         h.frames(2);
-        h.step(&json!({"widget": "Copy Tool"})).unwrap();
+        h.call("ui.menuPick", json!({"item": "ui.toolCopy"}));
         h.frames(2);
         let list = tools(&mut h);
         assert_eq!(list.len(), 2, "the copy joins the design");
@@ -672,111 +1089,75 @@ mod tests {
     }
 
     #[test]
-    fn delete_removes_the_tool_and_the_toolpaths_keep_their_copy() {
-        // The shipped contract: a toolpath keeps its own `Tool` copy, so deleting the design's tool
-        // succeeds while toolpaths cut on. A tool the design does not have is refused with the
-        // engine's reason.
+    fn the_kind_filter_keeps_only_the_ticked_kinds() {
         let mut h = tooled();
-        let sketch = h.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Part"})).unwrap()["sketch"].as_u64().unwrap();
-        h.app.session.execute("sketch.rectangle.two_point", &json!({"p0": [10, 10], "p1": [50, 20]})).unwrap();
-        h.app.session.execute("sketch.finish", &json!({})).unwrap();
-        let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
-        let made =
-            h.app.session.execute("routing.toolpath.profile", &json!({"tool": "Flat", "name": "Outside", "sources": sources, "depth": 4.0})).unwrap();
-        let toolpath = made["toolpath"]["id"].as_u64().unwrap();
+        open_panel(&mut h);
+        h.frames(2);
+        // Tick End mill: the ball nose and the V-bit leave the list.
+        h.step(&json!({"click": {"handle": "routing-tools:kind_filter"}})).unwrap();
+        h.frames(2);
+        h.step(&json!({"click": {"handle": "routing-tools:kind_filter:end_mill"}})).unwrap();
+        h.frames(2);
+        h.step(&json!({"click": {"handle": "routing-tools:kind_filter"}})).unwrap();
+        h.frames(2);
+        assert!(h.widget("Flat").is_some(), "the end mill stays");
+        assert!(h.widget("Ball").is_none() && h.widget("V").is_none(), "the other kinds leave");
+        // "All kinds" clears the filter.
+        h.step(&json!({"click": {"handle": "routing-tools:kind_filter"}})).unwrap();
+        h.frames(2);
+        h.step(&json!({"click": {"handle": "routing-tools:kind_filter:all"}})).unwrap();
+        h.frames(2);
+        assert!(h.widget("Ball").is_some() && h.widget("V").is_some(), "clearing brings them back");
+    }
+
+    #[test]
+    fn the_arrows_walk_the_rows_and_enter_edits() {
+        // The keyboard on the rows: Down moves the pick, Enter opens the Edit form on it.
+        let mut h = tooled();
         open_panel(&mut h);
         h.frames(2);
         let flat = h.app.session.execute("routing.list", &json!({})).unwrap()["tools"][0]["id"].as_str().unwrap().to_string();
         h.step(&json!({"click": {"handle": format!("tool:{flat}")}})).unwrap();
         h.frames(2);
-        h.step(&json!({"widget": "Delete Tool"})).unwrap();
+        h.step(&json!({"key": "ArrowDown"})).unwrap();
         h.frames(2);
-        assert_eq!(tools(&mut h).len(), 2, "the tool is gone");
-        let list = h.app.session.execute("routing.list", &json!({})).unwrap();
-        assert!(list["toolpaths"].as_array().unwrap().iter().any(|tp| tp["id"].as_u64() == Some(toolpath)), "the toolpath stays");
-        // A tool the design does not have is refused with the engine's reason.
-        let refused = h.app.run("routing.tool.delete", json!({"tool": "no-such-tool"}));
-        assert!(refused.as_ref().err().is_some_and(|e| e.contains("no tool")), "the engine's reason: {refused:?}");
-    }
-
-    #[test]
-    fn the_footer_buttons_stay_whole_and_the_last_row_stays_clickable() {
-        // The footer packs the eight buttons into rows of their measured widths: none squashed
-        // against the row's remainder, none reaching past the panel. The scroll viewport ends
-        // above the band, so with the table taller than the viewport — its last row sitting where
-        // the scroll used to overlap the buttons — the Edit click still reaches the button.
-        let mut h = tooled();
-        open_panel(&mut h);
-        h.frames(2);
-        // The fourth tool makes the table taller than the viewport.
-        h.step(&json!({"widget": "New Tool"})).unwrap();
-        h.frames(2);
-        let labels = [
-            "New Tool",
-            "Copy Tool",
-            "Edit Tool",
-            "Delete Tool",
-            "Open Tool Library",
-            "New Tool Library",
-            "Save Tool Library",
-            "Import Tool Library",
-        ];
-        let rects = solidcraft_ui_registry::rects("dialog:button:");
-        for label in labels {
-            let (_, rect) = rects
-                .iter()
-                .find(|(key, _)| key.ends_with(&format!(":{label}")))
-                .unwrap_or_else(|| panic!("the {label} button is published: {rects:?}"));
-            assert!(rect.height() <= 34.0, "the {label} button is {rect:?}: a squashed label, not a whole one");
-            assert!(rect.right() <= 1272.0, "the {label} button reaches past the panel: {rect:?}");
-            assert!(rect.bottom() <= 745.0, "the {label} button reaches past the panel: {rect:?}");
-        }
-        // And the click the overlap used to steal: Edit opens the form on the picked tool.
-        h.step(&json!({"widget": "Edit Tool"})).unwrap();
+        let picked = h.app.routing_tools_panel.as_ref().unwrap().picked.clone().unwrap();
+        assert_eq!(
+            picked,
+            h.app.session.execute("routing.list", &json!({})).unwrap()["tools"][1]["id"].as_str().unwrap(),
+            "Down moved the pick to the next row"
+        );
+        h.step(&json!({"key": "Enter"})).unwrap();
         h.frames(2);
         assert!(
             matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::RoutingToolEdit(_))),
-            "Edit Tool opens the form: {:?}",
+            "Enter opens the form: {:?}",
             h.app.dialog.as_ref().and_then(|d| d.error.clone())
         );
     }
 
     #[test]
-    fn pack_rows_drops_a_button_that_does_not_fit_whole_to_the_next_row() {
-        // Greedy packing: two hundred-wide buttons in a two-fifty row take two per row; a button
-        // wider than the whole row sits alone; a button exactly on the boundary fits; nothing is
-        // dropped or duplicated.
-        let widths = [100.0f32; 8];
-        assert_eq!(super::pack_rows(&widths, 250.0, 10.0), vec![vec![0, 1], vec![2, 3], vec![4, 5], vec![6, 7]]);
-        assert_eq!(super::pack_rows(&[300.0, 10.0], 250.0, 10.0), vec![vec![0], vec![1]], "a button wider than the row sits alone");
-        assert_eq!(super::pack_rows(&[100.0, 100.0, 40.0], 260.0, 10.0), vec![vec![0, 1, 2]], "a button exactly on the boundary fits");
-        assert!(super::pack_rows(&[], 250.0, 10.0).is_empty());
-    }
-
-    #[test]
-    fn the_greyed_buttons_say_why() {
-        // A design with no tools: nothing is selected to copy, edit or delete, and Save has nothing
-        // to write.
+    fn the_greyed_menu_items_say_why() {
+        // A design with no tools: Save has nothing to write, and with no library the design uses,
+        // it has nowhere to write to.
         let bare = Harness::new();
-        let gate = super::Gate::new(&bare.app, None);
+        let gate = super::Gate::new(&bare.app);
         assert!(!gate.has_tools, "a design without tools has none");
-        for action in [super::Action::Copy, super::Action::Edit, super::Action::Delete] {
-            let (enabled, why) = super::can(action, &gate);
-            assert!(!enabled, "{action:?} cannot act without a selection");
-            assert_eq!(why.as_deref(), Some(solidcraft_ui_text::tr_by_id("routing_tools_panel.no_selection")));
-        }
         let (enabled, why) = super::can(super::Action::LibSave, &gate);
         assert!(!enabled, "an empty design saves no tools");
         assert_eq!(why.as_deref(), Some(solidcraft_ui_text::tr_by_id("routing_tools_panel.no_tools_to_save")));
         let (enabled, _) = super::can(super::Action::New, &gate);
         assert!(enabled, "New always acts");
-        // With a tool, the picked one can be copied, edited and deleted, and Save can act.
-        let mut h = tooled();
-        let first = h.app.session.execute("routing.list", &json!({})).unwrap()["tools"][0]["id"].as_str().unwrap().to_string();
-        let gate = super::Gate::new(&h.app, Some(&first));
-        for action in [super::Action::Copy, super::Action::Edit, super::Action::Delete, super::Action::LibSave] {
-            let (enabled, _) = super::can(action, &gate);
-            assert!(enabled, "{action:?} can act on the picked tool");
+        // With a tool but no library, Save is off saying the design uses no library.
+        let h = tooled();
+        let gate = super::Gate::new(&h.app);
+        assert!(gate.has_tools);
+        let (enabled, why) = super::can(super::Action::LibSave, &gate);
+        if gate.library.is_none() {
+            assert!(!enabled, "a design that uses no library saves nowhere");
+            assert_eq!(why.as_deref(), Some(solidcraft_ui_text::tr_by_id("routing_tools_panel.no_library")));
+        } else {
+            assert!(enabled, "the design's library can be saved to");
         }
     }
 }

@@ -1546,11 +1546,21 @@ fn registry() -> PanelResult<PanelRegistry> {
                 },
             },
             default_size: Size {
-                width: if product == Product::PartsLibrary { crate::parts_library::CARD_WIDTH } else { crate::prefs::DEFAULT_BROWSER_WIDTH },
+                // The Tool Database's rows are two lines with a toolbar above them: 250 × 320
+                // leaves the toolbar cramped and the list a couple of rows deep.
+                width: if product == Product::PartsLibrary {
+                    crate::parts_library::CARD_WIDTH
+                } else if tools {
+                    470.0
+                } else {
+                    crate::prefs::DEFAULT_BROWSER_WIDTH
+                },
                 height: if two_d {
                     DOCK_TOTAL_HEIGHT + chrome_2d
                 } else if history || shots {
                     bottom_height
+                } else if tools {
+                    560.0
                 } else {
                     320.0
                 },

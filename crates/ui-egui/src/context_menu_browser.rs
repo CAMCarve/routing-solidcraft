@@ -128,6 +128,33 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
                 crate::dialogs_routing_2d::open_edit(app, id);
             }
         }
+        "ui.toolEdit" => {
+            // The Tool Database panel's row menu: the Edit Tool form on the tool's own values.
+            if let Some(id) = p.get("tool").and_then(Value::as_str) {
+                crate::dialogs_routing_tool::open_edit(app, id);
+            }
+        }
+        "ui.toolCopy" => {
+            // The engine's own copy, inserted after the original; the panel's pick follows the copy
+            // from the reply, since the design's order is the engine's to decide. A stale refusal,
+            // if any, takes itself away when the design's revision moves on.
+            let Some(id) = p.get("tool").and_then(Value::as_str) else { return true };
+            match app.run("routing.tool.copy", json!({ "tool": id })) {
+                Ok(reply) => {
+                    if let Some(copy) = reply.get("tool").and_then(Value::as_str) {
+                        crate::routing_tools_panel::note_copied(app, copy);
+                    }
+                }
+                Err(e) => crate::routing_tools_panel::note_refusal(app, e.to_string()),
+            }
+        }
+        "ui.toolDelete" => {
+            // Asked twice, as the panel's own keyboard Delete: the first press arms the row, the
+            // second removes it.
+            if let Some(id) = p.get("tool").and_then(Value::as_str) {
+                crate::routing_tools_panel::delete_asked(app, id);
+            }
+        }
         "ui.rename" => {
             let several: Option<Vec<String>> =
                 p.get("bodies").and_then(Value::as_array).and_then(|a| a.iter().map(|b| b.as_str().map(str::to_string)).collect());
