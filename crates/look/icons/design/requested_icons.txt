@@ -336,6 +336,7 @@ routing_drill	false
 routing_export_gcode	false
 routing_finishing_3d	false
 routing_fluting	false
+routing_import_carvepath	false
 routing_inlay	false
 routing_job_setup	false
 routing_library_import	false
