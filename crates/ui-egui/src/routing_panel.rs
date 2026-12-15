@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use crate::SolveApp;
 use crate::routing_overlay::RowStatus;
+use crate::routing_shared::{chip, fit};
 use crate::ui_kit;
 use crate::ui_kit::BackingTooltipExt as _;
 use solidcraft_engine::Sel;
@@ -439,37 +440,17 @@ fn summary(ui: &mut egui::Ui, gate: &Gate, total_secs: f64, any_estimate: bool) 
         }
         // The job's chips at the row's right end: the machine, then the material, then the label.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if chip(ui, "routing-panel:chip:machine", gate.machine.as_str(), tr!("routing.setup.machine_name")) {
+            chip(ui, "routing-panel:chip:machine", gate.machine.as_str(), tr!("routing.setup.machine_name"), || {
                 clicked = Some(Action::MachineSetup);
-            }
+            });
             note(ui, "·".to_string());
-            if chip(ui, "routing-panel:chip:material", gate.material.as_str(), tr!("routing.setup.material_name")) {
+            chip(ui, "routing-panel:chip:material", gate.material.as_str(), tr!("routing.setup.material_name"), || {
                 clicked = Some(Action::JobSetup);
-            }
+            });
             ui.label(egui::RichText::new(tr!("routing_panel.job")).color(t.form_dim).size(t.font_small));
         });
     });
     clicked
-}
-
-/// One of the job's chips: the material or the machine, or the field's name when the job has not
-/// set it. Whether it was clicked is the caller's to act on.
-fn chip(ui: &mut egui::Ui, handle: &str, value: &str, placeholder: &str) -> bool {
-    let t = Tokens::get();
-    let set = !value.is_empty();
-    let text = if set { value } else { placeholder };
-    let ink = if set { t.form_ink } else { t.form_dim };
-    let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(t.font_small), ink);
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(galley.size().x + t.space_12, t.control_height - t.space_4), egui::Sense::click());
-    solidcraft_ui_registry::publish_target(handle, rect);
-    if response.clicked() {
-        response.request_focus();
-    }
-    if response.hovered() {
-        ui.painter().rect_filled(rect, rect.height() / 2.0, t.hover);
-    }
-    ui.painter().galley(egui::pos2(rect.left() + t.space_6, rect.center().y - galley.size().y / 2.0), galley, ink);
-    response.clicked()
 }
 
 /// The visible rows, and the drag that moves them: each row is one widget — where a click lands
@@ -845,34 +826,6 @@ fn refresh_estimates(d: &mut ToolpathsPanel, app: &SolveApp) {
     }
     d.estimated = kept;
     d.estimates = Some((key.0, key.1, out));
-}
-
-/// The text cut to fit `width`, with an ellipsis.
-fn fit(ui: &egui::Ui, text: &str, width: f32, font: egui::FontId) -> String {
-    let fits = |candidate: &str| {
-        // The colour does not change the galley's size; any theme colour measures the same.
-        let galley = ui.painter().layout_no_wrap(candidate.to_string(), font.clone(), Tokens::get().form_ink);
-        galley.size().x <= width
-    };
-    if fits(text) || width <= 8.0 {
-        return text.to_string();
-    }
-    let mut lo = 0usize;
-    let mut hi = text.chars().count();
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        let candidate: String = text.chars().take(mid).collect();
-        if fits(&format!("{candidate}…")) {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    if lo == 0 {
-        return "…".to_string();
-    }
-    let prefix: String = text.chars().take(lo).collect();
-    format!("{prefix}…")
 }
 
 #[cfg(test)]
