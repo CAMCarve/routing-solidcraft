@@ -687,6 +687,16 @@ impl ToolSnapshot {
     pub fn fresh_id(&self, name: &str) -> String {
         fresh_id(self.tools.iter(), name)
     }
+    /// The first name `base` gives that no design tool has: `base`, else `base 2`, `base 3`, ...
+    /// The one naming rule for a new tool: the engine mints a name with it when a call gives none,
+    /// and the Edit Tool form shows the name a new tool would take before it exists.
+    pub fn fresh_name(&self, base: &str) -> String {
+        let taken = |n: &str| self.tools.iter().any(|t| t.name.trim().eq_ignore_ascii_case(n));
+        if !taken(base) {
+            return base.to_string();
+        }
+        (2..).map(|k| format!("{base} {k}")).find(|n| !taken(n)).unwrap_or_else(|| base.to_string())
+    }
     /// The library's checks, on the design's tools.
     pub fn check(&self) -> Result<(), RoutingError> {
         check_library_tools(self.tools.iter())
@@ -749,6 +759,22 @@ mod tests {
         assert_eq!(again, lib);
         assert_eq!(Library::parse("").unwrap(), Library::default());
         assert!(Library::parse(r#"{"version": 99}"#).is_err());
+    }
+
+    /// The one naming rule for a new tool, on the design's tools: the first free name, then
+    /// `base 2`, `base 3`, ... in any case — the name the Edit Tool form shows before the tool
+    /// exists, and the one the engine mints when a call gives no name.
+    #[test]
+    fn fresh_names_walk_past_the_designs_tools() {
+        let snap = ToolSnapshot {
+            library: None,
+            tools: vec![
+                LibTool { name: "New tool".into(), ..LibTool::default() },
+                LibTool { name: "new tool 2".into(), ..LibTool::default() },
+            ],
+        };
+        assert_eq!(snap.fresh_name("New tool"), "New tool 3", "any case, past both taken names");
+        assert_eq!(snap.fresh_name("V bit"), "V bit", "a name the design does not hold");
     }
 
     /// Port of upstream's `tools_are_found_by_id_name_or_number`.
