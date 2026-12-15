@@ -1546,11 +1546,22 @@ fn registry() -> PanelResult<PanelRegistry> {
                 },
             },
             default_size: Size {
-                width: if product == Product::PartsLibrary { crate::parts_library::CARD_WIDTH } else { crate::prefs::DEFAULT_BROWSER_WIDTH },
+                // The Toolpaths panel's rows are two lines with a toolbar above them and a summary
+                // strip below: 250 × 320 leaves the toolbar cramped and the list a couple of rows
+                // deep (the approved wireframe's panel is 470 wide).
+                width: if product == Product::PartsLibrary {
+                    crate::parts_library::CARD_WIDTH
+                } else if toolpaths {
+                    470.0
+                } else {
+                    crate::prefs::DEFAULT_BROWSER_WIDTH
+                },
                 height: if two_d {
                     DOCK_TOTAL_HEIGHT + chrome_2d
                 } else if history || shots {
                     bottom_height
+                } else if toolpaths {
+                    560.0
                 } else {
                     320.0
                 },

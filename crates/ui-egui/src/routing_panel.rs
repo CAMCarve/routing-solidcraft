@@ -1,14 +1,18 @@
-//! The Toolpaths panel (Routing plan §8.3, P6.3): the job's toolpaths in cutting order, each with
-//! its state as a word and a badge, the tool it cuts with and the time its kept result estimates,
-//! the total of those times, and the actions on the picked one. The toolbar's Toolpaths (`ui.start`
-//! of `routing.list`) opens it.
+//! The Toolpaths panel (Routing plan §8.3, P6.3, redesigned): the job's toolpaths in cutting
+//! order as real two-line rows — the kind's icon, the name and the kept result's estimate over
+//! the state's badge and its reason in plain sight — under a toolbar (the find box, the
+//! All / Attention filter, Regenerate All, the New menu and Export) and over a summary strip
+//! pinned below: how many toolpaths there are, their total time, how many need attention, and
+//! the job's material and machine as chips. The toolbar's Toolpaths (`ui.start` of
+//! `routing.list`) opens it.
 //!
-//! Nothing is computed here, on the window thread: the rows are the design's own toolpaths, the
-//! states are the overlay's ([`statuses`]), and an estimate is `estimate_ops` over the result the
-//! session already keeps for a toolpath — blank while nothing is kept. The commands run are the
-//! engine's, each in the design's undo: move, duplicate, delete, regenerate (the tick adopts the
-//! job when it finishes, P6.5) and the export, which takes its folder from the app's file dialog
-//! until P7 builds the export's own. A button that cannot act is greyed with its reason.
+//! The footer of seven buttons is gone. The row's own menu is the Browser's
+//! ([`crate::browser::toolpath_items`]: edit, duplicate, rename, turn on or off, move,
+//! regenerate, delete), on right-click; the eye on a row turns the toolpath off and on; a row's
+//! grip drags it to a new place in the cutting order. Nothing is computed here, on the window
+//! thread: the rows are the design's own toolpaths, the states are the overlay's, and an estimate
+//! is `estimate_ops` over the result the session already keeps for a toolpath — blank while
+//! nothing is kept. The commands run are the engine's, each in the design's undo.
 
 use serde_json::{Value, json};
 
@@ -17,7 +21,7 @@ use crate::routing_overlay::RowStatus;
 use crate::ui_kit;
 use crate::ui_kit::BackingTooltipExt as _;
 use solidcraft_engine::Sel;
-use solidcraft_engine::feature_routing::{Op, Setup, Tool, ToolSnapshot};
+use solidcraft_engine::feature_routing::{Kind, Op, Setup, Tool, ToolSnapshot};
 use solidcraft_theme::Tokens;
 
 /// The panel's title: the `routing.list` command's own name, so the toolbar's Toolpaths button and
@@ -31,6 +35,10 @@ pub struct ToolpathsPanel {
     focus_pending: bool,
     /// The picked toolpath's id.
     pub picked: Option<u64>,
+    /// The find box's text: a row whose name does not hold it (any case) is hidden.
+    find: String,
+    /// The filter: 0 shows every toolpath, 1 only the ones that need attention.
+    filter: usize,
     /// The estimates for (design revision, computation count): per toolpath id, the seconds its
     /// kept result estimates, `None` while nothing is kept for it or the writer refuses it.
     /// Looked at again only when the design or the kept results change.
@@ -45,6 +53,8 @@ pub struct ToolpathsPanel {
     /// The last refusal and the revision it ran on: it stays while the design is as it was.
     pub error: Option<String>,
     refused_at: Option<u64>,
+    /// The row a drag is moving: its id and its place in the cutting order when the drag began.
+    drag: Option<(u64, usize)>,
 }
 
 /// Open the panel for the current document.
@@ -79,67 +89,69 @@ fn take_current(app: &mut SolveApp) -> Option<ToolpathsPanel> {
     app.routing_panel.take().filter(|d| d.document == app.session.document_id)
 }
 
-/// One of the footer's buttons.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// One of the toolbar's or the summary strip's actions.
+#[derive(Clone, Debug)]
 enum Action {
-    MoveUp,
-    MoveDown,
-    Edit,
-    Duplicate,
-    Delete,
-    Regenerate,
+    /// The tick: every stale and never computed toolpath is computed.
+    RegenerateAll,
+    /// The export form, over the job's toolpaths.
     Export,
+    /// A kind's command from the New menu: its dialog opens on it, as a ribbon button's does.
+    New(String),
+    /// The job's material chip: the job setup form opens.
+    JobSetup,
+    /// The job's machine chip: the machine setup form opens.
+    MachineSetup,
 }
 
-/// What the panel can act on now: the picked toolpath's place in the cutting order, the toolpaths
-/// a regeneration would compute, and the job's readiness to export.
+/// What the panel can act on now: the toolpaths a regeneration would compute, how many need
+/// attention, the job's readiness to export, and the job's material and machine for the chips.
 #[derive(Default)]
 struct Gate {
     ids: Vec<u64>,
-    /// The picked toolpath's place, when one is picked and still in the job.
-    pos: Option<usize>,
     /// The toolpaths a regeneration would compute: the stale and the never computed.
     stale: usize,
+    /// The toolpaths whose source is lost or whose fingerprint refuses: they need attention.
+    attention: usize,
     /// The design has a Job Setup: the export has somewhere to put the program.
     job: bool,
+    material: String,
+    machine: String,
 }
 
 impl Gate {
-    fn new(app: &SolveApp, picked: Option<u64>) -> Self {
+    fn new(app: &SolveApp) -> Self {
         let Some(routing) = app.session.doc.routing.as_ref() else { return Self::default() };
         let statuses = crate::routing_overlay::statuses(app);
         let ids: Vec<u64> = routing.job.toolpaths.iter().map(|tp| tp.id.0).collect();
-        let pos = picked.and_then(|id| ids.iter().position(|tp| *tp == id));
         let stale = routing
             .job
             .toolpaths
             .iter()
             .filter(|tp| statuses.iter().find(|s| s.id == tp.id.0).is_none_or(|s| matches!(s.state, RowStatus::Stale | RowStatus::NeverComputed)))
             .count();
-        Self { ids, pos, stale, job: routing.setup.job.is_some() }
+        let attention = routing
+            .job
+            .toolpaths
+            .iter()
+            .filter(|tp| statuses.iter().find(|s| s.id == tp.id.0).is_some_and(|s| matches!(s.state, RowStatus::NeedsAttention)))
+            .count();
+        Self {
+            ids,
+            stale,
+            attention,
+            job: routing.setup.job.is_some(),
+            material: routing.setup.material_name.clone().unwrap_or_default(),
+            machine: routing.setup.machine_name.clone().unwrap_or_default(),
+        }
     }
 }
 
-/// Whether one of the footer's buttons can act now, and why it cannot — the panel greys a button
+/// Whether one of the toolbar's buttons can act now, and why it cannot — the panel greys a button
 /// out with the reason on hover, as the Browser's row menu greys an item out with `off_because`.
-fn can(action: Action, g: &Gate) -> (bool, Option<String>) {
-    let unselected = || (false, Some(tr!("routing_panel.no_selection").to_string()));
+fn can(action: &Action, g: &Gate) -> (bool, Option<String>) {
     match action {
-        Action::MoveUp => match g.pos {
-            None => unselected(),
-            Some(0) => (false, Some(tr!("browser.toolpath_at_first").to_string())),
-            Some(_) => (true, None),
-        },
-        Action::MoveDown => match g.pos {
-            None => unselected(),
-            Some(pos) if pos + 1 == g.ids.len() => (false, Some(tr!("browser.toolpath_at_last").to_string())),
-            Some(_) => (true, None),
-        },
-        Action::Edit | Action::Duplicate | Action::Delete => match g.pos {
-            None => unselected(),
-            Some(_) => (true, None),
-        },
-        Action::Regenerate => {
+        Action::RegenerateAll => {
             if g.stale > 0 {
                 (true, None)
             } else {
@@ -149,58 +161,23 @@ fn can(action: Action, g: &Gate) -> (bool, Option<String>) {
         Action::Export if g.ids.is_empty() => (false, Some(tr!("routing_panel.no_toolpaths").to_string())),
         Action::Export if !g.job => (false, Some(tr!("routing_panel.no_job_setup").to_string())),
         Action::Export => (true, None),
+        Action::New(_) | Action::JobSetup | Action::MachineSetup => (true, None),
     }
 }
 
-/// Run one of the footer's buttons: the engine's own command, each in the design's undo. A refusal
-/// stays on the panel while the design is as it was.
-fn act(app: &mut SolveApp, d: &mut ToolpathsPanel, action: Action, g: &Gate) {
-    let id = g.pos.and_then(|pos| g.ids.get(pos).copied());
+/// Run one of the toolbar's or the strip's actions: the engine's own command, each in the design's
+/// undo. A refusal stays on the panel while the design is as it was.
+fn act(app: &mut SolveApp, d: &mut ToolpathsPanel, action: Action) {
     match action {
-        Action::MoveUp | Action::MoveDown => {
-            let (Some(id), Some(pos)) = (id, g.pos) else { return };
-            let to = if action == Action::MoveUp { pos - 1 } else { pos + 1 };
-            run(app, d, "routing.toolpath.move", json!({"toolpath": id, "to": to}));
-        }
-        Action::Edit => {
-            if let Some(id) = id {
-                let _ = crate::dialogs_routing_2d::open_edit(app, id);
-            }
-        }
-        Action::Duplicate => {
-            let Some(id) = id else { return };
-            match app.run("routing.toolpath.duplicate", json!({"toolpath": id})) {
-                Ok(reply) => {
-                    // The pick follows the copy, right after the original in the cutting order.
-                    d.picked = reply.get("toolpath").and_then(|tp| tp.get("id")).and_then(Value::as_u64).or(Some(id));
-                    if let Some(copy) = d.picked {
-                        crate::viewport::select(app, Some(Sel::Toolpath { id: copy }), false, false);
-                    }
-                    d.error = None;
-                    d.refused_at = None;
-                }
-                Err(e) => refuse(d, app, e),
-            }
-        }
-        Action::Delete => {
-            let Some(id) = id else { return };
-            match app.run("routing.toolpath.delete", json!({"toolpath": id})) {
-                Ok(_) => {
-                    if d.picked == Some(id) {
-                        d.picked = None;
-                    }
-                    d.error = None;
-                    d.refused_at = None;
-                }
-                Err(e) => refuse(d, app, e),
-            }
-        }
-        Action::Regenerate => run(app, d, "routing.toolpath.regenerate", json!({})),
+        Action::RegenerateAll => run(app, d, "routing.toolpath.regenerate", json!({})),
         // The export form asks which toolpaths go and how the files are written; a design it
         // refuses never opens the window, as the gate above greys the button out.
         Action::Export => {
             crate::dialogs_routing_export::open(app);
         }
+        Action::New(cmd) => app.start(&cmd),
+        Action::JobSetup => app.start("routing.job_setup"),
+        Action::MachineSetup => app.start("routing.machine_setup"),
     }
 }
 
@@ -236,104 +213,568 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
         d.picked = selected;
     }
     let top = ui.cursor().top();
-    let gate = Gate::new(app, d.picked);
+    let gate = Gate::new(app);
     // The picked toolpath that is gone takes the pick away.
     if d.picked.is_some_and(|id| !gate.ids.contains(&id)) {
         d.picked = None;
     }
     refresh_estimates(d, app);
     let estimates: &[(u64, Option<f64>)] = d.estimates.as_ref().map_or(&[], |(_, _, e)| e);
-    let rows = rows_of(app, estimates);
+    let rows = rows_of(app, estimates, &d.find, d.filter);
+    let (total_secs, any_estimate) =
+        d.estimates.as_ref().map_or((0.0, false), |(_, _, e)| (e.iter().filter_map(|(_, s)| *s).sum(), e.iter().any(|(_, s)| s.is_some())));
+    let t = Tokens::get();
+    let gap = ui.spacing().item_spacing.y;
+    let mut action = None;
+    toolbar(ui, d, &gate, &mut action);
+    // The summary strip and its separator keep their room below the scroll; the refusal its own
+    // room below the strip, as the BOM panel keeps its editor's.
+    let strip = t.font_small + gap * 2.0;
+    let refused = if d.error.is_some() { t.font_body + gap * 2.0 } else { 0.0 };
     let available = ui.available_height().max(1.0);
-    // The seven buttons wrap; the hint only sizes the pinned footer, `horizontal_wrapped` does
-    // the wrapping.
-    let width = ui.available_width();
-    let hint = if width < 320.0 {
-        3
-    } else if width < 620.0 {
-        2
-    } else {
-        1
-    };
-    let footer = crate::ui_kit::Panel::pinned_footer(ui, "routing-panel-actions", hint, |ui| actions(ui, &gate));
+    let mut events = RowEvents::default();
     let scroll = egui::ScrollArea::vertical()
         .id_salt("routing-toolpaths")
         .min_scrolled_height(0.0)
-        .max_height(available)
-        .show(ui, |ui| table(app, ui, d, &rows));
+        .max_height((available - strip - refused).max(40.0))
+        .show(ui, |ui| draw_rows(ui, d, &rows, gate.ids.len(), &mut events));
     // The spacing is read into its own name first: the app-geometry check grades arithmetic whose
     // sides both read a coordinate-named field, and this is layout spacing, not geometry.
-    let gap = ui.spacing().item_spacing.y;
-    let mut natural = scroll.content_size.y.min(available) + gap;
+    let mut natural = scroll.content_size.y.min(available) + gap + strip;
+    ui.separator();
+    if let Some(a) = summary(ui, &gate, total_secs, any_estimate)
+        && action.is_none()
+    {
+        action = Some(a);
+    }
     if let Some(e) = &d.error {
         ui.separator();
-        ui.label(egui::RichText::new(e).color(Tokens::get().error));
-        natural += Tokens::get().font_body + ui.spacing().item_spacing.y * 2.0;
+        ui.label(egui::RichText::new(e).color(t.error));
+        natural += refused;
     }
-    if let Some(action) = footer.inner {
-        act(app, d, action, &gate);
+    // The row's own events: the pick, the Edit form, the row menu, the eye and the drag.
+    if let Some(id) = events.click {
+        d.picked = Some(id);
+        // The pick is the selection's too: the overlay highlights the lines and the
+        // Browser lights the row (Routing plan §8.2).
+        crate::viewport::select(app, Some(Sel::Toolpath { id }), false, false);
     }
-    natural += footer.response.rect.height();
+    if let Some(id) = events.edit {
+        let _ = crate::dialogs_routing_2d::open_edit(app, id);
+    }
+    if let Some((at, id)) = events.menu {
+        crate::context_menu::open_for(app, at, crate::context_menu::Target::Toolpath { id });
+    }
+    if let Some((id, on)) = events.eye {
+        run(app, d, "routing.toolpath.enable", json!({"toolpath": id, "enabled": on}));
+    }
+    if let Some((id, to)) = events.moved {
+        run(app, d, "routing.toolpath.move", json!({"toolpath": id, "to": to}));
+    }
+    if let Some(action) = action {
+        act(app, d, action);
+    }
     crate::panel_runtime::report_content_extent(ui, top, natural, false);
 }
 
-fn actions(ui: &mut egui::Ui, gate: &Gate) -> Option<Action> {
-    let button = |ui: &mut egui::Ui, action: Action, label: &str| -> Option<Action> {
-        let (enabled, why) = can(action, gate);
-        let response = ui.push_id(format!("{action:?}"), |ui| crate::ui_kit::button(ui, label, ui_kit::Button::Enabled(enabled))).inner;
-        crate::panel_runtime::register_content_focus(ui.ctx(), &response);
-        let response = match &why {
-            Some(why) => response.backing_on_disabled_hover_text(why),
-            None => response,
-        };
-        (enabled && response.clicked()).then_some(action)
-    };
-    let mut clicked = None;
-    ui.horizontal_wrapped(|ui| {
-        for (action, label) in [
-            (Action::MoveUp, tr!("browser.toolpath_move_up")),
-            (Action::MoveDown, tr!("browser.toolpath_move_down")),
-            (Action::Edit, tr!("routing_panel.edit")),
-            (Action::Duplicate, tr!("routing_panel.duplicate")),
-            (Action::Delete, tr!("routing_panel.delete")),
-            (Action::Regenerate, tr!("browser.toolpath_regenerate")),
-            (Action::Export, tr!("routing_panel.export")),
-        ] {
-            if let Some(action) = button(ui, action, label) {
-                clicked = Some(action);
+/// The toolbar: the find box and the All / Attention filter on top, then Regenerate All, the
+/// New menu and Export. It is pinned above the scroll, so it never scrolls away.
+fn toolbar(ui: &mut egui::Ui, d: &mut ToolpathsPanel, gate: &Gate, action: &mut Option<Action>) {
+    // The find box and the filter: the wireframe's flex field beside a fixed control. The
+    // horizontal wrapper bounds the row's height — a bare right-to-left scope as the body's direct
+    // child would stretch to the body's full height, the way a centred horizontal layout fills the
+    // space it is given — and inside it the right-to-left layout keeps the filter's natural width
+    // at the row's right end with the find box filling what is left, so neither pushes the other
+    // off the edge.
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            filter(ui, d, gate.attention);
+            let (_, response) = ui_kit::text_field_reserving(ui, &mut d.find, tr!("routing_panel.find"), 0.0);
+            solidcraft_ui_registry::publish_target("routing-panel:find", response.rect);
+            if response.changed() {
+                // Keep the text to what the field can hold, as the engine holds notes.
+                d.find = d.find.chars().take(256).collect();
             }
+        });
+    });
+    // The actions: the one filled button at the left, the two quiet ones at the row's right end,
+    // as the wireframe has them.
+    ui.horizontal(|ui| {
+        let label = tr!("routing_panel.regenerate_all", count = &gate.stale.to_string());
+        let (enabled, why) = can(&Action::RegenerateAll, gate);
+        let style = if enabled { ui_kit::Button::Primary } else { ui_kit::Button::Enabled(false) };
+        let regen = ui.push_id("regenerate-all", |ui| ui_kit::button(ui, &label, style)).inner;
+        crate::panel_runtime::register_content_focus(ui.ctx(), &regen);
+        let regen = match &why {
+            Some(why) => regen.backing_on_disabled_hover_text(why),
+            None => regen,
+        };
+        solidcraft_ui_registry::publish_target("routing-panel:regenerate_all", regen.rect);
+        if enabled && regen.clicked() {
+            *action = Some(Action::RegenerateAll);
         }
+        // The two quiet ones at the row's right end: Export… rightmost, New ▾ beside it — the
+        // right-to-left scope takes them in that order. The horizontal wrapper bounds the row's
+        // height, as the row above's does.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let (enabled, why) = can(&Action::Export, gate);
+            let style = if enabled { ui_kit::Button::Ghost } else { ui_kit::Button::Enabled(false) };
+            let export = ui.push_id("export", |ui| ui_kit::button(ui, tr!("routing_panel.export"), style)).inner;
+            crate::panel_runtime::register_content_focus(ui.ctx(), &export);
+            let export = match &why {
+                Some(why) => export.backing_on_disabled_hover_text(why),
+                None => export,
+            };
+            solidcraft_ui_registry::publish_target("routing-panel:export", export.rect);
+            if enabled && export.clicked() {
+                *action = Some(Action::Export);
+            }
+            new_menu(ui, action);
+        });
+    });
+}
+
+/// The All / Attention filter: the kit's segmented control, the Attention segment carrying how
+/// many toolpaths need attention in its label.
+fn filter(ui: &mut egui::Ui, d: &mut ToolpathsPanel, attention: usize) {
+    let all = tr!("routing_panel.filter_all");
+    let counted = tr!("routing_panel.filter_attention_count", count = &attention.to_string());
+    let plain = tr!("routing_panel.filter_attention");
+    let labels = [all, if attention > 0 { counted.as_str() } else { plain }];
+    let mut selected = d.filter.min(1);
+    let targets = ["routing-panel:filter:all", "routing-panel:filter:attention"];
+    // The filter keeps its natural width: a segmented control laid out to fill the row would take
+    // the whole of it, and the find box beside it its left-over sliver — in a right-to-left row
+    // the overflow even reaches past the panel's edge, taking the find box and the rows below it
+    // out of reach of the pointer.
+    ui_kit::segmented(
+        ui,
+        &mut selected,
+        &labels,
+        ui_kit::Segments {
+            targets: &targets,
+            intrinsic: true,
+            ..Default::default()
+        },
+    );
+    d.filter = selected;
+}
+
+/// The New menu: the thirteen kinds in their dialog modules' groups — 2D, V-carve, 3D. A row
+/// starts the kind's command, so its dialog opens on the engine's own defaults, exactly as a
+/// ribbon button's does.
+fn new_menu(ui: &mut egui::Ui, action: &mut Option<Action>) {
+    let t = Tokens::get();
+    let response = ui_kit::button(ui, format!("{} ▾", tr!("routing_panel.new")), ui_kit::Button::Ghost);
+    solidcraft_ui_registry::publish_target("routing-panel:new", response.rect);
+    let popup =
+        ui_kit::Container::new(ui.ctx(), ui_kit::Surface::Popup).menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    popup.show(|ui| {
+        ui.set_min_width(190.0);
+        let heading = |ui: &mut egui::Ui, text: &str| {
+            ui.add_space(t.space_4);
+            ui.label(egui::RichText::new(text).color(t.form_dim).size(t.font_small));
+        };
+        heading(ui, tr!("routing_panel.menu_2d"));
+        for (cmd, label) in [
+            ("routing.toolpath.profile", tr!("cmd.routing.toolpath.profile")),
+            ("routing.toolpath.pocket", tr!("cmd.routing.toolpath.pocket")),
+            ("routing.toolpath.drill", tr!("cmd.routing.toolpath.drill")),
+            ("routing.toolpath.chamfer", tr!("cmd.routing.toolpath.chamfer")),
+            ("routing.toolpath.quick_engrave", tr!("cmd.routing.toolpath.quick_engrave")),
+            ("routing.toolpath.fluting", tr!("cmd.routing.toolpath.fluting")),
+            ("routing.toolpath.prism", tr!("cmd.routing.toolpath.prism")),
+            ("routing.toolpath.thread_mill", tr!("cmd.routing.toolpath.thread_mill")),
+        ] {
+            new_item(ui, cmd, label, action);
+        }
+        heading(ui, tr!("routing_panel.menu_vcarve"));
+        for (cmd, label) in [
+            ("routing.toolpath.vcarve", tr!("cmd.routing.toolpath.vcarve")),
+            ("routing.toolpath.inlay", tr!("cmd.routing.toolpath.inlay")),
+        ] {
+            new_item(ui, cmd, label, action);
+        }
+        heading(ui, tr!("routing_panel.menu_3d"));
+        for (cmd, label) in [
+            ("routing.toolpath.roughing_3d", tr!("cmd.routing.toolpath.roughing_3d")),
+            ("routing.toolpath.finishing_3d", tr!("cmd.routing.toolpath.finishing_3d")),
+            ("routing.toolpath.photo_vcarve", tr!("cmd.routing.toolpath.photo_vcarve")),
+        ] {
+            new_item(ui, cmd, label, action);
+        }
+    });
+}
+
+/// One row of the New menu: the kind's translated command label. The popup closes on the next
+/// click outside it, as the Tools panel's menus do.
+fn new_item(ui: &mut egui::Ui, cmd: &str, label: &str, action: &mut Option<Action>) {
+    let response = ui_kit::text_button(ui, label, true);
+    let handle = format!("routing-panel:new:{cmd}");
+    solidcraft_ui_registry::publish_target(&handle, response.rect);
+    if response.clicked() {
+        *action = Some(Action::New(cmd.to_string()));
+    }
+}
+
+/// The summary strip pinned below the rows: the count, the total time and the attention count on
+/// the left, the job's material and machine as chips on the right. Returns the action a chip
+/// click asks for.
+fn summary(ui: &mut egui::Ui, gate: &Gate, total_secs: f64, any_estimate: bool) -> Option<Action> {
+    let t = Tokens::get();
+    let mut clicked = None;
+    ui.horizontal(|ui| {
+        let note = |ui: &mut egui::Ui, text: String| {
+            ui.label(egui::RichText::new(text).color(t.form_dim).size(t.font_small));
+        };
+        let count = if gate.ids.len() == 1 {
+            tr!("routing_panel.count_one", count = &gate.ids.len().to_string())
+        } else {
+            tr!("routing_panel.count_many", count = &gate.ids.len().to_string())
+        };
+        note(ui, count);
+        if any_estimate {
+            note(ui, "·".to_string());
+            note(ui, tr!("routing_panel.total_time", time = &solidcraft_engine::feature_routing::duration_text(total_secs)));
+        }
+        if gate.attention > 0 {
+            note(ui, "·".to_string());
+            let attention = if gate.attention == 1 {
+                tr!("routing_panel.attention_one", count = &gate.attention.to_string())
+            } else {
+                tr!("routing_panel.attention_many", count = &gate.attention.to_string())
+            };
+            note(ui, attention);
+        }
+        // The job's chips at the row's right end: the machine, then the material, then the label.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if chip(ui, "routing-panel:chip:machine", gate.machine.as_str(), tr!("routing.setup.machine_name")) {
+                clicked = Some(Action::MachineSetup);
+            }
+            note(ui, "·".to_string());
+            if chip(ui, "routing-panel:chip:material", gate.material.as_str(), tr!("routing.setup.material_name")) {
+                clicked = Some(Action::JobSetup);
+            }
+            ui.label(egui::RichText::new(tr!("routing_panel.job")).color(t.form_dim).size(t.font_small));
+        });
     });
     clicked
 }
 
-/// One row's data, collected before the table is drawn so the design's borrow does not outlive
+/// One of the job's chips: the material or the machine, or the field's name when the job has not
+/// set it. Whether it was clicked is the caller's to act on.
+fn chip(ui: &mut egui::Ui, handle: &str, value: &str, placeholder: &str) -> bool {
+    let t = Tokens::get();
+    let set = !value.is_empty();
+    let text = if set { value } else { placeholder };
+    let ink = if set { t.form_ink } else { t.form_dim };
+    let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(t.font_small), ink);
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(galley.size().x + t.space_12, t.control_height - t.space_4), egui::Sense::click());
+    solidcraft_ui_registry::publish_target(handle, rect);
+    if response.clicked() {
+        response.request_focus();
+    }
+    if response.hovered() {
+        ui.painter().rect_filled(rect, rect.height() / 2.0, t.hover);
+    }
+    ui.painter().galley(egui::pos2(rect.left() + t.space_6, rect.center().y - galley.size().y / 2.0), galley, ink);
+    response.clicked()
+}
+
+/// The visible rows, and the drag that moves them: each row is one widget — where a click lands
+/// decides what it does (the grip starts the drag, the eye turns the toolpath off and on, the row
+/// itself picks it).
+#[derive(Default)]
+struct RowEvents {
+    /// The row clicked (the pick follows it).
+    click: Option<u64>,
+    /// The row double-clicked: the Edit form opens on it.
+    edit: Option<u64>,
+    /// A right-click: the row menu opens there.
+    menu: Option<(egui::Pos2, u64)>,
+    /// The eye was clicked: the toolpath takes this enabled state.
+    eye: Option<(u64, bool)>,
+    /// A drag ended on a new place: the row moves there in the cutting order.
+    moved: Option<(u64, usize)>,
+}
+
+const GRIP: u8 = 1;
+const EYE: u8 = 2;
+
+fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total: usize, events: &mut RowEvents) {
+    let t = Tokens::get();
+    if rows.is_empty() {
+        let text = if total == 0 { tr!("manage.empty") } else { tr!("routing_panel.no_matches") };
+        ui.label(egui::RichText::new(text).color(t.form_dim));
+        return;
+    }
+    let height = t.font_body + t.font_small + t.space_12 + t.space_4;
+    // Every row's place and rect, for the drag's landing point once the rows are drawn.
+    let mut record: Vec<(u64, usize, egui::Rect)> = Vec::with_capacity(rows.len());
+    let mut stopped: Option<u64> = None;
+    for row in rows {
+        let picked = d.picked == Some(row.id);
+        let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), height));
+        let id = egui::Id::unique(("routing-toolpaths-row", row.id));
+        let resp = ui.interact(rect, id, egui::Sense::click_and_drag());
+        ui.advance_cursor_after_rect(rect);
+        // The row is a button to the keyboard and the harness: its name is its accessible label.
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, row.name.clone()));
+        // The row's own handle keeps the panel's own name (the Browser's rows carry their own),
+        // and the drag's landing point is the row it passes over.
+        solidcraft_ui_registry::publish_target(&format!("toolpath:{}", row.id), rect);
+        // The grip at the row's left, the eye at its right end over the second line.
+        let grip_r = egui::Rect::from_min_size(rect.left_top(), egui::vec2(t.space_16, rect.height()));
+        let line1_cy = rect.top() + t.space_4 + t.font_body / 2.0;
+        let line2_cy = rect.top() + t.space_4 + t.font_body + t.space_4 + t.font_small / 2.0;
+        let eye_r = egui::Rect::from_center_size(
+            egui::pos2(rect.right() - t.space_4 - t.space_8, line2_cy),
+            egui::vec2(t.space_16 + t.space_4, t.font_small + t.space_8),
+        );
+        // The grip and the eye are the row's own targets: a press on the grip starts the drag, a
+        // click on the eye turns the toolpath off and on.
+        solidcraft_ui_registry::publish_target(&format!("routing-panel:grip:{}", row.id), grip_r);
+        solidcraft_ui_registry::publish_target(&format!("routing-panel:eye:{}", row.id), eye_r);
+        let at = |p: egui::Pos2| -> u8 {
+            if grip_r.contains(p) {
+                GRIP
+            } else if eye_r.contains(p) {
+                EYE
+            } else {
+                0
+            }
+        };
+        let press_on = ui.input(|i| i.pointer.press_origin()).map_or(0, at);
+        let click_on = resp.interact_pointer_pos().map_or(0, at);
+        let hover_on = resp.hover_pos().map_or(0, at);
+        if picked {
+            ui.painter().rect_filled(rect, t.control_radius, t.selected_bg);
+        } else if resp.hovered() {
+            ui.painter().rect_filled(rect, t.control_radius, t.hover);
+        }
+        // The grip: two columns of three dots, the drag's handle.
+        let dragging = d.drag.as_ref().is_some_and(|(drag_id, _)| *drag_id == row.id);
+        let grip_ink = if resp.hovered() || dragging { t.text } else { t.text_dim };
+        let centre = grip_r.center();
+        for (dx, dy) in [(-2.0, -3.0), (2.0, -3.0), (-2.0, 0.0), (2.0, 0.0), (-2.0, 3.0), (2.0, 3.0)] {
+            ui.painter().circle_filled(egui::pos2(centre.x + dx, centre.y + dy), 1.1, grip_ink);
+        }
+        // The kind's icon, the artwork of the command that makes it (the Browser's own mapping).
+        let icon_rect =
+            egui::Rect::from_center_size(egui::pos2(grip_r.right() + t.space_4 + t.space_8, line1_cy), egui::vec2(t.space_16, t.space_16));
+        ui_kit::tint::icon(ui.painter(), icon_rect, row.icon, if row.enabled { 1.0 } else { 0.45 });
+        // Line one: the name, then the estimate at the right.
+        let ink = if picked { t.selected_ink } else if row.enabled { t.form_ink } else { t.form_dim };
+        let dim = if picked { t.selected_ink } else { t.form_dim };
+        let est = row.estimate.map_or_else(|| "—".to_string(), solidcraft_engine::feature_routing::duration_text);
+        let mono = egui::FontId::monospace(t.font_small);
+        let g_est = ui.painter().layout_no_wrap(est, mono.clone(), dim);
+        let est_x = rect.right() - t.space_8 - g_est.size().x;
+        ui.painter().galley(egui::pos2(est_x, line1_cy - g_est.size().y / 2.0), g_est, dim);
+        let text_left = icon_rect.right() + t.space_8;
+        let name = fit(ui, &row.name, est_x - t.space_12 - text_left, egui::FontId::proportional(t.font_body));
+        let g_name = ui.painter().layout_no_wrap(name, egui::FontId::proportional(t.font_body), ink);
+        ui.painter().galley(egui::pos2(text_left, line1_cy - g_name.size().y / 2.0), g_name, ink);
+        // Line two: the state's badge, then the reason in plain sight — the lost source's word,
+        // or the turned-off note, or the state and the tool it cuts with.
+        let badge = crate::browser::toolpath_badge(row.state);
+        let size = t.font_small + 2.0;
+        let centre = egui::pos2(icon_rect.left() + size / 2.0, line2_cy);
+        if badge.outlined {
+            ui.painter().circle_stroke(centre, size / 2.0 - 1.0, egui::Stroke::new(1.5, t.text_dim));
+        } else {
+            ui.painter().circle_filled(centre, size / 2.0, badge.fill);
+            if !badge.glyph.is_empty() {
+                ui_kit::icons::paint_ink(
+                    ui.painter(),
+                    egui::Rect::from_center_size(centre, egui::vec2(size * 0.66, size * 0.66)),
+                    badge.glyph,
+                    badge.ink,
+                );
+            }
+        }
+        let text2 = if !row.enabled {
+            format!("{} · {}", tr!("routing_panel.turned_off"), row.kind_word)
+        } else if let Some(why) = &row.why {
+            why.clone()
+        } else {
+            format!("{} · {}", crate::browser::toolpath_word(row.state), row.tool)
+        };
+        let ink2 = if picked {
+            t.selected_ink
+        } else if row.enabled && row.why.is_some() {
+            t.warning
+        } else {
+            t.form_dim
+        };
+        let text2_left = centre.x + size / 2.0 + t.space_8;
+        let text2 = fit(ui, &text2, eye_r.left() - t.space_8 - text2_left, egui::FontId::proportional(t.font_small));
+        let g_text2 = ui.painter().layout_no_wrap(text2, egui::FontId::proportional(t.font_small), ink2);
+        ui.painter().galley(egui::pos2(text2_left, line2_cy - g_text2.size().y / 2.0), g_text2, ink2);
+        // The eye: the toolpath's enabled state, the Browser tree's own glyphs. Its tip names what
+        // the click does.
+        let eye_size = t.space_12 + t.space_3;
+        let eye_r2 = egui::Rect::from_center_size(eye_r.center(), egui::vec2(eye_size, eye_size));
+        ui_kit::icons::paint_icon(
+            ui.painter(),
+            eye_r2,
+            if row.enabled { "eye" } else { "suppress" },
+            if row.enabled && !resp.hovered() { 0.55 } else { 0.85 },
+        );
+        // The tip takes the response by value and gives it back.
+        let resp = if hover_on == EYE {
+            resp.backing_on_hover_text(if row.enabled { tr!("routing_panel.turn_off") } else { tr!("routing_panel.turn_on") })
+        } else {
+            resp
+        };
+        record.push((row.id, row.pos, rect));
+        // The interactions.
+        if resp.drag_started() && press_on == GRIP {
+            d.drag = Some((row.id, row.pos));
+        }
+        if resp.drag_stopped() && d.drag.as_ref().is_some_and(|(drag_id, _)| *drag_id == row.id) {
+            stopped = Some(row.id);
+        }
+        if resp.clicked() && !resp.drag_stopped() && !resp.dragged() && click_on == 0 {
+            events.click = Some(row.id);
+        }
+        if resp.double_clicked() && !resp.drag_stopped() && click_on == 0 {
+            events.edit = Some(row.id);
+        }
+        if resp.clicked() && !resp.drag_stopped() && click_on == EYE {
+            events.eye = Some((row.id, !row.enabled));
+        }
+        if resp.secondary_clicked() {
+            let at = resp.interact_pointer_pos().unwrap_or(rect.center());
+            events.menu = Some((at, row.id));
+        }
+        if picked || resp.has_focus() {
+            crate::panel_runtime::register_content_focus(ui.ctx(), &resp);
+        }
+    }
+    // A drag under way: where it would land, drawn as a line between the rows; where it stops,
+    // the row moves there in the cutting order.
+    if let Some((drag_id, from)) = d.drag {
+        let pointer = ui.input(|i| i.pointer.interact_pos());
+        let excl: Vec<&(u64, usize, egui::Rect)> = record.iter().filter(|(id, _, _)| *id != drag_id).collect();
+        let last = total.saturating_sub(1);
+        let mut to = from;
+        let mut line_y: Option<f32> = None;
+        if let Some(pointer) = pointer {
+            for (i, (_, jpos, r)) in excl.iter().enumerate() {
+                if pointer.y < r.center().y {
+                    // The drop lands above this row's middle: the row goes before it.
+                    to = if *jpos > from { jpos - 1 } else { *jpos };
+                    line_y = Some(r.top());
+                    break;
+                }
+                if pointer.y < r.bottom() {
+                    // The drop lands in this row's lower half: the row goes after it, before the
+                    // next one — or at the list's end when it is the last.
+                    to = match excl.get(i + 1) {
+                        Some((_, npos, _)) => {
+                            if *npos > from {
+                                npos - 1
+                            } else {
+                                *npos
+                            }
+                        }
+                        None => (*jpos + 1).min(last),
+                    };
+                    line_y = Some(r.bottom());
+                    break;
+                }
+            }
+            if line_y.is_none()
+                && let Some((_, jpos, r)) = excl.last()
+            {
+                // Below every row: after the last.
+                to = (*jpos + 1).min(last);
+                line_y = Some(r.bottom());
+            }
+        }
+        if let (Some(y), Some((_, _, r))) = (line_y, record.first()) {
+            ui.painter().line_segment(
+                [egui::pos2(r.left() + t.space_8, y), egui::pos2(r.right() - t.space_8, y)],
+                egui::Stroke::new(2.0, t.accent),
+            );
+        }
+        if stopped == Some(drag_id) {
+            d.drag = None;
+            if to != from {
+                events.moved = Some((drag_id, to));
+            }
+        }
+    }
+}
+
+/// The kind's command label, for the turned-off row's second line: the same translated word the
+/// New menu and the row menu carry.
+fn kind_word(kind: &Kind) -> &'static str {
+    match kind {
+        Kind::Profile(_) => tr!("cmd.routing.toolpath.profile"),
+        Kind::Pocket(_) => tr!("cmd.routing.toolpath.pocket"),
+        Kind::Drill(_) => tr!("cmd.routing.toolpath.drill"),
+        Kind::Chamfer(_) => tr!("cmd.routing.toolpath.chamfer"),
+        Kind::Vcarve { .. } => tr!("cmd.routing.toolpath.vcarve"),
+        Kind::Inlay { .. } => tr!("cmd.routing.toolpath.inlay"),
+        Kind::QuickEngrave(_) => tr!("cmd.routing.toolpath.quick_engrave"),
+        Kind::Fluting(_) => tr!("cmd.routing.toolpath.fluting"),
+        Kind::Prism(_) => tr!("cmd.routing.toolpath.prism"),
+        Kind::ThreadMill(_) => tr!("cmd.routing.toolpath.thread_mill"),
+        Kind::Roughing3d(_) => tr!("cmd.routing.toolpath.roughing_3d"),
+        Kind::Finishing3d(_) => tr!("cmd.routing.toolpath.finishing_3d"),
+        Kind::PhotoVcarve(_) => tr!("cmd.routing.toolpath.photo_vcarve"),
+        // The laser's own surface is a later work package; until then its row names the kind.
+        Kind::LaserProfile(_) => "Laser",
+    }
+}
+
+/// One row's data, collected before the rows are drawn so the design's borrow does not outlive
 /// the pick and the Edit open below.
 struct RowData {
     id: u64,
+    /// The row's place in the cutting order: the full job's, not the filtered list's — a drag's
+    /// landing point is read against it.
+    pos: usize,
     name: String,
     tool: String,
+    /// The kind's icon: the artwork of the command that makes it.
+    icon: &'static str,
+    /// The kind's command label, for the turned-off row.
+    kind_word: &'static str,
     estimate: Option<f64>,
     state: RowStatus,
     why: Option<String>,
+    enabled: bool,
 }
 
-fn rows_of(app: &SolveApp, estimates: &[(u64, Option<f64>)]) -> Vec<RowData> {
+fn rows_of(app: &SolveApp, estimates: &[(u64, Option<f64>)], find: &str, filter: usize) -> Vec<RowData> {
     let Some(routing) = app.session.doc.routing.as_ref() else { return Vec::new() };
     let statuses = crate::routing_overlay::statuses(app);
+    let find = find.to_lowercase();
     routing
         .job
         .toolpaths
         .iter()
-        .map(|tp| {
+        .enumerate()
+        .filter(|(_, tp)| find.is_empty() || tp.name.to_lowercase().contains(&find))
+        .filter(|(_, tp)| {
+            filter != 1 || statuses.iter().find(|s| s.id == tp.id.0).is_some_and(|s| matches!(s.state, RowStatus::NeedsAttention))
+        })
+        .map(|(pos, tp)| {
             let status = statuses.iter().find(|s| s.id == tp.id.0);
             RowData {
                 id: tp.id.0,
+                pos,
                 name: tp.name.clone(),
                 tool: tp.kind.tool().name().to_string(),
+                icon: crate::browser::toolpath_icon(&tp.kind),
+                kind_word: kind_word(&tp.kind),
                 estimate: estimates.iter().find(|(id, _)| *id == tp.id.0).and_then(|(_, e)| *e),
                 state: status.map_or(RowStatus::NeverComputed, |s| s.state),
                 why: status.and_then(|s| s.why.clone()),
+                enabled: tp.enabled,
             }
         })
         .collect()
@@ -401,116 +842,32 @@ fn refresh_estimates(d: &mut ToolpathsPanel, app: &SolveApp) {
     d.estimates = Some((key.0, key.1, out));
 }
 
-fn table(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData]) {
-    let t = Tokens::get();
-    let available = ui.available_width();
-    let mut tool_width = 0.0_f32;
-    let mut est_width = 0.0_f32;
-    let mut status_width = 0.0_f32;
-    for row in rows {
-        tool_width = tool_width.max(ui_kit::ContentWidth::label(ui, &row.tool));
-        est_width = est_width
-            .max(ui_kit::ContentWidth::monospace(ui, &row.estimate.map_or_else(String::new, solidcraft_engine::feature_routing::duration_text)));
-        status_width = status_width.max(ui_kit::ContentWidth::label(ui, crate::browser::toolpath_word(row.state)));
+/// The text cut to fit `width`, with an ellipsis.
+fn fit(ui: &egui::Ui, text: &str, width: f32, font: egui::FontId) -> String {
+    let fits = |candidate: &str| {
+        // The colour does not change the galley's size; any theme colour measures the same.
+        let galley = ui.painter().layout_no_wrap(candidate.to_string(), font.clone(), Tokens::get().form_ink);
+        galley.size().x <= width
+    };
+    if fits(text) || width <= 8.0 {
+        return text.to_string();
     }
-    let total: f64 = rows.iter().filter_map(|r| r.estimate).sum();
-    let total_text = if rows.iter().any(|r| r.estimate.is_some()) { solidcraft_engine::feature_routing::duration_text(total) } else { String::new() };
-    est_width = est_width.max(ui_kit::ContentWidth::monospace(ui, &total_text));
-    status_width += t.font_body + t.space_4;
-    let columns = vec![
-        ui_kit::Column::new(tr!("routing_panel.column.order"), 0.0),
-        ui_kit::Column::new(tr!("routing_panel.column.name"), 1.0)
-            .flex()
-            .min_content_width(ui_kit::ContentWidth::label(ui, tr!("routing_panel.column.name")) + t.space_4),
-        ui_kit::Column::new(tr!("routing_panel.column.tool"), 0.0).min_content_width(tool_width.min(available * 0.3)),
-        ui_kit::Column::new(tr!("routing_panel.column.estimate"), 0.0).min_content_width(est_width.min(available * 0.3)),
-        ui_kit::Column::new(tr!("routing_panel.column.status"), 0.0).min_content_width(status_width.min(available * 0.4)),
-    ];
-    // Every column stays reachable: a narrow panel scrolls the table sideways.
-    let mut click: Option<(u64, bool)> = None;
-    ui.scope(|ui| {
-        ui.set_max_width(available.min((ui.clip_rect().right() - ui.cursor().left() - Tokens::get().space_12 * 2.0).max(0.0)));
-        ui_kit::table_custom(ui, "toolpaths", &columns, tr!("manage.empty"), |ui, table| {
-            table.headers(ui, |_, _| false);
-            for (i, row) in rows.iter().enumerate() {
-                let picked = d.picked == Some(row.id);
-                table.row(ui, &row.id.to_string(), picked, |cells| {
-                    cells.cell(|ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui_kit::text(ui, &(i + 1).to_string(), ui_kit::Text::MonoInline)
-                        });
-                    });
-                    cells.cell(|ui| {
-                        let response =
-                            ui_kit::button(ui, row.name.as_str(), if picked { ui_kit::Button::SmallSelected } else { ui_kit::Button::Small });
-                        solidcraft_ui_registry::publish_target(&format!("toolpath:{}", row.id), response.rect);
-                        if picked || response.has_focus() {
-                            crate::panel_runtime::register_content_focus(ui.ctx(), &response);
-                        }
-                        if response.clicked() {
-                            click = Some((row.id, false));
-                        }
-                        if response.double_clicked() {
-                            click = Some((row.id, true));
-                        }
-                    });
-                    cells.cell(|ui| ui_kit::text(ui, &row.tool, ui_kit::Text::Inline));
-                    cells.cell(|ui| {
-                        let text = row.estimate.map_or_else(String::new, solidcraft_engine::feature_routing::duration_text);
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui_kit::text(ui, &text, ui_kit::Text::MonoInline));
-                    });
-                    cells.cell(|ui| status(ui, row));
-                });
-            }
-            table.row(ui, "total", false, |cells| {
-                cells.cell(|_| {});
-                cells.cell(|ui| ui_kit::text(ui, tr!("routing_panel.total"), ui_kit::Text::Inline));
-                cells.cell(|_| {});
-                cells.cell(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui_kit::text(ui, &total_text, ui_kit::Text::MonoInline));
-                });
-                cells.cell(|_| {});
-            });
-        });
-    });
-    if let Some((id, double)) = click {
-        if double {
-            let _ = crate::dialogs_routing_2d::open_edit(app, id);
+    let mut lo = 0usize;
+    let mut hi = text.chars().count();
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        let candidate: String = text.chars().take(mid).collect();
+        if fits(&format!("{candidate}…")) {
+            lo = mid;
         } else {
-            d.picked = Some(id);
-            // The pick is the selection's too: the overlay highlights the lines and the
-            // Browser lights the row (Routing plan §8.2).
-            crate::viewport::select(app, Some(Sel::Toolpath { id }), false, false);
+            hi = mid - 1;
         }
     }
-}
-
-/// The state's badge and word: the Browser's own badge (the glyph, its fill and ink, outlined or
-/// not), drawn as a stand-alone dot beside the word, so a row and its lines cannot disagree.
-fn status(ui: &mut egui::Ui, row: &RowData) {
-    let badge = crate::browser::toolpath_badge(row.state);
-    ui.horizontal(|ui| {
-        let size = Tokens::get().font_body;
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
-        let centre = rect.center();
-        if badge.outlined {
-            ui.painter().circle_stroke(centre, size / 2.0 - 1.0, egui::Stroke::new(1.5, Tokens::get().text_dim));
-        } else {
-            ui.painter().circle_filled(centre, size / 2.0, badge.fill);
-            if !badge.glyph.is_empty() {
-                crate::ui_kit::icons::paint_ink(
-                    ui.painter(),
-                    egui::Rect::from_center_size(centre, egui::vec2(size * 0.66, size * 0.66)),
-                    badge.glyph,
-                    badge.ink,
-                );
-            }
-        }
-        let label = ui.label(crate::browser::toolpath_word(row.state));
-        if let Some(why) = &row.why {
-            label.on_hover_text(why);
-        }
-    });
+    if lo == 0 {
+        return "…".to_string();
+    }
+    let prefix: String = text.chars().take(lo).collect();
+    format!("{prefix}…")
 }
 
 #[cfg(test)]
@@ -544,7 +901,7 @@ mod tests {
         h.app
             .run_panel_command(
                 "panel.resize",
-                &json!({"target": {"type": "instance", "id": "toolpaths"}, "size": {"width": 460, "height": 420}, "thickness_only": true}),
+                &json!({"target": {"type": "instance", "id": "toolpaths"}, "size": {"width": 470, "height": 520}, "thickness_only": true}),
             )
             .unwrap();
         h.frames(4);
@@ -568,18 +925,24 @@ mod tests {
         h.frames(2);
         assert!(h.app.routing_panel.is_some(), "ui.start of routing.list opens the panel");
         assert!(h.widget("Outside").is_some() && h.widget("Inside").is_some(), "both rows are listed");
-        assert!(h.widget("Bit").is_some(), "the tool column");
-        assert!(h.widget("Never computed").is_some(), "a toolpath nothing computed says so");
-        assert!(h.widget("Total").is_some(), "the total row");
+        // The summary strip counts the job's toolpaths.
+        assert!(h.widget("2 toolpaths").is_some(), "the strip counts them: {:?}", h.widgets("2 toolpaths"));
         let kept = |h: &Harness| {
             h.app.routing_panel.as_ref().and_then(|d| d.estimates.as_ref()).map_or(0, |(_, _, e)| e.iter().filter(|(_, s)| s.is_some()).count())
         };
         assert_eq!(kept(&h), 0, "nothing is kept yet, so no row has an estimate");
-        // Computing one keeps its result, and the panel estimates it and totals the estimates.
+        // Computing one keeps its result, and the panel estimates it.
         h.app.session.execute("routing.toolpath.regenerate", &json!({"toolpath": outside, "wait": true})).unwrap();
         h.frames(4);
-        assert!(h.widget("Up to date").is_some(), "the computed row's state");
         assert_eq!(kept(&h), 1, "the computed toolpath's estimate is kept: {:?}", h.app.routing_panel.as_ref().unwrap().estimates);
+        // The rows carry the estimates the panel keeps, so the check reads the kept cache.
+        let estimates: &[(u64, Option<f64>)] =
+            h.app.routing_panel.as_ref().and_then(|d| d.estimates.as_ref()).map_or(&[], |(_, _, e)| e);
+        let rows = super::rows_of(&h.app, estimates, "", 0);
+        let outside = rows.iter().find(|r| r.name == "Outside").unwrap();
+        assert!(matches!(outside.state, super::super::routing_overlay::RowStatus::UpToDate), "the computed row's state");
+        assert!(outside.estimate.is_some(), "the computed row carries its estimate");
+        assert!(rows.iter().all(|r| r.enabled), "the job's toolpaths are on");
     }
 
     /// Review fix (P6.3): an estimate writes the toolpath's program, so it is worked out once per
@@ -607,97 +970,156 @@ mod tests {
     }
 
     #[test]
-    fn move_up_changes_the_cutting_order() {
+    fn the_find_box_hides_the_rows_that_do_not_match() {
+        let (mut h, sketch) = routed();
+        make_profile(&mut h, sketch, "Outside", 4.0);
+        make_profile(&mut h, sketch, "Inside", 2.0);
+        open_panel(&mut h);
+        h.frames(2);
+        h.step(&json!({"click": {"handle": "routing-panel:find"}})).unwrap();
+        h.step(&json!({"text": "inside"})).unwrap();
+        h.frames(2);
+        assert!(h.widget("Inside").is_some(), "the find box keeps the matching row");
+        assert!(h.widget("Outside").is_none(), "and hides the other");
+        h.step(&json!({"key": "A", "cmd": true})).unwrap();
+        h.step(&json!({"key": "Backspace"})).unwrap();
+        h.frames(2);
+        assert!(h.widget("Outside").is_some() && h.widget("Inside").is_some(), "clearing the box brings both back");
+    }
+
+    /// The Attention filter keeps only the rows that need attention: a healthy design has none,
+    /// so the filter shows the placeholder — and the gate counts what the strip and the segment
+    /// carry.
+    #[test]
+    fn the_attention_filter_keeps_only_the_rows_that_need_it() {
+        let (mut h, sketch) = routed();
+        make_profile(&mut h, sketch, "Outside", 4.0);
+        make_profile(&mut h, sketch, "Inside", 2.0);
+        let gate = super::Gate::new(&h.app);
+        assert_eq!(gate.attention, 0, "a healthy design needs no attention");
+        assert_eq!(gate.stale, 2, "both are never computed");
+        assert!(super::rows_of(&h.app, &[], "", 0).len() == 2, "every row shows without the filter");
+        assert!(super::rows_of(&h.app, &[], "", 1).is_empty(), "the filter keeps none when none needs attention");
+        open_panel(&mut h);
+        h.frames(2);
+        h.app.routing_panel.as_mut().unwrap().filter = 1;
+        h.frames(2);
+        assert!(h.widget("No toolpaths match the filters").is_some(), "the filtered-out list says so");
+        // A find that matches nothing says the same.
+        h.app.routing_panel.as_mut().unwrap().filter = 0;
+        h.app.routing_panel.as_mut().unwrap().find = "zzz".to_string();
+        h.frames(2);
+        assert!(h.widget("No toolpaths match the filters").is_some(), "the find box's empty list says so");
+    }
+
+    #[test]
+    fn the_eye_turns_a_toolpath_off_and_on() {
+        let (mut h, sketch) = routed();
+        let id = make_profile(&mut h, sketch, "Outside", 4.0);
+        open_panel(&mut h);
+        h.frames(2);
+        let enabled = |h: &mut Harness| h.app.session.execute("routing.list", &json!({})).unwrap()["toolpaths"][0]["enabled"].as_bool().unwrap();
+        let undo = h.app.session.undo.len();
+        h.step(&json!({"click": {"handle": format!("routing-panel:eye:{id}")}})).unwrap();
+        h.frames(2);
+        assert!(!enabled(&mut h), "the eye turns the toolpath off");
+        assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
+        let rows = super::rows_of(&h.app, &[], "", 0);
+        assert!(!rows[0].enabled, "the row carries the state");
+        h.step(&json!({"click": {"handle": format!("routing-panel:eye:{id}")}})).unwrap();
+        h.frames(2);
+        assert!(enabled(&mut h), "and on again");
+        assert_eq!(h.app.session.undo.len(), undo + 2, "one undo step each way");
+    }
+
+    #[test]
+    fn the_new_menu_opens_the_kind_dialog() {
+        let (mut h, _sketch) = routed();
+        open_panel(&mut h);
+        h.frames(2);
+        h.step(&json!({"click": {"handle": "routing-panel:new"}})).unwrap();
+        h.frames(2);
+        h.step(&json!({"click": {"handle": "routing-panel:new:routing.toolpath.profile"}})).unwrap();
+        h.frames(2);
+        assert!(
+            matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::RoutingToolpath(_))),
+            "the New menu's row opens the kind's dialog, as a ribbon button's does"
+        );
+    }
+
+    #[test]
+    fn a_drag_moves_a_row_in_the_cutting_order() {
+        let (mut h, sketch) = routed();
+        let first = make_profile(&mut h, sketch, "First", 4.0);
+        let second = make_profile(&mut h, sketch, "Second", 2.0);
+        open_panel(&mut h);
+        h.frames(2);
+        assert_eq!(names(&mut h), ["First", "Second"]);
+        let undo = h.app.session.undo.len();
+        // The grip drags the first row onto the second's lower half: the order swaps.
+        h.step(&json!({"drag": [{"handle": format!("routing-panel:grip:{first}")}, {"handle": format!("toolpath:{second}")}]})).unwrap();
+        h.frames(2);
+        assert_eq!(names(&mut h), ["Second", "First"], "the drag reorders the cutting order");
+        assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
+    }
+
+    #[test]
+    fn the_row_menu_is_the_browsers_own() {
         let (mut h, sketch) = routed();
         make_profile(&mut h, sketch, "First", 4.0);
         let second = make_profile(&mut h, sketch, "Second", 2.0);
         open_panel(&mut h);
         h.frames(2);
-        assert_eq!(names(&mut h), ["First", "Second"]);
-        h.step(&json!({"click": {"handle": format!("toolpath:{second}")}})).unwrap();
+        // The menu on a row is the Browser's: Target::Toolpath opens it, and its items run.
+        h.call("ui.menu", json!({"x": 400.0, "y": 400.0, "target": {"type": "toolpath", "id": second}}));
         h.frames(2);
-        let undo = h.app.session.undo.len();
-        h.step(&json!({"widget": "Move Up"})).unwrap();
+        h.call("ui.menuPick", json!({"item": "Move Up"}));
         h.frames(2);
-        assert_eq!(names(&mut h), ["Second", "First"], "Move Up changes the cutting order");
-        assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
-        h.step(&json!({"widget": "Move Down"})).unwrap();
+        assert_eq!(names(&mut h), ["Second", "First"], "the row menu's Move Up changes the cutting order");
+        h.call("ui.menu", json!({"x": 400.0, "y": 400.0, "target": {"type": "toolpath", "id": second}}));
         h.frames(2);
-        assert_eq!(names(&mut h), ["First", "Second"], "and back");
+        h.call("ui.menuPick", json!({"item": "Duplicate Toolpath"}));
+        h.frames(2);
+        assert_eq!(names(&mut h).len(), 3, "the row menu's Duplicate copies the toolpath");
     }
 
     #[test]
     fn the_greyed_buttons_say_why() {
-        // A design with no Job Setup and no toolpaths: nothing is selected, nothing regenerates,
-        // and there is nothing to export.
+        // A design with no Job Setup and no toolpaths: nothing regenerates, and there is nothing
+        // to export.
         let bare = Harness::new();
-        let gate = super::Gate::new(&bare.app, None);
+        let gate = super::Gate::new(&bare.app);
         assert!(!gate.job, "a design without Job Setup has no job");
-        for action in [super::Action::Edit, super::Action::Duplicate, super::Action::Delete, super::Action::MoveUp, super::Action::MoveDown] {
-            let (enabled, why) = super::can(action, &gate);
-            assert!(!enabled, "{action:?} cannot act without a selection");
-            assert_eq!(why.as_deref(), Some(solidcraft_ui_text::tr_by_id("routing_panel.no_selection")));
-        }
-        let (enabled, why) = super::can(super::Action::Regenerate, &gate);
+        let (enabled, why) = super::can(&super::Action::RegenerateAll, &gate);
         assert!(!enabled, "an empty job computes nothing");
         assert_eq!(why.as_deref(), Some(solidcraft_ui_text::tr_by_id("routing_panel.nothing_to_regenerate")));
-        let (enabled, why) = super::can(super::Action::Export, &gate);
+        let (enabled, why) = super::can(&super::Action::Export, &gate);
         assert!(!enabled, "an empty job exports nothing");
         assert_eq!(why.as_deref(), Some(solidcraft_ui_text::tr_by_id("routing_panel.no_toolpaths")));
-        // A design with a toolpath that nothing computed: Regenerate has something to do.
+        // A design with a toolpath that nothing computed: Regenerate All has something to do.
         let (mut h, sketch) = routed();
-        let id = make_profile(&mut h, sketch, "Only", 4.0);
-        let gate = super::Gate::new(&h.app, Some(id));
-        let (enabled, _) = super::can(super::Action::Regenerate, &gate);
-        assert!(enabled, "a never-computed toolpath is something to regenerate");
-        // The picked first row of one: Move Up and Move Down are at the ends.
-        let (enabled, why) = super::can(super::Action::MoveUp, &gate);
-        assert!(!enabled);
-        assert_eq!(why.as_deref(), Some(solidcraft_ui_text::tr_by_id("browser.toolpath_at_first")));
-        let (enabled, why) = super::can(super::Action::MoveDown, &gate);
-        assert!(!enabled);
-        assert_eq!(why.as_deref(), Some(solidcraft_ui_text::tr_by_id("browser.toolpath_at_last")));
-        // The picked row can be edited, duplicated and deleted; the job has a setup and a toolpath
-        // on, so Export can act.
-        for action in [super::Action::Edit, super::Action::Duplicate, super::Action::Delete, super::Action::Export] {
-            let (enabled, _) = super::can(action, &gate);
-            assert!(enabled, "{action:?} can act on the picked row");
-        }
+        make_profile(&mut h, sketch, "Only", 4.0);
+        let gate = super::Gate::new(&h.app);
+        assert_eq!(gate.stale, 1, "the never-computed toolpath is something to regenerate");
+        let (enabled, _) = super::can(&super::Action::RegenerateAll, &gate);
+        assert!(enabled);
+        let (enabled, _) = super::can(&super::Action::Export, &gate);
+        assert!(enabled, "the job has a setup and a toolpath on, so Export can act");
     }
 
-    /// The footer's Export opens the export form over the job's toolpaths, as the File menu's row
+    /// The toolbar's Export opens the export form over the job's toolpaths, as the File menu's row
     /// does: which rows go and how the files are written are asked there, not here.
     #[test]
     fn export_opens_the_form_over_the_jobs_toolpaths() {
         let (mut h, sketch) = routed();
         make_profile(&mut h, sketch, "Cut", 4.0);
         let mut d = super::ToolpathsPanel::default();
-        let gate = super::Gate::new(&h.app, None);
-        super::act(&mut h.app, &mut d, super::Action::Export, &gate);
+        super::act(&mut h.app, &mut d, super::Action::Export);
         h.frames(2);
         let rows = match h.app.dialog.as_ref().map(|d| &d.kind) {
             Some(crate::dialogs::Kind::RoutingExport(s)) => s.rows.len(),
             _ => panic!("the Export button opens the export form"),
         };
         assert_eq!(rows, 1);
-    }
-
-    #[test]
-    fn one_undo_per_action() {
-        let (mut h, sketch) = routed();
-        let first = make_profile(&mut h, sketch, "Copy me", 4.0);
-        open_panel(&mut h);
-        h.frames(2);
-        h.step(&json!({"click": {"handle": format!("toolpath:{first}")}})).unwrap();
-        h.frames(2);
-        let undo = h.app.session.undo.len();
-        h.step(&json!({"widget": "Duplicate"})).unwrap();
-        h.frames(2);
-        assert_eq!(h.app.session.undo.len(), undo + 1, "duplicate is one undo step");
-        assert_eq!(names(&mut h), ["Copy me", "Profile 1"], "the copy under the next free name of its kind");
-        h.step(&json!({"widget": "Delete"})).unwrap();
-        h.frames(2);
-        assert_eq!(h.app.session.undo.len(), undo + 2, "delete is one undo step");
-        assert_eq!(names(&mut h), ["Copy me"], "the copy is gone, the original stays");
     }
 }
