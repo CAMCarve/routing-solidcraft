@@ -1955,7 +1955,8 @@ fn export_gcode_writes_the_job_as_the_golden_program() {
     assert_eq!(files[0]["bytes"].as_u64().unwrap() as usize, gcode.len());
     // The whole program, against the file generated once from this design and checked by hand:
     // the profile's two 3 mm passes 1.5875 mm outside the 40 × 20 rectangle, then the tool change
-    // and the hole at X30 Y20 to Z-3.
+    // and the hole at X30 Y20 to Z-3. With no machine setup the job's default home (X0 Y0) applies:
+    // the program moves there first and returns there at Z20 when it ends.
     let golden = include_str!("routing_export_panel.nc");
     if gcode != golden {
         let line = gcode.lines().zip(golden.lines()).position(|(a, b)| a != b).unwrap_or(gcode.lines().count().min(golden.lines().count()));

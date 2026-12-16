@@ -223,6 +223,9 @@ pub fn export_files(
         let mut these = check_tools(&mine);
         these.extend(check_against(&mine, job));
         place_side(&mut mine, job, side);
+        // The post carries the home itself: a design with no Machine Setup saved still gets the
+        // default machine's home and return (`Post::from_setup`, owner 2026-12-16), the same post
+        // the panel's estimate is built from, so the file's head estimate and the panel agree.
         let post = Post::for_side(setup, MachineSetup::default().safe_z, side);
         let keyed: Vec<(&str, String, bool)> = mine.iter().zip(&names).map(|(o, n)| (n.as_str(), o.tool.name(), o.tool.is_laser())).collect();
         let plan = file_plan(&keyed, split, job_name, numbered && split != Split::Job, double.then_some(side), extension);
@@ -386,6 +389,60 @@ mod tests {
         let ops = vec![("Bottom".to_string(), op_at("Bottom", Vec3::new(5.0, 45.0, -2.0)), Side::Two)];
         let (files, _) = export_files(ops, &setup, Split::Toolpath, "Job", true).unwrap();
         assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["side 2 - Bottom.nc"]);
+    }
+
+    /// Every generated file ends with a return to the origin (owner, 2026-12-16): a design with
+    /// no Machine Setup saved still writes the default machine's home move, where Carvepath's
+    /// writer ended with none; a design with one keeps its own home and its own "End at home".
+    #[test]
+    fn every_exported_file_ends_with_a_return_to_the_origin() {
+        let job = JobSetup { width: 100.0, height: 50.0, thickness: 18.0, ..JobSetup::default() };
+        let one = || vec![("A".to_string(), op_at("A", Vec3::new(5.0, 5.0, -1.0)), Side::One)];
+        let no_machine = Setup { job: Some(job), ..Setup::default() };
+        let (files, _) = export_files(one(), &no_machine, Split::Toolpath, "Job", true).unwrap();
+        let rev: Vec<&str> = files[0].gcode.lines().rev().collect();
+        assert!(rev.iter().take(4).any(|l| *l == "G0 Z20.0000"), "the return's Z: {}", files[0].gcode);
+        assert!(rev.iter().take(4).any(|l| *l == "G0 X0.0000 Y0.0000"), "the return's XY: {}", files[0].gcode);
+        // A saved Machine Setup keeps its own home and its own choice: the program still starts
+        // at the machine's home, but with End at home off it does not end there.
+        let saved = Setup {
+            machine: Some(MachineSetup { home_x: 10.0, home_y: 5.0, home_z: 30.0, return_home: false, ..MachineSetup::default() }),
+            ..no_machine
+        };
+        let (files, _) = export_files(one(), &saved, Split::Toolpath, "Job", true).unwrap();
+        let rev: Vec<&str> = files[0].gcode.lines().rev().collect();
+        assert!(!rev.iter().take(4).any(|l| *l == "G0 X10.0000 Y5.0000"), "an explicit End at home off stays off");
+        assert!(files[0].gcode.contains("G0 X10.0000 Y5.0000"), "the program still starts at the machine's home");
+    }
+
+    /// The return's Z is the whole shift, not the side's remainder (review, 2026-12-16): the
+    /// cases the earlier draft got wrong — Z0 on the bed, and side 2 of a double-sided job with
+    /// `zero_same_side`, where the remainder alone puts the tool at the wrong height.
+    #[test]
+    fn the_return_lands_on_the_machine_z_the_setup_puts_it() {
+        let ret = |gcode: &str, z: &str| {
+            let rev: Vec<&str> = gcode.lines().rev().collect();
+            assert!(rev.iter().take(4).any(|l| *l == z), "no {z} at the end of the file");
+        };
+        // Z0 on the bed, 18 mm thick: the home sits 18 mm above the surface-Z0 home.
+        let bed = JobSetup { thickness: 18.0, z_zero: ZZero::Bed, ..JobSetup::default() };
+        let setup = Setup { job: Some(bed), ..Setup::default() };
+        let (files, _) =
+            export_files(vec![("A".to_string(), op_at("A", Vec3::new(5.0, 5.0, -1.0)), Side::One)], &setup, Split::Toolpath, "Job", true).unwrap();
+        ret(&files[0].gcode, "G0 Z38.0000");
+        // Side 2 of a double-sided job, Z0 staying on its face: side 2's face is 18 mm down,
+        // and the whole shift — not the side's remainder — goes on the home.
+        let same = JobSetup { thickness: 18.0, job_type: JobType::DoubleSided, zero_same_side: true, ..JobSetup::default() };
+        let setup = Setup { job: Some(same), ..Setup::default() };
+        let (files, _) =
+            export_files(vec![("B".to_string(), op_at("B", Vec3::new(5.0, 5.0, -1.0)), Side::Two)], &setup, Split::Toolpath, "Job", true).unwrap();
+        ret(&files[0].gcode, "G0 Z38.0000");
+        // …with Z0 on the bed, side 2's face is the bed itself: the return is back at Z20.
+        let bed_same = JobSetup { thickness: 18.0, z_zero: ZZero::Bed, job_type: JobType::DoubleSided, zero_same_side: true, ..JobSetup::default() };
+        let setup = Setup { job: Some(bed_same), ..Setup::default() };
+        let (files, _) =
+            export_files(vec![("C".to_string(), op_at("C", Vec3::new(5.0, 5.0, -1.0)), Side::Two)], &setup, Split::Toolpath, "Job", true).unwrap();
+        ret(&files[0].gcode, "G0 Z20.0000");
     }
 
     /// Every exported file's head carries the estimated cut time (owner, 2026-12-16): the writer
