@@ -675,14 +675,26 @@ impl Post {
         let dz = job.map_or(0.0, |j| j.z_shift());
         let z_zero = job.map_or(ZZero::Surface, |j| j.z_zero);
         match setup.machine {
-            None => Post {
-                safe_z: fallback_safe_z + dz,
-                z_zero,
-                surface_z: dz,
-                spindle_start: SpindleStart::Pause,
-                units: setup.machine_or_default().units,
-                ..Post::plain(fallback_safe_z)
-            },
+            None => {
+                // A design with a Job Setup but no Machine Setup still cuts from the default
+                // machine's home (owner, 2026-12-16: every file ends with a return to the
+                // origin) — and the panel's estimate, built from this same post, counts those
+                // moves too, so the two agree. No Job Setup: Carvepath's old plain post, no home
+                // moves (the no-setup golden pins it). `for_side` shifts the home's Z like every
+                // other height, so a side's file lands on the same machine Z the saved-machine
+                // path does.
+                let m = setup.machine_or_default();
+                Post {
+                    safe_z: fallback_safe_z + dz,
+                    home: job.is_some().then(|| Vec3::new(m.home_x, m.home_y, m.home_z + dz)),
+                    return_home: job.is_some(),
+                    z_zero,
+                    surface_z: dz,
+                    spindle_start: SpindleStart::Pause,
+                    units: m.units,
+                    ..Post::plain(fallback_safe_z)
+                }
+            }
             Some(m) => Post {
                 safe_z: m.safe_z + dz,
                 home: Some(Vec3::new(m.home_x, m.home_y, m.home_z + dz)),
