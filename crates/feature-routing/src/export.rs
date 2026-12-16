@@ -223,7 +223,19 @@ pub fn export_files(
         let mut these = check_tools(&mine);
         these.extend(check_against(&mine, job));
         place_side(&mut mine, job, side);
-        let post = Post::for_side(setup, MachineSetup::default().safe_z, side);
+        let mut post = Post::for_side(setup, MachineSetup::default().safe_z, side);
+        // Every generated file ends with a return to the origin (owner, 2026-12-16): a design
+        // with no Machine Setup saved still ends at the default machine's home, where Carvepath's
+        // writer ended with no home moves at all. The writer stays Carvepath's — the goldens pin
+        // it — so the policy lives here, at the product's file writing.
+        if post.home.is_none() {
+            let m = setup.machine_or_default();
+            // The same Z the saved-machine path lands on: `from_setup` adds the job's `z_shift()`
+            // and `for_side` the side's remainder, together `z_shift_for(side)`; home was `None`
+            // here, so the whole shift goes on now.
+            post.home = Some(Vec3::new(m.home_x, m.home_y, m.home_z + job.z_shift_for(side)));
+            post.return_home = true;
+        }
         let keyed: Vec<(&str, String, bool)> = mine.iter().zip(&names).map(|(o, n)| (n.as_str(), o.tool.name(), o.tool.is_laser())).collect();
         let plan = file_plan(&keyed, split, job_name, numbered && split != Split::Job, double.then_some(side), extension);
         let count = plan.len();
@@ -386,6 +398,30 @@ mod tests {
         let ops = vec![("Bottom".to_string(), op_at("Bottom", Vec3::new(5.0, 45.0, -2.0)), Side::Two)];
         let (files, _) = export_files(ops, &setup, Split::Toolpath, "Job", true).unwrap();
         assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["side 2 - Bottom.nc"]);
+    }
+
+    /// Every generated file ends with a return to the origin (owner, 2026-12-16): a design with
+    /// no Machine Setup saved still writes the default machine's home move, where Carvepath's
+    /// writer ended with none; a design with one keeps its own home and its own "End at home".
+    #[test]
+    fn every_exported_file_ends_with_a_return_to_the_origin() {
+        let job = JobSetup { width: 100.0, height: 50.0, thickness: 18.0, ..JobSetup::default() };
+        let one = || vec![("A".to_string(), op_at("A", Vec3::new(5.0, 5.0, -1.0)), Side::One)];
+        let no_machine = Setup { job: Some(job), ..Setup::default() };
+        let (files, _) = export_files(one(), &no_machine, Split::Toolpath, "Job", true).unwrap();
+        let rev: Vec<&str> = files[0].gcode.lines().rev().collect();
+        assert!(rev.iter().take(4).any(|l| *l == "G0 Z20.0000"), "the return's Z: {}", files[0].gcode);
+        assert!(rev.iter().take(4).any(|l| *l == "G0 X0.0000 Y0.0000"), "the return's XY: {}", files[0].gcode);
+        // A saved Machine Setup keeps its own home and its own choice: the program still starts
+        // at the machine's home, but with End at home off it does not end there.
+        let saved = Setup {
+            machine: Some(MachineSetup { home_x: 10.0, home_y: 5.0, home_z: 30.0, return_home: false, ..MachineSetup::default() }),
+            ..no_machine
+        };
+        let (files, _) = export_files(one(), &saved, Split::Toolpath, "Job", true).unwrap();
+        let rev: Vec<&str> = files[0].gcode.lines().rev().collect();
+        assert!(!rev.iter().take(4).any(|l| *l == "G0 X10.0000 Y5.0000"), "an explicit End at home off stays off");
+        assert!(files[0].gcode.contains("G0 X10.0000 Y5.0000"), "the program still starts at the machine's home");
     }
 
     #[test]
