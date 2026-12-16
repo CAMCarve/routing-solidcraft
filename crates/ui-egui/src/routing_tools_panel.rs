@@ -383,26 +383,24 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
     // The rows scroll; the refusal and the delete ask keep their own room below, as the BOM panel
     // keeps its editor's.
     let available = ui.available_height().max(1.0);
-    let strip = if d.error.is_some() || d.pending_delete.is_some() { Tokens::get().font_body + 2.0 * ui.spacing().item_spacing.y } else { 0.0 };
+    let gap = ui.spacing().item_spacing.y;
+    let strip = if d.error.is_some() || d.pending_delete.is_some() { Tokens::get().font_body + 2.0 * gap } else { 0.0 };
     let mut events = RowEvents::default();
     let scroll =
         egui::ScrollArea::vertical().id_salt("routing-tools").min_scrolled_height(0.0).max_height((available - strip).max(1.0)).show(ui, |ui| {
             rows(app, ui, d, &mut events, row_focus.as_deref());
         });
-    // The spacing is read into its own name first: the app-geometry check grades arithmetic whose
-    // sides both read a coordinate-named field, and this is layout spacing, not geometry.
-    let gap = ui.spacing().item_spacing.y;
     let mut natural = scroll.content_size.y.min(available) + gap;
     if let Some(e) = &d.error {
         ui.separator();
         ui.label(egui::RichText::new(e).color(Tokens::get().error));
-        natural += Tokens::get().font_body + ui.spacing().item_spacing.y * 2.0;
+        natural += Tokens::get().font_body + gap * 2.0;
     }
     if let Some(id) = &d.pending_delete {
         let name = tool_name(app, id);
         ui.separator();
         ui.label(tr!("routing_tools_panel.press_again", name = &name));
-        natural += Tokens::get().font_body + ui.spacing().item_spacing.y * 2.0;
+        natural += Tokens::get().font_body + gap * 2.0;
     }
 
     // The keyboard on the rows: the arrows walk the pick, Enter edits it, Delete asks, Escape
@@ -603,15 +601,13 @@ fn menu_row(ui: &mut egui::Ui, handle: &str, label: &str, why: Option<&str>, ena
     }
     let ink = if enabled { t.form_ink } else { t.form_dim };
     let galley = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(t.font_label), ink);
-    // The label and its reason are centred on the row's middle: the centre is read into its own
-    // name first — the app-geometry check grades arithmetic whose sides both read a
-    // coordinate-named field, and centring text in a widget is layout, not geometry (as #45's
-    // footer gap).
-    let cy = rect.center().y;
-    ui.painter().galley(egui::pos2(rect.left() + t.space_8, cy - galley.size().y / 2.0), galley, ink);
+    // The label at the row's left and its reason at the right, both on the row's middle.
+    let at = egui::Align2::LEFT_CENTER.anchor_size(rect.left_center() + egui::vec2(t.space_8, 0.0), galley.size()).min;
+    ui.painter().galley(at, galley, ink);
     if let Some(why) = why {
         let g = ui.painter().layout_no_wrap(why.to_string(), egui::FontId::proportional(t.font_small), t.form_dim);
-        ui.painter().galley(egui::pos2(rect.right() - t.space_8 - g.size().x, cy - g.size().y / 2.0), g, t.form_dim);
+        let at = egui::Align2::RIGHT_CENTER.anchor_size(rect.right_center() - egui::vec2(t.space_8, 0.0), g.size()).min;
+        ui.painter().galley(at, g, t.form_dim);
     }
     solidcraft_ui_registry::publish_target(&format!("routing-tools:lib:{handle}"), rect);
     false
@@ -763,12 +759,10 @@ fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel, events: &mut RowE
             egui::FontId::proportional(t.font_label),
             ink,
         );
-        // The header's label is centred on the group's middle: the centre is read into its own
-        // name first — the app-geometry check grades arithmetic whose sides both read a
-        // coordinate-named field, and centring text in a widget is layout, not geometry (as
-        // #45's footer gap).
-        let cy = rect.center().y;
-        ui.painter().galley(egui::pos2(rect.left() + t.space_24 + t.space_4 + t.space_16 + t.space_8, cy - galley.size().y / 2.0), galley, ink);
+        // The label after the disclosure and the icon, on the header's middle.
+        let label_x = t.space_24 + t.space_4 + t.space_16 + t.space_8;
+        let at = egui::Align2::LEFT_CENTER.anchor_size(rect.left_center() + egui::vec2(label_x, 0.0), galley.size()).min;
+        ui.painter().galley(at, galley, ink);
         solidcraft_ui_registry::publish_target(&format!("routing-tools:group:{}", kind_id(*kind)), rect);
         d.open_kinds.insert(key.to_string(), open);
         if !open {

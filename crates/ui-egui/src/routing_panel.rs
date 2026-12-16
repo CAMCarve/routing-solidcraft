@@ -239,8 +239,6 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
         .min_scrolled_height(0.0)
         .max_height((available - strip - refused).max(40.0))
         .show(ui, |ui| draw_rows(ui, d, &rows, gate.ids.len(), &mut events));
-    // The spacing is read into its own name first: the app-geometry check grades arithmetic whose
-    // sides both read a coordinate-named field, and this is layout spacing, not geometry.
     let mut natural = scroll.content_size.y.min(available) + gap + strip;
     ui.separator();
     if let Some(a) = summary(ui, &gate, total_secs, any_estimate)
