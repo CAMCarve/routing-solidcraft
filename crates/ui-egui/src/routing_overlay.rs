@@ -190,7 +190,13 @@ fn current(app: &SolveApp) -> Option<Arc<Cache>> {
         let (done, total) = job.steps();
         (Arc::as_ptr(job) as usize, done, total, job.finished())
     });
-    let hidden = app.toolpath_eye.clone();
+    // The Browser's eyes hide a toolpath's lines; the Toolpaths folder's eye hides them all while
+    // it holds, each row keeping its own eye. Folded into one set, so the cache below sees the
+    // folder's toggle as the change it is and the kept thinnings still answer a show.
+    let mut hidden = app.toolpath_eye.clone();
+    if app.session.folder_hidden(crate::browser::TOOLPATHS) {
+        hidden.extend(doc.routing.iter().flat_map(|r| r.job.toolpaths.iter().map(|tp| tp.id.0)));
+    }
     let model = app.session.model.state();
     let cache_of = |b: Built, model: Arc<ModelState>, hidden| Cache {
         doc: doc.clone(),
@@ -437,6 +443,32 @@ mod tests {
         run(&mut h, "routing.toolpath.profile", json!({"id": id, "depth": 2.0}));
         run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
         assert!(!Arc::ptr_eq(&before, &lines(&h)), "a new result draws new lines");
+    }
+
+    /// The Toolpaths folder's eye is the folder's: it hides every toolpath's lines while it holds,
+    /// the rows keep their own eyes untouched, and showing the folder again brings back what no
+    /// row's eye hides. The Browser sends the design's own `toolpaths` key to browser.visibility,
+    /// which refuses it without the engine's acceptance of the standalone key (the owner's report:
+    /// the folder's eye errored).
+    #[test]
+    fn the_toolpaths_folder_eye_hides_every_lines_and_back() {
+        let (mut h, id) = routed(1);
+        let id = id.as_u64().unwrap();
+        run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
+        assert_eq!(drawn(&h.app).len(), 1, "drawn");
+        // A row's own eye hides its toolpath alone, and shows it again.
+        h.app.toolpath_eye.insert(id);
+        assert!(drawn(&h.app).is_empty(), "the row's eye hides it");
+        h.app.toolpath_eye.remove(&id);
+        assert_eq!(drawn(&h.app).len(), 1, "and shows it again");
+        // The folder's eye hides them all; the row's eye state never changes.
+        crate::browser::toggle_folder(&mut h.app, crate::browser::TOOLPATHS);
+        assert!(h.app.session.folder_hidden(crate::browser::TOOLPATHS), "the folder hides");
+        assert!(drawn(&h.app).is_empty(), "and the lines with it");
+        crate::browser::toggle_folder(&mut h.app, crate::browser::TOOLPATHS);
+        assert!(!h.app.session.folder_hidden(crate::browser::TOOLPATHS), "showing brings the folder back");
+        assert!(h.app.toolpath_eye.is_empty(), "the row's own eye stayed as it was");
+        assert_eq!(drawn(&h.app).len(), 1, "and the lines with it");
     }
 
     #[test]

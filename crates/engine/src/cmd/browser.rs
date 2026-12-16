@@ -196,7 +196,7 @@ pub static COMMANDS: &[CommandSpec] = &[
          or joints?: [joint id or name] (their glyphs; they still constrain and move parts); \
          or features?: [feature id or name] (the bodies they made; path?: [occurrence ids] for only that placement's); \
          or folder?: bodies|sketches|construction|origin|joints|all (all of it; showing also shows its browser folders and groups, and `all` takes in the occurrence hides too); \
-         or tree_folders?: [browser folder or group key: c0/bodies, o:4/sketches, o:4/origin, c0/g7, c0/joints, c0/canvases, c0/point_clouds, c0/annotations, or one kind in it: c0/annotations/dimensions|frames|datums|notes|welds] (the folder or group itself: its items keep their own state; component origin items use o:4/origin/XY etc. in items), \
+         or tree_folders?: [browser folder or group key: c0/bodies, o:4/sketches, o:4/origin, c0/g7, c0/joints, c0/canvases, c0/point_clouds, c0/annotations, toolpaths, or one kind in it: c0/annotations/dimensions|frames|datums|notes|welds] (the folder or group itself: its items keep their own state; component origin items use o:4/origin/XY etc. in items; toolpaths stands alone — the design's own folder, not a component's), \
          contents?: bool (with tree_folders of groups, Bodies folders or Sketches folders only, such as c0/g7, c0/bodies or o:4/sketches: also the groups inside them and every item in them, in one step); \
          or paths?: [[occurrence ids]] (exact placements and descendants), isolate?: bool (with paths or items of bodies, and visible:true: everything else is hidden, other placements as placements); \
          or unisolate?: bool (with visible:true and no target: put back what the isolates since the last unisolate hid, or with none in effect show every body and placement, as folder:bodies does; sketches, construction items and joints stay as they are). Saved with the design and undone like any other change (the camera is not). \
@@ -756,6 +756,11 @@ pub(crate) const ANNOTATION_KINDS: [&str; 5] = ["dimensions", "frames", "datums"
 /// and one kind in it: `c<id>/annotations/dimensions`, `/frames`, `/datums` or `/notes`.
 pub(crate) fn tree_folder_key(k: &str) -> bool {
     if crate::origins::folder_path(k).is_some() {
+        return true;
+    }
+    // The Toolpaths folder is the design's own, not a component's (Browser's Toolpaths folder,
+    // P6.2): its key stands alone, like the Canvases folder's `c0/canvases` stands in the root.
+    if k == "toolpaths" {
         return true;
     }
     // A component's Annotations folder (RFC 0025) belongs to the component, wherever it is placed;
@@ -4301,6 +4306,21 @@ mod tests {
         run(&mut s, "browser.unisolate", json!({}));
         assert_eq!(s.visibility.hidden_bodies, ["D"], "the renamed body stays hidden");
         assert!(s.visibility.hidden_folders.iter().any(|k| k == "c0/sketches"), "the folder hidden while isolating stays hidden");
+    }
+
+    /// The Toolpaths folder's key stands alone — the design's own folder, not a component's (P6.2):
+    /// the Browser's folder eye sends it here, and the command hides and shows it as it does the
+    /// scoped keys'. Before this the eye was refused with the scoped-key message (the owner's
+    /// report: clicking the Toolpaths folder's eye errored).
+    #[test]
+    fn visibility_toggles_the_toolpaths_folder() {
+        let mut s = Session::default();
+        two_boxes(&mut s);
+        run(&mut s, "browser.visibility", json!({"visible": false, "tree_folders": ["toolpaths"]}));
+        assert!(s.folder_hidden("toolpaths"), "the folder hides");
+        let r = run(&mut s, "browser.visibility", json!({"visible": true, "tree_folders": ["toolpaths"]}));
+        assert_eq!(r["changed"], 1, "showing counts the folder's change");
+        assert!(!s.folder_hidden("toolpaths"), "and showing brings it back");
     }
 
     /// #8120: Unisolate puts back what the Isolates hid, as it was before the first one, is one
