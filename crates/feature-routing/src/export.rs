@@ -424,6 +424,30 @@ mod tests {
         assert!(files[0].gcode.contains("G0 X10.0000 Y5.0000"), "the program still starts at the machine's home");
     }
 
+    /// Every exported file's head carries the estimated cut time (owner, 2026-12-16): the writer
+    /// inserts the estimate under the title for every program it writes — every dialect's golden
+    /// pins it, and the laser post has its own test — and this pins the product's path, that every
+    /// file export_files plans carries it in its head comment, whatever the split.
+    #[test]
+    fn every_exported_file_heads_with_the_estimated_cut_time() {
+        let job = JobSetup { width: 100.0, height: 50.0, thickness: 18.0, ..JobSetup::default() };
+        let setup = Setup { job: Some(job), ..Setup::default() };
+        let ops = || {
+            vec![
+                ("A".to_string(), op_at("A", Vec3::new(5.0, 5.0, -1.0)), Side::One),
+                ("B".to_string(), op_at("B", Vec3::new(15.0, 5.0, -2.0)), Side::One),
+            ]
+        };
+        for split in [Split::Toolpath, Split::Tool, Split::Job] {
+            let (files, _) = export_files(ops(), &setup, split, "Job", true).unwrap();
+            assert!(!files.is_empty());
+            for f in &files {
+                let head: Vec<&str> = f.gcode.lines().take(5).collect();
+                assert!(head.iter().any(|l| l.contains("Estimated")), "{}: the head carries no cut time: {head:?}", f.name);
+            }
+        }
+    }
+
     #[test]
     fn export_needs_a_valid_job_setup() {
         assert!(require_job(&Setup::default()).is_err(), "no Job Setup");
