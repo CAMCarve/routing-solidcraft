@@ -3,6 +3,9 @@
 //! design holds, read through the command itself, or on the engine's defaults for a design that
 //! has no setup yet; OK sends every field the form shows, so the job is exactly what the form
 //! says. A row that only matters with another choice (the offset, the second side) shows with it.
+//! Lengths are held in mm and shown in the Job Setup's units — the form's own Units choice here,
+//! the job's in the Machine Setup (whose own Units is the G-code's) — fractions and inch
+//! expressions included (the kit's length field parses them); the commands take mm.
 
 use serde_json::{Map, Value, json};
 use solidcraft_ui_text::tr;
@@ -19,9 +22,9 @@ pub const MACHINE: &str = "routing.machine_setup";
 /// What a row edits, and how the engine takes it.
 #[derive(Clone, Copy, Debug)]
 enum Input {
-    /// A length, more than zero (mm).
+    /// A length, more than zero: held in mm, shown in the units above.
     Positive,
-    /// A length or a position, any sign (mm).
+    /// A length or a position, any sign: held in mm, shown in the units above.
     Signed,
     /// Seconds, 0 to 600.
     Seconds,
@@ -253,10 +256,32 @@ pub fn title(s: &RoutingSetup) -> &'static str {
     if s.machine { "cmd.routing.machine_setup" } else { "cmd.routing.job_setup" }
 }
 
+/// The unit the length rows show and take their entries in: the Job Setup form's own Units
+/// choice — the form holds millimetres, so switching it converts every length still in the form,
+/// the way Carvepath's form did — or, for the Machine Setup, the Job Setup's: the Machine Setup's
+/// own Units is the G-code's, not the lengths' (Carvepath's machine form showed the job's units
+/// and kept its Units for the program).
+fn length_units(app: &SolveApp, s: &RoutingSetup) -> &'static str {
+    if s.machine {
+        let units = app.session.doc.routing.as_ref().map_or_default(|r| r.setup.job.as_ref().map_or_default(|j| j.units));
+        match units {
+            solidcraft_engine::feature_routing::JobUnits::Mm => "mm",
+            solidcraft_engine::feature_routing::JobUnits::In => "in",
+        }
+    } else {
+        match s.value_of("units").as_ref().and_then(Value::as_str) {
+            Some("in") => "in",
+            _ => "mm",
+        }
+    }
+}
+
 /// The form's rows. Labels and choices are translated once per frame, before the rows borrow
 /// the values they edit.
-pub fn rows(host: &mut impl ToolBody, s: &mut RoutingSetup) {
+pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
     let rows = s.rows();
+    let units = length_units(app, s);
+    let decimals = app.preferences.length_decimals;
     let shown: Vec<bool> = rows.iter().map(|r| s.shown(r)).collect();
     let labels: Vec<&str> = rows.iter().map(|r| tr(r.label)).collect();
     let options: Vec<Vec<&str>> = rows
@@ -279,8 +304,8 @@ pub fn rows(host: &mut impl ToolBody, s: &mut RoutingSetup) {
         }
         let (Some(label), Some(target), Some(choices)) = (labels.get(i).copied(), targets.get(i), options.get(i)) else { continue };
         let field = match (r.input, slot) {
-            (Input::Positive, Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, 0.001..=1e6, 0.5, " mm")),
-            (Input::Signed, Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, -1e6..=1e6, 0.5, " mm")),
+            (Input::Positive, Slot::Number(v)) => Field::numeric(r.key, Numeric::BoundedLength(label, v, units, decimals, 0.001..=1e6, 0.5)),
+            (Input::Signed, Slot::Number(v)) => Field::numeric(r.key, Numeric::BoundedLength(label, v, units, decimals, -1e6..=1e6, 0.5)),
             (Input::Seconds, Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, 0.0..=600.0, 0.5, " s")),
             (Input::Toggle, Slot::Toggle(b)) => Field::toggle(r.key, label, b),
             (Input::Choice(_), Slot::Choice(c)) => Field::choice(r.key, label, c, choices),
@@ -423,6 +448,68 @@ mod tests {
             (&m["machine"]["dialect"], &m["machine"]["spindle_start"], &m["machine"]["spindle_delay_s"]),
             (&json!("linux_cnc"), &json!("wait"), &json!(4.0))
         );
+    }
+
+    /// The Units choice shows every length in the units it picks: 300 mm reads as 11.811 in once
+    /// the form switches to inches, and back again on the way. The form holds millimetres either
+    /// way — the kit's length field does the showing and the parsing — so OK always sends mm.
+    #[test]
+    fn the_units_choice_shows_every_length_in_its_units() {
+        let mut h = Harness::new();
+        h.app.preferences.length_decimals = 2;
+        h.app.start(JOB);
+        h.frames(3);
+        assert!(!h.widgets("300.00 mm").is_empty(), "a fresh form opens in millimetres");
+        set(&mut h, "units", Slot::Choice(1));
+        h.frames(2);
+        assert!(!h.widgets("11.811 in").is_empty(), "switching to inches converts the lengths still showing the setup's values");
+        assert!(h.widgets("300.00 mm").is_empty(), "nothing shows millimetres while the form is in inches");
+        set(&mut h, "units", Slot::Choice(0));
+        h.frames(2);
+        assert!(!h.widgets("300.00 mm").is_empty(), "and back on the way");
+    }
+
+    /// The units choice is enforced on the entries, not only on what is shown: typing 2 into an
+    /// inch job's Width sends 50.8 mm, and a fraction types as inches too.
+    #[test]
+    fn an_entry_in_the_jobs_units_sends_millimetres() {
+        let mut h = Harness::new();
+        h.app.session.execute(JOB, &json!({"units": "in"})).unwrap();
+        h.app.start(JOB);
+        h.frames(3);
+        assert!(!h.widgets("11.811 in").is_empty(), "the saved inch job opens in inches");
+        // The kit publishes the length field's own input under its label; queued input is taken
+        // one pointer event a frame, so a click needs a few frames before the field holds the
+        // keyboard (the 2D dialogs' inch test does it the same way).
+        h.step(&json!({"click": {"handle": "dialog:length:Width"}})).unwrap();
+        h.frames(4);
+        assert!(h.ctx.memory(|m| m.focused()).is_some(), "the click puts the keyboard in the field");
+        h.step(&json!({"key": "A", "cmd": true})).unwrap();
+        h.step(&json!({"text": "2"})).unwrap();
+        // Tab leaves the field, which takes what was typed (Enter would be the dialog's OK).
+        h.step(&json!({"key": "Tab"})).unwrap();
+        h.frames(2);
+        assert_eq!(form(&h).value_of("width"), Some(json!(50.8)), "typing 2 in sends 50.8 mm");
+        h.step(&json!({"click": {"handle": "dialog:length:Width"}})).unwrap();
+        h.frames(4);
+        h.step(&json!({"key": "A", "cmd": true})).unwrap();
+        h.step(&json!({"text": "1/4"})).unwrap();
+        h.step(&json!({"key": "Tab"})).unwrap();
+        h.frames(2);
+        assert_eq!(form(&h).value_of("width"), Some(json!(6.35)), "typing 1/4 in an inch job sends 6.35 mm");
+    }
+
+    /// The Machine Setup's lengths show in the Job Setup's units — its own Units is the G-code's,
+    /// not the lengths': a 5 mm clearance reads as 0.1969 in on an inch job.
+    #[test]
+    fn the_machine_form_shows_lengths_in_the_jobs_units() {
+        let mut h = Harness::new();
+        h.app.preferences.length_decimals = 2;
+        h.app.session.execute(JOB, &json!({"units": "in"})).unwrap();
+        h.app.start(MACHINE);
+        h.frames(3);
+        assert!(!h.widgets("0.1969 in").is_empty(), "the 5 mm clearance shows in the job's units");
+        assert!(handle_at("dialog:routing_machine:units").is_some(), "the G-code's units stay the form's own choice");
     }
 
     /// A value the form cannot hold is refused before the command runs; a setup the engine

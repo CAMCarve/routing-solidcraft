@@ -936,7 +936,7 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
         Kind::InsertDrawing(p) => crate::dialogs_insert_drawing::rows(app, host, p),
         Kind::InsertAirfoil(a) => crate::dialogs_insert_airfoil::rows(host, a),
         Kind::Gear(g) => crate::dialogs_gear::rows(host, g),
-        Kind::RoutingSetup(s) => crate::dialogs_routing_setup::rows(host, s),
+        Kind::RoutingSetup(s) => crate::dialogs_routing_setup::rows(app, host, s),
         Kind::RoutingToolpath(s) => crate::dialogs_routing_2d::rows(app, host, s),
         Kind::RoutingToolEdit(s) => crate::dialogs_routing_tool::rows(host, s),
         Kind::RoutingToolLibrary(s) => crate::dialogs_routing_tool::rows_lib(host, s),
