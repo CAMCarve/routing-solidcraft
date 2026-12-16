@@ -767,6 +767,25 @@ mod tests {
         assert!(estimate_ops(&bad, &setup).is_err());
     }
 
+    #[test]
+    fn the_panel_estimate_and_the_file_agree_without_a_machine_setup() {
+        // The panel's times come from `estimate_ops`, built on `Post::from_setup`; the file's
+        // head estimate from the writer's program, built on `Post::for_side`. A design with no
+        // Machine Setup must read the same either way (review, 2026-12-16): the default home is
+        // in `from_setup` now, so both count the start and return moves.
+        let job = JobSetup { width: 100.0, height: 50.0, thickness: 18.0, ..JobSetup::default() };
+        let setup = Setup { job: Some(job), ..Setup::default() };
+        let ops = vec![op("Profile 1", Tool { feed: 600.0, ..Tool::default() }, vec![m(0.0, 0.0, 0.0, false), m(60.0, 0.0, 0.0, false)])];
+        let without = estimate_ops(&ops, &setup).unwrap();
+        let with = estimate_ops(&ops, &Setup { machine: Some(setup.machine_or_default()), ..setup }).unwrap();
+        assert_eq!(without.seconds, with.seconds, "the panel and the file read the same program");
+        assert_eq!(without.stops, with.stops);
+        // Both count the home moves: a program with none (no Job Setup — Carvepath's plain post)
+        // is the shorter reading.
+        let plain = estimate_ops(&ops, &Setup::default()).unwrap();
+        assert!(without.seconds > plain.seconds, "the home moves are counted: {} vs {}", without.seconds, plain.seconds);
+    }
+
     // The laser writer's tests, Carvepath's `laser.rs` writer tests under their names: the
     // program's shape (no Z, power scaled off the setup's S), circles as arcs, and the air-assist
     // codes. The geometry tests they sit beside upstream run in solidcore's `laser.rs`; the
