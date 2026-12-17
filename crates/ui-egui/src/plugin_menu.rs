@@ -3399,7 +3399,10 @@ fn docked_card<'a>(
     ctx.data_mut(|d| d.insert_temp(grown_key, width - t.form_card_width));
     let panel = ui_kit::Panel::new(title, window_id, anchor, drag_bounds, side, ui_kit::Panel::feature_frame(ctx, app.ui.layout, side))
         .width(width)
-        .grow_label(grow_key);
+        .grow_label(grow_key)
+        // A dialog is a card of editable fields: Enter accepts the field being edited and never
+        // runs the entry, as the floating twin does (`ToolHost::window` builds it with `.fields()`).
+        .fields();
     Some((panel, drag_key, moved, docked))
 }
 

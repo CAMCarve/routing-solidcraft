@@ -456,6 +456,71 @@ fn a_required_empty_field_says_so_at_the_field_until_it_is_filled() {
     assert!(dialog.ready(&h.app).is_ok(), "Run is on");
 }
 
+/// A docked plugin dialog is a card of editable fields like its floating twin: Enter belongs to
+/// the field being edited and never runs the plugin. A single-line editor gives the keyboard up
+/// on Enter before the footer reads it, so the footer's own Enter must be consumed after the body
+/// (as `Window::fields` does for a floating dialog) or every Enter in a field runs the plugin.
+/// Drawn without `app.logic`, as the font test draws: nothing drains the run queue between the
+/// keypress and the check.
+#[test]
+fn enter_belongs_to_the_fields_of_a_docked_plugin_dialog() {
+    let mut app = SolveApp::new(solidcraft_engine::Session::default(), Default::default());
+    let mut entry = entry("cut", "edit", json!([]));
+    entry.input_schema = json!({"type":"object","properties":{"length":{"type":"string","title":"Length","default":"13/16"}}});
+    app.plugin_menu.listed = vec![listed("lightbox", vec![entry])];
+    app.plugin_menu.loaded = true;
+    open_entry(&mut app, 0, 0);
+    let ctx = crate::fonts::test_context();
+    let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+    let mut textures = Default::default();
+    let mut draw = |app: &mut SolveApp, events: Vec<egui::Event>| {
+        crate::scenario::clear_handles();
+        let mut output = ctx.run_ui(egui::RawInput { screen_rect: Some(bounds), focused: true, events, ..Default::default() }, |ui| {
+            show(app, ui.ctx());
+        });
+        ui_kit::test_textures_update(&mut textures, &output.textures_delta);
+        output.textures_delta.clear();
+    };
+    for _ in 0..8 {
+        draw(&mut app, vec![]);
+    }
+    assert!(crate::scenario::rect_of("dialog:outer").is_some(), "the first dialog docks as a feature card");
+    let key = |key, modifiers| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }];
+    // With nothing focused, Enter owns no field: as in the floating dialog it runs nothing.
+    draw(&mut app, key(egui::Key::Enter, egui::Modifiers::NONE));
+    draw(&mut app, vec![]);
+    assert!(app.control_held.is_empty(), "Enter with nothing focused does not run the plugin");
+    assert_eq!(app.plugin_menu.dialogs.len(), 1, "the dialog is still open");
+    // Click into the field and type: it takes the keyboard, and Enter accepts the value.
+    let at = crate::scenario::handle_at("plugin_dialog:field:length").unwrap();
+    for pressed in [true, false] {
+        draw(
+            &mut app,
+            vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE },
+            ],
+        );
+    }
+    draw(&mut app, vec![]);
+    assert!(ctx.memory(|m| m.focused().is_some()), "the field holds the keyboard");
+    // Clear the default and type a new value: the cursor goes to the end of the line, then
+    // backspace empties it (this egui has no keyboard select-all for a text edit).
+    draw(&mut app, key(egui::Key::End, egui::Modifiers::NONE));
+    for _ in 0.."13/16".chars().count() {
+        draw(&mut app, key(egui::Key::Backspace, egui::Modifiers::NONE));
+    }
+    draw(&mut app, vec![egui::Event::Text("1 1/2".into())]);
+    draw(&mut app, vec![]);
+    draw(&mut app, key(egui::Key::Enter, egui::Modifiers::NONE));
+    draw(&mut app, vec![]);
+    assert!(app.control_held.is_empty(), "Enter while editing a field does not run the plugin");
+    assert!(ctx.memory(|m| m.focused().is_none()), "Enter ends the input, as in the floating dialog");
+    assert_eq!(app.plugin_menu.dialogs.len(), 1, "the dialog is still open");
+    let fields = app.plugin_menu.dialog().unwrap().fields.clone().unwrap();
+    assert_eq!(params(&fields).unwrap()["length"], "1 1/2", "the edited value stands in the field");
+}
+
 #[test]
 fn entry_dialogs_show_the_entrys_purpose_not_the_plugins_about_line() {
     let mut h = crate::scenario::Harness::new();

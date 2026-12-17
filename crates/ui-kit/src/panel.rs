@@ -317,6 +317,7 @@ pub struct Panel<'a> {
     pub reset_scroll: bool,
     pub joined: Option<super::DockEdges>,
     pub grow_key: Option<egui::Id>,
+    pub enter_submits: bool,
 }
 
 pub struct WorkspaceOptions<'a> {
@@ -755,6 +756,7 @@ impl<'a> Panel<'a> {
             reset_scroll: false,
             joined: None,
             grow_key: None,
+            enter_submits: true,
         }
     }
 
@@ -801,6 +803,17 @@ impl<'a> Panel<'a> {
     /// leaves the primary action out (a card that only closes, e.g. Measure).
     pub fn actions(mut self, ok: &'a str, cancel: &'a str) -> Self {
         (self.ok, self.cancel) = (ok, cancel);
+        self
+    }
+
+    /// A card of editable fields: Enter belongs to the fields and never submits, as the floating
+    /// window's [`Window::fields`] does for a plugin dialog. A single-line editor gives the
+    /// keyboard up on Enter ("End input with enter") without consuming the key, so the card
+    /// consumes it after its body: left to the footer, every Enter in a field would read as
+    /// "nothing focused, Enter" and run the card. Confirmation cards keep Enter as the primary
+    /// action when nothing has focus.
+    pub fn fields(mut self) -> Self {
+        self.enter_submits = false;
         self
     }
 
@@ -1135,6 +1148,13 @@ impl<'a> Panel<'a> {
                 })
                 .inner
             };
+            if !self.enter_submits {
+                // A single-line editor surrenders the keyboard on Enter without consuming the key
+                // (vendored egui, "End input with enter"): the footer would read the same press as
+                // "nothing focused, Enter" and run the card. A card of fields owns the key, as the
+                // floating window's does (`Window::content`).
+                ui.ctx().input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+            }
             if let Some((_, paint)) = diagram {
                 paint(ui);
             }
