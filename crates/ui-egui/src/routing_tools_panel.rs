@@ -13,7 +13,9 @@
 //! the rows, Enter edits, Delete asks). The library actions — Open, New, Save and Import — reach
 //! the tool libraries kept in SolidCraft's per-user data folder, never a hard-coded path, gathered
 //! under the Library menu, which names the library Save will write to and prints the reason an
-//! item is off beside it, in the menu.
+//! item is off beside it, in the menu. Open is a file picker that starts in that folder (a library
+//! picked anywhere else is imported into it), and Import one that starts where the last file was
+//! picked.
 //!
 //! Nothing is computed here, on the window thread: the rows are the design's own tools, and the
 //! cutting data the Edit form shows is each tool's entry for the job's material and machine, fed
@@ -218,26 +220,44 @@ fn act(app: &mut SolveApp, d: &mut ToolsPanel, action: Action) {
             crate::dialogs_routing_tool::open_create(app);
         }
         Action::LibOpen => {
-            // The form lists the folder's libraries as the engine reads them. `routing.library.list`
-            // is read-only, so this runs it through `run` (the ribbon opener intercepts only `start`,
-            // not `run`); a refusal (an unreadable folder) stays on the panel.
-            match app.run("routing.library.list", json!({})) {
+            // A file picker, starting in the tool library folder. `routing.library.list` names the
+            // folder, and makes it with the starter library the first time; it is read-only, so
+            // this runs it through `run` (the ribbon opener intercepts only `start`, not `run`). A
+            // refusal (an unreadable folder) stays on the panel and no picker opens; a starter
+            // library that could not be written is said there too, and the picker still opens.
+            let folder = match app.run("routing.library.list", json!({})) {
                 Ok(reply) => {
-                    let names: Vec<String> = reply
-                        .get("libraries")
-                        .and_then(Value::as_array)
-                        .map(|libs| libs.iter().filter_map(|l| l.get("name").and_then(Value::as_str).map(str::to_string)).collect())
-                        .unwrap_or_default();
-                    crate::dialogs_routing_tool::open_library(app, crate::dialogs_routing_tool::LibMode::Open, names);
-                    d.error = None;
-                    d.refused_at = None;
+                    match reply.get("starter_error").and_then(Value::as_str) {
+                        Some(why) => refuse(d, app, why),
+                        None => {
+                            d.error = None;
+                            d.refused_at = None;
+                        }
+                    }
+                    reply.get("folder").and_then(Value::as_str).unwrap_or_default().to_string()
                 }
-                Err(e) => refuse(d, app, e),
-            }
+                Err(e) => return refuse(d, app, e),
+            };
+            let document = d.document.clone();
+            let start = folder.clone();
+            app.pick_file_in(tr!("cmd.routing.library.open"), &["json"], &start, move |app, path| {
+                let Some(path) = path else { return };
+                if app.session.document_id != document {
+                    return;
+                }
+                let (command, params) = open_call(&path, &folder);
+                match app.run(command, params) {
+                    Ok(_) => {
+                        if let Some(d) = app.routing_tools_panel.as_mut() {
+                            d.error = None;
+                            d.refused_at = None;
+                        }
+                    }
+                    Err(e) => note_refusal(app, e),
+                }
+            });
         }
-        Action::LibNew => {
-            crate::dialogs_routing_tool::open_library(app, crate::dialogs_routing_tool::LibMode::New, Vec::new());
-        }
+        Action::LibNew => crate::dialogs_routing_tool::open_new_library(app),
         Action::LibSave => run(app, d, "routing.library.save", json!({})),
         Action::LibImport => {
             let document = d.document.clone();
@@ -257,6 +277,20 @@ fn act(app: &mut SolveApp, d: &mut ToolsPanel, action: Action) {
                 }
             });
         }
+    }
+}
+
+/// The command that opens the library file `path` Open's picker chose: one in the tool library
+/// `folder` opens by its name, so the design names that library; one anywhere else is imported,
+/// copied into the folder first, as Import does (never over a different library of its name).
+fn open_call(path: &str, folder: &str) -> (&'static str, Value) {
+    let real = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let file = std::path::Path::new(path);
+    let in_folder = !folder.is_empty() && file.parent().is_some_and(|parent| real(parent) == real(std::path::Path::new(folder)));
+    let is_json = file.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("json"));
+    match file.file_stem().and_then(|n| n.to_str()) {
+        Some(name) if in_folder && is_json => ("routing.library.open", json!({"name": name})),
+        _ => ("routing.library.import", json!({"path": path})),
     }
 }
 
@@ -865,6 +899,28 @@ mod tests {
 
     use crate::scenario::Harness;
 
+    /// A fresh scratch folder for one test, removed when it ends.
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("solidcraft-routing-tools-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Scratch(dir)
+        }
+
+        fn path(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     /// A design with a job setup, a material and machine, and tools of two kinds.
     fn tooled() -> Harness {
         let mut h = Harness::new();
@@ -927,6 +983,76 @@ mod tests {
         h.step(&json!({"key": "Backspace"})).unwrap();
         h.frames(2);
         assert!(h.widget("Flat").is_some() && h.widget("V").is_some(), "clearing the box brings them back");
+    }
+
+    /// Open's pick: a library in the tool library folder opens by its name, any other file is
+    /// imported (copied into the folder first).
+    #[test]
+    fn a_library_picked_in_the_folder_opens_and_one_elsewhere_imports() {
+        let folder = Scratch::new("folder");
+        let elsewhere = Scratch::new("elsewhere");
+        let inside = folder.path().join("Shop.json");
+        let outside = elsewhere.path().join("Bits.json");
+        for f in [&inside, &outside] {
+            std::fs::write(f, "{}").unwrap();
+        }
+        let dir = folder.path().to_string_lossy().into_owned();
+        let call = |path: &std::path::Path, dir: &str| super::open_call(&path.to_string_lossy(), dir);
+        assert_eq!(call(&inside, &dir), ("routing.library.open", json!({"name": "Shop"})));
+        // The folder named with a trailing separator, as a host may give it, is the same folder.
+        assert_eq!(call(&inside, &format!("{dir}{}", std::path::MAIN_SEPARATOR)), ("routing.library.open", json!({"name": "Shop"})));
+        assert_eq!(call(&outside, &dir), ("routing.library.import", json!({"path": outside.to_string_lossy()})));
+        // No folder known: every pick imports, and Import says what is wrong.
+        assert_eq!(call(&inside, ""), ("routing.library.import", json!({"path": inside.to_string_lossy()})));
+        let text = folder.path().join("notes.txt");
+        assert_eq!(call(&text, &dir), ("routing.library.import", json!({"path": text.to_string_lossy()})));
+    }
+
+    /// Open is a file picker that starts in the tool library folder, never a form to type a
+    /// library's name in (CAMCarve/routing#23). A library picked from anywhere is copied into the
+    /// folder and the design takes its tools; a cancel changes nothing.
+    #[test]
+    fn open_picks_a_library_file_starting_in_the_tool_library_folder() {
+        use std::sync::{Arc, Mutex};
+        let Some(data) = solidcraft_engine::recovery::data_dir() else { return };
+        let folder = data.join("tool-libraries");
+        let mut h = tooled();
+        open_panel(&mut h);
+        let starts: Arc<Mutex<Vec<String>>> = Arc::default();
+        let answer: Arc<Mutex<Option<String>>> = Arc::default();
+        let (seen, given) = (starts.clone(), answer.clone());
+        h.app.services.pick_file = Some(Box::new(move |_, exts, start| {
+            assert_eq!(exts, ["json"]);
+            seen.lock().unwrap().push(start.to_string());
+            let picked = given.lock().unwrap().clone();
+            Box::pin(async move { picked })
+        }));
+        let open = |h: &mut Harness| {
+            let mut d = h.app.routing_tools_panel.take().unwrap();
+            super::act(&mut h.app, &mut d, super::Action::LibOpen);
+            h.app.routing_tools_panel = Some(d);
+            h.frames(4);
+        };
+        let before = h.app.session.doc.to_json();
+        open(&mut h);
+        assert_eq!(*starts.lock().unwrap(), [folder.to_string_lossy().into_owned()], "the picker starts in the tool library folder");
+        assert!(h.app.dialog.is_none(), "no name form opens");
+        assert_eq!(h.app.session.doc.to_json(), before, "a cancel changes nothing");
+
+        // A library from elsewhere, under a name no other test uses.
+        let elsewhere = Scratch::new("picked");
+        let name = format!("Picked {}", std::process::id());
+        let file = elsewhere.path().join(format!("{name}.json"));
+        let lib = solidcraft_engine::feature_routing::starter();
+        std::fs::write(&file, lib.to_text()).unwrap();
+        *answer.lock().unwrap() = Some(file.to_string_lossy().into_owned());
+        open(&mut h);
+        let copied = folder.join(format!("{name}.json"));
+        let listed = h.app.session.execute("routing.list", &json!({})).unwrap();
+        let _ = std::fs::remove_file(&copied);
+        assert_eq!(h.app.routing_tools_panel.as_ref().and_then(|d| d.error.clone()), None);
+        assert_eq!(listed["library"].as_str(), Some(name.as_str()), "the design uses the picked library: {listed}");
+        assert_eq!(listed["tools"].as_array().map(Vec::len), Some(3 + lib.tools().count()), "its tools beside the design's three");
     }
 
     #[test]

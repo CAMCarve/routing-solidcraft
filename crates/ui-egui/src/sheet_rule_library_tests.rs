@@ -92,7 +92,7 @@ fn a_rule_pack_imports_into_the_personal_rules_and_they_export_as_one() {
     std::fs::write(&pack, "name,material,thickness,k_factor,bend_radius,press\nShop CRS 16,CRS,1.52 mm,0.42,0.8 mm,B1\nBad,,2,0.4,2 mm,\n").unwrap();
     let mut h = manager();
     let chosen = pack.to_string_lossy().into_owned();
-    h.app.services.pick_file = Some(Box::new(move |_, extensions| {
+    h.app.services.pick_file = Some(Box::new(move |_, extensions, _| {
         assert_eq!(extensions, ["json", "csv"]);
         let result = Some(chosen.clone());
         Box::pin(async move { result })
@@ -152,7 +152,7 @@ fn a_rule_pack_imports_into_the_personal_rules_and_they_export_as_one() {
     // `unfold_value` unchanged.
     h.app.preferences.personal_sheet_rules = Default::default();
     let chosen = out.to_string_lossy().into_owned();
-    h.app.services.pick_file = Some(Box::new(move |_, _| {
+    h.app.services.pick_file = Some(Box::new(move |_, _, _| {
         let result = Some(chosen.clone());
         Box::pin(async move { result })
     }));

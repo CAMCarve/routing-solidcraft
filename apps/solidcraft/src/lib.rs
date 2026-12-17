@@ -1308,11 +1308,16 @@ fn services(cc: &eframe::CreationContext<'_>, native_window: Option<&winit::wind
         })),
         // One kind of file (the agent chat's attachments): only the types it names, as given and in
         // lower and upper case (Linux dialogs match case; macOS allows just the listed types).
-        pick_file: Some(Box::new(move |label: &str, exts: &[&str]| {
+        pick_file: Some(Box::new(move |label: &str, exts: &[&str], start: &str| {
             let all = any_case(exts);
             let all: Vec<&str> = all.iter().map(String::as_str).collect();
+            // The folder the caller names (the tool library folder), else the one last used.
+            let dialog = match folder_setting(start).filter(|f| f.is_dir()) {
+                Some(folder) => file_parent.clone().set_directory(folder),
+                None => file_folder.start(DialogKind::Open, file_parent.clone()),
+            };
             // Any other file attaches by reference, so the list is not the only choice.
-            let future = file_folder.start(DialogKind::Open, file_parent.clone()).add_filter(label, &all).add_filter("All files", &["*"]).pick_file();
+            let future = dialog.add_filter(label, &all).add_filter("All files", &["*"]).pick_file();
             let folder = file_folder.clone();
             Box::pin(async move { folder.answer(DialogKind::Open, future.await) })
         })),
