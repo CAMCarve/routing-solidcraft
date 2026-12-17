@@ -25,7 +25,8 @@ leaves the design unchanged, and a write is one undo step. The command reference
 3. **Tools**: `routing.tool.add` with `name`, `kind` (end_mill, ball_nose, bull_nose,
    tapered_ball_nose, v_bit, drill, thread_mill) and its diameters. Tool libraries keep sets of
    tools in the per-user data folder: `routing.library.new`, `.open`, `.save` and `.import` bring
-   them into the design.
+   them into the design. The folder starts with `Starter tools`, one or more common tools of
+   every kind with cutting data: `routing.library.open {"name": "Starter tools"}`.
 4. **Sketch** the regions to cut (the modeling skill), on the stock's plane.
 5. **Toolpaths**, one command per row: `routing.toolpath.profile` cuts a closed sketch's outline,
    `.pocket` empties a region, `.vcarve` engraves, `.drill` makes holes, `.prism` and `.chamfer`

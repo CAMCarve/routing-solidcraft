@@ -870,6 +870,9 @@ pub struct LibraryListed {
     pub libraries: Vec<ListedToolLibrary>,
     /// The library the design uses, or `null`.
     pub design_library: Option<String>,
+    /// Why the starter tool library could not be written when the folder was first made, or
+    /// `null`: the folder is made with it the first time a library command runs.
+    pub starter_error: Option<String>,
 }
 
 fn optional_angle_schema(_: &mut SchemaGenerator) -> Schema {
