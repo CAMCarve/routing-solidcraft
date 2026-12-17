@@ -148,12 +148,26 @@ impl SolveApp {
     /// no chat.)
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) fn pick_file(&mut self, label: &str, extensions: &[&str], complete: impl FnOnce(&mut SolveApp, Option<String>) + 'static) {
+        self.pick_file_in(label, extensions, "", complete);
+    }
+
+    /// [`Self::pick_file`], starting in the folder `start` (empty, or one that is not there: the
+    /// folder last used): Open Tool Library starts in the tool library folder. The Open dialog a
+    /// host without its own falls back to starts where it always does.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub(crate) fn pick_file_in(
+        &mut self,
+        label: &str,
+        extensions: &[&str],
+        start: &str,
+        complete: impl FnOnce(&mut SolveApp, Option<String>) + 'static,
+    ) {
         if self.file_picker_busy() {
             return;
         }
         self.begin_picker(
             |services| match services.pick_file.as_ref() {
-                Some(pick) => Some(pick(label, extensions)),
+                Some(pick) => Some(pick(label, extensions, start)),
                 None => services.pick_open.as_ref().map(|pick| pick(&[OpenFilter::named(label, extensions)])),
             },
             Box::new(complete),
@@ -505,7 +519,7 @@ mod tests {
                         h.app.pick_open(one);
                     }
                     2 => {
-                        h.app.services.pick_file = Some(Box::new(move |_, _| single()));
+                        h.app.services.pick_file = Some(Box::new(move |_, _, _| single()));
                         h.app.pick_file("Files", &[], one);
                     }
                     3 => {

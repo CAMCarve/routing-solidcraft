@@ -802,7 +802,7 @@ pub struct Services {
     /// Open a dialog for one file of a kind (its name, its extensions): on macOS a dialog allows
     /// only the types it names, so the agent chat's files need a dialog of their own. `None`: the
     /// Open dialog.
-    pub pick_file: Option<Box<dyn Fn(&str, &[&str]) -> FilePickerFuture>>,
+    pub pick_file: Option<Box<dyn Fn(&str, &[&str], &str) -> FilePickerFuture>>,
     /// Open a dialog for several files at once (the agent chat's files): the types it names listed
     /// under its label, or any type when it names none (a coding agent reads them itself). `None`:
     /// one file, with `pick_file`.

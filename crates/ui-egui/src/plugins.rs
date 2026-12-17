@@ -2236,7 +2236,7 @@ mod tests {
             page_frame(&mut h.app, &ctx, &dir, vec![]);
         }
         let picked = h.dir.join("picked.png").to_string_lossy().into_owned();
-        h.app.services.pick_file = Some(Box::new(move |_label: &str, _exts: &[&str]| {
+        h.app.services.pick_file = Some(Box::new(move |_label: &str, _exts: &[&str], _start: &str| {
             let picked = picked.clone();
             Box::pin(async move { Some(picked) })
         }));

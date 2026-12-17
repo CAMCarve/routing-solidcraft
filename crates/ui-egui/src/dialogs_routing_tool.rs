@@ -1,12 +1,11 @@
-//! Edit Tool (`routing.tool.edit`, Routing plan §8.4, P6.4, redesigned) and the two tool-library
-//! name forms (`routing.library.open`, `routing.library.new`). Edit Tool is a grouped form in the
+//! Edit Tool (`routing.tool.edit`, Routing plan §8.4, P6.4, redesigned) and the New Library name
+//! form (`routing.library.new`). Edit Tool is a grouped form in the
 //! [`crate::dialogs_routing_setup`] style: the live 2-D profile of the tool on top, then its fields
 //! in three blocks — Tool, Geometry and Cutting data, the last labelled with the material and
 //! machine its numbers apply to — and OK sends the fields the engine takes. The same form opens in
 //! create mode from the Tool Database panel's New Tool: the fields start from the engine's own
-//! defaults and OK runs `routing.tool.add`. The library forms name the library a library action
-//! works on: Open picks from the folder's libraries as [`crate::routing_tools_panel`] read them,
-//! New types a new name.
+//! defaults and OK runs `routing.tool.add`. The New Library form names the library New makes
+//! (Open is the panel's file picker, [`crate::routing_tools_panel`]).
 //!
 //! Nothing is computed here: the rows are the tool's own values, read through the design, and OK
 //! runs the engine's command, which refuses a shape it cannot cut and keeps the form open with its
@@ -347,84 +346,41 @@ pub fn commands(s: &EditTool) -> Result<Vec<(String, Value)>, String> {
     Ok(vec![(command_id(s).to_string(), s.params()?)])
 }
 
-/// Which library form is open: Open picks among the folder's libraries, New names a new one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LibMode {
-    Open,
-    New,
-}
-
-/// The library name form: Open lists the folder's libraries as a choice, New types a name.
-#[derive(Clone, Debug)]
+/// The New Library form: the name of the library New makes, from the starter set.
+#[derive(Clone, Debug, Default)]
 pub struct Library {
-    pub mode: LibMode,
-    /// The typed name (New, or Open with no libraries to pick).
     name: String,
-    /// The folder's library names (Open), as `routing.library.list` read them.
-    libs: Vec<String>,
-    /// The picked library (Open).
-    pick: usize,
 }
 
 impl Library {
-    /// The name the form names: the picked library when Open has choices to pick, else the typed one.
-    fn chosen(&self) -> String {
-        match self.mode {
-            LibMode::Open if !self.libs.is_empty() => self.libs.get(self.pick).cloned().unwrap_or_default(),
-            _ => self.name.trim().to_string(),
-        }
-    }
-
     fn params(&self) -> Result<Value, String> {
-        let name = self.chosen();
+        let name = self.name.trim();
         if name.is_empty() {
             return Err(tr!("routing_tool.lib_name_required").to_string());
         }
         let mut p = Map::new();
         p.insert("name".into(), json!(name));
-        if self.mode == LibMode::New {
-            p.insert("starter".into(), json!(true));
-        }
+        p.insert("starter".into(), json!(true));
         Ok(Value::Object(p))
     }
 }
 
-/// Open the library form. `libs` are the folder's libraries for Open, as the panel read them; empty
-/// for New.
-pub fn open_library(app: &mut SolveApp, mode: LibMode, libs: Vec<String>) {
-    let form = Library { mode, name: String::new(), libs, pick: 0 };
-    app.dialog = Some(crate::dialogs::Dialog::new(Kind::RoutingToolLibrary(form), Vec::new()));
+/// Open the New Library form.
+pub fn open_new_library(app: &mut SolveApp) {
+    app.dialog = Some(crate::dialogs::Dialog::new(Kind::RoutingToolLibrary(Library::default()), Vec::new()));
 }
 
-pub fn command_id_lib(s: &Library) -> &'static str {
-    match s.mode {
-        LibMode::Open => "routing.library.open",
-        LibMode::New => "routing.library.new",
-    }
+pub fn command_id_lib(_: &Library) -> &'static str {
+    "routing.library.new"
 }
 
-pub fn title_lib(s: &Library) -> &'static str {
-    match s.mode {
-        LibMode::Open => "cmd.routing.library.open",
-        LibMode::New => "cmd.routing.library.new",
-    }
+pub fn title_lib(_: &Library) -> &'static str {
+    "cmd.routing.library.new"
 }
 
-/// The form's rows: a choice among the folder's libraries for Open (or a name when the folder has
-/// none yet), a name for New.
+/// The form's one row: the new library's name.
 pub fn rows_lib(host: &mut impl ToolBody, s: &mut Library) {
-    let target = "dialog:routing_tool_library:name";
-    // The choices are the folder's own library names — the user's file names, shown as they are in
-    // every language. They are cloned out so the choice's options outlive the borrow of `pick`.
-    let libs = s.libs.clone();
-    let options: Vec<&str> = libs.iter().map(String::as_str).collect();
-    let choose = s.mode == LibMode::Open && !libs.is_empty();
-    let field = if choose {
-        Field::choice("name", tr!("routing_tool.lib_name"), &mut s.pick, &options)
-    } else {
-        Field::text("name", tr!("routing_tool.lib_name"), &mut s.name, "")
-    };
-    host.show([field.target(target)]);
+    host.show([Field::text("name", tr!("routing_tool.lib_name"), &mut s.name, "").target("dialog:routing_tool_library:name")]);
 }
 
 /// The command OK runs.
