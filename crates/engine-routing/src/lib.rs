@@ -445,7 +445,11 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("routing_library_list")
         .contract(&LIBRARY_LIST_CONTRACT)
         .output(output_schema_for::<LibraryListed>)
-        .params("no parameters -> folder, libraries: [{name, tools (count, null when unreadable), error?}], design_library")
+        .params(
+            "no parameters -> folder, libraries: [{name, tools (count, null when unreadable), error?}], design_library, \
+             starter_error (why the starter library could not be written, or null); the first library command makes the folder \
+             with the \"Starter tools\" library in it",
+        )
         .read_only(),
     CommandSpec::new(IMPORT_CARVEPATH, "Import Carvepath Data", solidcraft_engine::checked!("routing.import_carvepath", import::run_import_carvepath))
         .icon("routing_import_carvepath")

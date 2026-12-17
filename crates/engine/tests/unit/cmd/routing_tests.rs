@@ -688,6 +688,60 @@ fn a_new_library_starts_from_the_starter_set_and_the_design_takes_its_tools() {
     assert_eq!(listed["design_library"], "Blank");
 }
 
+/// The tool library folder is made with the starter set in it, as `Starter tools`, by whichever
+/// library command runs first, so a new user has tools to open. Once the folder is there it is the
+/// user's: the starter library is never written over, and one the user deleted stays deleted.
+#[test]
+fn the_folder_is_made_with_the_starter_library_and_never_written_over() {
+    let count = starter().tools().count();
+    let parent = tempfile::tempdir().unwrap();
+    let dir = parent.path().join("tool-libraries");
+    let mut s = crate::session();
+    let listed = libraries::list_in(&mut s, &json!({}), &dir).unwrap();
+    assert_eq!(listed["libraries"], json!([{"name": "Starter tools", "tools": count, "error": null}]));
+    assert_eq!(listed["starter_error"], Value::Null);
+    assert_eq!(read_library(&dir, libraries::STARTER), starter(), "the file holds the starter set");
+    let r = libraries::open_in(&mut s, &json!({"name": "Starter tools"}), &dir).unwrap();
+    assert_eq!((r["library"].as_str(), r["tools"].as_u64()), (Some("Starter tools"), Some(count as u64)));
+
+    // An edited starter library is kept as the user left it.
+    let edited = Library::default();
+    std::fs::write(dir.join("Starter tools.json"), edited.to_text()).unwrap();
+    libraries::list_in(&mut s, &json!({}), &dir).unwrap();
+    assert_eq!(read_library(&dir, libraries::STARTER), edited, "never written over");
+    // A deleted one stays deleted.
+    std::fs::remove_file(dir.join("Starter tools.json")).unwrap();
+    let listed = libraries::list_in(&mut s, &json!({}), &dir).unwrap();
+    assert_eq!(listed["libraries"], json!([]));
+    assert!(!dir.join("Starter tools.json").exists());
+
+    // Whichever command runs first makes it: Open the starter library itself, New, Import, Save.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let file = elsewhere.path().join("bits.json");
+    std::fs::write(&file, Library::default().to_text()).unwrap();
+    let first = |f: fn(&mut Session, &Value, &std::path::Path) -> crate::Result<Value>, p: Value| {
+        let parent = tempfile::tempdir().unwrap();
+        let dir = parent.path().join("tool-libraries");
+        let mut s = crate::session();
+        run(&mut s, "routing.tool.add", json!({"name": "My bit", "number": 99}));
+        f(&mut s, &p, &dir).unwrap_or_else(|e| panic!("{p}: {e}"));
+        assert_eq!(read_library(&dir, libraries::STARTER), starter(), "{p}");
+    };
+    first(libraries::open_in, json!({"name": "Starter tools"}));
+    first(libraries::new_in, json!({"name": "Shop", "starter": false}));
+    first(libraries::import_in, json!({"path": file.to_string_lossy()}));
+    first(libraries::save_in, json!({"name": "Shop"}));
+
+    // A folder that can't be made (a file stands where its parent would be): the list still
+    // answers, empty, and says why the starter library is missing.
+    let blocked = parent.path().join("not-a-folder");
+    std::fs::write(&blocked, "a file").unwrap();
+    let listed = libraries::list_in(&mut s, &json!({}), &blocked.join("tool-libraries")).unwrap();
+    assert_eq!(listed["libraries"], json!([]));
+    let why = listed["starter_error"].as_str().unwrap_or_default();
+    assert!(why.contains("the tool library folder can't be made"), "{listed}");
+}
+
 #[test]
 fn open_and_save_carry_tools_between_the_design_and_its_library() {
     let dir = tempfile::tempdir().unwrap();

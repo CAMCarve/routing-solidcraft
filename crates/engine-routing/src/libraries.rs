@@ -8,7 +8,7 @@
 //! through SolidCraft's file layer (`io::vfs`) and written whole or not at all
 //! (`io::safe_write::write_atomic`), as the app's other files are. Where the system has no
 //! per-user data folder (the browser today) the commands refuse, and the design's tools still
-//! work.
+//! work. The first command to run makes the folder with the starter set in it ([`STARTER`]).
 //!
 //! The commands that take a folder are also given one (`*_in`), so a test runs them on a
 //! temporary folder rather than the user's (the engine's tests reach them through engine-app's
@@ -46,6 +46,9 @@ const MAX_FILES: usize = 4_096;
 const MAX_NAME: usize = 64;
 /// The group new tools are saved to in a library, made when it has none of that name.
 const HOME_GROUP: &str = "My tools";
+/// The library the tool library folder is made with: the starter set, so a new user has tools to
+/// start from.
+pub const STARTER: &str = "Starter tools";
 
 /// The tool library folder: `tool-libraries` in SolidCraft's per-user data folder, or `None`
 /// where the system has none.
@@ -120,6 +123,25 @@ fn write_named(dir: &Path, name: &str, lib: &Library, cmd: &str) -> Result<Strin
     solidcraft_engine::io::safe_write::write_atomic(Path::new(&file), lib.to_text().as_bytes(), false)
         .map_err(|e| bad(cmd, format!("the tool library {name} can't be written: {e}")))?;
     Ok(file)
+}
+
+/// Make the tool library folder with the starter set in it, as [`STARTER`], when the folder is not
+/// there yet: the first time any library command runs. A folder that is there is left as it is,
+/// so a user who deletes the starter library keeps it deleted, and no file is ever overwritten.
+/// `Err` says why it could not be written; the command goes on without it.
+fn seed(dir: &Path, cmd: &str) -> Result<()> {
+    if vfs::exists(&dir.to_string_lossy()) {
+        return Ok(());
+    }
+    write_named(dir, STARTER, &starter(), cmd).map(|_| ())
+}
+
+/// [`seed`] for a command that reports its own failure: one that writes into the folder refuses
+/// when it can't make the folder, and Open names what the folder holds.
+fn seed_quietly(dir: &Path, cmd: &str) {
+    if let Err(e) = seed(dir, cmd) {
+        solidcraft_engine::note!("SolidCraft: the starter tool library could not be written: {e}");
+    }
 }
 
 /// The names of the libraries in `dir`, sorted; none when the folder is not there yet.
@@ -215,6 +237,7 @@ pub(crate) fn run_open(s: &mut Session, p: &Value) -> Result<Value> {
 /// `routing.library.open` on the libraries in `dir`.
 pub fn open_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     reject_unknown_fields(p, OPEN, &["name"])?;
+    seed_quietly(dir, OPEN);
     let name = match opt_str(p, "name", OPEN)? {
         Some(n) => checked_name(&n, OPEN)?,
         None => design_library(s).ok_or_else(|| bad(OPEN, "name the tool library to open: the design uses none yet"))?,
@@ -237,6 +260,7 @@ pub(crate) fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
 /// `routing.library.new` in `dir`.
 pub fn new_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     reject_unknown_fields(p, NEW, &["name", "starter"])?;
+    seed_quietly(dir, NEW);
     let name = opt_str(p, "name", NEW)?.ok_or_else(|| bad(NEW, "`name` is required: the new tool library's name"))?;
     let name = checked_name(&name, NEW)?;
     let lib = if opt_bool(p, "starter", NEW)?.unwrap_or(true) { starter() } else { Library::default() };
@@ -256,6 +280,7 @@ pub(crate) fn run_import(s: &mut Session, p: &Value) -> Result<Value> {
 /// `routing.library.import` into `dir`.
 pub fn import_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     reject_unknown_fields(p, IMPORT, &["path", "name"])?;
+    seed_quietly(dir, IMPORT);
     let path = opt_str(p, "path", IMPORT)?
         .filter(|x| !x.trim().is_empty())
         .ok_or_else(|| bad(IMPORT, "`path` is required: the tool library file to import"))?;
@@ -294,6 +319,7 @@ pub(crate) fn run_save(s: &mut Session, p: &Value) -> Result<Value> {
 /// `routing.library.save` into `dir`. The design is not changed.
 pub fn save_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     reject_unknown_fields(p, SAVE, &["name"])?;
+    seed_quietly(dir, SAVE);
     let name = match opt_str(p, "name", SAVE)? {
         Some(n) => checked_name(&n, SAVE)?,
         None => design_library(s).ok_or_else(|| bad(SAVE, "name the tool library to save to: the design uses none yet"))?,
@@ -327,6 +353,7 @@ pub(crate) fn run_list(s: &mut Session, p: &Value) -> Result<Value> {
 /// read.
 pub fn list_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     reject_unknown_fields(p, LIST, &[])?;
+    let starter_error = seed(dir, LIST).err().map(|e| e.to_string());
     let libraries = names_in(dir, LIST)?
         .into_iter()
         .map(|name| match read_named(dir, &name, LIST) {
@@ -334,5 +361,5 @@ pub fn list_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
             Err(e) => ListedToolLibrary { error: Some(e.to_string()), tools: None, name },
         })
         .collect();
-    value_of(&LibraryListed { folder: dir.to_string_lossy().into_owned(), libraries, design_library: design_library(s) }, LIST)
+    value_of(&LibraryListed { folder: dir.to_string_lossy().into_owned(), libraries, design_library: design_library(s), starter_error }, LIST)
 }

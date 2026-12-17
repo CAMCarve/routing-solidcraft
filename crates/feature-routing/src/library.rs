@@ -480,6 +480,16 @@ pub fn starter() -> Library {
         (6.0, 0.4, 8000.0, 810.0, 810.0),
         (6.0, 0.4, 8000.0, 410.0, 410.0),
     ];
+    // A single-form thread mill cuts one tooth's profile on a helix, so it is fed far slower than
+    // an end mill of its size: about a fifth of the 1/8 in end mill's feeds, with the spindle
+    // lower in the harder materials. Conservative starting points; check on scrap.
+    let thread_mill: Rows = [
+        (1.0, 0.4, 16000.0, 600.0, 300.0),
+        (0.8, 0.4, 16000.0, 500.0, 250.0),
+        (1.0, 0.4, 16000.0, 600.0, 300.0),
+        (0.6, 0.4, 14000.0, 400.0, 200.0),
+        (0.3, 0.4, 10000.0, 150.0, 100.0),
+    ];
     let cutting = |rows: Rows| -> Vec<Cutting> {
         MATERIALS
             .iter()
@@ -616,6 +626,15 @@ pub fn starter() -> Library {
                 ),
             ],
         ),
+        (
+            "Thread Mills",
+            vec![tool(
+                "4 mm thread mill",
+                Geometry { kind: ToolKind::ThreadMill, diameter: 4.0, flutes: 3, flute_length: 10.0, ..Geometry::default() },
+                thread_mill,
+                "60 degree single-form, 6 mm shank: internal threads from M6 and 1/4-20 up",
+            )],
+        ),
     ];
     for (name, tools) in groups {
         let mut g = Group { name: name.to_string(), tools: Vec::new() };
@@ -748,6 +767,50 @@ mod tests {
 
     use super::*;
     use crate::setup::{JobUnits, Setup};
+
+    /// The starter set holds at least one tool of every kind, so a new user can start any toolpath
+    /// from it, and both of the most common end mills.
+    #[test]
+    fn the_starter_set_has_a_tool_of_every_kind() {
+        let every = [
+            ToolKind::EndMill,
+            ToolKind::BallNose,
+            ToolKind::BullNose,
+            ToolKind::TaperedBallNose,
+            ToolKind::VBit,
+            ToolKind::Drill,
+            ToolKind::ThreadMill,
+            ToolKind::Laser,
+        ];
+        // A match with no catch-all: a new kind stops this compiling until it is listed in
+        // `every`, and then fails the test until the starter set has a tool of it.
+        for kind in every {
+            match kind {
+                ToolKind::EndMill
+                | ToolKind::BallNose
+                | ToolKind::BullNose
+                | ToolKind::TaperedBallNose
+                | ToolKind::VBit
+                | ToolKind::Drill
+                | ToolKind::ThreadMill
+                | ToolKind::Laser => {}
+            }
+        }
+        let lib = starter();
+        for kind in every {
+            assert!(lib.tools().any(|(_, t)| t.geometry.kind == kind), "the starter set has no {kind:?}");
+        }
+        for (name, diameter) in [("1/8 in end mill", 3.175), ("1/4 in end mill", 6.35)] {
+            let t = lib.find(name, "My router").unwrap_or_else(|| panic!("no {name}"));
+            assert_eq!((t.geometry.kind, t.geometry.diameter), (ToolKind::EndMill, diameter), "{name}");
+        }
+        // The thread mill is fed at under a third of the 1/8 in end mill's feed in every material.
+        let thread = lib.find("4 mm thread mill", "My router").unwrap();
+        let eighth = lib.find("1/8 in end mill", "My router").unwrap();
+        for m in &lib.materials {
+            assert!(thread.cutting_for(m, "My router").feed < eighth.cutting_for(m, "My router").feed / 3.0, "{m}");
+        }
+    }
 
     /// Port of upstream's `starter_library_is_valid_and_round_trips`.
     #[test]
