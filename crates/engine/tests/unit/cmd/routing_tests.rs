@@ -1037,6 +1037,33 @@ fn the_material_database_is_made_once_with_the_starter_materials() {
     assert!(s.doc.routing.is_none(), "the design is not touched");
 }
 
+/// CAMCarve/routing#38: a plugin's commands reach no folder, and it was offered the starter
+/// materials alone.
+#[test]
+fn a_plugin_sees_the_materials_the_user_added() {
+    use solidcraft_engine::io::vfs;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let mut s = Session::default();
+    materials::add_in(&mut s, &json!({"name": "Shop board", "category": "wood", "cuts_like": "Hardwood"}), dir).unwrap();
+    let listed = vfs::scoped(Some(Default::default()), || {
+        assert!(vfs::read(&dir.join("materials.json").to_string_lossy(), 1 << 20).is_err(), "the caller itself reaches nothing");
+        let r = materials::app_files(dir, "routing.material.list", || materials::list_in(&mut s, &json!({}), dir)).unwrap();
+        assert!(vfs::current_scope().is_some(), "and still reaches nothing after the list");
+        let job = materials::for_job_in(dir, "shop board").expect("the job finds the user's material");
+        assert_eq!(job.material.name, "Shop board");
+        r
+    });
+    assert!(material_names(&listed).contains(&"Shop board".to_string()), "{listed}");
+    assert!(!listed.to_string().contains(&*dir.to_string_lossy()), "the folder's place is not the caller's to know: {listed}");
+    // A broken file is refused, without the path either.
+    std::fs::write(dir.join("materials.json"), "{").unwrap();
+    let e = vfs::scoped(Some(Default::default()), || {
+        materials::app_files(dir, "routing.material.list", || materials::list_in(&mut s, &json!({}), dir)).unwrap_err().to_string()
+    });
+    assert!(!e.contains(&*dir.to_string_lossy()), "{e}");
+}
+
 #[test]
 fn materials_are_added_edited_copied_and_deleted() {
     let dir = tempfile::tempdir().unwrap();
