@@ -20,6 +20,11 @@ use crate::{RoutingError, err};
 use cad_geom::det;
 use serde::{Deserialize, Serialize};
 
+/// The widest step-over a tool takes, a fraction of its diameter: what [`Tool::validate`] allows,
+/// so a tool cannot be given one its toolpaths refuse. The tool's own lower limit is only "above 0":
+/// 3D finishing takes finer steps than the 0.05 the other operations start at.
+pub const MAX_STEPOVER: f64 = 0.95;
+
 /// The kinds of cutter a toolpath can run with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -229,7 +234,7 @@ impl Tool {
         if !(self.pass_depth > 0.0 && self.pass_depth.is_finite()) {
             return bad("pass depth must be positive");
         }
-        if !(0.05..=0.95).contains(&self.stepover) {
+        if !(0.05..=MAX_STEPOVER).contains(&self.stepover) {
             return bad("step-over must be between 0.05 and 0.95 of the tool diameter");
         }
         Ok(())

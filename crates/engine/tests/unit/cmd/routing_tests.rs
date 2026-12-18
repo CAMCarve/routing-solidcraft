@@ -556,6 +556,19 @@ fn tool_edits_that_break_a_rule_are_refused_and_change_nothing() {
     assert_eq!(s.doc.to_json(), before);
 }
 
+/// The widest stepover a tool takes is one a pocket takes too, and the refusal names the range.
+#[test]
+fn a_tool_at_the_widest_stepover_cuts_a_pocket() {
+    let (mut s, sketch) = routed_session();
+    run(&mut s, "routing.tool.add", json!({"name": "Wide", "diameter": 6.0, "stepover": 0.95}));
+    let e = s.execute("routing.tool.edit", &json!({"tool": "Wide", "stepover": 1.0})).unwrap_err().to_string();
+    assert!(e.contains("at most 0.95"), "{e}");
+    // 3D finishing steps finer than the other operations, so a tool still holds it.
+    run(&mut s, "routing.tool.edit", json!({"tool": "Wide", "stepover": 0.02}));
+    run(&mut s, "routing.tool.edit", json!({"tool": "Wide", "stepover": 0.95}));
+    run(&mut s, "routing.toolpath.pocket", json!({"tool": "Wide", "sources": all_profiles(sketch), "depth": 2.0}));
+}
+
 #[test]
 fn a_copy_is_the_same_cutter_with_its_own_name_id_and_number() {
     let mut s = crate::session();
@@ -617,7 +630,8 @@ fn hostile_tool_params_never_panic() {
         json!({"number": "T1"}),
         json!({"pass_depth": 0}),
         json!({"stepover": 0}),
-        json!({"stepover": 1.01}),
+        json!({"stepover": 0.96}),
+        json!({"stepover": 1.0}),
         json!({"rpm": -1}),
         json!({"feed": 0}),
         json!({"plunge_feed": "fast"}),

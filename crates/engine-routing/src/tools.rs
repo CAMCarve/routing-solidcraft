@@ -16,7 +16,7 @@ use solidcraft_doc::routing::RoutingJob;
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{RoutingToolKind, ToolCuttingState, ToolNumberState, ToolResult, ToolState};
 use solidcraft_engine::{EngineError, Result, Session};
-use solidcraft_feature_routing::{Cutting, LibTool, Number, ToolKind, ToolSnapshot, check_tool};
+use solidcraft_feature_routing::{Cutting, LibTool, MAX_STEPOVER, Number, ToolKind, ToolSnapshot, check_tool};
 
 use crate::{opt_bool, opt_count, opt_enum, opt_num, opt_str, reject_unknown_fields, value_of};
 
@@ -222,7 +222,9 @@ fn apply_fields(t: &mut LibTool, p: &Value, tools: &ToolSnapshot, pair: &JobPair
     }
     let pass_depth = positive("pass_depth")?;
     let stepover = match opt_num(p, "stepover", cmd)? {
-        Some(v) if !(v > 0.0 && v <= 1.0) => return Err(bad(cmd, "`stepover` must be more than 0 and at most 1 (a fraction of the diameter)")),
+        Some(v) if !(v > 0.0 && v <= MAX_STEPOVER) => {
+            return Err(bad(cmd, format!("`stepover` must be more than 0 and at most {MAX_STEPOVER} (a fraction of the diameter)")));
+        }
         v => v,
     };
     let rpm = positive("rpm")?;
