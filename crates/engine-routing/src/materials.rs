@@ -66,13 +66,40 @@ fn write(dir: &Path, db: &Materials, cmd: &str) -> Result<()> {
         .map_err(|e| bad(cmd, format!("the material database can't be written: {e}")))
 }
 
+/// Run `f`, which lists what the app keeps in its own folder `dir`, for a caller kept to some
+/// folders too (a plugin, or an agent): `f` takes no path from the caller. Such a caller is not
+/// told where the folder is.
+pub fn app_files(dir: &Path, cmd: &str, f: impl FnOnce() -> Result<Value>) -> Result<Value> {
+    if vfs::current_scope().is_none() {
+        return f();
+    }
+    let mut reply = vfs::scoped(None, f).map_err(|_| bad(cmd, "SolidCraft's own file for it can't be read"))?;
+    hide_folder(&mut reply, &dir.to_string_lossy());
+    Ok(reply)
+}
+
+fn hide_folder(v: &mut Value, dir: &str) {
+    match v {
+        Value::String(s) if s.contains(dir) => *s = s.replace(dir, "SolidCraft"),
+        Value::Array(items) => items.iter_mut().for_each(|i| hide_folder(i, dir)),
+        Value::Object(fields) => fields.values_mut().for_each(|i| hide_folder(i, dir)),
+        _ => {}
+    }
+}
+
 /// The design's copy of the material a job names, or `None` when the database has none of that
 /// name or can't be read: the name alone is then kept, and nothing is guessed for it. Only reads.
 pub(crate) fn for_job(name: &str) -> Option<JobMaterial> {
     match folder() {
-        Some(dir) => read(&dir, LIST).ok()?.for_job(name),
+        Some(dir) => for_job_in(&dir, name),
         None => starter_materials().for_job(name),
     }
+}
+
+/// [`for_job`] from the database in `dir`, whichever folders the caller is kept to: a plugin that
+/// sets the job's material gives it the same data as the user does.
+pub fn for_job_in(dir: &Path, name: &str) -> Option<JobMaterial> {
+    vfs::scoped(None, || read(dir, LIST)).ok()?.for_job(name)
 }
 
 /// The material `material` names, read from the call: its place in `db`.
@@ -129,7 +156,7 @@ fn apply_fields(m: &mut Material, db: &Materials, p: &Value, cmd: &str) -> Resul
 
 pub(crate) fn run_list(s: &mut Session, p: &Value) -> Result<Value> {
     let dir = folder_or_refuse(LIST)?;
-    list_in(s, p, &dir)
+    app_files(&dir, LIST, || list_in(s, p, &dir))
 }
 
 /// `routing.material.list` of the database in `dir`, made with the starter materials when there is
