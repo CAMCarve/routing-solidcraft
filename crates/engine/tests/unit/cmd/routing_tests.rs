@@ -898,6 +898,47 @@ fn material_names(r: &Value) -> Vec<String> {
     r["materials"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap().to_string()).collect()
 }
 
+/// A starter library from before the newer materials gets their cutting data once, on the next
+/// library command, after a copy of it as it was. The user's own changes stay, an entry deleted
+/// later stays deleted, and a library that can't be read is left alone.
+#[test]
+fn an_older_starter_library_gets_the_newer_cutting_data_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("Starter tools.json");
+    let newer = |m: &str| matches!(m, "XPS foam" | "G10 / FR4");
+    let mut old = starter();
+    old.materials.retain(|m| !newer(m));
+    for t in old.groups.iter_mut().flat_map(|g| &mut g.tools) {
+        t.cutting.retain(|c| !newer(&c.material));
+    }
+    old.groups[0].tools[0].cutting[0].feed = 1234.0;
+    old.groups[0].tools.push(solidcraft_feature_routing::LibTool { id: "mine".into(), name: "Mine".into(), ..Default::default() });
+    std::fs::write(&file, old.to_text()).unwrap();
+    let mut s = crate::session();
+
+    let listed = libraries::list_in(&mut s, &json!({}), dir.path()).unwrap();
+    assert_eq!(listed["starter_error"], Value::Null);
+    assert_eq!(listed["libraries"].as_array().map(Vec::len), Some(1), "the copy is not listed: {listed}");
+    let now = read_library(dir.path(), libraries::STARTER);
+    let held = |lib: &Library, id: &str| lib.tools().find(|(_, t)| t.id == id).unwrap().1.clone();
+    assert!(held(&now, "1-4-in-end-mill").cutting.iter().any(|c| c.material == "XPS foam"));
+    assert_eq!(held(&now, "1-8-in-end-mill").cutting[0].feed, 1234.0, "the user's own value stays");
+    assert_eq!(held(&now, "mine"), held(&old, "mine"));
+    assert_eq!(std::fs::read_to_string(dir.path().join("Starter tools.json.bak")).unwrap(), old.to_text());
+
+    // Deleted afterwards, it stays deleted.
+    std::fs::write(&file, old.to_text()).unwrap();
+    libraries::list_in(&mut s, &json!({}), dir.path()).unwrap();
+    assert_eq!(read_library(dir.path(), libraries::STARTER), old);
+
+    let broken = tempfile::tempdir().unwrap();
+    std::fs::write(broken.path().join("Starter tools.json"), "not json").unwrap();
+    let files = folder_files(broken.path());
+    let listed = libraries::list_in(&mut s, &json!({}), broken.path()).unwrap();
+    assert!(listed["starter_error"].is_string(), "{listed}");
+    assert_eq!(folder_files(broken.path()), files);
+}
+
 #[test]
 fn the_material_database_is_made_once_with_the_starter_materials() {
     let dir = tempfile::tempdir().unwrap();

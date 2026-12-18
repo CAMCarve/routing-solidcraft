@@ -266,8 +266,11 @@ fn check_material(m: &Material) -> Result<(), RoutingError> {
 ///
 /// `cuts_like` is set only between materials the bit makers' and workshops' charts put together,
 /// the tougher of the two lending its data: plywood with softwood, hard Baltic birch with
-/// hardwood, particleboard with MDF, HDPE and polycarbonate with acrylic. The rest name none, so
-/// nothing is guessed for them. The laser's No is for what university laser shops prohibit, and
+/// hardwood, particleboard with MDF, HDPE and polycarbonate with acrylic. Amana Tool's 2D/3D
+/// carving chart (ZrN-3D-Profiling-Feed-Chip-Load-Chart-v9) puts sign foam with MDF, and brass
+/// with aluminium; the Techno CNC chart in use at university shops puts solid surface with cast
+/// acrylic, and Sintra with polycarbonate and extruded acrylic. The rest name none, so nothing is
+/// guessed for them. The laser's No is for what university laser shops prohibit, and
 /// for metals, which a diode laser doesn't cut. Thicknesses are ones suppliers list.
 pub fn starter_materials() -> Materials {
     use LaserUse::{No, Unknown, Yes};
@@ -313,14 +316,14 @@ pub fn starter_materials() -> Materials {
             "Never cut it with a laser: it melts and can catch fire.",
         ),
         warn(
-            m("pvc-foam-board", "PVC foam board", Plastic, &["Expanded PVC", "Sintra", "PVC"], No, None),
+            m("pvc-foam-board", "PVC foam board", Plastic, &["Expanded PVC", "Sintra", "PVC"], No, Some("cast-acrylic")),
             "Never cut it with a laser: it gives off chlorine gas.",
         ),
         warn(m("abs", "ABS", Plastic, &[], No, None), NO_LASER_FUMES),
         m("aluminium", "Aluminium", Metal, &["Aluminum"], No, None),
-        m("brass", "Brass", Metal, &[], No, None),
-        m("solid-surface", "Solid surface", Composite, &["Corian"], Unknown, None),
-        m("hdu-foam", "HDU sign foam", Foam, &["HDU", "High-density urethane", "Precision Board"], Unknown, None),
+        m("brass", "Brass", Metal, &[], No, Some("aluminium")),
+        m("solid-surface", "Solid surface", Composite, &["Corian"], Unknown, Some("cast-acrylic")),
+        m("hdu-foam", "HDU sign foam", Foam, &["HDU", "High-density urethane", "Precision Board"], Unknown, Some("mdf")),
         warn(m("xps-foam", "XPS foam", Foam, &["Extruded polystyrene"], No, None), "Never cut it with a laser: it catches fire."),
         warn(m("g10-fr4", "G10 / FR4", Composite, &["G10", "FR4", "Garolite", "Fibreglass", "Fiberglass"], No, None), FINE_DUST),
         warn(
@@ -385,7 +388,7 @@ mod tests {
     #[test]
     fn removing_a_material_unlinks_the_ones_that_cut_like_it() {
         let mut db = starter_materials();
-        assert_eq!(db.remove("cast-acrylic"), ["Extruded acrylic", "HDPE", "Polycarbonate"]);
+        assert_eq!(db.remove("cast-acrylic"), ["Extruded acrylic", "HDPE", "Polycarbonate", "PVC foam board", "Solid surface"]);
         db.check().unwrap();
     }
 
