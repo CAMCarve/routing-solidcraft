@@ -39,8 +39,7 @@ carries every field.
    for the whole `job`, and `numbered` numbers each file after what it holds. It refuses a tool
    with no cutting data for the job's material (`cutting_data: "missing"` in `routing.list`): add
    it with `routing.tool.edit` (`feed`, `plunge_feed`, `rpm` and `pass_depth` together), never a
-   guess. `routing.library.list` with `library: "Starter tools"` gives tools with data to copy for
-   the same kind and size. Take the job's `material_name` from `routing.material.list`.
+   guess. Materials: `routing.material.list`.
 
 ## Checks before the G-code goes out
 
