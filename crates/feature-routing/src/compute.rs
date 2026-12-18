@@ -488,7 +488,7 @@ pub fn model_grid(kind: &Kind, min: [f64; 3], max: [f64; 3], setup: &Setup) -> R
 /// (v0.1.5's border).
 fn relief_map(source: &ReliefSource, m: &ModelSamples, cutter: &Cutter, allowance: f64) -> Result<Heightmap, RoutingError> {
     let mut map = spec_source(source, &m.setup).heightmap(&m.grid, m.min, m.max, &m.samples).map_err(|e| RoutingError(e.to_string()))?;
-    let gap = m.setup.model_gap_above(map.model_depth() - source.top_offset).unwrap_or(0.0);
+    let gap = m.setup.model_gap_above(map.model_depth() - source.top_offset)?.unwrap_or(0.0);
     map.lower(gap);
     map.bordered_for(cutter, allowance).ok_or_else(|| RoutingError("the model's height map is too large to grow past its box".into()))
 }
@@ -1090,6 +1090,15 @@ mod relief_tests {
         let kind = finish();
         let (lo, hi) = zs(&compute(&kind, "F", &Geometry::Model(&dome(&kind, &setup))).unwrap());
         assert!((hi + 6.0).abs() < 0.05 && (lo + 16.0).abs() < 0.05, "6 mm down: {hi} to {lo}");
+        // No room for the gap: refused. None asked for: at the top, and the check against the
+        // material says the cut reaches the bed.
+        setup.job = Some(JobSetup { thickness: 11.0, ..JobSetup::default() });
+        let refused = compute(&kind, "F", &Geometry::Model(&dome(&kind, &setup))).unwrap_err().0;
+        assert!(refused.contains("2.00 mm gap below the model doesn't fit"), "{refused}");
+        setup.job = Some(JobSetup { thickness: 8.0, ..JobSetup::default() });
+        setup.machine = Some(MachineSetup { model_position: ModelPosition::GapBelow, ..MachineSetup::default() });
+        let (lo, hi) = zs(&compute(&kind, "F", &Geometry::Model(&dome(&kind, &setup))).unwrap());
+        assert!(hi.abs() < 0.05 && (lo + 10.0).abs() < 0.05, "no gap asked for: {hi} to {lo}");
         setup.job = None;
         let (lo, hi) = zs(&compute(&kind, "F", &Geometry::Model(&dome(&kind, &setup))).unwrap());
         assert!(hi.abs() < 0.05 && (lo + 10.0).abs() < 0.05, "no material to place it in: at the top, {hi} to {lo}");

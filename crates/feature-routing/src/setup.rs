@@ -507,14 +507,6 @@ impl MachineSetup {
     pub fn spindle_start(&self) -> SpindleStart {
         self.spindle_start.unwrap_or(if self.spindle_delay_s > 0.0 { SpindleStart::Wait } else { SpindleStart::Pause })
     }
-    /// How far below the material top a model `model_thickness` thick has its top, for a
-    /// material `thickness` thick. Gap below: what is left above it; never above the top.
-    pub fn model_gap_above(&self, thickness: f64, model_thickness: f64) -> f64 {
-        match self.model_position {
-            ModelPosition::GapAbove => self.model_gap,
-            ModelPosition::GapBelow => (thickness - self.model_gap - model_thickness).max(0.0),
-        }
-    }
     pub fn check(&self) -> Result<(), RoutingError> {
         if !(self.safe_z.is_finite() && self.safe_z > 0.0) {
             return err("safe Z must be above the material (more than 0)");
@@ -610,14 +602,25 @@ impl Setup {
         (position, gap)
     }
     /// How far below the material top a model `model_thickness` thick sits, mm; `None` without
-    /// a Job Setup (no material to place it in).
-    pub fn model_gap_above(&self, model_thickness: f64) -> Option<f64> {
-        let j = self.job?;
+    /// a Job Setup (no material to place it in). A gap below that the material has no room for is
+    /// refused, never made smaller; with none asked for, a model too thick starts at the top.
+    pub fn model_gap_above(&self, model_thickness: f64) -> Result<Option<f64>, RoutingError> {
+        let Some(j) = self.job else { return Ok(None) };
         let (position, gap) = self.model_placement();
-        Some(match position {
+        Ok(Some(match position {
             ModelPosition::GapAbove => gap,
-            ModelPosition::GapBelow => (j.thickness - gap - model_thickness).max(0.0),
-        })
+            ModelPosition::GapBelow => {
+                let above = j.thickness - gap - model_thickness;
+                // The thickness is measured from samples: a hair over still fits.
+                if gap > 0.0 && above < -0.01 {
+                    return Err(RoutingError(format!(
+                        "the {gap:.2} mm gap below the model doesn't fit: the model is {model_thickness:.2} mm thick and the material {:.2} mm. Use a smaller gap, a thinner model or thicker material",
+                        j.thickness
+                    )));
+                }
+                above.max(0.0)
+            }
+        }))
     }
 }
 
@@ -817,15 +820,18 @@ mod tests {
             ..Setup::default()
         };
         assert_eq!(older.model_placement(), (ModelPosition::GapBelow, 2.0));
-        assert_eq!(older.model_gap_above(10.0), Some(8.0), "20 thick, 10 mm model, 2 mm below it");
+        assert_eq!(older.model_gap_above(10.0).unwrap(), Some(8.0), "20 thick, 10 mm model, 2 mm below it");
+        assert_eq!(older.model_gap_above(18.0).unwrap(), Some(0.0), "just fits");
+        let refused = older.model_gap_above(19.0).unwrap_err().0;
+        assert!(refused.contains("2.00 mm gap") && refused.contains("19.00 mm") && refused.contains("20.00 mm"), "never made smaller: {refused}");
         // Saved from the Job Setup now: the job's own placement wins.
         let newer = Setup { job: Some(JobSetup { model_position: Some(ModelPosition::GapAbove), model_gap: Some(1.5), ..job }), ..older.clone() };
-        assert_eq!(newer.model_gap_above(10.0), Some(1.5));
+        assert_eq!(newer.model_gap_above(10.0).unwrap(), Some(1.5));
         // And it applies with no Machine Setup at all.
         let job_only = Setup { machine: None, ..newer.clone() };
-        assert_eq!(job_only.model_gap_above(10.0), Some(1.5));
+        assert_eq!(job_only.model_gap_above(10.0).unwrap(), Some(1.5));
         // No Job Setup: no material to place a model in.
-        assert_eq!(Setup::default().model_gap_above(10.0), None);
+        assert_eq!(Setup::default().model_gap_above(10.0).unwrap(), None);
     }
 
     #[test]
