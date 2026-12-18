@@ -49,6 +49,10 @@ const HOME_GROUP: &str = "My tools";
 /// The library the tool library folder is made with: the starter set, so a new user has tools to
 /// start from.
 pub const STARTER: &str = "Starter tools";
+/// The file that says the starter library has the cutting data the set gained after it first
+/// shipped, so it is added once and an entry the user deletes stays deleted. The next data to be
+/// added takes the next number.
+const STARTER_DATA_ADDED: &str = ".starter-data-1";
 
 /// The tool library folder: `tool-libraries` in SolidCraft's per-user data folder, or `None`
 /// where the system has none.
@@ -126,14 +130,47 @@ fn write_named(dir: &Path, name: &str, lib: &Library, cmd: &str) -> Result<Strin
 }
 
 /// Make the tool library folder with the starter set in it, as [`STARTER`], when the folder is not
-/// there yet: the first time any library command runs. A folder that is there is left as it is,
-/// so a user who deletes the starter library keeps it deleted, and no file is ever overwritten.
+/// there yet: the first time any library command runs. In a folder that is there, the starter
+/// library gets the data the set has gained since ([`add_starter_data`]) and nothing else is
+/// touched, so a user who deletes the starter library keeps it deleted.
 /// `Err` says why it could not be written; the command goes on without it.
 fn seed(dir: &Path, cmd: &str) -> Result<()> {
     if vfs::exists(&dir.to_string_lossy()) {
+        return add_starter_data(dir, cmd);
+    }
+    write_named(dir, STARTER, &starter(), cmd)?;
+    mark_starter_data(dir, cmd)
+}
+
+/// Add to the starter library the cutting data its tools lack ([`Library::add_starter_data`]),
+/// once, after a copy of the file as it was. A library that can't be read is left alone, and a
+/// folder without one gets nothing.
+fn add_starter_data(dir: &Path, cmd: &str) -> Result<()> {
+    if vfs::exists(&dir.join(STARTER_DATA_ADDED).to_string_lossy()) {
         return Ok(());
     }
-    write_named(dir, STARTER, &starter(), cmd).map(|_| ())
+    let name = spelled(dir, STARTER, cmd)?;
+    let Some(mut lib) = read_named(dir, &name, cmd)? else { return Ok(()) };
+    if lib.add_starter_data() > 0 {
+        back_up(dir, &name, cmd)?;
+        write_named(dir, &name, &lib, cmd)?;
+    }
+    mark_starter_data(dir, cmd)
+}
+
+fn mark_starter_data(dir: &Path, cmd: &str) -> Result<()> {
+    solidcraft_engine::io::safe_write::write_atomic(&dir.join(STARTER_DATA_ADDED), b"", false)
+        .map_err(|e| bad(cmd, format!("the tool library folder can't be written: {e}")))
+}
+
+/// Copy the library's file beside it, as `name.json.bak` (`.bak2`, ... when that is taken): not a
+/// library the folder lists.
+fn back_up(dir: &Path, name: &str, cmd: &str) -> Result<()> {
+    let file = file_in(dir, name);
+    let failed = |e: std::io::Error| bad(cmd, format!("the tool library {name} can't be backed up, so it was not updated: {e}"));
+    let bytes = vfs::read(&file, MAX_BYTES).map_err(failed)?;
+    let copy = std::iter::once(format!("{file}.bak")).chain((2..).map(|k| format!("{file}.bak{k}"))).find(|f| !vfs::exists(f)).unwrap_or_default();
+    solidcraft_engine::io::safe_write::write_atomic(Path::new(&copy), &bytes, false).map_err(failed)
 }
 
 /// [`seed`] for a command that reports its own failure: one that writes into the folder refuses

@@ -350,6 +350,46 @@ impl Library {
     pub fn check(&self) -> Result<(), RoutingError> {
         check_library_tools(self.tools().map(|(_, t)| t))
     }
+    /// Gives the library's starter tools the cutting data the set has gained since it first shipped,
+    /// and says how many entries it added. Only a tool that is still the starter's (its id, kind,
+    /// diameter and flutes) and has nothing for the material gets one; nothing it holds changes.
+    pub fn add_starter_data(&mut self) -> usize {
+        let first = first_starter();
+        let materials = crate::starter_materials();
+        let mut added = 0;
+        for &(id, material, (pass_depth, stepover, rpm, feed, plunge_feed)) in LATER_ROWS {
+            let Some(was) = first.tools().map(|(_, t)| t).find(|t| t.id == id) else { continue };
+            let Some(tool) = self.find_mut(id) else { continue };
+            let (g, w) = (&tool.geometry, &was.geometry);
+            if (g.kind, g.flutes) != (w.kind, w.flutes) || (g.diameter - w.diameter).abs() > 1e-6 {
+                continue;
+            }
+            let names = materials.for_job(material).map_or_else(|| CutMaterial::named(material), |m| CutMaterial::of(material, &m));
+            if tool.cutting.iter().any(|c| names.is_named(&c.material)) {
+                continue;
+            }
+            // On the machine the tool's other data is for, so a renamed one isn't split in two.
+            let machine = match tool.cutting.first() {
+                Some(c) if tool.cutting.iter().all(|c| c.machine != MACHINE) => c.machine.clone(),
+                _ => MACHINE.to_string(),
+            };
+            tool.cutting.push(Cutting {
+                material: material.to_string(),
+                machine,
+                pass_depth,
+                stepover,
+                rpm,
+                feed,
+                plunge_feed,
+                ..Cutting::default()
+            });
+            if !self.materials.iter().any(|m| names.is_named(m)) {
+                self.materials.push(material.to_string());
+            }
+            added += 1;
+        }
+        added
+    }
     /// Write `tools` into the library: a tool whose id the library holds is replaced where it
     /// stands (its group kept), and any other is added to the group `home`, made first in the
     /// list when the library has none of that name. The library's other tools, its materials and
@@ -477,7 +517,38 @@ fn check_library_tools<'a>(tools: impl Iterator<Item = &'a LibTool>) -> Result<(
 /// lowest such a spindle turns. Plunge is about 30% of the feed. They are starting points: check
 /// them against the bit maker's figures and a cut in scrap.
 pub fn starter() -> Library {
-    const MACHINE: &str = "My router";
+    let mut lib = first_starter();
+    lib.add_starter_data();
+    lib
+}
+
+const MACHINE: &str = "My router";
+
+/// Cutting data the starter tools gained with the material database: the tool's id, the material,
+/// then pass depth mm, stepover, rpm, feed and plunge feed mm/min.
+///
+/// Only where a maker publishes a figure for the cutter and the material, and no material the
+/// charts group it with lends its own (`cuts_like`). The figures are for 2-flute carbide bits at
+/// 18,000 rpm and one diameter deep; these pass at half that depth or less.
+type StarterRow = (&'static str, &'static str, (f64, f64, f64, f64, f64));
+const LATER_ROWS: &[StarterRow] = &[
+    // Amana Tool, "2 Flute Solid Carbide Foam Cutting Spiral Router Bits" (Foam-Cutting-Speed-Chart-v7),
+    // square and ball ends: 1/8 in 100-140 in/min, 1/4 in and 6 mm 140-210. The low end, half as deep.
+    ("1-8-in-end-mill", "XPS foam", (1.6, 0.4, 18000.0, 2540.0, 800.0)),
+    ("1-4-in-end-mill", "XPS foam", (3.2, 0.4, 18000.0, 3550.0, 1000.0)),
+    ("6-mm-end-mill", "XPS foam", (3.0, 0.4, 18000.0, 3550.0, 1000.0)),
+    ("1-8-in-ball-nose", "XPS foam", (1.6, 0.1, 18000.0, 2540.0, 800.0)),
+    ("1-4-in-ball-nose", "XPS foam", (3.2, 0.1, 18000.0, 3550.0, 1000.0)),
+    // Amana Tool, "2 & 3 Flute Composite, Fiberglass & Phenolic Cutting ZrN Coated Router Bits"
+    // (Composite-Fiberglass-Phenolic-Cutting-Speed-Chart-v5), fiberglass, 2 flutes: 1/8 in and
+    // 1/4 in 110-180 in/min. Half the low end, a quarter as deep; 6 mm takes the 1/4 in's.
+    ("1-8-in-end-mill", "G10 / FR4", (0.8, 0.4, 18000.0, 1400.0, 350.0)),
+    ("1-4-in-end-mill", "G10 / FR4", (1.5, 0.4, 18000.0, 1400.0, 350.0)),
+    ("6-mm-end-mill", "G10 / FR4", (1.5, 0.4, 18000.0, 1400.0, 350.0)),
+];
+
+/// The starter set as it first shipped.
+fn first_starter() -> Library {
     const MATERIALS: [&str; 5] = ["Softwood", "Hardwood", "MDF", "Acrylic", "Aluminium"];
     // Per material, in MATERIALS' order: (pass depth mm, stepover, rpm, feed, plunge feed mm/min).
     type Rows = [(f64, f64, f64, f64, f64); 5];
@@ -908,15 +979,60 @@ mod tests {
             let t = lib.find(name, "My router").unwrap_or_else(|| panic!("no {name}"));
             assert_eq!((t.geometry.kind, t.geometry.diameter), (ToolKind::EndMill, diameter), "{name}");
         }
-        // The thread mill is fed at under a third of the 1/8 in end mill's feed in every material.
+        // The thread mill is fed at under a third of the 1/8 in end mill's feed in every material it
+        // has data for.
         let thread = lib.find("4 mm thread mill", "My router").unwrap();
         let eighth = lib.find("1/8 in end mill", "My router").unwrap();
-        for m in &lib.materials {
-            assert!(
-                thread.cutting_for(&CutMaterial::named(m), "My router").0.feed < eighth.cutting_for(&CutMaterial::named(m), "My router").0.feed / 3.0,
-                "{m}"
-            );
+        assert_eq!(thread.cutting.len(), 5);
+        for c in &thread.cutting {
+            let m = &c.material;
+            assert!(c.feed < eighth.cutting_for(&CutMaterial::named(m), "My router").0.feed / 3.0, "{m}");
         }
+    }
+
+    /// The later data reaches a starter library made before it, and only the tools still the
+    /// starter's that lack it; a second run adds nothing.
+    #[test]
+    fn starter_data_is_added_only_where_it_is_missing() {
+        let mut lib = first_starter();
+        assert!(LATER_ROWS.iter().all(|(id, ..)| lib.tools().any(|(_, t)| t.id == *id)), "every row names a starter tool");
+        let mine = Cutting { material: "Styrofoam".into(), feed: 1.0, ..Cutting::default() };
+        lib.find_mut("1-8-in-end-mill").unwrap().cutting.push(Cutting { material: "fr4".into(), ..mine.clone() });
+        lib.find_mut("6-mm-end-mill").unwrap().geometry.diameter = 5.0;
+        for c in &mut lib.find_mut("1-4-in-ball-nose").unwrap().cutting {
+            c.machine = "Shop".into();
+        }
+        let before = lib.clone();
+        assert_eq!(lib.add_starter_data(), LATER_ROWS.len() - 3);
+        for ((_, was), (_, now)) in before.tools().zip(lib.tools()) {
+            assert_eq!(now.cutting[..was.cutting.len()], was.cutting[..], "{}: nothing it held changed", was.name);
+        }
+        let tool = |id: &str| lib.tools().map(|(_, t)| t).find(|t| t.id == id).unwrap();
+        assert_eq!(tool("1-8-in-end-mill").cutting.iter().filter(|c| c.material == "G10 / FR4").count(), 0, "FR4 is the user's own data for it");
+        assert_eq!(tool("6-mm-end-mill").cutting.len(), 5, "another bit under the same id");
+        assert_eq!(tool("1-4-in-ball-nose").cutting.last().unwrap().machine, "Shop");
+        lib.check().unwrap();
+        assert_eq!(lib.add_starter_data(), 0);
+        assert_eq!(starter().clone().add_starter_data(), 0);
+    }
+
+    /// Every starter material the charts cover has data for the plain end mills, its own or that of
+    /// the one it cuts like; the two no chart names for these bits have none, and say so.
+    #[test]
+    fn the_starter_end_mills_cut_every_charted_material() {
+        let lib = starter();
+        let db = crate::starter_materials();
+        let mut without = std::collections::BTreeSet::new();
+        for m in &db.materials {
+            let job = CutMaterial::of(&m.name, &db.for_job(&m.name).unwrap());
+            for id in ["1-8-in-end-mill", "1-4-in-end-mill", "6-mm-end-mill"] {
+                let t = lib.tools().map(|(_, t)| t).find(|t| t.id == id).unwrap();
+                if t.cutting_for(&job, MACHINE).1 == CuttingFit::Missing {
+                    without.insert(m.name.as_str());
+                }
+            }
+        }
+        assert_eq!(without.into_iter().collect::<Vec<_>>(), ["ABS", "Carbon fibre"]);
     }
 
     /// Port of upstream's `starter_library_is_valid_and_round_trips`.
