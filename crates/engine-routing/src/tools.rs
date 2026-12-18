@@ -16,7 +16,7 @@ use solidcraft_doc::routing::RoutingJob;
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{RoutingToolKind, ToolCuttingState, ToolNumberState, ToolResult, ToolState};
 use solidcraft_engine::{EngineError, Result, Session};
-use solidcraft_feature_routing::{Cutting, LibTool, MAX_STEPOVER, MIN_STEPOVER, Number, ToolKind, ToolSnapshot, check_tool};
+use solidcraft_feature_routing::{CutMaterial, Cutting, CuttingFit, LibTool, MAX_STEPOVER, MIN_STEPOVER, Number, ToolKind, ToolSnapshot, check_tool};
 
 use crate::{opt_bool, opt_count, opt_enum, opt_num, opt_str, reject_unknown_fields, value_of};
 
@@ -67,12 +67,18 @@ const DELETE_KEYS: &[&str] = &["tool"];
 pub(crate) struct JobPair {
     pub(crate) material: Option<String>,
     pub(crate) machine: Option<String>,
+    /// The material as cutting data is looked up for it.
+    pub(crate) cut: CutMaterial,
 }
 
 impl JobPair {
     pub(crate) fn of(s: &Session) -> Self {
         let setup = s.doc.routing.as_ref().map(|r| &r.setup);
-        JobPair { material: setup.and_then(|s| s.material_name.clone()), machine: setup.and_then(|s| s.machine_name.clone()) }
+        JobPair {
+            material: setup.and_then(|s| s.material_name.clone()),
+            machine: setup.and_then(|s| s.machine_name.clone()),
+            cut: setup.map(|s| s.cut_material()).unwrap_or_default(),
+        }
     }
     /// The machine a tool number belongs to: the job's, else none named.
     pub(crate) fn machine(&self) -> &str {
@@ -135,20 +141,31 @@ fn next_number(tools: &ToolSnapshot, machine: &str, cmd: &str) -> Result<u32> {
 /// The cutting entry a call writes: the job's material and machine's. With neither named it is the
 /// tool's first entry. When the tool has no entry for them, one is made from the values it reads
 /// for them now ([`LibTool::cutting_for`]), so writing one field changes only that field of what
-/// the toolpaths read.
-fn cutting_entry<'a>(t: &'a mut LibTool, pair: &JobPair, cmd: &str) -> Result<&'a mut Cutting> {
+/// the toolpaths read. When it reads none, the call must give the whole set (`given`): the rest
+/// would be another material's.
+fn cutting_entry<'a>(t: &'a mut LibTool, pair: &JobPair, given: &[(&str, bool)], cmd: &str) -> Result<&'a mut Cutting> {
     let eq = |a: &str, b: &Option<String>| b.as_deref().is_none_or(|b| a.eq_ignore_ascii_case(b));
     let at = if pair.material.is_none() && pair.machine.is_none() {
         (!t.cutting.is_empty()).then_some(0)
+    } else if pair.cut.is_unnamed() {
+        t.cutting.iter().position(|c| eq(&c.machine, &pair.machine))
     } else {
-        t.cutting.iter().position(|c| eq(&c.material, &pair.material) && eq(&c.machine, &pair.machine))
+        // In the lookup's own order of names, so the entry written is the one the toolpaths read.
+        pair.cut.names().find_map(|n| {
+            let named = CutMaterial::named(n);
+            t.cutting.iter().position(|c| named.is_named(&c.material) && eq(&c.machine, &pair.machine))
+        })
     };
     let at = match at {
         Some(i) => i,
         None => {
             let material = pair.material.clone().unwrap_or_default();
             let machine = pair.machine.clone().unwrap_or_default();
-            let from = t.cutting_for(&material, &machine);
+            let (from, fit) = t.cutting_for(&pair.cut, &machine);
+            let lacking: Vec<&str> = given.iter().filter(|(_, given)| !given).map(|(key, _)| *key).collect();
+            if fit == CuttingFit::Missing && !lacking.is_empty() {
+                return Err(bad(cmd, format!("{} has no cutting data for {material} yet: give `{}` too", t.name, lacking.join("`, `"))));
+            }
             t.cutting.push(Cutting { material, machine, ..from });
             t.cutting.len() - 1
         }
@@ -239,7 +256,13 @@ fn apply_fields(t: &mut LibTool, p: &Value, tools: &ToolSnapshot, pair: &JobPair
     let cutting_given =
         [pass_depth, stepover, rpm, feed, plunge_feed, power_pct].iter().any(Option::is_some) || passes.is_some() || air_assist.is_some();
     if cutting_given {
-        let c = cutting_entry(t, pair, cmd)?;
+        // What a material's first data must hold: what the cut's load and heat depend on.
+        let whole: &[(&str, bool)] = if t.geometry.kind == ToolKind::Laser {
+            &[("feed", feed.is_some()), ("power_pct", power_pct.is_some()), ("passes", passes.is_some())]
+        } else {
+            &[("pass_depth", pass_depth.is_some()), ("rpm", rpm.is_some()), ("feed", feed.is_some()), ("plunge_feed", plunge_feed.is_some())]
+        };
+        let c = cutting_entry(t, pair, whole, cmd)?;
         let set = |slot: &mut f64, v: Option<f64>| {
             if let Some(v) = v {
                 *slot = v;

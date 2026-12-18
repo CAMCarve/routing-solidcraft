@@ -24,13 +24,14 @@ fn run(s: &mut Session, id: &str, p: Value) -> Value {
 
 /// Refused as bad parameters, and the design is byte-identical after: every value the model's own
 /// checks hold, the way the design's load runs them.
-fn refuse(s: &mut Session, id: &str, p: Value) {
+fn refuse(s: &mut Session, id: &str, p: Value) -> String {
     let before = s.doc.to_json();
-    match s.execute(id, &p) {
-        Err(crate::EngineError::BadParams { .. }) => {}
+    let why = match s.execute(id, &p) {
+        Err(e @ crate::EngineError::BadParams { .. }) => e.to_string(),
         other => panic!("{id} {p} should be refused as bad parameters: {other:?}"),
-    }
+    };
     assert_eq!(s.doc.to_json(), before, "{id} {p} changed the design");
+    why
 }
 
 #[test]
@@ -494,10 +495,11 @@ fn cutting_data_is_the_job_materials_on_the_job_machine() {
     );
     assert_eq!(t["numbers"], json!([{"machine": "Router", "number": 1}]));
 
-    // Another material: its own entry, made from what the tool reads for it now (the MDF entry,
-    // the only one), so the field given is the only one that differs; MDF's stays.
+    // Another material: its own entry, whole. One field alone is refused: the rest would be MDF's.
     run(&mut s, "routing.job_setup", json!({"material_name": "Oak"}));
-    let r = run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "feed": 900.0}));
+    let why = refuse(&mut s, "routing.tool.edit", json!({"tool": "Bit", "feed": 900.0}));
+    assert!(why.contains("Oak") && why.contains("`pass_depth`, `rpm`, `plunge_feed`"), "{why}");
+    let r = run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "feed": 900.0, "plunge_feed": 250.0, "rpm": 17000.0, "pass_depth": 2.0}));
     let cutting = r["tools"][0]["cutting"].as_array().unwrap().clone();
     assert_eq!(cutting.len(), 2);
     assert_eq!(cutting[0]["material"], "MDF");
@@ -505,7 +507,7 @@ fn cutting_data_is_the_job_materials_on_the_job_machine() {
     assert_eq!(cutting[1]["material"], "Oak");
     assert_eq!(cutting[1]["machine"], "Router");
     assert_eq!(cutting[1]["feed"], 900.0);
-    assert_eq!(cutting[1]["pass_depth"], 3.0, "taken from what the tool read for Oak before");
+    assert_eq!(cutting[1]["pass_depth"], 2.0);
 
     // The material in another case is the same material: the entry is edited, not doubled.
     run(&mut s, "routing.job_setup", json!({"material_name": "oak"}));
@@ -2281,8 +2283,18 @@ fn export_answers_from_the_kept_result_with_the_same_program() {
         json!({"name": "Carve", "tool": "V", "clear_tool": "Bit", "sources": all_profiles(part), "max_depth": 1.5}),
     );
     run(&mut s, "routing.job_setup", json!({"material_name": "Oak"}));
-    run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "feed": 2000.0}));
-    run(&mut s, "routing.tool.edit", json!({"tool": "V", "feed": 1600.0}));
+    // No data for Oak yet: nothing is written, and each tool is named, the clearing tool's too.
+    let why = refuse(&mut s, "routing.export_gcode", json!({"files": "job"}));
+    assert!(why.contains("no cutting data for Oak: Bit (toolpath Outline), V (toolpath Carve)"), "{why}");
+    assert_eq!(s.routing_paths.computations(), 0, "refused before anything is computed");
+    let listed = run(&mut s, "routing.list", json!({}));
+    assert_eq!(listed["toolpaths"][0]["cutting_data"], "missing");
+    assert_eq!(listed["toolpaths"][0]["cutting_note"], "Bit has no cutting data for Oak");
+    run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "feed": 2000.0, "plunge_feed": 500.0, "rpm": 18000.0, "pass_depth": 3.0}));
+    let why = refuse(&mut s, "routing.export_gcode", json!({"files": "job"}));
+    assert!(why.contains("V (toolpath Carve)") && !why.contains("Bit"), "{why}");
+    run(&mut s, "routing.tool.edit", json!({"tool": "V", "feed": 1600.0, "plunge_feed": 400.0, "rpm": 18000.0, "pass_depth": 3.0}));
+    assert_eq!(run(&mut s, "routing.list", json!({}))["toolpaths"][1]["cutting_data"], "own");
 
     let program =
         |s: &mut Session| run(s, "routing.export_gcode", json!({"files": "job", "name": "Panel"}))["files"][0]["gcode"].as_str().unwrap().to_string();
@@ -2290,11 +2302,51 @@ fn export_answers_from_the_kept_result_with_the_same_program() {
     let fresh = program(&mut s);
     assert_eq!(s.routing_paths.computations(), before + 2, "nothing kept yet: both toolpaths computed");
     assert!(fresh.contains("F2000"), "the job material's feed is written:\n{fresh}");
+    assert!(!fresh.contains("F1000") && !fresh.contains("F800"), "no tool keeps MDF's feed, the clearing tool included:\n{fresh}");
     run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
     let counted = s.routing_paths.computations();
     let kept = program(&mut s);
     assert_eq!(s.routing_paths.computations(), counted, "the kept results answered: nothing was computed");
     assert_eq!(kept, fresh, "the kept results write the same program");
+}
+
+/// A tool with data under two names of one material: an edit writes the entry the toolpaths read,
+/// the one under the job's own name for it.
+#[test]
+fn an_edit_writes_the_entry_the_toolpaths_read() {
+    let mut s = crate::session();
+    run(&mut s, "routing.job_setup", json!({"material_name": "Cast acrylic"}));
+    run(&mut s, "routing.tool.add", json!({"name": "Bit", "feed": 1000.0}));
+    let routing = std::sync::Arc::make_mut(&mut s.doc).routing.as_mut().unwrap();
+    let first = routing.tools.tools[0].cutting[0].clone();
+    routing.tools.tools[0].cutting.push(solidcraft_feature_routing::Cutting { material: "Plexiglass".into(), ..first });
+    routing.setup.material_name = Some("Plexiglass".into());
+    routing.setup.material = solidcraft_feature_routing::starter_materials().for_job("Plexiglass");
+    let r = run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "feed": 1500.0}));
+    let cutting = &r["tools"][0]["cutting"];
+    assert_eq!((&cutting[0]["feed"], &cutting[1]["feed"]), (&json!(1000.0), &json!(1500.0)));
+}
+
+/// A material with no data of its own cuts with the one it cuts like, and says so in the list, the
+/// export's warnings and the file.
+#[test]
+fn an_export_with_a_like_materials_data_says_so() {
+    let mut s = export_session();
+    run(&mut s, "routing.job_setup", json!({"material_name": "Hardwood"}));
+    for tool in ["Bit", "Drill3"] {
+        run(&mut s, "routing.tool.edit", json!({"tool": tool, "feed": 1234.0, "plunge_feed": 300.0, "rpm": 18000.0, "pass_depth": 3.0}));
+    }
+    let hardwood = solidcraft_feature_routing::starter_materials().for_job("Baltic birch plywood");
+    let setup = &mut std::sync::Arc::make_mut(&mut s.doc).routing.as_mut().unwrap().setup;
+    (setup.material_name, setup.material) = (Some("Baltic birch plywood".into()), hardwood);
+    // Data that names no material stands behind the like material's.
+    let listed = run(&mut s, "routing.list", json!({}));
+    assert_eq!(listed["toolpaths"][0]["cutting_data"], "cuts_like");
+    let r = run(&mut s, "routing.export_gcode", json!({"files": "job"}));
+    let gcode = r["files"][0]["gcode"].as_str().unwrap();
+    let note = "it cuts with its Hardwood data";
+    assert!(r["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains(note)), "{}", r["warnings"]);
+    assert!(gcode.contains(note) && gcode.contains("F1234"), "{gcode}");
 }
 
 /// The job's toolpath names in cutting order.

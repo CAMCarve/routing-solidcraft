@@ -7,10 +7,9 @@ description: Use when cutting a design on a CNC router — the job's stock and s
 
 Routing is a job on the design, not a separate document: the ROUTING tab's Job Setup and Machine
 Setup, the design's tools, and toolpaths over the design's sketches. Every `routing.*` command
-reads and writes with the same call: no parameters read the design, any parameter present writes
-the fields given and leaves the rest; the model's checks run before anything is saved, a refusal
-leaves the design unchanged, and a write is one undo step. The command reference and
-`engine.describe` carry every field.
+reads and writes with the same call: no parameters read the design, any given are written and the
+rest stay; a refusal leaves the design unchanged, and a write is one undo step. `engine.describe`
+carries every field.
 
 ## The flow
 
@@ -25,8 +24,8 @@ leaves the design unchanged, and a write is one undo step. The command reference
 3. **Tools**: `routing.tool.add` with `name`, `kind` (end_mill, ball_nose, bull_nose,
    tapered_ball_nose, v_bit, drill, thread_mill) and its diameters. Tool libraries keep sets of
    tools in the per-user data folder: `routing.library.new`, `.open`, `.save` and `.import` bring
-   them into the design. The folder starts with `Starter tools`, one or more common tools of
-   every kind with cutting data: `routing.library.open {"name": "Starter tools"}`.
+   them into the design. `routing.library.open {"name": "Starter tools"}` gives common tools of
+   every kind with cutting data.
 4. **Sketch** the regions to cut (the modeling skill), on the stock's plane.
 5. **Toolpaths**, one command per row: `routing.toolpath.profile` cuts a closed sketch's outline,
    `.pocket` empties a region, `.vcarve` engraves, `.drill` makes holes, `.prism` and `.chamfer`
@@ -37,16 +36,16 @@ leaves the design unchanged, and a write is one undo step. The command reference
    `routing.toolpath.regenerate` with `wait` recomputes the job.
 7. **Export** with `routing.export_gcode`: `path` is the folder, `toolpaths` the rows to write
    (ids or names; omitted means every enabled row), `files` one per `toolpath`, per `tool`, or one
-   for the whole `job`, and `numbered` numbers each file after what it holds. The app's dialog
-   (File › Export › Export G-code…) asks the same questions.
+   for the whole `job`, and `numbered` numbers each file after what it holds. It refuses a tool
+   with no cutting data for the job's material (`cutting_data: "missing"` in `routing.list`): add
+   it with `routing.tool.edit` (`feed`, `plunge_feed`, `rpm` and `pass_depth` together), never a
+   guess.
 
 ## Checks before the G-code goes out
 
 - `routing.list`: read the states — a `needs_attention` row carries its why, and a `stale` row's
   sources have moved since it was computed.
-- The Toolpaths panel lists each row's tool, state and estimate.
-- The scenario checks the written file: open the `.nc` it writes and read the G-code before the
-  spindle turns.
+- Open the `.nc` it writes and read the G-code before the spindle turns.
 
 ## Traps
 
@@ -54,7 +53,6 @@ leaves the design unchanged, and a write is one undo step. The command reference
   fails the export — fix its `why` first.
 - Edit a sketch and the rows over it go `stale`: regenerate before you trust the states and the
   estimate the panel shows.
-- Export needs a job with toolpaths: without them the File menu's row is greyed and the dialog
-  refuses.
+- Export needs a job with toolpaths.
 - Depths are always measured down from the stock's top. Z zero (surface or bed) only moves the
   program's Z0: never add the thickness to a depth.

@@ -2,8 +2,8 @@
 //!
 //! The command reads the toolpaths, computes each from its sources as they are now (the same
 //! computation `routing.toolpath.paths` reports; a result the session keeps for those very inputs
-//! answers without computing), gives each Tool Database tool the job
-//! material's feeds, and hands the operations to the model's export (`export_files`: checks,
+//! answers without computing), gives each Tool Database tool the job material's feeds (a tool with
+//! none for it is refused), and hands the operations to the model's export (`export_files`: checks,
 //! placement on the machine, files and programs). It writes the files into a folder or a `.zip`,
 //! or returns their text when no path is given. It never changes the design.
 
@@ -13,9 +13,10 @@ use solidcraft_doc::routing_fingerprint::fingerprint;
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{GcodeExport, GcodeFile, RoutingExportSplit};
 use solidcraft_engine::{EngineError, Result, Session};
-use solidcraft_feature_routing::{ExportFile, Op, Split, ToolpathDef, export_files, require_job};
+use solidcraft_feature_routing::{CuttingFit, ExportFile, Op, Split, ToolpathDef, export_files, require_job};
 
-use crate::toolpaths::{check_found, computed, find_toolpath};
+use crate::toolpaths::{check_found, computed, find_toolpath, like_note};
+use crate::tools::NAMED_IN_ERRORS;
 use crate::{opt_bool, opt_enum, opt_str, reject_unknown_fields};
 
 pub(crate) const EXPORT_GCODE: &str = "routing.export_gcode";
@@ -48,12 +49,17 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
     let chosen = chosen(&routing.job.toolpaths, p, cmd)?;
     let mut ops: Vec<(String, Op, solidcraft_feature_routing::setup::Side)> = Vec::new();
     let model = s.model.state();
+    // Before anything is computed: a tool with no cutting data for the job's material would cut at
+    // another's feeds, so nothing is written.
+    check_cutting_data(&routing, &chosen, cmd)?;
     for def in chosen {
         check_found(s, &def.sources, cmd)?;
-        let mut fed = def.clone();
-        routing.tools.feeds_for_job(fed.kind.tool_mut(), &routing.setup);
-        for op in kept_or_computed(s, &model, &routing, def, &fed, cmd)? {
-            ops.push((fed.name.clone(), op, fed.side));
+        for mut op in kept_or_computed(s, &model, &routing, def, cmd)? {
+            if let CuttingFit::Like(like) = routing.tools.feeds_for_job(&mut op.tool, &routing.setup) {
+                let material = routing.setup.material_name.as_deref().unwrap_or_default();
+                op.toolpath.warnings.push(like_note(&op.tool.name(), material, &like));
+            }
+            ops.push((def.name.clone(), op, def.side));
         }
     }
     let (files, warnings) = export_files(ops, &routing.setup, split, &job_name, numbered).map_err(|e| bad(cmd, e.0))?;
@@ -71,36 +77,49 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
     serde_json::to_value(reply).map_err(|e| EngineError::Internal(cmd.to_string(), e.to_string()))
 }
 
+/// Refuses a job in which a tool has no cutting data for the material, naming each such tool once
+/// and the first toolpath that cuts with it.
+fn check_cutting_data(routing: &RoutingJob, chosen: &[&ToolpathDef], cmd: &str) -> Result<()> {
+    let mut missing: Vec<(String, &str)> = Vec::new();
+    for def in chosen {
+        for tool in def.kind.tools() {
+            let name = tool.name();
+            if routing.tools.feeds_for_job(&mut tool.clone(), &routing.setup) == CuttingFit::Missing && missing.iter().all(|(n, _)| *n != name) {
+                missing.push((name, &def.name));
+            }
+        }
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let more = missing.len().saturating_sub(NAMED_IN_ERRORS);
+    let mut named = missing.iter().take(NAMED_IN_ERRORS).map(|(tool, tp)| format!("{tool} (toolpath {tp})")).collect::<Vec<_>>().join(", ");
+    if more > 0 {
+        named.push_str(&format!(" and {more} more"));
+    }
+    let material = routing.setup.material_name.as_deref().unwrap_or_default();
+    Err(bad(
+        cmd,
+        format!(
+            "no cutting data for {material}: {named}. Add it to the tool (Edit Tool, or routing.tool.edit), or pick another tool or material, then export"
+        ),
+    ))
+}
+
 /// `def`'s operations for the export: the result the session keeps for `def`'s inputs as they are
 /// now, when it keeps one — the very computation, so a regeneration that ran beside the window
-/// spares the export computing again — with the job material's feeds given to the toolpath's own
-/// tool, as `fed` has them; otherwise computed now from `fed`. The feeds move no point of the cut
-/// (`feeds_for_job` writes the feed, plunge feed, speed and power alone), so both ways write the
-/// same program.
-fn kept_or_computed(
-    s: &Session,
-    model: &solidcraft_doc::ModelState,
-    routing: &RoutingJob,
-    def: &ToolpathDef,
-    fed: &ToolpathDef,
-    cmd: &str,
-) -> Result<Vec<Op>> {
+/// spares the export computing again — otherwise computed now. The caller gives each operation's
+/// tool the job material's feeds; they move no point of the cut, so both ways write the same
+/// program.
+fn kept_or_computed(s: &Session, model: &solidcraft_doc::ModelState, routing: &RoutingJob, def: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
     let kept = fingerprint(model, &s.doc.canvases, &routing.setup, def).ok().and_then(|inputs| s.routing_paths.get(def.id, &inputs));
-    let Some(kept) = kept else {
-        s.routing_paths.counted();
-        return computed(s, fed, cmd);
-    };
-    let held = def.kind.tool();
-    Ok(kept
-        .iter()
-        .map(|op| {
-            let mut op = op.clone();
-            if op.tool == *held {
-                op.tool = fed.kind.tool().clone();
-            }
-            op
-        })
-        .collect())
+    match kept {
+        Some(kept) => Ok(kept.to_vec()),
+        None => {
+            s.routing_paths.counted();
+            computed(s, def, cmd)
+        }
+    }
 }
 
 /// The toolpaths a call names (`toolpaths`: ids or names, as `routing.toolpath.paths` finds

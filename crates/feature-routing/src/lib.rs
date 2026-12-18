@@ -44,8 +44,8 @@ pub use image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
 pub use job::{InlayPart, Job, Kind, ToolpathDef, ToolpathId, job_tools};
 pub use laser::{LaserParams, LaserSetup, PassOrder, laser_tool};
 pub use library::{
-    Cutting, FILE_NAME, Geometry, Group, LibTool, Library, Number, NumberClash, ToolSnapshot, VERSION, check_tool, feeds_for_job, job_context,
-    number_clash, starter,
+    CutMaterial, Cutting, CuttingFit, FILE_NAME, Geometry, Group, LibTool, Library, Number, NumberClash, ToolSnapshot, VERSION, check_tool,
+    feeds_for_job, job_context, number_clash, starter,
 };
 pub use material::{
     JobMaterial, LaserUse, MATERIALS_FILE, MATERIALS_VERSION, MAX_MATERIALS, Material, MaterialCategory, Materials, starter_materials,

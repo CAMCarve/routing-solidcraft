@@ -29,17 +29,17 @@ use solidcraft_doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_s
 use solidcraft_doc::routing_follow::{SourceStatus, source_status};
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{
-    ComputedMove, ComputedOp, ComputedPass, RoutingDirection, RoutingFill, RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart, RoutingLineDir,
-    RoutingPassOrder, RoutingPocketStyle, RoutingRasterDir, RoutingSide, RoutingSourceRef, RoutingTabShape, RoutingToolpathState, ToolpathEntry,
-    ToolpathPaths, ToolpathSaved,
+    ComputedMove, ComputedOp, ComputedPass, RoutingCuttingData, RoutingDirection, RoutingFill, RoutingFluteRamp, RoutingImageRelief,
+    RoutingInlayPart, RoutingLineDir, RoutingPassOrder, RoutingPocketStyle, RoutingRasterDir, RoutingSide, RoutingSourceRef, RoutingTabShape,
+    RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{Geometry, ModelSamples, Needs, check, compute, model_grid, needs, turned_picture};
 use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
-    Direction, Fill, FinishParams, FluteRamp, ImageRelief, InlayPart, Job, Kind, LineDir, Op, PassOrder, PhotoParams, PocketStyle, RasterDir,
-    ReliefSource, RoughParams, Side, SourceRef, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
+    CuttingFit, Direction, Fill, FinishParams, FluteRamp, ImageRelief, InlayPart, Job, Kind, LineDir, Op, PassOrder, PhotoParams, PocketStyle,
+    RasterDir, ReliefSource, RoughParams, Side, SourceRef, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
 };
 use solidcraft_sketch::profile_by_curves;
 
@@ -890,8 +890,7 @@ fn picked_tool(tools: &ToolSnapshot, key: &str, pair: &JobPair, cmd: &str) -> Re
             ),
         ));
     }
-    let material = pair.material.clone().unwrap_or_default();
-    Ok(found.tool_for(&material, pair.machine()))
+    Ok(found.tool_for(&pair.cut, pair.machine()))
 }
 
 /// The tool kind as a person reads it (review P4.3's nit 1: the P2.2 carry asks for "end mill"
@@ -1201,6 +1200,26 @@ fn sketch_profile(p: &solidcraft_sketch::Profile) -> SketchProfile {
     SketchProfile { outer: p.region.outer.segs.clone(), holes: p.region.holes.iter().map(|h| h.segs.clone()).collect() }
 }
 
+/// How `tp`'s tools' cutting data fits the job's material, the worst of them, and what to say
+/// about it.
+pub(crate) fn cutting_of(routing: &RoutingJob, tp: &ToolpathDef) -> (RoutingCuttingData, Option<String>) {
+    let material = routing.setup.material_name.as_deref().unwrap_or_default();
+    let mut like = None;
+    for tool in tp.kind.tools() {
+        match routing.tools.feeds_for_job(&mut tool.clone(), &routing.setup) {
+            CuttingFit::Own => {}
+            CuttingFit::Missing => return (RoutingCuttingData::Missing, Some(format!("{} has no cutting data for {material}", tool.name()))),
+            CuttingFit::Like(other) => like = like.or(Some(like_note(&tool.name(), material, &other))),
+        }
+    }
+    if like.is_some() { (RoutingCuttingData::CutsLike, like) } else { (RoutingCuttingData::Own, None) }
+}
+
+/// The note on a tool cutting the job's material with the data of the one it cuts like.
+pub(crate) fn like_note(tool: &str, material: &str, like: &str) -> String {
+    format!("{tool} has no cutting data for {material}: it cuts with its {like} data")
+}
+
 /// The toolpath's entry as `routing.list` reports it, with the state the design's sources and
 /// setups leave it in (P3.3).
 pub(crate) fn entry_of(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<ToolpathEntry> {
@@ -1214,7 +1233,10 @@ pub(crate) fn entry_of(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Toolp
         ToolpathState::NeverComputed => (RoutingToolpathState::NeverComputed, None),
         ToolpathState::NeedsAttention(w) => (RoutingToolpathState::NeedsAttention, Some(w)),
     };
+    let (cutting_data, cutting_note) = cutting_of(routing, tp);
     Ok(ToolpathEntry {
+        cutting_data,
+        cutting_note,
         id: tp.id.0,
         name: tp.name.clone(),
         kind: serde_json::to_value(&tp.kind)

@@ -101,6 +101,14 @@ impl Kind {
             Kind::LaserProfile(p) => &p.tool,
         }
     }
+    /// Every tool the toolpath cuts with: its main tool, then a V-carve's or inlay's clearing tool.
+    pub fn tools(&self) -> Vec<&Tool> {
+        let clearing = match self {
+            Kind::Vcarve { clear_tool, .. } | Kind::Inlay { clear_tool, .. } => clear_tool.as_ref(),
+            _ => None,
+        };
+        std::iter::once(self.tool()).chain(clearing).collect()
+    }
     /// The toolpath's main tool, to change (V-carve and inlay: the V-bit).
     pub fn tool_mut(&mut self) -> &mut Tool {
         match self {

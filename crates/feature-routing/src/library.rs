@@ -139,6 +139,59 @@ impl Default for Geometry {
     }
 }
 
+fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// A material as cutting data is looked up for it: every name it goes by, the job's first, and
+/// every name of the material it cuts like.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CutMaterial {
+    names: Vec<String>,
+    like: Vec<String>,
+}
+
+impl CutMaterial {
+    /// A material known only by its name; an empty one is a job that names none.
+    pub fn named(name: &str) -> Self {
+        let name = name.trim();
+        CutMaterial { names: if name.is_empty() { Vec::new() } else { vec![name.to_string()] }, like: Vec::new() }
+    }
+    /// The database's material `m`, which the job calls `name`.
+    pub fn of(name: &str, m: &crate::JobMaterial) -> Self {
+        let all = |m: &crate::Material| std::iter::once(m.name.clone()).chain(m.other_names.iter().cloned()).collect::<Vec<_>>();
+        let mut names = CutMaterial::named(name).names;
+        names.extend(all(&m.material));
+        CutMaterial { names, like: m.cuts_like.as_ref().map(all).unwrap_or_default() }
+    }
+    /// The name the job gives it; empty when it names none.
+    pub fn name(&self) -> &str {
+        self.names.first().map_or("", String::as_str)
+    }
+    /// Every name it goes by, in the order the lookup tries them.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.names.iter().map(String::as_str)
+    }
+    pub fn is_unnamed(&self) -> bool {
+        self.names.is_empty()
+    }
+    /// Whether `name` is one of its names (any case).
+    pub fn is_named(&self, name: &str) -> bool {
+        self.names.iter().any(|n| same_name(n, name))
+    }
+}
+
+/// How a tool's cutting data fits the job's material.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CuttingFit {
+    /// The material's own, or data that names no material.
+    Own,
+    /// The data of the material it cuts like, named here.
+    Like(String),
+    /// None for this material: a G-code export refuses the tool.
+    Missing,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 #[derive(Default)]
@@ -165,25 +218,45 @@ impl LibTool {
         })
     }
 
-    /// The cutting data for a material on a machine: that pair, else that material on any machine,
-    /// else the first entry, else defaults.
-    pub fn cutting_for(&self, material: &str, machine: &str) -> Cutting {
-        let eq = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
-        self.cutting
-            .iter()
-            .find(|c| eq(&c.material, material) && eq(&c.machine, machine))
-            .or_else(|| self.cutting.iter().find(|c| eq(&c.material, material)))
-            .or_else(|| self.cutting.first())
-            .cloned()
-            .unwrap_or_default()
+    /// The cutting data for a material on a machine, and how it fits. The material's own entry
+    /// first (that machine's, else any machine's), then the one it cuts like, then an entry that
+    /// names no material. With none of them the fit is [`CuttingFit::Missing`] and the data is only
+    /// a starting point, another material's: never to be cut with. A job that names no material
+    /// takes the tool's first entry.
+    pub fn cutting_for(&self, material: &CutMaterial, machine: &str) -> (Cutting, CuttingFit) {
+        let pick = |fits: &dyn Fn(&Cutting) -> bool| {
+            let on = |c: &&Cutting| c.machine.eq_ignore_ascii_case(machine);
+            self.cutting.iter().filter(|c| fits(c)).find(on).or_else(|| self.cutting.iter().find(|c| fits(c))).cloned()
+        };
+        let first = || self.cutting.first().cloned().unwrap_or_default();
+        if material.is_unnamed() {
+            return (pick(&|c| c.material.trim().is_empty()).unwrap_or_else(first), CuttingFit::Own);
+        }
+        for name in &material.names {
+            if let Some(c) = pick(&|c| same_name(&c.material, name)) {
+                return (c, CuttingFit::Own);
+            }
+        }
+        for name in &material.like {
+            if let Some(c) = pick(&|c| same_name(&c.material, name)) {
+                let like = c.material.clone();
+                return (c, CuttingFit::Like(like));
+            }
+        }
+        match pick(&|c| c.material.trim().is_empty()) {
+            Some(c) => (c, CuttingFit::Own),
+            None => (first(), CuttingFit::Missing),
+        }
     }
     pub fn number_on(&self, machine: &str) -> Option<u32> {
         self.numbers.iter().find(|n| n.machine.eq_ignore_ascii_case(machine)).map(|n| n.number)
     }
-    /// The engine's tool: this geometry with the cutting data for a material and machine.
-    pub fn tool_for(&self, material: &str, machine: &str) -> Tool {
+    /// The engine's tool: this geometry with the cutting data for a material and machine. It
+    /// records the material the data is for, so data that is not the job's own says whose it is.
+    pub fn tool_for(&self, material: &CutMaterial, machine: &str) -> Tool {
         let g = &self.geometry;
-        let c = self.cutting_for(material, machine);
+        let (c, fit) = self.cutting_for(material, machine);
+        let made_for = if fit == CuttingFit::Own { material.name().to_string() } else { c.material.clone() };
         Tool {
             kind: g.kind,
             diameter: g.diameter,
@@ -200,7 +273,7 @@ impl LibTool {
             stepover: c.stepover,
             number: self.number_on(machine),
             library_name: Some(self.name.clone()),
-            material: Some(material.to_string()),
+            material: Some(made_for),
             power_pct: c.power_pct,
             passes: c.passes,
             air_assist: c.air_assist,
@@ -692,10 +765,9 @@ impl ToolSnapshot {
     /// [`feeds_for_job`] from the design's copy of its tools: the job's material and machine are
     /// the Setup's names (the design carries no library's lists to default them from), so a
     /// toolpath made before the material changed cuts at the new material's feeds when exported.
-    pub fn feeds_for_job(&self, tool: &mut Tool, setup: &crate::setup::Setup) -> bool {
-        let material = setup.material_name.clone().unwrap_or_default();
+    pub fn feeds_for_job(&self, tool: &mut Tool, setup: &crate::setup::Setup) -> CuttingFit {
         let machine = setup.machine_name.clone().unwrap_or_default();
-        feeds_from(tool, &material, &machine, |k| self.find(k, &machine))
+        feeds_from(tool, &setup.cut_material(), &machine, |k| self.find(k, &machine))
     }
     /// A tool by id, by name (any case), or by its number on `machine`: the same lookup as
     /// [`Library::find`], so code that reads either finds a tool the same way.
@@ -732,33 +804,51 @@ pub fn job_context(lib: &Library, setup: &crate::setup::Setup) -> (String, Strin
     (pick(&setup.material_name, &lib.materials), pick(&setup.machine_name, &lib.machines))
 }
 
-/// `tool` with the feeds and speed of the job's material, when it came from the Tool Database
+/// Gives `tool` the feeds and speed of the job's material, when it came from the Tool Database
 /// for another material: a toolpath made for MDF, exported for a job in hardwood, takes the
 /// hardwood feeds. A tool whose feeds are already the job material's keeps its own (an edit made
-/// in the toolpath's form stays). Returns whether it changed.
-pub fn feeds_for_job(tool: &mut Tool, lib: &Library, setup: &crate::setup::Setup) -> bool {
+/// in the toolpath's form stays). Returns how the data fits; a tool with none for the material is
+/// left as it is and reported [`CuttingFit::Missing`].
+pub fn feeds_for_job(tool: &mut Tool, lib: &Library, setup: &crate::setup::Setup) -> CuttingFit {
     let (material, machine) = job_context(lib, setup);
+    let material = if setup.material_name.is_some() { setup.cut_material() } else { CutMaterial::named(&material) };
     feeds_from(tool, &material, &machine, |k| lib.find(k, &machine))
 }
 
 /// [`feeds_for_job`]'s rule with the tool looked up by `find` (a library's tools or the
 /// design's copy of them, [`ToolSnapshot::feeds_for_job`]).
-fn feeds_from<'a>(tool: &mut Tool, material: &str, machine: &str, find: impl Fn(&str) -> Option<&'a LibTool>) -> bool {
-    let Some(made_for) = tool.material.as_deref() else { return false };
-    if material.is_empty() || made_for.eq_ignore_ascii_case(material) {
-        return false;
+fn feeds_from<'a>(tool: &mut Tool, material: &CutMaterial, machine: &str, find: impl Fn(&str) -> Option<&'a LibTool>) -> CuttingFit {
+    let Some(made_for) = tool.material.clone() else { return CuttingFit::Own };
+    if material.is_unnamed() {
+        return CuttingFit::Own;
     }
     let key = tool.library_name.clone().or_else(|| tool.number.map(|n| format!("T{n}")));
-    let Some(lt) = key.and_then(|k| find(&k)) else { return false };
-    let c = lt.cutting_for(material, machine);
-    tool.feed = c.feed;
-    tool.plunge_feed = c.plunge_feed;
-    tool.rpm = c.rpm;
-    if tool.kind == ToolKind::Laser {
-        tool.power_pct = c.power_pct;
+    let Some(lt) = key.and_then(|k| find(&k)) else {
+        // The tool is gone: the toolpath's own copy is all there is, for the material it names.
+        return if made_for.trim().is_empty() || material.is_named(&made_for) {
+            CuttingFit::Own
+        } else if material.like.iter().any(|n| same_name(n, &made_for)) {
+            CuttingFit::Like(made_for)
+        } else {
+            CuttingFit::Missing
+        };
+    };
+    let (c, fit) = lt.cutting_for(material, machine);
+    let (already, now) = match &fit {
+        CuttingFit::Missing => return fit,
+        CuttingFit::Own => (material.is_named(&made_for), material.name()),
+        CuttingFit::Like(like) => (same_name(like, &made_for), like.as_str()),
+    };
+    if !already {
+        tool.feed = c.feed;
+        tool.plunge_feed = c.plunge_feed;
+        tool.rpm = c.rpm;
+        if tool.kind == ToolKind::Laser {
+            tool.power_pct = c.power_pct;
+        }
+        tool.material = Some(now.to_string());
     }
-    tool.material = Some(material.to_string());
-    true
+    fit
 }
 
 #[cfg(test)]
@@ -808,7 +898,10 @@ mod tests {
         let thread = lib.find("4 mm thread mill", "My router").unwrap();
         let eighth = lib.find("1/8 in end mill", "My router").unwrap();
         for m in &lib.materials {
-            assert!(thread.cutting_for(m, "My router").feed < eighth.cutting_for(m, "My router").feed / 3.0, "{m}");
+            assert!(
+                thread.cutting_for(&CutMaterial::named(m), "My router").0.feed < eighth.cutting_for(&CutMaterial::named(m), "My router").0.feed / 3.0,
+                "{m}"
+            );
         }
     }
 
@@ -847,8 +940,8 @@ mod tests {
         assert_eq!(lib.find(&format!("T{n}"), "My router").unwrap().id, t.id);
         assert!(lib.find("T999", "My router").is_none());
         // Cutting data follows the material, falling back to the first.
-        let hard = t.tool_for("Hardwood", "My router");
-        let soft = t.tool_for("softwood", "Other machine");
+        let hard = t.tool_for(&CutMaterial::named("Hardwood"), "My router");
+        let soft = t.tool_for(&CutMaterial::named("softwood"), "Other machine");
         assert!(hard.feed < soft.feed, "{} {}", hard.feed, soft.feed);
         assert_eq!(hard.number, Some(n));
         assert_eq!(hard.name(), "1/4 in end mill");
@@ -936,7 +1029,7 @@ mod tests {
     #[test]
     fn the_starter_set_has_its_own_speeds_per_tool_and_material() {
         let lib = starter();
-        let row = |tool: &str, material: &str| lib.find(tool, "My router").unwrap().cutting_for(material, "My router");
+        let row = |tool: &str, material: &str| lib.find(tool, "My router").unwrap().cutting_for(&CutMaterial::named(material), "My router").0;
         // Drills run at a spindle's lowest speed, not a router's 18,000 rpm.
         assert_eq!(row("3 mm drill", "Hardwood").rpm, 8000.0);
         assert_eq!(row("6 mm drill", "MDF").plunge_feed, 1220.0);
@@ -962,28 +1055,28 @@ mod tests {
             .map(|(_, t)| t)
             .find(|t| t.cutting.iter().any(|c| c.material == "MDF") && t.cutting.iter().any(|c| c.material == "Hardwood"))
             .unwrap();
-        let made = lt.tool_for("MDF", &machine);
+        let made = lt.tool_for(&CutMaterial::named("MDF"), &machine);
         assert_eq!(made.material.as_deref(), Some("MDF"));
-        let hard = lt.cutting_for("Hardwood", &machine);
+        let hard = lt.cutting_for(&CutMaterial::named("Hardwood"), &machine).0;
         let setup = |m: &str| Setup { material_name: Some(m.into()), library: Some("shop".into()), ..Setup::default() };
 
         // Another material: its feeds, plunge and speed; the shape stays.
         let mut t = made.clone();
-        assert!(feeds_for_job(&mut t, &lib, &setup("hardwood")));
+        assert_eq!(feeds_for_job(&mut t, &lib, &setup("hardwood")), CuttingFit::Own);
         assert_eq!((t.feed, t.plunge_feed, t.rpm), (hard.feed, hard.plunge_feed, hard.rpm));
         assert_eq!((t.pass_depth, t.diameter), (made.pass_depth, made.diameter));
-        assert_eq!(t.material.as_deref(), Some("Hardwood"));
+        assert_eq!(t.material.as_deref(), Some("hardwood"));
 
         // The same material: the toolpath's own values, edits and all.
         let mut edited = made.clone();
         edited.feed = 1234.0;
-        assert!(!feeds_for_job(&mut edited, &lib, &setup("mdf")));
+        assert_eq!(feeds_for_job(&mut edited, &lib, &setup("mdf")), CuttingFit::Own);
         assert_eq!(edited.feed, 1234.0);
 
         // A tool not from the database, or from before tools recorded their material, is left alone.
         let mut own = made.clone();
         own.material = None;
-        assert!(!feeds_for_job(&mut own, &lib, &setup("Hardwood")));
+        assert_eq!(feeds_for_job(&mut own, &lib, &setup("Hardwood")), CuttingFit::Own);
         assert_eq!(own.feed, made.feed);
 
         // The same rule from the design's copy of its tools (the export's, which has no library
@@ -991,11 +1084,57 @@ mod tests {
         let snapshot = ToolSnapshot { library: Some("shop".into()), tools: vec![lt.clone()] };
         let machine_setup = |m: &str| Setup { machine_name: Some(machine.clone()), ..setup(m) };
         let mut t = made.clone();
-        assert!(snapshot.feeds_for_job(&mut t, &machine_setup("Hardwood")));
+        assert_eq!(snapshot.feeds_for_job(&mut t, &machine_setup("Hardwood")), CuttingFit::Own);
         assert_eq!((t.feed, t.plunge_feed, t.rpm), (hard.feed, hard.plunge_feed, hard.rpm));
         let mut same = made.clone();
-        assert!(!snapshot.feeds_for_job(&mut same, &machine_setup("MDF")));
+        assert_eq!(snapshot.feeds_for_job(&mut same, &machine_setup("MDF")), CuttingFit::Own);
         assert_eq!(same, made);
+    }
+
+    /// The lookup never lands on an unrelated material: the material's own data under any of its
+    /// names, then the one it cuts like, then data that names none, then missing.
+    #[test]
+    fn cutting_data_is_never_an_unrelated_materials() {
+        let entry = |material: &str, feed: f64| Cutting { material: material.into(), machine: "M".into(), feed, ..Cutting::default() };
+        let tool = |cutting: Vec<Cutting>| LibTool { id: "t".into(), name: "Bit".into(), cutting, ..LibTool::default() };
+        let setup = |name: &str| Setup {
+            material_name: Some(name.into()),
+            machine_name: Some("M".into()),
+            material: crate::starter_materials().for_job(name),
+            ..Setup::default()
+        };
+        let feed_of = |t: &LibTool, m: &str| {
+            let (c, fit) = t.cutting_for(&setup(m).cut_material(), "M");
+            (c.feed, fit)
+        };
+        let like = CuttingFit::Like("Hardwood".into());
+
+        let t = tool(vec![entry("Softwood", 3000.0), entry("Hardwood", 2000.0), entry("Cast acrylic", 1500.0)]);
+        assert_eq!(feed_of(&t, "Plexiglass"), (1500.0, CuttingFit::Own), "another of its names");
+        assert_eq!(feed_of(&t, "Baltic birch plywood"), (2000.0, like.clone()));
+        assert_eq!(feed_of(&t, "Unobtainium").1, CuttingFit::Missing);
+        assert_eq!(feed_of(&t, "").0, 3000.0, "a job that names no material takes the first");
+        assert_eq!(tool(Vec::new()).cutting_for(&CutMaterial::named("MDF"), "M").1, CuttingFit::Missing);
+        assert_eq!(feed_of(&tool(vec![entry("", 900.0)]), "Unobtainium"), (900.0, CuttingFit::Own), "data that names no material");
+
+        // A toolpath's tool says whose data it carries, and the export reads the same fits.
+        let snap = ToolSnapshot { library: None, tools: vec![t.clone()] };
+        let mut made = t.tool_for(&setup("Unobtainium").cut_material(), "M");
+        assert_eq!(made.material.as_deref(), Some("Softwood"));
+        let before = made.clone();
+        assert_eq!(snap.feeds_for_job(&mut made, &setup("Unobtainium")), CuttingFit::Missing);
+        assert_eq!(made, before, "a refused tool is left as it is");
+        assert_eq!(snap.feeds_for_job(&mut made, &setup("Baltic birch plywood")), like);
+        assert_eq!((made.feed, made.material.as_deref()), (2000.0, Some("Hardwood")));
+        // Files from before recorded the job's material beside the first entry's feeds.
+        let mut old = Tool { material: Some("Unobtainium".into()), ..before.clone() };
+        assert_eq!(snap.feeds_for_job(&mut old, &setup("Unobtainium")), CuttingFit::Missing);
+
+        // The tool gone from the design: its copy is only good for the material it names.
+        let gone = ToolSnapshot::default();
+        assert_eq!(gone.feeds_for_job(&mut made, &setup("Hardwood")), CuttingFit::Own);
+        assert_eq!(gone.feeds_for_job(&mut made, &setup("Baltic birch plywood")), like);
+        assert_eq!(gone.feeds_for_job(&mut made, &setup("Aluminium")), CuttingFit::Missing);
     }
 
     /// The design's copy of its tools round-trips through the document data, and finds a tool
@@ -1039,7 +1178,7 @@ mod tests {
         lib.check().unwrap();
         let t = lib.find("diode", "My router").unwrap();
         assert_eq!(t.geometry.kind, ToolKind::Laser);
-        let tool = t.tool_for("MDF", "My router");
+        let tool = t.tool_for(&CutMaterial::named("MDF"), "My router");
         assert!(tool.is_laser());
         assert_eq!((tool.feed, tool.power_pct, tool.passes), (240.0, 100.0, 3));
     }

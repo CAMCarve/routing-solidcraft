@@ -451,10 +451,26 @@ pub struct ToolpathEntry {
     pub state: RoutingToolpathState,
     /// For `needs_attention`: which source is not found, or could not be measured.
     pub why: Option<String>,
+    /// Whether its tools have cutting data for the job's material.
+    pub cutting_data: RoutingCuttingData,
+    /// For `cuts_like` and `missing`: which tool, and what it lacks.
+    pub cutting_note: Option<String>,
     /// Off: the export leaves the toolpath out (`routing.toolpath.enable`).
     pub enabled: bool,
     /// The face of the material it cuts: 1, or 2 on a double-sided job.
     pub material_side: u8,
+}
+
+/// How a toolpath's tools' cutting data fits the job's material.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingCuttingData {
+    /// The material's own, or data that names no material; also when the job names none.
+    Own,
+    /// The data of the material it cuts like.
+    CutsLike,
+    /// None for this material: `routing.export_gcode` refuses the toolpath.
+    Missing,
 }
 
 /// The result of `routing.list`: the design's toolpaths, in cutting order, and its tools.

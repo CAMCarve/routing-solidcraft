@@ -576,6 +576,15 @@ pub struct Setup {
 }
 
 impl Setup {
+    /// The job's material as cutting data is looked up for it: its names, and those of the one it
+    /// cuts like. The database's entry counts only while it is the named material's.
+    pub fn cut_material(&self) -> crate::CutMaterial {
+        let name = self.material_name.as_deref().unwrap_or_default();
+        match self.material.as_ref().filter(|m| m.material.is_named(name)) {
+            Some(m) => crate::CutMaterial::of(name, m),
+            None => crate::CutMaterial::named(name),
+        }
+    }
     /// The laser's settings, or the defaults (the xTool D1 Pro's) before any are saved.
     pub fn laser_or_default(&self) -> crate::laser::LaserSetup {
         self.laser.unwrap_or_default()

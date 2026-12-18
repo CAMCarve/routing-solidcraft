@@ -22,7 +22,8 @@ use crate::routing_shared::{chip, fit};
 use crate::ui_kit;
 use crate::ui_kit::BackingTooltipExt as _;
 use solidcraft_engine::Sel;
-use solidcraft_engine::feature_routing::{Kind, Op, Setup, Tool, ToolSnapshot};
+use solidcraft_engine::doc::routing::RoutingJob;
+use solidcraft_engine::feature_routing::{CuttingFit, Kind, Op, Setup, Tool, ToolSnapshot, ToolpathDef};
 use solidcraft_theme::Tokens;
 
 /// The panel's title: the `routing.list` command's own name, so the toolbar's Toolpaths button and
@@ -131,12 +132,7 @@ impl Gate {
             .iter()
             .filter(|tp| statuses.iter().find(|s| s.id == tp.id.0).is_none_or(|s| matches!(s.state, RowStatus::Stale | RowStatus::NeverComputed)))
             .count();
-        let attention = routing
-            .job
-            .toolpaths
-            .iter()
-            .filter(|tp| statuses.iter().find(|s| s.id == tp.id.0).is_some_and(|s| matches!(s.state, RowStatus::NeedsAttention)))
-            .count();
+        let attention = routing.job.toolpaths.iter().filter(|tp| needs_attention(&statuses, routing, tp)).count();
         Self {
             ids,
             stale,
@@ -588,11 +584,16 @@ fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total:
         } else if let Some(why) = &row.why {
             why.clone()
         } else {
-            format!("{} · {}", crate::browser::toolpath_word(row.state), row.tool)
+            let state = crate::browser::toolpath_word(row.state);
+            match &row.cutting {
+                Some(none) if row.no_cutting => none.clone(),
+                Some(like) => format!("{state} · {} · {like}", row.tool),
+                None => format!("{state} · {}", row.tool),
+            }
         };
         let ink2 = if picked {
             t.selected_ink
-        } else if row.enabled && row.why.is_some() {
+        } else if row.enabled && (row.why.is_some() || row.no_cutting) {
             t.warning
         } else {
             t.form_dim
@@ -732,7 +733,31 @@ struct RowData {
     estimate: Option<f64>,
     state: RowStatus,
     why: Option<String>,
+    /// What the row says about its tools' cutting data for the job's material, when it is not the
+    /// material's own.
+    cutting: Option<String>,
+    /// A tool has no cutting data for the material: the export refuses the toolpath.
+    no_cutting: bool,
     enabled: bool,
+}
+
+/// Whether the toolpath's row asks for attention: its sources do, or a tool has no cutting data.
+fn needs_attention(statuses: &[crate::routing_overlay::ToolpathStatus], routing: &RoutingJob, tp: &ToolpathDef) -> bool {
+    statuses.iter().any(|s| s.id == tp.id.0 && matches!(s.state, RowStatus::NeedsAttention)) || cutting_note(routing, tp).1
+}
+
+/// What a toolpath's row says about its tools' cutting data, and whether a tool has none.
+fn cutting_note(routing: &RoutingJob, tp: &ToolpathDef) -> (Option<String>, bool) {
+    let material = routing.setup.material_name.as_deref().unwrap_or_default();
+    let mut like = None;
+    for tool in tp.kind.tools() {
+        match routing.tools.feeds_for_job(&mut tool.clone(), &routing.setup) {
+            CuttingFit::Own => {}
+            CuttingFit::Missing => return (Some(tr!("routing_panel.no_cutting_for", material = material, tool = &tool.name())), true),
+            CuttingFit::Like(other) => like = Some(tr!("routing_tools_panel.cuts_like", material = material, like = &other)),
+        }
+    }
+    (like, false)
 }
 
 fn rows_of(app: &SolveApp, estimates: &[(u64, Option<f64>)], find: &str, filter: usize) -> Vec<RowData> {
@@ -745,10 +770,13 @@ fn rows_of(app: &SolveApp, estimates: &[(u64, Option<f64>)], find: &str, filter:
         .iter()
         .enumerate()
         .filter(|(_, tp)| find.is_empty() || tp.name.to_lowercase().contains(&find))
-        .filter(|(_, tp)| filter != 1 || statuses.iter().find(|s| s.id == tp.id.0).is_some_and(|s| matches!(s.state, RowStatus::NeedsAttention)))
+        .filter(|(_, tp)| filter != 1 || needs_attention(&statuses, routing, tp))
         .map(|(pos, tp)| {
             let status = statuses.iter().find(|s| s.id == tp.id.0);
+            let (cutting, no_cutting) = cutting_note(routing, tp);
             RowData {
+                cutting,
+                no_cutting,
                 id: tp.id.0,
                 pos,
                 name: tp.name.clone(),
