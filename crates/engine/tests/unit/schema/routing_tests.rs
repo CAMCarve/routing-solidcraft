@@ -115,7 +115,10 @@ fn valid_results_conform_to_output_schema() {
     let schema = output_schema_for::<ToolResult>();
     let schema = schema.as_value();
     for (id, p) in [
-        ("routing.tool.add", json!({"name": "6 mm end mill", "diameter": 6.0, "feed": 1200.0})),
+        (
+            "routing.tool.add",
+            json!({"name": "6 mm end mill", "diameter": 6.0, "pass_depth": 1.5, "feed": 1200.0, "plunge_feed": 300.0, "rpm": 18000.0}),
+        ),
         ("routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1})),
         ("routing.tool.edit", json!({"tool": "6 mm end mill", "rpm": 16000.0, "units": "in"})),
         ("routing.tool.copy", json!({"tool": "6 mm end mill"})),

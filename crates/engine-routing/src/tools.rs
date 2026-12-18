@@ -344,13 +344,15 @@ pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
     let mut t = LibTool {
         id: tools.fresh_id(&name),
         name,
-        cutting: vec![Cutting { material: pair.material.clone().unwrap_or_default(), machine: machine.clone(), ..Cutting::default() }],
+        // None until the call gives some: defaults here would read as the material's own data, and
+        // an export would cut with them (CAMCarve/routing#34).
+        cutting: Vec::new(),
         numbers: vec![Number { machine: machine.clone(), number: next_number(&tools, &machine, ADD)? }],
         ..LibTool::default()
     };
     apply_fields(&mut t, p, &tools, &pair, ADD)?;
-    // A laser cuts with power: a new laser tool starts at full power in one pass, as a cutter
-    // starts with the default feeds, unless the call gave its own.
+    // A laser cuts with power: data given for a new laser without its power or passes is full
+    // power in one pass.
     if t.geometry.kind == ToolKind::Laser {
         for c in &mut t.cutting {
             if c.power_pct == 0.0 {

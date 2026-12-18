@@ -507,9 +507,9 @@ pub enum RoutingToolKind {
 }
 
 /// Parameters for `routing.tool.add`: a new tool in the design's tools, every field optional. The
-/// sizes are the tool's; the cutting data (`pass_depth` to `air_assist`) is for the job's material
-/// and machine; `number` is the tool's number on the job's machine. A field the command does not
-/// know is refused.
+/// sizes are the tool's; the cutting data (`pass_depth` to `air_assist`) is for `material`, else the
+/// job's, on the job's machine, and a tool given none has none; `number` is the tool's number on the
+/// job's machine. A field the command does not know is refused.
 #[derive(Debug, Deserialize, JsonSchema, Default)]
 #[schemars(deny_unknown_fields)]
 pub struct ToolAddParams {
@@ -563,28 +563,28 @@ pub struct ToolAddParams {
     /// The material whose cutting data the call gives, by any of its names (default: the job's).
     #[serde(default)]
     pub material: Option<String>,
-    /// Deepest cut per pass for the job's material and machine (mm, more than 0).
+    /// Deepest cut per pass for the material on the job's machine (mm, more than 0).
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub pass_depth: Option<f64>,
-    /// Stepover for the job's material and machine: a fraction of the diameter, 0.05 to
+    /// Stepover for the material on the job's machine: a fraction of the diameter, 0.05 to
     /// 0.95.
     #[serde(default)]
     #[schemars(schema_with = "optional_tool_stepover_schema")]
     pub stepover: Option<f64>,
-    /// Spindle speed for the job's material and machine (rpm, more than 0).
+    /// Spindle speed for the material on the job's machine (rpm, more than 0).
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_rate_schema")]
     pub rpm: Option<f64>,
-    /// Feed rate for the job's material and machine (mm/min, more than 0); a laser's speed.
+    /// Feed rate for the material on the job's machine (mm/min, more than 0); a laser's speed.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_rate_schema")]
     pub feed: Option<f64>,
-    /// Plunge rate for the job's material and machine (mm/min, more than 0).
+    /// Plunge rate for the material on the job's machine (mm/min, more than 0).
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_rate_schema")]
     pub plunge_feed: Option<f64>,
-    /// Laser: power for the job's material and machine (% of full, more than 0, at most 100).
+    /// Laser: power for the material on the job's machine (% of full, more than 0, at most 100).
     #[serde(default)]
     #[schemars(schema_with = "optional_percent_schema")]
     pub power_pct: Option<f64>,
@@ -656,28 +656,28 @@ pub struct ToolEditParams {
     /// The material whose cutting data the call gives, by any of its names (default: the job's).
     #[serde(default)]
     pub material: Option<String>,
-    /// Deepest cut per pass for the job's material and machine (mm, more than 0).
+    /// Deepest cut per pass for the material on the job's machine (mm, more than 0).
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub pass_depth: Option<f64>,
-    /// Stepover for the job's material and machine: a fraction of the diameter, 0.05 to
+    /// Stepover for the material on the job's machine: a fraction of the diameter, 0.05 to
     /// 0.95.
     #[serde(default)]
     #[schemars(schema_with = "optional_tool_stepover_schema")]
     pub stepover: Option<f64>,
-    /// Spindle speed for the job's material and machine (rpm, more than 0).
+    /// Spindle speed for the material on the job's machine (rpm, more than 0).
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_rate_schema")]
     pub rpm: Option<f64>,
-    /// Feed rate for the job's material and machine (mm/min, more than 0); a laser's speed.
+    /// Feed rate for the material on the job's machine (mm/min, more than 0); a laser's speed.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_rate_schema")]
     pub feed: Option<f64>,
-    /// Plunge rate for the job's material and machine (mm/min, more than 0).
+    /// Plunge rate for the material on the job's machine (mm/min, more than 0).
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_rate_schema")]
     pub plunge_feed: Option<f64>,
-    /// Laser: power for the job's material and machine (% of full, more than 0, at most 100).
+    /// Laser: power for the material on the job's machine (% of full, more than 0, at most 100).
     #[serde(default)]
     #[schemars(schema_with = "optional_percent_schema")]
     pub power_pct: Option<f64>,
