@@ -7,7 +7,7 @@ use crate::scenario::Harness;
 
 /// The database is one file per user, so the tests that change it take turns. Each makes and
 /// removes materials of its own and leaves the rest alone.
-static DATABASE: Mutex<()> = Mutex::new(());
+pub(crate) static DATABASE: Mutex<()> = Mutex::new(());
 
 /// The panel open in a design whose job is in MDF and whose one tool has cutting data for it;
 /// `None` where the system has no data folder.

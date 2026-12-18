@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use crate::SolveApp;
-use crate::routing_shared::{Row, RowEvents, chip, group_header, two_line_row};
+use crate::routing_shared::{Row, RowEvents, chip, group_header, menu_row, two_line_row};
 use crate::ui_kit;
 use solidcraft_engine::feature_routing::{CutMaterial, CuttingFit, JobUnits, LibTool, ToolKind};
 use solidcraft_theme::Tokens;
@@ -481,12 +481,15 @@ fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel, gate: &Gat
             if let Some(a) = library_menu(ui, gate) {
                 *action = Some(a);
             }
-            chip(ui, "routing-tools:chip:machine", gate.machine.as_deref().unwrap_or(""), tr!("routing.setup.machine_name"), || {
-                app.start("routing.machine_setup")
-            });
-            chip(ui, "routing-tools:chip:material", gate.material.as_deref().unwrap_or(""), tr!("routing.setup.material_name"), || {
-                app.start("routing.job_setup")
-            });
+            if chip(ui, "routing-tools:chip:machine", gate.machine.as_deref().unwrap_or(""), tr!("routing.setup.machine_name")).clicked() {
+                app.start("routing.machine_setup");
+            }
+            let material = gate.material.as_deref().unwrap_or("");
+            if let Some(pick) = crate::routing_material_pick::material_chip(ui, "routing-tools:chip:material", app, material)
+                && let Err(e) = crate::routing_material_pick::act(app, pick)
+            {
+                refuse(d, app, e);
+            }
             ui.label(egui::RichText::new(tr!("routing_tools_panel.job")).color(t.form_dim));
         });
     });
@@ -559,7 +562,7 @@ fn library_menu(ui: &mut egui::Ui, gate: &Gate) -> Option<Action> {
         ui.set_min_width(240.0);
         let mut row = |ui: &mut egui::Ui, handle: &str, action: Action, label: String| {
             let (enabled, why) = can(action, gate);
-            if menu_row(ui, handle, &label, why.as_deref().filter(|_| !enabled), enabled) {
+            if menu_row(ui, &format!("routing-tools:lib:{handle}"), &label, why.as_deref().filter(|_| !enabled), enabled) {
                 chosen = Some(action);
             }
         };
@@ -574,33 +577,6 @@ fn library_menu(ui: &mut egui::Ui, gate: &Gate) -> Option<Action> {
         row(ui, "save", Action::LibSave, label);
     });
     chosen
-}
-
-/// One row of the Library menu: the action's label at the left, and the reason it is off beside
-/// it when it is off. True when the row was clicked and can act.
-fn menu_row(ui: &mut egui::Ui, handle: &str, label: &str, why: Option<&str>, enabled: bool) -> bool {
-    let t = Tokens::get();
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), t.control_height), egui::Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label.to_string()));
-    if enabled && response.clicked() {
-        response.request_focus();
-        return true;
-    }
-    if enabled && response.hovered() {
-        ui.painter().rect_filled(rect, t.control_radius, t.hover);
-    }
-    let ink = if enabled { t.form_ink } else { t.form_dim };
-    let galley = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(t.font_label), ink);
-    // The label at the row's left and its reason at the right, both on the row's middle.
-    let at = egui::Align2::LEFT_CENTER.anchor_size(rect.left_center() + egui::vec2(t.space_8, 0.0), galley.size()).min;
-    ui.painter().galley(at, galley, ink);
-    if let Some(why) = why {
-        let g = ui.painter().layout_no_wrap(why.to_string(), egui::FontId::proportional(t.font_small), t.form_dim);
-        let at = egui::Align2::RIGHT_CENTER.anchor_size(rect.right_center() - egui::vec2(t.space_8, 0.0), g.size()).min;
-        ui.painter().galley(at, g, t.form_dim);
-    }
-    solidcraft_ui_registry::publish_target(&format!("routing-tools:lib:{handle}"), rect);
-    false
 }
 
 /// One row's data, collected before the rows are drawn so the design's borrow does not outlive the

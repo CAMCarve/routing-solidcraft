@@ -66,6 +66,7 @@ fn schemas_and_the_key_check_agree() {
         "flute_length",
         "flutes",
         "kind",
+        "material",
         "name",
         "notes",
         "number",

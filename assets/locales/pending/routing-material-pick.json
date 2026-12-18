@@ -1,0 +1,56 @@
+{
+  "en": {
+    "routing_material_pick.manage": "Manage materials…",
+    "routing_material_pick.none": "No material",
+    "routing_material_pick.not_in_database": "{name} — not in database",
+    "routing_material_pick.unknown": "This material is not in the database.",
+    "routing_tool.air_assist": "Air assist",
+    "routing_tool.passes": "Passes",
+    "routing_tool.power": "Power"
+  },
+  "ar": {
+    "routing_material_pick.manage": "إدارة الخامات…",
+    "routing_material_pick.none": "بلا خامة",
+    "routing_material_pick.not_in_database": "{name} — ليست في قاعدة البيانات",
+    "routing_material_pick.unknown": "هذه الخامة ليست في قاعدة البيانات.",
+    "routing_tool.air_assist": "مساعدة الهواء",
+    "routing_tool.passes": "التمريرات",
+    "routing_tool.power": "الطاقة"
+  },
+  "he": {
+    "routing_material_pick.manage": "ניהול חומרים…",
+    "routing_material_pick.none": "ללא חומר",
+    "routing_material_pick.not_in_database": "{name} — לא במסד הנתונים",
+    "routing_material_pick.unknown": "חומר זה אינו במסד הנתונים.",
+    "routing_tool.air_assist": "סיוע אוויר",
+    "routing_tool.passes": "מעברים",
+    "routing_tool.power": "הספק"
+  },
+  "ja": {
+    "routing_material_pick.manage": "材料を管理…",
+    "routing_material_pick.none": "材料なし",
+    "routing_material_pick.not_in_database": "{name} — データベースにありません",
+    "routing_material_pick.unknown": "この材料はデータベースにありません。",
+    "routing_tool.air_assist": "エアアシスト",
+    "routing_tool.passes": "パス数",
+    "routing_tool.power": "出力"
+  },
+  "vi": {
+    "routing_material_pick.manage": "Quản lý vật liệu…",
+    "routing_material_pick.none": "Không có vật liệu",
+    "routing_material_pick.not_in_database": "{name} — không có trong cơ sở dữ liệu",
+    "routing_material_pick.unknown": "Vật liệu này không có trong cơ sở dữ liệu.",
+    "routing_tool.air_assist": "Hỗ trợ khí",
+    "routing_tool.passes": "Số lượt cắt",
+    "routing_tool.power": "Công suất"
+  },
+  "zh": {
+    "routing_material_pick.manage": "管理材料…",
+    "routing_material_pick.none": "无材料",
+    "routing_material_pick.not_in_database": "{name} — 不在数据库中",
+    "routing_material_pick.unknown": "此材料不在数据库中。",
+    "routing_tool.air_assist": "气流辅助",
+    "routing_tool.passes": "走刀次数",
+    "routing_tool.power": "功率"
+  }
+}

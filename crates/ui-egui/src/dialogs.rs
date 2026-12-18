@@ -9476,6 +9476,12 @@ pub(crate) fn run_dialog(app: &mut SolveApp, d: &Dialog) -> Result<(), String> {
     if let Kind::RoutingExport(f) = &d.kind {
         return crate::dialogs_routing_export::run(app, f);
     }
+    if let Kind::RoutingToolEdit(s) = &d.kind {
+        // One command for each material whose cutting data was changed: all of them or none.
+        let commands = crate::dialogs_routing_tool::commands(s)?;
+        let steps: Vec<(&str, Value)> = commands.iter().map(|(id, p)| (id.as_str(), p.clone())).collect();
+        return app.run_as_one(&steps);
+    }
     if let Kind::InsertDesign(f) = &d.kind {
         return crate::dialogs_insert_design::run(app, f);
     }

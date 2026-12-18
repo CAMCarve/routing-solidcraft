@@ -894,6 +894,38 @@ fn import_copies_a_library_file_into_the_folder_once() {
 }
 
 /// The names in a material command's reply, in order.
+/// `material` writes another material's data than the job's, on the job's machine, under any of its
+/// names; its first data is given whole, as the job's is.
+#[test]
+fn a_tools_data_is_written_for_the_material_the_call_names() {
+    let mut s = crate::session();
+    run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "material_name": "MDF"}));
+    run(&mut s, "routing.machine_setup", json!({"machine_name": "Shop"}));
+    run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 6.0, "feed": 1500.0}));
+    let whole = json!({"tool": "Bit", "material": "Aluminum", "feed": 400.0, "plunge_feed": 100.0, "rpm": 18000.0, "pass_depth": 0.5});
+    let r = run(&mut s, "routing.tool.edit", whole);
+    let cutting = &r["tools"][0]["cutting"];
+    assert_eq!(cutting.as_array().unwrap().len(), 2, "{cutting}");
+    assert_eq!((&cutting[0]["feed"], &cutting[1]["feed"]), (&json!(1500.0), &json!(400.0)), "the job's data stays");
+    assert_eq!((&cutting[1]["material"], &cutting[1]["machine"]), (&json!("Aluminum"), &json!("Shop")));
+    // Another of its names finds the same entry.
+    let r = run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "material": "aluminium", "feed": 450.0}));
+    assert_eq!((r["tools"][0]["cutting"].as_array().unwrap().len(), &r["tools"][0]["cutting"][1]["feed"]), (2, &json!(450.0)));
+    assert_eq!(s.doc.routing.as_ref().unwrap().setup.material_name.as_deref(), Some("MDF"), "the job's material stays");
+
+    let before = s.doc.to_json();
+    for p in [
+        json!({"tool": "Bit", "material": "ABS", "feed": 400.0}),
+        json!({"tool": "Bit", "material": " ", "feed": 400.0}),
+        json!({"tool": "Bit", "material": "ABS"}),
+    ] {
+        assert!(s.execute("routing.tool.edit", &p).is_err(), "{p}");
+    }
+    assert_eq!(s.doc.to_json(), before);
+    let r = run(&mut s, "routing.tool.add", json!({"name": "Foam bit", "material": "XPS foam", "feed": 2500.0}));
+    assert_eq!(r["tools"][1]["cutting"][0]["material"], "XPS foam");
+}
+
 fn material_names(r: &Value) -> Vec<String> {
     r["materials"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap().to_string()).collect()
 }
