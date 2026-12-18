@@ -11,7 +11,9 @@
 //! snapshot of the design: the design's `Arc` and the model's, so an edit made meanwhile never
 //! reaches it. The worker checks a cancel flag before each toolpath; a cancelled or failed result
 //! is never adopted. `wait` runs the queue in place and adopts it in the same call (scripts and
-//! tests; the window never waits), as does a build with no threads (the browser).
+//! tests; the window never waits), as does a build with no threads (the browser). `missing` queues
+//! only the toolpaths that are up to date with no kept result: a design just opened has the
+//! fingerprints it was saved with and no moves, and computing them changes nothing in it.
 
 use std::sync::Arc;
 
@@ -30,13 +32,14 @@ use crate::{opt_bool, reject_unknown_fields, value_of};
 
 pub(crate) const REGENERATE: &str = "routing.toolpath.regenerate";
 pub(crate) const ADOPT: &str = "routing.toolpath.adopt";
-const KEYS: &[&str] = &["toolpath", "wait", "cancel"];
+const KEYS: &[&str] = &["toolpath", "wait", "cancel", "missing"];
 
 pub(crate) fn run_regenerate(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = REGENERATE;
     reject_unknown_fields(p, cmd, KEYS)?;
     let wait = opt_bool(p, "wait", cmd)?.unwrap_or(false);
     let cancel = opt_bool(p, "cancel", cmd)?.unwrap_or(false);
+    let missing = opt_bool(p, "missing", cmd)?.unwrap_or(false);
     let routing = s.doc.routing.clone().unwrap_or_default();
     // The toolpaths asked for, checked before anything changes.
     let asked: Vec<ToolpathDef> = match p.get("toolpath") {
@@ -78,6 +81,7 @@ pub(crate) fn run_regenerate(s: &mut Session, p: &Value) -> Result<Value> {
         let entry = |why: Option<String>| RegeneratedToolpath { id: tp.id.0, name: tp.name.clone(), why };
         match toolpath_state(&doc, &model, &setup, tp) {
             ToolpathState::NeedsAttention(why) => reply.skipped.push(entry(Some(why))),
+            ToolpathState::Stale | ToolpathState::NeverComputed if missing => {}
             state => {
                 let cut = doc.routing.as_ref().map_or_else(|| tp.clone(), |r| r.tools.for_job(tp, &setup));
                 let Ok(inputs) = fingerprint(&model, &doc.canvases, &setup, &cut) else {

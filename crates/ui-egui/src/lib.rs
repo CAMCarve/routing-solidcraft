@@ -1069,6 +1069,9 @@ pub struct SolveApp {
     /// A toolpath regeneration computing beside the window, tracked for its adoption
     /// ([`routing_tick`]).
     pub(crate) routing_regenerating: Option<routing_tick::Regenerating>,
+    /// The up-to-date toolpaths whose missing moves the window has computed or tried to, once each
+    /// ([`routing_tick`]).
+    pub(crate) routing_tried: routing_tick::Tried,
     /// A G-code export waiting on that regeneration to compute what it writes
     /// ([`dialogs_routing_export::resume`]).
     pub(crate) routing_export_pending: Option<dialogs_routing_export::Pending>,
@@ -1642,6 +1645,7 @@ impl SolveApp {
             verifying: None,
             thickness_measuring: None,
             routing_regenerating: None,
+            routing_tried: Default::default(),
             routing_export_pending: None,
             drawing_job: None,
             insert_read: None,

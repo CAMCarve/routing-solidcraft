@@ -9,11 +9,15 @@
 //! The job belongs to the engine session that started it. A tab switch stops this app tracking
 //! it — without cancelling: the other design's session adopts its own results when it is shown
 //! again, and this app picks the job up then, finished or not.
+//!
+//! A design just opened has its toolpaths' fingerprints and none of their moves, so its rows would
+//! say up to date with nothing drawn. The tick computes those moves the same way, without being
+//! asked; the design itself does not change.
 
 use std::sync::Arc;
 
 use serde_json::json;
-use solidcraft_engine::feature_routing::Regeneration;
+use solidcraft_engine::feature_routing::{Fingerprint, Regeneration};
 
 use crate::SolveApp;
 use crate::operations::Outcome;
@@ -26,6 +30,38 @@ pub struct Regenerating {
     pub(crate) serial: u64,
     /// The session it regenerates for: one in another tab is not this one's.
     session: u64,
+}
+
+/// The toolpaths [`compute_missing`] has asked for: the session, the toolpath and its inputs.
+pub(crate) type Tried = std::collections::HashSet<(u64, u64, Fingerprint)>;
+
+/// Computes, beside the window, the toolpaths that are up to date with no moves to draw. Each is
+/// asked for once for its inputs: one that fails, or whose row's X was pressed, is left to
+/// Regenerate. The browser build has no worker to compute on, so it leaves them all to Regenerate.
+fn compute_missing(app: &mut SolveApp) {
+    if cfg!(target_arch = "wasm32") || app.session.routing_paths.running().is_some() {
+        return;
+    }
+    let statuses = crate::routing_overlay::statuses(app);
+    if !statuses.iter().any(|s| s.missing) {
+        return;
+    }
+    let uid = app.session.uid;
+    let asked: Vec<_> = app
+        .session
+        .doc
+        .routing
+        .iter()
+        .flat_map(|r| &r.job.toolpaths)
+        .filter(|tp| statuses.iter().any(|s| s.id == tp.id.0 && s.missing))
+        .filter_map(|tp| Some((uid, tp.id.0, tp.inputs.clone()?)))
+        .collect();
+    let before = app.routing_tried.len();
+    app.routing_tried.extend(asked);
+    if app.routing_tried.len() > before {
+        // A refusal leaves the rows for Regenerate, whose own call says why.
+        let _ = app.session.execute("routing.toolpath.regenerate", &json!({ "missing": true }));
+    }
 }
 
 /// The operations-panel row's key for `m`.
@@ -60,6 +96,9 @@ pub fn tick(app: &mut SolveApp, ctx: &egui::Context) {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
             return;
         }
+    }
+    if app.routing_regenerating.is_none() {
+        compute_missing(app);
     }
     if app.routing_regenerating.is_none()
         && let Some(job) = app.session.routing_paths.running()
@@ -153,6 +192,58 @@ mod tests {
         assert_eq!(ended_as(&mut h, &key).as_deref(), Some("done"), "the row ended done");
         h.frames(1);
         assert!(h.app.routing_regenerating.is_none(), "nothing is tracked again");
+    }
+
+    /// A design opened from its file draws its toolpaths without being asked, and is not changed by
+    /// it: no undo step, nothing to save. Stopped, it is not tried again, and Regenerate All
+    /// offers it.
+    #[test]
+    fn an_opened_design_draws_its_toolpaths() {
+        for stop in [false, true] {
+            let mut h = Harness::new();
+            let id = routed(&mut h);
+            run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
+            let path = h.dir.join(format!("saved-{stop}.sc")).to_string_lossy().to_string();
+            run(&mut h, "file.save", json!({"path": path}));
+            h.app.session = solidcraft_engine::Session::default();
+            run(&mut h, "doc.open", json!({"path": path}));
+            assert!(
+                crate::routing_overlay::statuses(&h.app)[0].missing && crate::routing_overlay::drawn(&h.app).is_empty(),
+                "the bug: nothing drawn"
+            );
+            let doc = std::sync::Arc::clone(&h.app.session.doc);
+            h.frames(1);
+            if stop {
+                assert!(super::cancel(&mut h.app));
+            }
+            settle(&mut h);
+            h.frames(3);
+            assert_eq!(state_of(&h, id), Some(crate::routing_overlay::RowStatus::UpToDate));
+            assert!(h.app.routing_regenerating.is_none(), "tried once");
+            assert_eq!(crate::routing_overlay::drawn(&h.app).len(), usize::from(!stop));
+            assert_eq!(crate::routing_overlay::statuses(&h.app)[0].missing, stop);
+            assert!(std::sync::Arc::ptr_eq(&doc, &h.app.session.doc), "the design is not changed");
+            assert!(!h.app.session.is_dirty(), "nor has it anything to save");
+        }
+    }
+
+    /// Computing the missing moves after an undo leaves the redo there.
+    #[test]
+    fn drawing_after_an_undo_keeps_the_redo() {
+        let mut h = Harness::new();
+        let id = routed(&mut h);
+        run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
+        let path = h.dir.join("saved.sc").to_string_lossy().to_string();
+        run(&mut h, "file.save", json!({"path": path}));
+        h.app.session = solidcraft_engine::Session::default();
+        run(&mut h, "doc.open", json!({"path": path}));
+        run(&mut h, "routing.toolpath.profile", json!({"id": id, "depth": 5.0}));
+        run(&mut h, "edit.undo", json!({}));
+        h.frames(1);
+        settle(&mut h);
+        assert_eq!(crate::routing_overlay::drawn(&h.app).len(), 1, "drawn at the first depth");
+        run(&mut h, "edit.redo", json!({}));
+        assert_eq!(state_of(&h, id), Some(crate::routing_overlay::RowStatus::Stale), "the edit is back");
     }
 
     /// The row's X stops the regeneration at its next toolpath: nothing is adopted, the row ends

@@ -95,6 +95,9 @@ pub(crate) struct ToolpathStatus {
     pub state: RowStatus,
     /// Why it needs attention — a source not found or a measurement refused — for the row's tip.
     pub why: Option<String>,
+    /// Up to date, with no computed moves here to draw: a design just opened, until the tick has
+    /// computed them.
+    pub missing: bool,
 }
 
 /// What one design draws with one set of kept results, and what its rows say. Rebuilt when the
@@ -154,7 +157,8 @@ fn build(app: &SolveApp, hidden: &std::collections::HashSet<u64>, prev: Option<&
             ToolpathState::NeverComputed => (RowStatus::NeverComputed, None),
         };
         let state = if queued.contains(&tp.id) && !done.contains(&tp.id) { RowStatus::Computing } else { state };
-        statuses.push(ToolpathStatus { id: tp.id.0, state, why });
+        let missing = state == RowStatus::UpToDate && tp.inputs.as_ref().is_none_or(|inputs| app.session.routing_paths.get(tp.id, inputs).is_none());
+        statuses.push(ToolpathStatus { id: tp.id.0, state, why, missing });
         let Some(inputs) = &tp.inputs else { continue };
         let Some(ops) = app.session.routing_paths.get(tp.id, inputs) else { continue };
         let turn = turn_of(&routing.setup, tp);

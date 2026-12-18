@@ -355,7 +355,7 @@ pub static COMMANDS: &[CommandSpec] = &[
     .output(output_schema_for::<solidcraft_engine::schema::routing::RegenerateResult>)
     .params(
         "toolpath? (id or name; absent: all), wait? (default false: compute in the background), cancel? (stop the one \
-             under way) -> {queued, up_to_date, skipped, adopted, discarded, failed: [{id, name, why?}], running, cancelled}: first \
+             under way), missing? (only those up to date with no computed moves here, as in a design just opened) -> {queued, up_to_date, skipped, adopted, discarded, failed: [{id, name, why?}], running, cancelled}: first \
              adopts the finished regeneration (a result whose toolpath's inputs still match is kept and its fingerprint written, \
              one undo step; one from changed inputs is discarded), then computes the stale and never-computed toolpaths on a \
              snapshot of the design; skips those that need attention; with wait, computes in place and adopts in the same call",
