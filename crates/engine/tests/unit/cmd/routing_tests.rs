@@ -2672,6 +2672,29 @@ fn settle(s: &Session) {
     }
 }
 
+/// `missing` computes only what is up to date with no moves here, as in a design just opened: a
+/// stale toolpath is left alone, and the design does not change.
+#[test]
+fn regenerate_missing_computes_only_the_up_to_date() {
+    let (mut s, sketch) = routed_session();
+    let mut ids_made = Vec::new();
+    for depth in [6.0, 4.0] {
+        let made = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": depth}));
+        ids_made.push(made["toolpath"]["id"].as_u64().unwrap());
+    }
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    run(&mut s, "routing.toolpath.profile", json!({"id": ids_made[1], "depth": 5.0}));
+    // The design as a file would bring it: its fingerprints, and none of the moves.
+    let mut opened = Session::new((*s.doc).clone());
+    let before = std::sync::Arc::clone(&opened.doc);
+    let r = run(&mut opened, "routing.toolpath.regenerate", json!({"missing": true, "wait": true}));
+    assert_eq!((ids(&r, "queued"), ids(&r, "adopted")), (vec![ids_made[0]], vec![ids_made[0]]), "{r}");
+    assert!(std::sync::Arc::ptr_eq(&before, &opened.doc), "nothing is written");
+    assert_eq!(state_of(&mut opened, ids_made[1]), "stale");
+    let r = run(&mut opened, "routing.toolpath.regenerate", json!({"missing": true, "wait": true}));
+    assert!(ids(&r, "queued").is_empty(), "there is nothing more to compute: {r}");
+}
+
 #[test]
 fn regenerate_adopts_and_undo_finds_the_earlier_result_without_computing() {
     let (mut s, sketch) = routed_session();

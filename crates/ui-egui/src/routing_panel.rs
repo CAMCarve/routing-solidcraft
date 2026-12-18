@@ -111,7 +111,8 @@ enum Action {
 #[derive(Default)]
 struct Gate {
     ids: Vec<u64>,
-    /// The toolpaths a regeneration would compute: the stale and the never computed.
+    /// The toolpaths a regeneration would compute: the stale, the never computed, and those up to
+    /// date with no computed moves here (a design just opened, its computing stopped).
     stale: usize,
     /// The toolpaths whose source is lost or whose fingerprint refuses: they need attention.
     attention: usize,
@@ -130,7 +131,9 @@ impl Gate {
             .job
             .toolpaths
             .iter()
-            .filter(|tp| statuses.iter().find(|s| s.id == tp.id.0).is_none_or(|s| matches!(s.state, RowStatus::Stale | RowStatus::NeverComputed)))
+            .filter(|tp| {
+                statuses.iter().find(|s| s.id == tp.id.0).is_none_or(|s| s.missing || matches!(s.state, RowStatus::Stale | RowStatus::NeverComputed))
+            })
             .count();
         let attention = routing.job.toolpaths.iter().filter(|tp| needs_attention(&statuses, routing, tp)).count();
         Self {

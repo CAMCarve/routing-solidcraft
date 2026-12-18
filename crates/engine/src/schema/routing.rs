@@ -2058,6 +2058,10 @@ pub struct RegenerateParams {
     /// Stop the regeneration under way before its next toolpath; nothing it computed is adopted.
     #[serde(default)]
     pub cancel: Option<bool>,
+    /// Compute only the toolpaths that are up to date but have no computed moves here, as in a
+    /// design just opened: the design does not change. Absent: false.
+    #[serde(default)]
+    pub missing: Option<bool>,
 }
 
 fn optional_toolpath_key_schema(_: &mut SchemaGenerator) -> Schema {
