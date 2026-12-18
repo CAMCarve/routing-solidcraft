@@ -27,7 +27,8 @@ script can drive the same flow the tabs do.
 - [**Export G-code…**](../reference/commands.md#command-routing.export_gcode) (File › Export ›
   Export G-code…, or the Toolpaths panel's Export button) writes the ticked rows to a folder you
   pick: one file per toolpath, one per tool, or one for the whole job, each numbered after what it
-  holds.
+  holds. A tool with no cutting data for the job's material stops the export; one that uses the
+  data of a material it cuts like is named in the warnings.
 
 The scenario `crates/ui-egui/tests/scenarios/routing_profile_and_export.json` drives the whole
 loop headless — job, tool, sketch, profile, regenerate, export — and the routing skill

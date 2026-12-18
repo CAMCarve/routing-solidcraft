@@ -12,7 +12,9 @@
 //! reason.
 
 use serde_json::{Map, Value, json};
-use solidcraft_engine::feature_routing::{Cutting, Geometry, JobUnits, LibTool, MAX_STEPOVER, MIN_STEPOVER, ToolKind, ToolSnapshot};
+use solidcraft_engine::feature_routing::{
+    CutMaterial, Cutting, CuttingFit, Geometry, JobUnits, LibTool, MAX_STEPOVER, MIN_STEPOVER, ToolKind, ToolSnapshot,
+};
 
 use crate::SolveApp;
 use crate::dialogs::Kind;
@@ -60,20 +62,29 @@ pub struct EditTool {
     /// The cutting-data block's heading, built when the form opens: the material and machine the
     /// numbers apply to.
     pub cutting_label: String,
+    /// The cutting numbers the form opened with, when they are not the job material's own: OK
+    /// leaves them out until one changes, so saving another field never makes them the material's.
+    pub borrowed: Option<[f64; 5]>,
 }
 
 impl EditTool {
     /// The form on a design tool: its geometry, its notes, and the cutting data for the job's
     /// material and machine (the tool's own entry for them, fed through its fallbacks). A tool with
     /// no number on the job's machine opens on the next free one.
-    fn from_tool(tool: &LibTool, tools: &ToolSnapshot, material: &str, machine: &str, decimals: u8) -> Self {
-        let cutting = tool.cutting_for(material, machine);
+    fn from_tool(tool: &LibTool, tools: &ToolSnapshot, material: &CutMaterial, machine: &str, decimals: u8) -> Self {
+        let (cutting, fit) = tool.cutting_for(material, machine);
         let units = tool.units();
+        let cutting_label = match &fit {
+            CuttingFit::Own => cutting_heading(material.name(), machine),
+            CuttingFit::Like(like) => tr!("routing_tool.section_cutting_like", material = material.name(), like = like),
+            CuttingFit::Missing if cutting.material.is_empty() => tr!("routing_tool.section_cutting_none", material = material.name()),
+            CuttingFit::Missing => tr!("routing_tool.section_cutting_other", material = material.name(), other = &cutting.material),
+        };
         // The length fields hold millimetres and show the tool's own units (`BoundedLength`
         // converts for display, and `params` sends the millimetres on); the feeds are rates, so
         // they are held in the tool's own units and shown as typed. The figure's spec takes the
         // tool's units too — `rows` brings the lengths through the scale for it.
-        Self {
+        let mut form = Self {
             id: tool.id.clone(),
             name: tool.name.clone(),
             kind: tool.geometry.kind,
@@ -94,8 +105,15 @@ impl EditTool {
             pass_depth: cutting.pass_depth,
             stepover: cutting.stepover,
             creating: false,
-            cutting_label: cutting_heading(material, machine),
-        }
+            cutting_label,
+            borrowed: None,
+        };
+        form.borrowed = (fit != CuttingFit::Own).then(|| form.cutting_numbers());
+        form
+    }
+
+    fn cutting_numbers(&self) -> [f64; 5] {
+        [self.feed, self.plunge_feed, self.rpm, self.pass_depth, self.stepover]
     }
 
     /// The parameters OK sends: the tool and every field the form shows. The units are left out —
@@ -121,11 +139,13 @@ impl EditTool {
         p.insert("corner_radius".into(), json!(self.corner_radius));
         p.insert("tip_radius".into(), json!(self.tip_radius));
         p.insert("number".into(), json!(self.number));
-        p.insert("feed".into(), json!(self.feed * self.units.mm()));
-        p.insert("plunge_feed".into(), json!(self.plunge_feed * self.units.mm()));
-        p.insert("rpm".into(), json!(self.rpm));
-        p.insert("pass_depth".into(), json!(self.pass_depth));
-        p.insert("stepover".into(), json!(self.stepover));
+        if self.borrowed != Some(self.cutting_numbers()) {
+            p.insert("feed".into(), json!(self.feed * self.units.mm()));
+            p.insert("plunge_feed".into(), json!(self.plunge_feed * self.units.mm()));
+            p.insert("rpm".into(), json!(self.rpm));
+            p.insert("pass_depth".into(), json!(self.pass_depth));
+            p.insert("stepover".into(), json!(self.stepover));
+        }
         for (key, value) in &p {
             if value.as_f64().is_some_and(|v| !v.is_finite()) {
                 return Err(tr!("routing.setup.not_a_number", field = solidcraft_ui_text::tr_by_id(key_label(key))));
@@ -180,9 +200,8 @@ pub fn open_edit(app: &mut SolveApp, id: &str) -> bool {
     let Some(tool) = routing.tools.tools.iter().find(|t| t.id == id) else {
         return false;
     };
-    let material = routing.setup.material_name.clone().unwrap_or_default();
     let machine = routing.setup.machine_name.clone().unwrap_or_default();
-    let form = EditTool::from_tool(tool, &routing.tools, &material, &machine, app.preferences.length_decimals);
+    let form = EditTool::from_tool(tool, &routing.tools, &routing.setup.cut_material(), &machine, app.preferences.length_decimals);
     app.dialog = Some(crate::dialogs::Dialog::new(Kind::RoutingToolEdit(form), Vec::new()));
     true
 }
@@ -222,6 +241,7 @@ pub fn open_create(app: &mut SolveApp) -> bool {
         stepover: cutting.stepover,
         creating: true,
         cutting_label: cutting_heading(&material, &machine),
+        borrowed: None,
     };
     app.dialog = Some(crate::dialogs::Dialog::new(Kind::RoutingToolEdit(form), Vec::new()));
     true
@@ -407,6 +427,26 @@ mod tests {
             Some(Kind::RoutingToolEdit(s)) => s.clone(),
             _ => panic!("no Edit Tool form: {:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone())),
         }
+    }
+
+    /// A tool with no data for the job's material opens on another's numbers and says so; OK leaves
+    /// them out until one changes, so a rename never makes them the material's.
+    #[test]
+    fn another_materials_numbers_are_not_saved_as_the_jobs() {
+        let mut h = tooled();
+        h.app.session.execute("routing.job_setup", &json!({"material_name": "Unobtainium"})).unwrap();
+        let id = h.app.session.doc.routing.as_ref().unwrap().tools.tools[0].id.clone();
+        assert!(open_edit(&mut h.app, &id));
+        let mut s = form(&h);
+        assert_eq!(s.cutting_label, "Cutting data — none for Unobtainium yet; these are MDF's");
+        s.name = "Renamed".into();
+        let p = s.params().unwrap();
+        assert!(p.get("feed").is_none() && p.get("stepover").is_none(), "{p}");
+        h.app.session.execute("routing.tool.edit", &p).unwrap();
+        assert_eq!(tool_by_name(&mut h, "Renamed")["cutting"].as_array().unwrap().len(), 1);
+        s.feed += 1.0;
+        h.app.session.execute("routing.tool.edit", &s.params().unwrap()).unwrap();
+        assert_eq!(tool_by_name(&mut h, "Renamed")["cutting"][1]["material"], "Unobtainium");
     }
 
     fn tool_by_name(h: &mut Harness, name: &str) -> Value {
@@ -649,6 +689,7 @@ mod tests {
             stepover: 0.4,
             creating: false,
             cutting_label: String::new(),
+            borrowed: None,
         };
         let mut host = FigureCatcher::default();
         rows(&mut host, &mut s);

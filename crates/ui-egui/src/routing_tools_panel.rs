@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use crate::SolveApp;
 use crate::routing_shared::{chip, fit};
 use crate::ui_kit;
-use solidcraft_engine::feature_routing::{JobUnits, LibTool, ToolKind};
+use solidcraft_engine::feature_routing::{CutMaterial, CuttingFit, JobUnits, LibTool, ToolKind};
 use solidcraft_theme::Tokens;
 
 /// The panel's title: the `routing.library.list` command's own name, so the ribbon's Tool Libraries
@@ -667,7 +667,7 @@ struct RowData {
 fn rows_of(app: &SolveApp, find: &str) -> Vec<RowData> {
     let Some(routing) = app.session.doc.routing.as_ref() else { return Vec::new() };
     let machine = routing.setup.machine_name.clone().unwrap_or_default();
-    let material = routing.setup.material_name.clone().unwrap_or_default();
+    let material = routing.setup.cut_material();
     let find = find.to_lowercase();
     routing
         .tools
@@ -690,20 +690,18 @@ fn rows_of(app: &SolveApp, find: &str) -> Vec<RowData> {
         .collect()
 }
 
-/// The row's second line: the tool's cutting data for the job's material — its entry naming that
-/// material, in the tool's own units — or the hint that the tool has none for it.
-fn cutting_line(tool: &LibTool, units: JobUnits, material: &str, machine: &str) -> (String, bool) {
-    let has_entry = tool.cutting.iter().any(|c| c.material.eq_ignore_ascii_case(material));
-    if !has_entry {
-        let why = if material.is_empty() {
-            tr!("routing_tools_panel.no_cutting").to_string()
-        } else {
-            tr!("routing_tools_panel.no_cutting_for", material = material)
-        };
-        return (why, false);
+/// The row's second line: the tool's cutting data for the job's material, in the tool's own units,
+/// with a note when it is the data of the one it cuts like; or the hint that the tool has none.
+fn cutting_line(tool: &LibTool, units: JobUnits, material: &CutMaterial, machine: &str) -> (String, bool) {
+    let (cut, fit) = tool.cutting_for(material, machine);
+    if material.is_unnamed() && tool.cutting.iter().all(|c| !c.material.is_empty()) {
+        return (tr!("routing_tools_panel.no_cutting").to_string(), false);
     }
-    // The entry the Edit form would show: the material on the machine, else the material.
-    let cut = tool.cutting_for(material, machine);
+    let note = match &fit {
+        CuttingFit::Missing => return (tr!("routing_tools_panel.no_cutting_for", material = material.name()), false),
+        CuttingFit::Like(like) => tr!("routing_tools_panel.cuts_like", material = material.name(), like = like),
+        CuttingFit::Own => cut.material.clone(),
+    };
     let unit = unit_name(units);
     if tool.geometry.kind == ToolKind::Laser {
         let power = number(cut.power_pct);
@@ -712,12 +710,12 @@ fn cutting_line(tool: &LibTool, units: JobUnits, material: &str, machine: &str) 
         if cut.air_assist {
             line.push_str(&format!(" · {}", tr!("routing_tools_panel.air_assist")));
         }
-        return (line, true);
+        return (if fit == CuttingFit::Own { line } else { format!("{note} · {line}") }, true);
     }
     let (feed, rpm, pass, stepover) =
         (number(cut.feed / units.mm()), number(cut.rpm), number(cut.pass_depth / units.mm()), number(cut.stepover * 100.0));
     let data = tr!("routing_tools_panel.cutting_data", feed = &feed, unit = unit, rpm = &rpm, pass = &pass, stepover = &stepover);
-    if cut.material.is_empty() { (data, true) } else { (format!("{} · {data}", cut.material), true) }
+    if note.is_empty() { (data, true) } else { (format!("{note} · {data}"), true) }
 }
 
 /// The tool's name, for the delete ask's line.
@@ -1272,7 +1270,7 @@ mod tests {
         h.app.session.execute("routing.tool.add", &json!({"name": "Quarter inch", "kind": "end_mill", "diameter": 6.35})).unwrap();
         let routing = h.app.session.doc.routing.as_ref().unwrap();
         let tool = &routing.tools.tools[0];
-        let (line, has) = super::cutting_line(tool, tool.units(), "MDF", "Shop");
+        let (line, has) = super::cutting_line(tool, tool.units(), &super::CutMaterial::named("MDF"), "Shop");
         assert!(has, "the tool has cutting data for the job's material");
         assert!(line.contains("39.37 in/min"), "the feed in inches a minute: {line}");
         assert!(line.contains("0.059 in/pass"), "the pass depth in inches, not millimetres: {line}");
