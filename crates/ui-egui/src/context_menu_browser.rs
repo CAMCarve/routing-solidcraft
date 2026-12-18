@@ -156,6 +156,11 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
                 crate::routing_tools_panel::delete_asked(app, id);
             }
         }
+        "ui.materialEdit" | "ui.materialCopy" | "ui.materialDelete" => {
+            if let Some(id) = p.get("material").and_then(Value::as_str) {
+                crate::routing_materials_panel::menu_pick(app, &item.id, id);
+            }
+        }
         "ui.rename" => {
             let several: Option<Vec<String>> =
                 p.get("bodies").and_then(Value::as_array).and_then(|a| a.iter().map(|b| b.as_str().map(str::to_string)).collect());

@@ -165,6 +165,10 @@ pub enum Target {
     Tool {
         id: String,
     },
+    /// A material in the Materials panel (its id).
+    Material {
+        id: String,
+    },
     /// A point cloud.
     PointCloud {
         id: u64,
@@ -869,6 +873,7 @@ pub fn items(app: &SolveApp, target: &Target) -> Vec<Item> {
         Target::Canvas { id } => crate::browser::canvas_items(app, *id),
         Target::Toolpath { id } => crate::browser::toolpath_items(app, *id),
         Target::Tool { id } => crate::browser::tool_items(app, id),
+        Target::Material { id } => crate::routing_materials_panel::menu_items(app, id),
         Target::PointCloud { id } => crate::browser::point_cloud_items(app, *id),
         Target::SketchLink { sketch, link } => sketch_link_items(app, *sketch, link),
         Target::SketchGroup { sketch, group } => sketch_group_row_items(app, *sketch, group),
@@ -3933,6 +3938,7 @@ pub fn check_target(app: &SolveApp, target: &Target) -> Result<(), String> {
         Target::Canvas { id } => doc.canvases.iter().any(|c| c.id == *id),
         Target::Toolpath { id } => doc.routing.as_ref().is_some_and(|r| r.job.toolpaths.iter().any(|t| t.id.0 == *id)),
         Target::Tool { id } => doc.routing.as_ref().is_some_and(|r| r.tools.tools.iter().any(|t| t.id == *id)),
+        Target::Material { id } => crate::routing_materials_panel::holds(app, id),
         Target::PointCloud { id } => doc.point_clouds.iter().any(|c| c.id == *id),
         // Shown or hidden, the browser lists it, in the Analysis folder while it has any plane.
         Target::Section { plane } => app.session.section.iter().chain(&app.session.section_hidden).any(|c| c.id == *plane),

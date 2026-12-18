@@ -1126,7 +1126,12 @@ pub const SECTIONS: &[Section] = &[
     Section { tab: "WELDMENTS", panel: "MODIFY", promoted: 1, ids: &["frame.rotate_member", "frame.trim"] },
     Section { tab: "WELDMENTS", panel: "CONFIGURE", promoted: 2, ids: CONFIGURE },
     // CNC routing: the job's material and machine, the tool database, the toolpaths that cut it, and the G-code.
-    Section { tab: "ROUTING", panel: "SETUP", promoted: 3, ids: &["routing.job_setup", "routing.machine_setup", "routing.library.list"] },
+    Section {
+        tab: "ROUTING",
+        panel: "SETUP",
+        promoted: 4,
+        ids: &["routing.job_setup", "routing.machine_setup", "routing.library.list", "routing.material.list"],
+    },
     Section {
         tab: "ROUTING",
         panel: "TOOLPATHS",
@@ -3199,7 +3204,10 @@ mod tests {
         let specs = solidcraft_engine_app::command_specs();
         assert_eq!(panels("ROUTING"), ["SETUP", "TOOLPATHS", "OUTPUT"]);
         let (setup, n) = layout("ROUTING", "SETUP", &specs).unwrap();
-        assert_eq!(setup.iter().take(n).map(|c| c.id).collect::<Vec<_>>(), ["routing.job_setup", "routing.machine_setup", "routing.library.list"]);
+        assert_eq!(
+            setup.iter().take(n).map(|c| c.id).collect::<Vec<_>>(),
+            ["routing.job_setup", "routing.machine_setup", "routing.library.list", "routing.material.list"]
+        );
         let (toolpaths, n) = layout("ROUTING", "TOOLPATHS", &specs).unwrap();
         assert_eq!(
             toolpaths.iter().take(n).map(|c| c.id).collect::<Vec<_>>(),
@@ -3217,9 +3225,15 @@ mod tests {
         h.step(&json!({"click":{"handle":"tab:ROUTING"}})).unwrap();
         h.frames(2);
         assert_eq!(h.app.ui.tab, "ROUTING");
-        for id in
-            ["routing.job_setup", "routing.machine_setup", "routing.library.list", "routing.list", "routing.toolpath.profile", "routing.export_gcode"]
-        {
+        for id in [
+            "routing.job_setup",
+            "routing.machine_setup",
+            "routing.library.list",
+            "routing.material.list",
+            "routing.list",
+            "routing.toolpath.profile",
+            "routing.export_gcode",
+        ] {
             assert!(crate::scenario::handle_at(&format!("button:{id}")).is_some(), "{id} is a button on the Routing tab");
         }
         h.call("ui.prefs", json!({"hidden_toolbar_tabs": ["ROUTING"]}));

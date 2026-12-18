@@ -112,6 +112,7 @@ pub mod dialogs_rotate_member;
 pub mod dialogs_routing_2d;
 pub mod dialogs_routing_3d;
 pub mod dialogs_routing_export;
+pub mod dialogs_routing_material;
 pub mod dialogs_routing_setup;
 pub mod dialogs_routing_tool;
 pub mod dialogs_routing_vcarve;
@@ -151,6 +152,7 @@ mod finish_field;
 mod font_literals_tests;
 pub mod fonts;
 pub mod forms_prototype;
+pub mod routing_materials_panel;
 pub mod routing_panel;
 pub(crate) mod routing_shared;
 pub mod routing_tools_panel;
@@ -1113,6 +1115,8 @@ pub struct SolveApp {
     pub routing_panel: Option<routing_panel::ToolpathsPanel>,
     /// The Tool Database panel (P6.4), when open.
     pub routing_tools_panel: Option<routing_tools_panel::ToolsPanel>,
+    /// The Materials panel, while it is open.
+    pub routing_materials_panel: Option<routing_materials_panel::MaterialsPanel>,
     material_card_review: Option<material_card_review::ReviewWindow>,
     /// Context menus, rename box and Properties window.
     pub menu: context_menu::MenuState,
@@ -1660,6 +1664,7 @@ impl SolveApp {
             bom: None,
             routing_panel: None,
             routing_tools_panel: None,
+            routing_materials_panel: None,
             material_card_review: None,
             menu: context_menu::MenuState::default(),
             gesture: mouse_gesture::State::default(),
@@ -2500,6 +2505,9 @@ impl SolveApp {
         if matches!(id, "file.save" | "file.save_as") && r.is_ok() {
             let document_id = self.session.document_id.clone();
             control::post_design_saved(self, &document_id, saved_from);
+        }
+        if r.is_ok() {
+            routing_materials_panel::command_ran(self, id);
         }
         let r = r.map(|mut reply| {
             if let Some(event) = finished_sketch
@@ -4099,6 +4107,15 @@ impl SolveApp {
                 routing_tools_panel::set_focus_pending(self, true);
             } else {
                 routing_tools_panel::open(self);
+            }
+            return;
+        }
+        // The ribbon's Materials button: the Materials panel, which reads the database through `run`.
+        if id == "routing.material.list" {
+            if routing_materials_panel::available(self) {
+                routing_materials_panel::set_focus_pending(self, true);
+            } else {
+                routing_materials_panel::open(self);
             }
             return;
         }
