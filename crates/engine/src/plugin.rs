@@ -567,6 +567,9 @@ pub fn command_group(id: &str) -> Option<&'static str> {
         "file" | "library" | "markup" => Some("file"),
         // Routing's tool libraries are files in the per-user data folder; an import reads any.
         _ if id.starts_with("routing.library.") => Some("file"),
+        // Its material database is one of the user's files too; a plugin may list it freely, to
+        // offer its materials, and needs the grant to change it.
+        _ if id.starts_with("routing.material.") && id != "routing.material.list" => Some("file"),
         "settings" | "ui" | "diagnostics" => Some("app"),
         _ if FILE_COMMANDS.contains(&id) || id.starts_with("sketch.insert_") => Some("file"),
         _ => None,

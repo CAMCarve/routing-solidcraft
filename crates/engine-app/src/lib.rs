@@ -12,6 +12,7 @@ use solidcraft_engine::{CommandSpec, Session};
 /// tests reach them here, since the engine may not name a family crate, even for its tests
 /// (`cargo xtask layers`), and its tests must never touch the user's tool library folder.
 pub use solidcraft_engine_routing::libraries as routing_libraries;
+pub use solidcraft_engine_routing::materials as routing_materials;
 
 /// Hands the engine the command families that live in crates of their own. Call it first thing
 /// in `main`; tests needn't (the `test-support` feature calls it at load). Calling it again does

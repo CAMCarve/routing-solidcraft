@@ -557,6 +557,10 @@ pub struct Setup {
     /// The material and machine the job is cut in and on: the tool library's cutting data for them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub material_name: Option<String>,
+    /// The material database's entry for `material_name`, as it was when the job was given it.
+    /// None when the database had none, and in designs from before the database.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<crate::JobMaterial>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine_name: Option<String>,
     /// The tool database the job's tools come from: a file's name in the tool library folder,
