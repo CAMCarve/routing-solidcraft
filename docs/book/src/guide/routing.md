@@ -16,6 +16,7 @@ script can drive the same flow the tabs do.
 - **Tools**: the Tool Database panel lists the design's tools and edits them (`routing.tool.add`,
   `.edit`, `.copy`, `.delete`); tool libraries keep sets of tools in your data folder
   (`routing.library.new`, `.open`, `.save`, `.import`) and copy them into the design.
+- **Materials**: see [the material database](#the-material-database) below.
 - **Toolpaths**: the Browser's Toolpaths folder and the Toolpaths panel list the rows in cutting
   order, each with the state its sources leave it in. [**Profile**](../reference/commands.md#command-routing.toolpath.profile)
   cuts a closed sketch's outline, **Pocket** empties a region, **V-carve** engraves lettering and
@@ -29,6 +30,32 @@ script can drive the same flow the tabs do.
   pick: one file per toolpath, one per tool, or one for the whole job, each numbered after what it
   holds. A tool with no cutting data for the job's material stops the export; one that uses the
   data of a material it cuts like is named in the warnings.
+
+## The material database
+
+SolidCraft keeps a database of the materials you cut, in your data folder and not in the design. It
+starts with common CNC materials: woods and wood sheets, plastics (cast and extruded acrylic among
+them), metals, foams and composites. The job's **Material** field and a tool's cutting data both
+pick from it, and so do the Material fields of the routing plugins.
+
+The **Materials** panel (the ROUTING tab's Materials button) lists them by category. Add, edit, copy
+or delete one there, or with `routing.material.add`, `.edit`, `.copy` and `.delete`;
+`routing.material.restore_starters` adds back the starter materials you deleted and changes none you
+have. A material has:
+
+- a name, and **other names** it also goes by, so Plexiglass finds Cast acrylic;
+- its usual thicknesses, notes, a warning, and whether a laser may cut it;
+- the material it **cuts like**: when a tool has no cutting data for this one, it uses that one's.
+
+A tool keeps its cutting data for each material, and a toolpath uses the job's material's: its own,
+else that of the material it cuts like. With neither, the G-code export refuses the toolpath until
+the Tool Database has some; another material's numbers are never put in their place. The *Starter
+tools* library has data for most of the starter materials, but none for ABS or carbon fibre, and for
+XPS foam and G10 / FR4 on some tools only. Treat it as a starting point: try it on a piece of scrap
+first.
+
+The design keeps its own copy of the job's material, so it opens the same on another computer. Edit
+the material in the database and the design has the old one until you pick it for the job again.
 
 The scenario `crates/ui-egui/tests/scenarios/routing_profile_and_export.json` drives the whole
 loop headless — job, tool, sketch, profile, regenerate, export — and the routing skill

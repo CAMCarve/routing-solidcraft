@@ -1799,6 +1799,11 @@ picture as it is when the render starts, as the colour of a thin sheet on its fa
 A plugin can call every command in the MCP catalog that its manifest lists. Commands that reach
 past the open design are grouped (`file`, `doc`, `app`, `plugin`) and refused unless the
 manifest asks for the group in `permissions.command_groups` and the user grants it.
+Two lists of the user's own Routing files need no permission, as they only read:
+`routing.material.list`, the user's material database, and `routing.library.list`, the tool
+libraries, with one library's tools when `library` names it. Neither tells a plugin where the files
+are. A form can offer the materials with `"x-solidcraft-choices": "hook"`; every command that
+changes either still needs `file`.
 File access requires approved folder grants. The reserved `net` permission is
 refused with a typed error. Traps, missing permissions, failed commands, limits
 and invalid manifest fields return structured errors (see Errors below). Phase 2 adds importers
