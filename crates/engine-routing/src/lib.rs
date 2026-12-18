@@ -19,6 +19,7 @@ mod export;
 mod import;
 pub mod libraries;
 mod manage;
+pub mod materials;
 mod regenerate;
 mod toolpaths;
 mod tools;
@@ -35,7 +36,8 @@ use solidcraft_engine::params::{bad, bool_, num, str_};
 use solidcraft_engine::schema::routing::{
     ImportCarvepathParams, ImportCarvepathResult, JobSetupParams, JobSetupResult, JobSetupState, LibraryImportParams, LibraryListParams,
     LibraryListed, LibraryNewParams, LibraryOpenParams, LibraryOpened, LibrarySaveParams, LibrarySaved, ListParams, ListResult, MachineSetupParams,
-    MachineSetupResult, MachineSetupState, RoutingDatum, RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingJobType, RoutingJobUnits,
+    MachineSetupResult, MachineSetupState, MaterialAddParams, MaterialCopyParams, MaterialDeleteParams, MaterialEditParams, MaterialListParams,
+    MaterialListed, MaterialResult, MaterialsRestored, RoutingDatum, RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingJobType, RoutingJobUnits,
     RoutingModelPosition, RoutingResolution, RoutingSpindleStart, RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero,
     ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams, ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry,
     ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams, ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams,
@@ -65,6 +67,11 @@ const LIBRARY_SAVE_CONTRACT: TypedContract<LibrarySaveParams> = TypedContract::n
 const LIBRARY_NEW_CONTRACT: TypedContract<LibraryNewParams> = TypedContract::new();
 const LIBRARY_IMPORT_CONTRACT: TypedContract<LibraryImportParams> = TypedContract::new();
 const LIBRARY_LIST_CONTRACT: TypedContract<LibraryListParams> = TypedContract::new();
+const MATERIAL_LIST_CONTRACT: TypedContract<MaterialListParams> = TypedContract::new();
+const MATERIAL_ADD_CONTRACT: TypedContract<MaterialAddParams> = TypedContract::new();
+const MATERIAL_EDIT_CONTRACT: TypedContract<MaterialEditParams> = TypedContract::new();
+const MATERIAL_COPY_CONTRACT: TypedContract<MaterialCopyParams> = TypedContract::new();
+const MATERIAL_DELETE_CONTRACT: TypedContract<MaterialDeleteParams> = TypedContract::new();
 const IMPORT_CARVEPATH_CONTRACT: TypedContract<ImportCarvepathParams> = TypedContract::new();
 const TOOLPATH_PROFILE_CONTRACT: TypedContract<ToolpathProfileParams> = TypedContract::new();
 const TOOLPATH_LASER_PROFILE_CONTRACT: TypedContract<ToolpathLaserProfileParams> = TypedContract::new();
@@ -451,6 +458,42 @@ pub static COMMANDS: &[CommandSpec] = &[
              with the \"Starter tools\" library in it",
         )
         .read_only(),
+    CommandSpec::new(materials::LIST, "Materials", solidcraft_engine::checked!("routing.material.list", materials::run_list))
+        .icon("routing_material_list")
+        .contract(&MATERIAL_LIST_CONTRACT)
+        .output(output_schema_for::<MaterialListed>)
+        .params("no parameters -> file, materials: [{id, name, category, other_names, thicknesses, notes, warning, laser, cuts_like}], design_material, starter_error (why the file could not be made, or null); the first call makes the user's material database with the starter materials in it")
+        .read_only(),
+    CommandSpec::new(materials::ADD, "New Material", solidcraft_engine::checked!("routing.material.add", materials::run_add))
+        .icon("routing_material_add")
+        .contract(&MATERIAL_ADD_CONTRACT)
+        .output(output_schema_for::<MaterialResult>)
+        .params("name (no other material's), category? (wood|plastic|metal|foam|composite|other), other_names? ([names]), thicknesses? ([mm > 0]), notes?, warning?, laser? (unknown|yes|no), cuts_like? (a material whose cutting data serves when a tool has none for this one; empty clears) -> material (its id), materials; adds it to the user's material database, not the design")
+        .noundo(),
+    CommandSpec::new(materials::EDIT, "Edit Material", solidcraft_engine::checked!("routing.material.edit", materials::run_edit))
+        .icon("routing_material_edit")
+        .contract(&MATERIAL_EDIT_CONTRACT)
+        .output(output_schema_for::<MaterialResult>)
+        .params("material (id or any of its names), name?, category? (wood|plastic|metal|foam|composite|other), other_names? ([names]), thicknesses? ([mm > 0]), notes?, warning?, laser? (unknown|yes|no), cuts_like? (a material whose cutting data serves when a tool has none for this one; empty clears) -> material, materials; a design keeps its copy of its material until its job is given the material again")
+        .noundo(),
+    CommandSpec::new(materials::COPY, "Copy Material", solidcraft_engine::checked!("routing.material.copy", materials::run_copy))
+        .icon("routing_material_copy")
+        .contract(&MATERIAL_COPY_CONTRACT)
+        .output(output_schema_for::<MaterialResult>)
+        .params("material (id or any of its names), name? (default: the material's name and \"copy\") -> material (the copy's id), materials; the copy has none of the other names")
+        .noundo(),
+    CommandSpec::new(materials::DELETE, "Delete Material", solidcraft_engine::checked!("routing.material.delete", materials::run_delete))
+        .icon("routing_material_delete")
+        .contract(&MATERIAL_DELETE_CONTRACT)
+        .output(output_schema_for::<MaterialResult>)
+        .params("material (id or any of its names) -> material: null, unlinked (the materials that cut like it, which now name none), materials; designs and tools keep what they hold")
+        .noundo(),
+    CommandSpec::new(materials::RESTORE, "Restore Starter Materials", solidcraft_engine::checked!("routing.material.restore_starters", materials::run_restore))
+        .icon("routing_material_restore")
+        .contract(&MATERIAL_LIST_CONTRACT)
+        .output(output_schema_for::<MaterialsRestored>)
+        .params("no parameters -> added, skipped: [{name, held_by}] (another material has one of its names), materials; adds the starter materials the database lacks and changes none it has")
+        .noundo(),
     CommandSpec::new(IMPORT_CARVEPATH, "Import Carvepath Data", solidcraft_engine::checked!("routing.import_carvepath", import::run_import_carvepath))
         .icon("routing_import_carvepath")
         .contract(&IMPORT_CARVEPATH_CONTRACT)
@@ -630,6 +673,19 @@ fn setup_name(given: Option<String>, held: Option<String>) -> Option<String> {
     }
 }
 
+/// Give the job its material: the name, and when the call named it the material database's entry
+/// for it. A name the database doesn't have (a design from another computer) keeps the entry the
+/// design holds while the name stays the same.
+fn set_material(setup: &mut solidcraft_feature_routing::Setup, name: Option<String>, named: bool) {
+    if named {
+        let entry = name.as_deref().and_then(materials::for_job);
+        if entry.is_some() || name != setup.material_name {
+            setup.material = entry;
+        }
+    }
+    setup.material_name = name;
+}
+
 fn run_job_setup(s: &mut Session, p: &Value) -> Result<Value> {
     reject_unknown_fields(p, JOB_SETUP, JOB_KEYS)?;
     if !writes_job_setup(p) {
@@ -644,7 +700,7 @@ fn run_job_setup(s: &mut Session, p: &Value) -> Result<Value> {
         // Clearing a name the design does not hold changes nothing; no section is opened for it.
         if material.is_some() || s.doc.routing.is_some() {
             let doc = Arc::make_mut(&mut s.doc);
-            doc.routing.get_or_insert_with(RoutingJob::default).setup.material_name = material;
+            set_material(&mut doc.routing.get_or_insert_with(RoutingJob::default).setup, material, given(p, JOB_NAME_KEY));
         }
         return job_setup_result(s, JOB_SETUP);
     }
@@ -707,7 +763,7 @@ fn run_job_setup(s: &mut Session, p: &Value) -> Result<Value> {
     let doc = Arc::make_mut(&mut s.doc);
     let setup = &mut doc.routing.get_or_insert_with(RoutingJob::default).setup;
     setup.job = Some(job);
-    setup.material_name = material;
+    set_material(setup, material, given(p, JOB_NAME_KEY));
     job_setup_result(s, JOB_SETUP)
 }
 
@@ -817,7 +873,11 @@ fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
 fn job_setup_result(s: &Session, cmd: &str) -> Result<Value> {
     let setup = s.doc.routing.as_ref().map(|r| &r.setup);
     value_of(
-        &JobSetupResult { job: setup.and_then(|s| s.job.as_ref()).map(job_setup_state), material_name: setup.and_then(|s| s.material_name.clone()) },
+        &JobSetupResult {
+            job: setup.and_then(|s| s.job.as_ref()).map(job_setup_state),
+            material_name: setup.and_then(|s| s.material_name.clone()),
+            material: setup.and_then(|s| s.material.as_ref()).map(|m| materials::state(&m.material)),
+        },
         cmd,
     )
 }

@@ -144,6 +144,21 @@ fn valid_results_conform_to_output_schema() {
     let schema = output_schema_for::<LibraryListed>();
     let schema = schema.as_value();
     assert!(conforms(schema, schema, &listed), "{listed} doesn't match {schema}");
+    // The material results, in the same folder.
+    use crate::schema::routing::{MaterialListed, MaterialResult, MaterialsRestored};
+    use solidcraft_engine_app::routing_materials as materials;
+    let listed = materials::list_in(&mut s, &json!({}), dir.path()).unwrap_or_else(|e| panic!("{e}"));
+    let schema = output_schema_for::<MaterialListed>();
+    let schema = schema.as_value();
+    assert!(conforms(schema, schema, &listed), "{listed} doesn't match {schema}");
+    let gone = materials::delete_in(&mut s, &json!({"material": "MDF"}), dir.path()).unwrap_or_else(|e| panic!("{e}"));
+    let schema = output_schema_for::<MaterialResult>();
+    let schema = schema.as_value();
+    assert!(conforms(schema, schema, &gone), "{gone} doesn't match {schema}");
+    let restored = materials::restore_in(&mut s, &json!({}), dir.path()).unwrap_or_else(|e| panic!("{e}"));
+    let schema = output_schema_for::<MaterialsRestored>();
+    let schema = schema.as_value();
+    assert!(conforms(schema, schema, &restored), "{restored} doesn't match {schema}");
 }
 
 #[test]
@@ -175,6 +190,9 @@ fn strict_refuses_unknown_keys_and_invalid_values() {
         ("routing.tool.edit", json!({"diameter": 6.0})),
         ("routing.tool.copy", json!({})),
         ("routing.tool.delete", json!({"tool": 3})),
+        ("routing.material.list", json!({"name": "MDF"})),
+        ("routing.material.add", json!({"name": "X", "laser": "maybe"})),
+        ("routing.material.delete", json!({})),
         ("routing.library.new", json!({})),
         ("routing.library.import", json!({"name": "Shop"})),
         ("routing.library.list", json!({"name": "Shop"})),

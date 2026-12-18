@@ -386,6 +386,9 @@ pub struct JobSetupResult {
     pub job: Option<JobSetupState>,
     /// The material name, or `null` when the design has none.
     pub material_name: Option<String>,
+    /// The design's copy of the material database's entry for that name, or `null` when the
+    /// database had none when the job was given it.
+    pub material: Option<MaterialState>,
 }
 
 /// The Machine Setup as the design holds it: every field present, the crate's defaults where the
@@ -873,6 +876,194 @@ pub struct LibraryListed {
     /// Why the starter tool library could not be written when the folder was first made, or
     /// `null`: the folder is made with it the first time a library command runs.
     pub starter_error: Option<String>,
+}
+
+/// What a material is made of.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingMaterialCategory {
+    /// Solid wood and wood sheets.
+    Wood,
+    /// Plastic sheets.
+    Plastic,
+    /// Metals.
+    Metal,
+    /// Foams.
+    Foam,
+    /// Composites.
+    Composite,
+    /// Anything else.
+    Other,
+}
+
+/// Whether a laser may cut a material.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingLaserUse {
+    /// Not known.
+    Unknown,
+    /// It may.
+    Yes,
+    /// It must not.
+    No,
+}
+
+/// Parameters for `routing.material.list` and `.restore_starters`: none. Any key is refused.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct MaterialListParams {}
+
+/// Parameters for `routing.material.add`: the new material's fields.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct MaterialAddParams {
+    /// Its name (1 to 64 characters; no other material's, nor another's other name, in any case).
+    pub name: String,
+    /// What it is made of (default `other`).
+    #[serde(default)]
+    pub category: Option<RoutingMaterialCategory>,
+    /// Other names that find it (any case; no other material's).
+    #[serde(default)]
+    #[schemars(length(max = 32))]
+    pub other_names: Option<Vec<String>>,
+    /// Common sheet thicknesses (mm, more than 0).
+    #[serde(default)]
+    #[schemars(length(max = 64))]
+    pub thicknesses: Option<Vec<f64>>,
+    /// Notes kept with it.
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// A hazard to show when it is picked.
+    #[serde(default)]
+    pub warning: Option<String>,
+    /// Whether a laser may cut it.
+    #[serde(default)]
+    pub laser: Option<RoutingLaserUse>,
+    /// The material (id or name) whose cutting data serves when a tool has none for this one;
+    /// an empty string clears it.
+    #[serde(default)]
+    pub cuts_like: Option<String>,
+}
+
+/// Parameters for `routing.material.edit`: the material, and the fields to change.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct MaterialEditParams {
+    /// The material: its id, its name or one of its other names (any case).
+    pub material: String,
+    /// Its new name.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// What it is made of.
+    #[serde(default)]
+    pub category: Option<RoutingMaterialCategory>,
+    /// Other names that find it (any case; no other material's).
+    #[serde(default)]
+    #[schemars(length(max = 32))]
+    pub other_names: Option<Vec<String>>,
+    /// Common sheet thicknesses (mm, more than 0).
+    #[serde(default)]
+    #[schemars(length(max = 64))]
+    pub thicknesses: Option<Vec<f64>>,
+    /// Notes kept with it.
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// A hazard to show when it is picked.
+    #[serde(default)]
+    pub warning: Option<String>,
+    /// Whether a laser may cut it.
+    #[serde(default)]
+    pub laser: Option<RoutingLaserUse>,
+    /// The material (id or name) whose cutting data serves when a tool has none for this one;
+    /// an empty string clears it.
+    #[serde(default)]
+    pub cuts_like: Option<String>,
+}
+
+/// Parameters for `routing.material.copy`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct MaterialCopyParams {
+    /// The material: its id, its name or one of its other names (any case).
+    pub material: String,
+    /// The copy's name (default: the material's name with "copy" after it).
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// Parameters for `routing.material.delete`. Designs keep their own copy of their material.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct MaterialDeleteParams {
+    /// The material: its id, its name or one of its other names (any case).
+    pub material: String,
+}
+
+/// One material.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MaterialState {
+    /// Its stable id.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// What it is made of.
+    pub category: RoutingMaterialCategory,
+    /// Other names that find it.
+    pub other_names: Vec<String>,
+    /// Common sheet thicknesses (mm).
+    pub thicknesses: Vec<f64>,
+    /// Notes kept with it.
+    pub notes: String,
+    /// A hazard to show when it is picked (empty: none noted).
+    pub warning: String,
+    /// Whether a laser may cut it.
+    pub laser: RoutingLaserUse,
+    /// The id of the material whose cutting data serves when a tool has none for this one.
+    pub cuts_like: Option<String>,
+}
+
+/// The result of `routing.material.list`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MaterialListed {
+    /// The material database's file.
+    pub file: String,
+    /// Its materials, in its order.
+    pub materials: Vec<MaterialState>,
+    /// The name of the material the design's job is cut from, or `null`.
+    pub design_material: Option<String>,
+    /// Why the file could not be made with the starter materials, or `null`.
+    pub starter_error: Option<String>,
+}
+
+/// The result of `routing.material.add`, `.edit`, `.copy` and `.delete`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MaterialResult {
+    /// The id of the material added, changed or copied to; `null` for a delete.
+    pub material: Option<String>,
+    /// A delete: the names of the materials that cut like the one deleted, and now name none.
+    pub unlinked: Vec<String>,
+    /// The database's materials after the call.
+    pub materials: Vec<MaterialState>,
+}
+
+/// A starter material not restored, as another material has one of its names.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MaterialSkipped {
+    /// The starter material's name.
+    pub name: String,
+    /// The material that has one of its names.
+    pub held_by: String,
+}
+
+/// The result of `routing.material.restore_starters`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MaterialsRestored {
+    /// The names of the starter materials added.
+    pub added: Vec<String>,
+    /// The ones left out.
+    pub skipped: Vec<MaterialSkipped>,
+    /// The database's materials after the call.
+    pub materials: Vec<MaterialState>,
 }
 
 fn optional_angle_schema(_: &mut SchemaGenerator) -> Schema {

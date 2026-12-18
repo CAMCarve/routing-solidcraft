@@ -10,6 +10,7 @@ use std::sync::Arc;
 use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
 use solidcraft_doc::routing_fingerprint::fingerprint;
 use solidcraft_engine_app::routing_libraries as libraries;
+use solidcraft_engine_app::routing_materials as materials;
 use solidcraft_feature_routing::{Kind, LibTool, Library, Number, ProfileParams, Setup, SourceRef, ToolpathDef, ToolpathId, starter};
 
 use crate::Session;
@@ -890,6 +891,132 @@ fn import_copies_a_library_file_into_the_folder_once() {
     }
 }
 
+/// The names in a material command's reply, in order.
+fn material_names(r: &Value) -> Vec<String> {
+    r["materials"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap().to_string()).collect()
+}
+
+#[test]
+fn the_material_database_is_made_once_with_the_starter_materials() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("materials.json");
+    let mut s = crate::session();
+    let r = materials::list_in(&mut s, &json!({}), dir.path()).unwrap();
+    assert!(file.is_file(), "the first command makes it");
+    assert_eq!(r["starter_error"], Value::Null);
+    let names = material_names(&r);
+    assert_eq!(names.len(), 19);
+    assert!(names.iter().any(|n| n == "Cast acrylic"));
+    // A starter material deleted stays deleted, until the starters are asked for again.
+    materials::delete_in(&mut s, &json!({"material": "Brass"}), dir.path()).unwrap();
+    assert_eq!(material_names(&materials::list_in(&mut s, &json!({}), dir.path()).unwrap()).len(), 18);
+    let r = materials::restore_in(&mut s, &json!({}), dir.path()).unwrap();
+    assert_eq!((&r["added"], material_names(&r).len()), (&json!(["Brass"]), 19));
+    assert!(s.doc.routing.is_none(), "the design is not touched");
+}
+
+#[test]
+fn materials_are_added_edited_copied_and_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    let of = |r: &Value, id: &str| r["materials"].as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap();
+    let r = materials::add_in(
+        &mut s,
+        &json!({"name": " Bamboo ", "category": "wood", "other_names": ["Bamboo ply"], "thicknesses": [6, 19.05], "cuts_like": "oak", "laser": "yes"}),
+        dir.path(),
+    )
+    .unwrap();
+    assert_eq!(r["material"], "bamboo");
+    let m = of(&r, "bamboo");
+    assert_eq!(
+        (&m["name"], &m["category"], &m["thicknesses"], &m["cuts_like"]),
+        (&json!("Bamboo"), &json!("wood"), &json!([6.0, 19.05]), &json!("hardwood"))
+    );
+    // One field changes; the rest stay. An empty cuts_like clears it.
+    let r = materials::edit_in(&mut s, &json!({"material": "bamboo PLY", "notes": "Splinters", "cuts_like": ""}), dir.path()).unwrap();
+    let m = of(&r, "bamboo");
+    assert_eq!((&m["notes"], &m["cuts_like"], &m["other_names"]), (&json!("Splinters"), &Value::Null, &json!(["Bamboo ply"])));
+    let r = materials::copy_in(&mut s, &json!({"material": "bamboo"}), dir.path()).unwrap();
+    assert_eq!(r["material"], "bamboo-copy");
+    assert_eq!((&of(&r, "bamboo-copy")["notes"], &of(&r, "bamboo-copy")["other_names"]), (&json!("Splinters"), &json!([])));
+    let r = materials::delete_in(&mut s, &json!({"material": "hardwood"}), dir.path()).unwrap();
+    assert_eq!(r["unlinked"], json!(["Baltic birch plywood"]));
+}
+
+#[test]
+fn a_bad_material_call_is_refused_and_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    materials::list_in(&mut s, &json!({}), dir.path()).unwrap();
+    for p in [
+        json!({}),
+        json!({"name": ""}),
+        json!({"name": 5}),
+        json!({"name": "PLEXIGLASS"}),
+        json!({"name": "n".repeat(65)}),
+        json!({"name": "X", "other_names": ["mdf"]}),
+        json!({"name": "X", "other_names": ["x"]}),
+        json!({"name": "X", "other_names": "y"}),
+        json!({"name": "X", "other_names": [1]}),
+        json!({"name": "X", "thicknesses": [0]}),
+        json!({"name": "X", "thicknesses": [-3]}),
+        json!({"name": "X", "thicknesses": ["3"]}),
+        json!({"name": "X", "category": "cheese"}),
+        json!({"name": "X", "laser": true}),
+        json!({"name": "X", "cuts_like": "Unobtainium"}),
+        json!({"name": "X", "bogus": 1}),
+    ] {
+        refuse_in(&mut s, materials::add_in, p, dir.path());
+    }
+    for p in [
+        json!({"name": "X"}),
+        json!({"material": "gone"}),
+        json!({"material": "mdf", "cuts_like": "mdf"}),
+        json!({"material": "mdf", "name": "Brass"}),
+    ] {
+        refuse_in(&mut s, materials::edit_in, p, dir.path());
+    }
+    refuse_in(&mut s, materials::copy_in, json!({"material": "mdf", "name": "brass"}), dir.path());
+    refuse_in(&mut s, materials::delete_in, json!({"material": ""}), dir.path());
+    // A file that can't be read is the user's only copy: every command refuses and none writes.
+    let file = dir.path().join("materials.json");
+    for broken in ["", "{", "{\"version\": 99}"] {
+        std::fs::write(&file, broken).unwrap();
+        refuse_in(&mut s, materials::list_in, json!({}), dir.path());
+        refuse_in(&mut s, materials::add_in, json!({"name": "X"}), dir.path());
+        refuse_in(&mut s, materials::restore_in, json!({}), dir.path());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
+    }
+}
+
+/// The job keeps its own copy of its material, found by any of its names, with the one it cuts
+/// like; the name stays as it was given. A name the database lacks is kept alone.
+#[test]
+fn a_job_keeps_its_own_copy_of_its_material() {
+    let mut s = crate::session();
+    let r = run(&mut s, "routing.job_setup", json!({"material_name": "Plexiglass"}));
+    assert_eq!((&r["material_name"], &r["material"]["id"]), (&json!("Plexiglass"), &json!("cast-acrylic")));
+    run(&mut s, "routing.job_setup", json!({"material_name": "Baltic birch plywood", "width": 300.0}));
+    let held = s.doc.routing.as_ref().unwrap().setup.material.clone().unwrap();
+    assert_eq!((held.material.id.as_str(), held.cuts_like.unwrap().id.as_str()), ("baltic-birch-plywood", "hardwood"));
+    // A call that doesn't name the material leaves it.
+    let r = run(&mut s, "routing.job_setup", json!({"width": 310.0}));
+    assert_eq!(r["material"]["id"], "baltic-birch-plywood");
+    let back = solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap();
+    assert_eq!(back.routing, s.doc.routing, "saved with the design");
+    // Another computer's material: naming it again keeps the copy this database can't replace.
+    let doc = std::sync::Arc::make_mut(&mut s.doc);
+    let setup = &mut doc.routing.as_mut().unwrap().setup;
+    setup.material_name = Some("Their stock".into());
+    let r = run(&mut s, "routing.job_setup", json!({"material_name": "Their stock"}));
+    assert_eq!(r["material"]["id"], "baltic-birch-plywood");
+    let r = run(&mut s, "routing.job_setup", json!({"material_name": "Unobtainium"}));
+    assert_eq!((&r["material_name"], &r["material"]), (&json!("Unobtainium"), &Value::Null));
+    run(&mut s, "routing.job_setup", json!({"material_name": "MDF"}));
+    let r = run(&mut s, "routing.job_setup", json!({"material_name": ""}));
+    assert_eq!((&r["material_name"], &r["material"]), (&Value::Null, &Value::Null));
+}
+
 #[test]
 fn library_and_export_commands_are_in_the_file_group_and_tool_commands_in_none() {
     // The G-code export writes files where it is told, so it needs the file grant too.
@@ -899,6 +1026,11 @@ fn library_and_export_commands_are_in_the_file_group_and_tool_commands_in_none()
         "routing.library.new",
         "routing.library.import",
         "routing.library.list",
+        "routing.material.add",
+        "routing.material.edit",
+        "routing.material.copy",
+        "routing.material.delete",
+        "routing.material.restore_starters",
         "routing.export_gcode",
     ] {
         assert_eq!(solidcraft_engine::plugin::command_group(id), Some("file"), "{id}");
@@ -909,6 +1041,8 @@ fn library_and_export_commands_are_in_the_file_group_and_tool_commands_in_none()
         "routing.tool.copy",
         "routing.tool.delete",
         "routing.list",
+        // A plugin offers the user's materials without the file grant.
+        "routing.material.list",
         "routing.toolpath.drill",
         "routing.toolpath.paths",
     ] {

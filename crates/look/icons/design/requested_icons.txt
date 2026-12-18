@@ -354,6 +354,12 @@ routing_library_open	false
 routing_library_save	false
 routing_list	false
 routing_machine_setup	false
+routing_material_add	false
+routing_material_copy	false
+routing_material_delete	false
+routing_material_edit	false
+routing_material_list	false
+routing_material_restore	false
 routing_photo_vcarve	false
 routing_pocket	false
 routing_prism	false
