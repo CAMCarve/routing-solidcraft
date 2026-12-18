@@ -723,6 +723,37 @@ fn a_new_library_starts_from_the_starter_set_and_the_design_takes_its_tools() {
     assert_eq!(listed["design_library"], "Blank");
 }
 
+/// A plugin's form may only read, so a library's tools can be had without opening it.
+#[test]
+fn list_gives_the_tools_of_a_library_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    assert_eq!(libraries::list_in(&mut s, &json!({}), dir.path()).unwrap()["library_tools"], Value::Null, "none asked for");
+    // The folder was there already, so it isn't given the starter set: a library of its own.
+    std::fs::write(dir.path().join("Starter tools.json"), starter().to_text()).unwrap();
+    let listed = libraries::list_in(&mut s, &json!({"library": " starter tools "}), dir.path()).unwrap();
+    let tools = listed["library_tools"].as_array().unwrap();
+    assert_eq!(tools.len(), starter().tools().count());
+    assert!(s.doc.routing.is_none(), "the design is unchanged");
+    // As `routing.list` gives them once the library is open.
+    libraries::open_in(&mut s, &json!({"name": "Starter tools"}), dir.path()).unwrap();
+    assert_eq!(run(&mut s, "routing.list", json!({}))["tools"], listed["library_tools"]);
+    // None of that name, a name that is a path, and a broken file give none.
+    std::fs::write(dir.path().join("Broken.json"), "not json").unwrap();
+    for name in ["Shop", "../Starter tools", "", "Broken"] {
+        let listed = libraries::list_in(&mut s, &json!({"library": name}), dir.path()).unwrap();
+        assert_eq!(listed["library_tools"], Value::Null, "{name}");
+    }
+    refuse_in(&mut s, libraries::list_in, json!({"library": 5}), dir.path());
+    // A plugin, whose commands reach no folder, is given the same, and not where the folder is.
+    let plugins = solidcraft_engine::io::vfs::scoped(Some(Default::default()), || {
+        let list = || libraries::list_in(&mut s, &json!({"library": "Starter tools"}), dir.path());
+        materials::app_files(dir.path(), "routing.library.list", list).unwrap()
+    });
+    assert_eq!(plugins["library_tools"].as_array().unwrap().len(), tools.len());
+    assert!(!plugins.to_string().contains(&*dir.path().to_string_lossy()), "{plugins}");
+}
+
 /// The tool library folder is made with the starter set in it, as `Starter tools`, by whichever
 /// library command runs first, so a new user has tools to open. Once the folder is there it is the
 /// user's: the starter library is never written over, and one the user deleted stays deleted.
@@ -908,8 +939,7 @@ fn import_copies_a_library_file_into_the_folder_once() {
     }
 }
 
-/// A tool added with no cutting data has none, so an export refuses it until it gets some: made-up
-/// numbers would read as the material's own (CAMCarve/routing#34).
+/// A material given with no data for it would do nothing: refused, as on `routing.tool.edit`.
 #[test]
 fn a_tool_added_for_a_material_needs_data_for_it() {
     let mut s = crate::session();
@@ -917,6 +947,8 @@ fn a_tool_added_for_a_material_needs_data_for_it() {
     assert!(why.contains("give some of it too"), "{why}");
 }
 
+/// A tool added with no cutting data has none, so an export refuses it until it gets some: made-up
+/// numbers would read as the material's own (CAMCarve/routing#34).
 #[test]
 fn a_tool_added_without_data_has_none_for_the_jobs_material() {
     for first in ["Aluminium", ""] {
@@ -1174,7 +1206,6 @@ fn library_and_export_commands_are_in_the_file_group_and_tool_commands_in_none()
         "routing.library.save",
         "routing.library.new",
         "routing.library.import",
-        "routing.library.list",
         "routing.material.add",
         "routing.material.edit",
         "routing.material.copy",
@@ -1190,8 +1221,10 @@ fn library_and_export_commands_are_in_the_file_group_and_tool_commands_in_none()
         "routing.tool.copy",
         "routing.tool.delete",
         "routing.list",
-        // A plugin offers the user's materials without the file grant.
+        // A plugin offers the user's materials, and their tools' speeds and feeds, without the file
+        // grant: both only read.
         "routing.material.list",
+        "routing.library.list",
         "routing.toolpath.drill",
         "routing.toolpath.paths",
     ] {

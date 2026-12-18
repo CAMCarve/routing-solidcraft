@@ -565,8 +565,9 @@ pub fn command_group(id: &str) -> Option<&'static str> {
         "doc" => Some("doc"),
         // Markups are a file beside the design, with their pictures.
         "file" | "library" | "markup" => Some("file"),
-        // Routing's tool libraries are files in the per-user data folder; an import reads any.
-        _ if id.starts_with("routing.library.") => Some("file"),
+        // Routing's tool libraries are files in the per-user data folder; an import reads any. A
+        // plugin may list them and read a listed one's tools freely, to offer their speeds and feeds.
+        _ if id.starts_with("routing.library.") && id != "routing.library.list" => Some("file"),
         // Its material database is one of the user's files too; a plugin may list it freely, to
         // offer its materials, and needs the grant to change it.
         _ if id.starts_with("routing.material.") && id != "routing.material.list" => Some("file"),

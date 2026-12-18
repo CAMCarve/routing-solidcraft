@@ -91,7 +91,7 @@ fn schemas_and_the_key_check_agree() {
     assert_keys(input_schema_for::<LibrarySaveParams>(), &["name"]);
     assert_keys(input_schema_for::<LibraryNewParams>(), &["name", "starter"]);
     assert_keys(input_schema_for::<LibraryImportParams>(), &["name", "path"]);
-    assert_keys(input_schema_for::<LibraryListParams>(), &[]);
+    assert_keys(input_schema_for::<LibraryListParams>(), &["library"]);
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn valid_results_conform_to_output_schema() {
     let schema = output_schema_for::<LibrarySaved>();
     let schema = schema.as_value();
     assert!(conforms(schema, schema, &saved), "{saved} doesn't match {schema}");
-    let listed = solidcraft_engine_app::routing_libraries::list_in(&mut s, &json!({}), dir.path()).unwrap_or_else(|e| panic!("{e}"));
+    let listed = solidcraft_engine_app::routing_libraries::list_in(&mut s, &json!({"library": "Shop"}), dir.path()).unwrap_or_else(|e| panic!("{e}"));
     let schema = output_schema_for::<LibraryListed>();
     let schema = schema.as_value();
     assert!(conforms(schema, schema, &listed), "{listed} doesn't match {schema}");

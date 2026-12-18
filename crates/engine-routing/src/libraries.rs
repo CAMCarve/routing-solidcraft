@@ -383,20 +383,31 @@ pub fn save_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
 
 pub(crate) fn run_list(s: &mut Session, p: &Value) -> Result<Value> {
     let dir = folder_or_refuse(LIST)?;
-    list_in(s, p, &dir)
+    crate::materials::app_files(&dir, LIST, || list_in(s, p, &dir))
 }
 
 /// `routing.library.list` of the libraries in `dir`: each with its tool count, or why it can't be
 /// read.
 pub fn list_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, LIST, &[])?;
+    reject_unknown_fields(p, LIST, &["library"])?;
+    let wanted = opt_str(p, "library", LIST)?;
     let starter_error = seed(dir, LIST).err().map(|e| e.to_string());
-    let libraries = names_in(dir, LIST)?
+    let names = names_in(dir, LIST)?;
+    // A name is only ever one the folder listed, so it can't reach a file outside it. One that is
+    // missing or can't be read gives none rather than a refusal, which would end a plugin's run.
+    let library_tools = wanted
+        .and_then(|w| names.iter().find(|n| n.eq_ignore_ascii_case(w.trim())))
+        .and_then(|name| read_named(dir, name, LIST).ok().flatten())
+        .map(|lib| lib.tools().map(|(_, t)| crate::tools::tool_state(t)).collect());
+    let libraries = names
         .into_iter()
         .map(|name| match read_named(dir, &name, LIST) {
             Ok(lib) => ListedToolLibrary { tools: lib.map(|l| l.tools().count()), name, error: None },
             Err(e) => ListedToolLibrary { error: Some(e.to_string()), tools: None, name },
         })
         .collect();
-    value_of(&LibraryListed { folder: dir.to_string_lossy().into_owned(), libraries, design_library: design_library(s), starter_error }, LIST)
+    value_of(
+        &LibraryListed { folder: dir.to_string_lossy().into_owned(), libraries, library_tools, design_library: design_library(s), starter_error },
+        LIST,
+    )
 }
