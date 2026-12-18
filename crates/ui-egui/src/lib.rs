@@ -152,6 +152,7 @@ mod finish_field;
 mod font_literals_tests;
 pub mod fonts;
 pub mod forms_prototype;
+pub mod routing_material_pick;
 pub mod routing_materials_panel;
 pub mod routing_panel;
 pub(crate) mod routing_shared;
@@ -1115,6 +1116,8 @@ pub struct SolveApp {
     pub routing_panel: Option<routing_panel::ToolpathsPanel>,
     /// The Tool Database panel (P6.4), when open.
     pub routing_tools_panel: Option<routing_tools_panel::ToolsPanel>,
+    /// The user's material database as last read, for the material pickers.
+    pub routing_materials: Vec<solidcraft_engine::feature_routing::Material>,
     /// The Materials panel, while it is open.
     pub routing_materials_panel: Option<routing_materials_panel::MaterialsPanel>,
     material_card_review: Option<material_card_review::ReviewWindow>,
@@ -1664,6 +1667,7 @@ impl SolveApp {
             bom: None,
             routing_panel: None,
             routing_tools_panel: None,
+            routing_materials: Vec::new(),
             routing_materials_panel: None,
             material_card_review: None,
             menu: context_menu::MenuState::default(),
@@ -2506,9 +2510,6 @@ impl SolveApp {
             let document_id = self.session.document_id.clone();
             control::post_design_saved(self, &document_id, saved_from);
         }
-        if r.is_ok() {
-            routing_materials_panel::command_ran(self, id);
-        }
         let r = r.map(|mut reply| {
             if let Some(event) = finished_sketch
                 && let Some(reply) = reply.as_object_mut()
@@ -2601,6 +2602,9 @@ impl SolveApp {
     }
 
     fn command_completed_with_params(&mut self, id: &str, params: Option<&Value>, r: Result<Value, String>) -> Result<Value, String> {
+        if r.is_ok() {
+            routing_materials_panel::command_ran(self, id);
+        }
         if id == "material.create"
             && let Some(name) = r.as_ref().ok().and_then(|v| v.get("name")).and_then(Value::as_str)
             && let Some(material) = self.session.doc.user_material(name).cloned()
@@ -4089,6 +4093,9 @@ impl SolveApp {
                 bom_panel::open(self);
             }
             return;
+        }
+        if id == "routing.job_setup" {
+            routing_material_pick::refresh(self);
         }
         // The ribbon's Toolpaths button: the Toolpaths panel, not a reply nobody sees (§8.3).
         if id == "routing.list" {

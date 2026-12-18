@@ -9,8 +9,8 @@ use solidcraft_theme::Tokens;
 use crate::ui_kit::{self, BackingTooltipExt as _};
 
 /// One of the job's chips: the material or the machine, or the field's name when the job has not
-/// set it; a click opens the setup that owns it.
-pub(crate) fn chip(ui: &mut egui::Ui, handle: &str, value: &str, placeholder: &str, open: impl FnOnce()) {
+/// set it.
+pub(crate) fn chip(ui: &mut egui::Ui, handle: &str, value: &str, placeholder: &str) -> egui::Response {
     let t = Tokens::get();
     let set = !value.is_empty();
     let text = if set { value } else { placeholder };
@@ -19,7 +19,6 @@ pub(crate) fn chip(ui: &mut egui::Ui, handle: &str, value: &str, placeholder: &s
     let (rect, response) = ui.allocate_exact_size(egui::vec2(galley.size().x + t.space_12, t.control_height - t.space_4), egui::Sense::click());
     if response.clicked() {
         response.request_focus();
-        open();
     }
     if response.hovered() {
         ui.painter().rect_filled(rect, rect.height() / 2.0, t.hover);
@@ -29,7 +28,7 @@ pub(crate) fn chip(ui: &mut egui::Ui, handle: &str, value: &str, placeholder: &s
     let at = egui::Align2::CENTER_CENTER.anchor_size(rect.center(), galley.size()).min;
     ui.painter().galley(at, galley, ink);
     solidcraft_ui_registry::publish_target(handle, rect);
-    response.backing_on_hover_text(if set { text.to_string() } else { placeholder.to_string() });
+    response.backing_on_hover_text(if set { text.to_string() } else { placeholder.to_string() })
 }
 
 /// The text trimmed to fit `width`, ending in an ellipsis when it does not: the longest prefix
@@ -69,6 +68,33 @@ pub(crate) fn number(v: f64, decimals: u8) -> String {
     let text = format!("{v:.decimals$}", decimals = usize::from(decimals));
     let text = text.trim_end_matches('0').trim_end_matches('.');
     if text.is_empty() || text == "-" { "0".into() } else { text.to_string() }
+}
+
+/// One row of a menu: its label at the left and a note at the right, the reason it is off when it
+/// is. True when the row was clicked and can act. `handle` is its target.
+pub(crate) fn menu_row(ui: &mut egui::Ui, handle: &str, label: &str, note: Option<&str>, enabled: bool) -> bool {
+    let t = Tokens::get();
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(ui.available_width(), t.control_height), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label.to_string()));
+    if enabled && response.clicked() {
+        response.request_focus();
+        return true;
+    }
+    if enabled && response.hovered() {
+        ui.painter().rect_filled(rect, t.control_radius, t.hover);
+    }
+    let ink = if enabled { t.form_ink } else { t.form_dim };
+    let galley = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::proportional(t.font_label), ink);
+    // The label at the row's left and its reason at the right, both on the row's middle.
+    let at = egui::Align2::LEFT_CENTER.anchor_size(rect.left_center() + egui::vec2(t.space_8, 0.0), galley.size()).min;
+    ui.painter().galley(at, galley, ink);
+    if let Some(note) = note {
+        let g = ui.painter().layout_no_wrap(note.to_string(), egui::FontId::proportional(t.font_small), t.form_dim);
+        let at = egui::Align2::RIGHT_CENTER.anchor_size(rect.right_center() - egui::vec2(t.space_8, 0.0), g.size()).min;
+        ui.painter().galley(at, g, t.form_dim);
+    }
+    solidcraft_ui_registry::publish_target(handle, rect);
+    false
 }
 
 /// What a panel's rows and the keyboard on them produced this frame.

@@ -100,8 +100,8 @@ enum Action {
     Export,
     /// A kind's command from the New menu: its dialog opens on it, as a ribbon button's does.
     New(String),
-    /// The job's material chip: the job setup form opens.
-    JobSetup,
+    /// The job's material chip: what its menu asked for.
+    Material(crate::routing_material_pick::Pick),
     /// The job's machine chip: the machine setup form opens.
     MachineSetup,
 }
@@ -158,7 +158,7 @@ fn can(action: &Action, g: &Gate) -> (bool, Option<String>) {
         Action::Export if g.ids.is_empty() => (false, Some(tr!("routing_panel.no_toolpaths").to_string())),
         Action::Export if !g.job => (false, Some(tr!("routing_panel.no_job_setup").to_string())),
         Action::Export => (true, None),
-        Action::New(_) | Action::JobSetup | Action::MachineSetup => (true, None),
+        Action::New(_) | Action::Material(_) | Action::MachineSetup => (true, None),
     }
 }
 
@@ -173,7 +173,11 @@ fn act(app: &mut SolveApp, d: &mut ToolpathsPanel, action: Action) {
             crate::dialogs_routing_export::open(app);
         }
         Action::New(cmd) => app.start(&cmd),
-        Action::JobSetup => app.start("routing.job_setup"),
+        Action::Material(pick) => {
+            if let Err(e) = crate::routing_material_pick::act(app, pick) {
+                refuse(d, app, e);
+            }
+        }
         Action::MachineSetup => app.start("routing.machine_setup"),
     }
 }
@@ -237,7 +241,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
         .show(ui, |ui| draw_rows(ui, d, &rows, gate.ids.len(), &mut events));
     let mut natural = scroll.content_size.y.min(available) + gap + strip;
     ui.separator();
-    if let Some(a) = summary(ui, &gate, total_secs, any_estimate)
+    if let Some(a) = summary(app, ui, &gate, total_secs, any_estimate)
         && action.is_none()
     {
         action = Some(a);
@@ -406,7 +410,7 @@ fn new_item(ui: &mut egui::Ui, cmd: &str, label: &str, action: &mut Option<Actio
 /// The summary strip pinned below the rows: the count, the total time and the attention count on
 /// the left, the job's material and machine as chips on the right. Returns the action a chip
 /// click asks for.
-fn summary(ui: &mut egui::Ui, gate: &Gate, total_secs: f64, any_estimate: bool) -> Option<Action> {
+fn summary(app: &SolveApp, ui: &mut egui::Ui, gate: &Gate, total_secs: f64, any_estimate: bool) -> Option<Action> {
     let t = Tokens::get();
     let mut clicked = None;
     ui.horizontal(|ui| {
@@ -434,13 +438,13 @@ fn summary(ui: &mut egui::Ui, gate: &Gate, total_secs: f64, any_estimate: bool) 
         }
         // The job's chips at the row's right end: the machine, then the material, then the label.
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            chip(ui, "routing-panel:chip:machine", gate.machine.as_str(), tr!("routing.setup.machine_name"), || {
+            if chip(ui, "routing-panel:chip:machine", gate.machine.as_str(), tr!("routing.setup.machine_name")).clicked() {
                 clicked = Some(Action::MachineSetup);
-            });
+            }
             note(ui, "·".to_string());
-            chip(ui, "routing-panel:chip:material", gate.material.as_str(), tr!("routing.setup.material_name"), || {
-                clicked = Some(Action::JobSetup);
-            });
+            if let Some(pick) = crate::routing_material_pick::material_chip(ui, "routing-panel:chip:material", app, &gate.material) {
+                clicked = Some(Action::Material(pick));
+            }
             ui.label(egui::RichText::new(tr!("routing_panel.job")).color(t.form_dim).size(t.font_small));
         });
     });

@@ -14,7 +14,7 @@ use crate::SolveApp;
 use crate::dialogs::Kind;
 use crate::dialogs::tool_body::ToolBody;
 use crate::selection::SelInput;
-use crate::tool_form::{Field, Numeric};
+use crate::tool_form::{Content, Field, Numeric};
 
 pub const JOB: &str = "routing.job_setup";
 pub const MACHINE: &str = "routing.machine_setup";
@@ -125,6 +125,8 @@ pub struct RoutingSetup {
     slots: Vec<Slot>,
     /// The material name (Job Setup) or the machine name (Machine Setup); empty clears it.
     pub name: String,
+    /// Manage Materials was pressed: [`crate::routing_material_pick::tick`] opens the panel.
+    pub(crate) manage: bool,
 }
 
 impl RoutingSetup {
@@ -154,7 +156,7 @@ impl RoutingSetup {
                 slot(r, value, held)
             })
             .collect();
-        Self { machine, slots, name: state.get(name).and_then(Value::as_str).unwrap_or_default().to_string() }
+        Self { machine, slots, name: state.get(name).and_then(Value::as_str).unwrap_or_default().to_string(), manage: false }
     }
 
     fn value_of(&self, key: &str) -> Option<Value> {
@@ -297,6 +299,11 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
     let name_label = tr(if s.machine { "routing.setup.machine_name" } else { "routing.setup.material_name" });
     let name_key = s.name_key();
     let name_target = format!("{prefix}{name_key}");
+    let choices = crate::routing_material_pick::Choices::new(&app.routing_materials, &[&s.name], true);
+    let names: Vec<&str> = choices.labels.iter().map(String::as_str).collect();
+    let headings: Vec<(usize, &str)> = choices.headings.iter().map(|(at, heading)| (*at, heading.as_str())).collect();
+    let opened = choices.place(&s.name).unwrap_or(0);
+    let mut picked = opened;
     let mut fields = Vec::new();
     for (i, (r, slot)) in rows.iter().zip(s.slots.iter_mut()).enumerate() {
         if !shown.get(i).copied().unwrap_or(false) {
@@ -313,8 +320,24 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
         };
         fields.push(field.target(target));
     }
-    fields.push(Field::text(name_key, name_label, &mut s.name, "").target(&name_target));
+    if s.machine {
+        fields.push(Field::text(name_key, name_label, &mut s.name, "").target(&name_target));
+        host.show(fields);
+        return;
+    }
+    let choice = Content::GroupedChoice { label: name_label, selected: &mut picked, options: &names, headings: &headings };
+    fields.push(Field::content(name_key, choice).target(&name_target));
+    // The dropdown is too narrow for a long name and this beside it.
+    if !s.name.trim().is_empty() && !app.routing_materials.iter().any(|m| m.is_named(&s.name)) {
+        fields.push(Field::hint("material_unknown", tr!("routing_material_pick.unknown")));
+    }
+    fields.push(Field::action("manage_materials", tr!("routing_material_pick.manage"), true, &mut s.manage).target("dialog:routing_job:manage"));
     host.show(fields);
+    if picked != opened
+        && let Some(name) = choices.names.get(picked)
+    {
+        s.name = name.clone();
+    }
 }
 
 /// The command OK runs.

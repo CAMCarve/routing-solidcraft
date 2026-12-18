@@ -24,6 +24,52 @@ use crate::tool_form::{Content, Field, Numeric};
 /// The tool number ceiling the engine keeps (1 to 9999).
 const MAX_NUMBER: u32 = 9999;
 
+/// One material's cutting data as the form holds it: the rates in the tool's units a minute, the
+/// pass depth in mm.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Numbers {
+    feed: f64,
+    plunge_feed: f64,
+    rpm: f64,
+    pass_depth: f64,
+    stepover: f64,
+    power_pct: f64,
+    passes: u32,
+    air_assist: bool,
+}
+
+impl Numbers {
+    /// `c` as the fields can show it: a value an earlier version saved out of a field's range opens
+    /// at the limit. A power never set stays 0, which the engine refuses: the form never guesses one.
+    fn of(c: &Cutting, units: JobUnits) -> Self {
+        Self {
+            feed: c.feed / units.mm(),
+            plunge_feed: c.plunge_feed / units.mm(),
+            rpm: c.rpm,
+            pass_depth: c.pass_depth,
+            stepover: c.stepover.clamp(MIN_STEPOVER, MAX_STEPOVER),
+            power_pct: c.power_pct,
+            passes: c.passes.max(1),
+            air_assist: c.air_assist,
+        }
+    }
+
+    /// Add the ones a tool of `kind` cuts with to a call.
+    fn send(&self, p: &mut Map<String, Value>, kind: ToolKind, units: JobUnits) {
+        p.insert("feed".into(), json!(self.feed * units.mm()));
+        if kind == ToolKind::Laser {
+            p.insert("power_pct".into(), json!(self.power_pct));
+            p.insert("passes".into(), json!(self.passes));
+            p.insert("air_assist".into(), json!(self.air_assist));
+        } else {
+            p.insert("plunge_feed".into(), json!(self.plunge_feed * units.mm()));
+            p.insert("rpm".into(), json!(self.rpm));
+            p.insert("pass_depth".into(), json!(self.pass_depth));
+            p.insert("stepover".into(), json!(self.stepover));
+        }
+    }
+}
+
 /// The Edit Tool form: one design tool's geometry and the cutting data for the job's material and
 /// machine, or — in create mode — the engine's defaults for a new one. Every row is shown; the
 /// engine refuses a shape it cannot cut and the form stays open. Lengths are held in mm and shown
@@ -57,6 +103,23 @@ pub struct EditTool {
     pub rpm: f64,
     pub pass_depth: f64,
     pub stepover: f64,
+    /// A laser's power, % of full, its passes round each shape, and its air assist.
+    pub power_pct: f64,
+    pub passes: u32,
+    pub air_assist: bool,
+    /// The material the cutting data is for; the form opens on the job's. Empty when it names none.
+    pub material: String,
+    /// The job's material: [`rows`] offers "no material" only when it names none.
+    pub job_material: String,
+    pub machine: String,
+    /// The tool as the form opened on it, for the data of another material; `None` in create mode.
+    pub tool: Option<LibTool>,
+    /// What the fields held when the material shown was loaded.
+    pub loaded: Option<Numbers>,
+    /// The numbers changed for other materials since the form opened: OK writes them too.
+    pub others: Vec<(String, Numbers)>,
+    /// Manage Materials was pressed: [`crate::routing_material_pick::tick`] opens the panel.
+    pub(crate) manage: bool,
     /// Create mode: OK runs `routing.tool.add` and the form starts from the engine's defaults.
     pub creating: bool,
     /// The cutting-data block's heading, built when the form opens: the material and machine the
@@ -64,7 +127,7 @@ pub struct EditTool {
     pub cutting_label: String,
     /// The cutting numbers the form opened with, when they are not the job material's own: OK
     /// leaves them out until one changes, so saving another field never makes them the material's.
-    pub borrowed: Option<[f64; 5]>,
+    pub borrowed: Option<Numbers>,
 }
 
 impl EditTool {
@@ -72,14 +135,8 @@ impl EditTool {
     /// material and machine (the tool's own entry for them, fed through its fallbacks). A tool with
     /// no number on the job's machine opens on the next free one.
     fn from_tool(tool: &LibTool, tools: &ToolSnapshot, material: &CutMaterial, machine: &str, decimals: u8) -> Self {
-        let (cutting, fit) = tool.cutting_for(material, machine);
         let units = tool.units();
-        let cutting_label = match &fit {
-            CuttingFit::Own => cutting_heading(material.name(), machine),
-            CuttingFit::Like(like) => tr!("routing_tool.section_cutting_like", material = material.name(), like = like),
-            CuttingFit::Missing if cutting.material.is_empty() => tr!("routing_tool.section_cutting_none", material = material.name()),
-            CuttingFit::Missing => tr!("routing_tool.section_cutting_other", material = material.name(), other = &cutting.material),
-        };
+        let n = Numbers::of(&Cutting::default(), units);
         // The length fields hold millimetres and show the tool's own units (`BoundedLength`
         // converts for display, and `params` sends the millimetres on); the feeds are rates, so
         // they are held in the tool's own units and shown as typed. The figure's spec takes the
@@ -99,21 +156,70 @@ impl EditTool {
             notes: tool.notes.clone(),
             units,
             decimals,
-            feed: cutting.feed / units.mm(),
-            plunge_feed: cutting.plunge_feed / units.mm(),
-            rpm: cutting.rpm,
-            pass_depth: cutting.pass_depth,
-            stepover: cutting.stepover,
+            feed: n.feed,
+            plunge_feed: n.plunge_feed,
+            rpm: n.rpm,
+            pass_depth: n.pass_depth,
+            stepover: n.stepover,
+            power_pct: n.power_pct,
+            passes: n.passes,
+            air_assist: n.air_assist,
+            material: String::new(),
+            job_material: material.name().to_string(),
+            machine: machine.to_string(),
+            tool: Some(tool.clone()),
+            loaded: None,
+            others: Vec::new(),
+            manage: false,
             creating: false,
-            cutting_label,
+            cutting_label: String::new(),
             borrowed: None,
         };
-        form.borrowed = (fit != CuttingFit::Own).then(|| form.cutting_numbers());
+        form.show_material(material);
         form
     }
 
-    fn cutting_numbers(&self) -> [f64; 5] {
-        [self.feed, self.plunge_feed, self.rpm, self.pass_depth, self.stepover]
+    fn cutting_numbers(&self) -> Numbers {
+        Numbers {
+            feed: self.feed,
+            plunge_feed: self.plunge_feed,
+            rpm: self.rpm,
+            pass_depth: self.pass_depth,
+            stepover: self.stepover,
+            power_pct: self.power_pct,
+            passes: self.passes,
+            air_assist: self.air_assist,
+        }
+    }
+
+    /// Show the cutting data for `material`: the tool's, or what was typed for it before. Numbers
+    /// changed for the material shown until now are kept for OK. A new tool has no data yet: the
+    /// numbers typed are then given to `material` instead.
+    fn show_material(&mut self, material: &CutMaterial) {
+        let Some(tool) = &self.tool else {
+            self.material = material.name().to_string();
+            self.cutting_label = cutting_heading(&self.material, &self.machine);
+            return;
+        };
+        let (cutting, fit) = tool.cutting_for(material, &self.machine);
+        let held = Numbers::of(&cutting, self.units);
+        self.cutting_label = match &fit {
+            CuttingFit::Own => cutting_heading(material.name(), &self.machine),
+            CuttingFit::Like(like) => tr!("routing_tool.section_cutting_like", material = material.name(), like = like),
+            CuttingFit::Missing if cutting.material.is_empty() => tr!("routing_tool.section_cutting_none", material = material.name()),
+            CuttingFit::Missing => tr!("routing_tool.section_cutting_other", material = material.name(), other = &cutting.material),
+        };
+        let now = self.cutting_numbers();
+        if self.loaded.is_some_and(|loaded| loaded != now) {
+            self.others.push((std::mem::take(&mut self.material), now));
+        }
+        self.material = material.name().to_string();
+        let typed = self.others.iter().position(|(name, _)| material.is_named(name)).map(|at| self.others.remove(at).1);
+        let n = typed.unwrap_or(held);
+        (self.feed, self.plunge_feed, self.rpm, self.pass_depth) = (n.feed, n.plunge_feed, n.rpm, n.pass_depth);
+        (self.stepover, self.power_pct, self.passes, self.air_assist) = (n.stepover, n.power_pct, n.passes, n.air_assist);
+        self.loaded = Some(held);
+        self.borrowed = (fit != CuttingFit::Own).then_some(held);
     }
 
     /// The parameters OK sends: the tool and every field the form shows. The units are left out —
@@ -140,11 +246,10 @@ impl EditTool {
         p.insert("tip_radius".into(), json!(self.tip_radius));
         p.insert("number".into(), json!(self.number));
         if self.borrowed != Some(self.cutting_numbers()) {
-            p.insert("feed".into(), json!(self.feed * self.units.mm()));
-            p.insert("plunge_feed".into(), json!(self.plunge_feed * self.units.mm()));
-            p.insert("rpm".into(), json!(self.rpm));
-            p.insert("pass_depth".into(), json!(self.pass_depth));
-            p.insert("stepover".into(), json!(self.stepover));
+            if !self.material.is_empty() {
+                p.insert("material".into(), json!(self.material));
+            }
+            self.cutting_numbers().send(&mut p, self.kind, self.units);
         }
         for (key, value) in &p {
             if value.as_f64().is_some_and(|v| !v.is_finite()) {
@@ -188,12 +293,14 @@ fn key_label(key: &str) -> &'static str {
         "rpm" => "routing_tool.rpm",
         "pass_depth" => "routing_tool.pass_depth",
         "stepover" => "routing_tool.stepover",
+        "power_pct" => "routing_tool.power",
         _ => "routing_tool.name",
     }
 }
 
 /// Open Edit Tool on the design tool `id`. False when the design has no such tool.
 pub fn open_edit(app: &mut SolveApp, id: &str) -> bool {
+    crate::routing_material_pick::refresh(app);
     let Some(routing) = app.session.doc.routing.as_ref() else {
         return false;
     };
@@ -211,6 +318,7 @@ pub fn open_edit(app: &mut SolveApp, id: &str) -> bool {
 /// whose call leaves them out — the name from the design's own free-name rule, the number from the
 /// next free one, and OK runs `routing.tool.add`. False when the design has no routing yet.
 pub fn open_create(app: &mut SolveApp) -> bool {
+    crate::routing_material_pick::refresh(app);
     let Some(routing) = app.session.doc.routing.as_ref() else {
         return false;
     };
@@ -218,7 +326,8 @@ pub fn open_create(app: &mut SolveApp) -> bool {
     let machine = routing.setup.machine_name.clone().unwrap_or_default();
     let units = JobUnits::Mm;
     let geometry = Geometry::default();
-    let cutting = Cutting::default();
+    // A new laser starts at the power the engine gives one.
+    let n = Numbers::of(&Cutting { power_pct: 100.0, ..Cutting::default() }, units);
     let form = EditTool {
         id: String::new(),
         name: routing.tools.fresh_name("New tool"),
@@ -234,11 +343,21 @@ pub fn open_create(app: &mut SolveApp) -> bool {
         notes: String::new(),
         units,
         decimals: app.preferences.length_decimals,
-        feed: cutting.feed / units.mm(),
-        plunge_feed: cutting.plunge_feed / units.mm(),
-        rpm: cutting.rpm,
-        pass_depth: cutting.pass_depth,
-        stepover: cutting.stepover,
+        feed: n.feed,
+        plunge_feed: n.plunge_feed,
+        rpm: n.rpm,
+        pass_depth: n.pass_depth,
+        stepover: n.stepover,
+        power_pct: n.power_pct,
+        passes: n.passes,
+        air_assist: n.air_assist,
+        material: material.clone(),
+        job_material: material.clone(),
+        machine: machine.clone(),
+        tool: None,
+        loaded: None,
+        others: Vec::new(),
+        manage: false,
         creating: true,
         cutting_label: cutting_heading(&material, &machine),
         borrowed: None,
@@ -258,7 +377,7 @@ pub fn title(s: &EditTool) -> &'static str {
 /// The form's rows: the live profile on top, then name, kind (read-only) and the number under
 /// "Tool", the geometry and the notes under "Geometry", and the cutting data for the job's material
 /// and machine under their own heading.
-pub fn rows(host: &mut impl ToolBody, s: &mut EditTool) {
+pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
     let prefix = "dialog:routing_tool:";
     // The live profile first: it draws from the fields below as they stand, and redraws every
     // frame, so typing a sharper angle or a longer flute is seen at once. The fields hold
@@ -295,6 +414,11 @@ pub fn rows(host: &mut impl ToolBody, s: &mut EditTool) {
         "rpm",
         "pass_depth",
         "stepover",
+        "material",
+        "power_pct",
+        "passes",
+        "air_assist",
+        "manage",
     ];
     let targets: Vec<String> = keys.iter().map(|k| format!("{prefix}{k}")).collect();
     // One vector of fields, each borrowing its own row of the form: a `Vec::new` followed by the
@@ -316,7 +440,18 @@ pub fn rows(host: &mut impl ToolBody, s: &mut EditTool) {
         let kind_label = solidcraft_ui_text::tr_by_id(crate::routing_tools_panel::kind_key(s.kind));
         Field::value(keys[1], tr!("routing_tool.kind"), kind_label)
     };
-    let fields = vec![
+    // The materials the cutting data can be shown for: the database's, and any other the tool has
+    // data for.
+    let mut held = vec![s.material.as_str(), s.job_material.as_str()];
+    held.extend(s.tool.iter().flat_map(|t| t.cutting.iter().map(|c| c.material.as_str())));
+    let none = s.material.is_empty() || s.job_material.is_empty();
+    let choices = crate::routing_material_pick::Choices::new(&app.routing_materials, &held, none);
+    let names: Vec<&str> = choices.labels.iter().map(String::as_str).collect();
+    let headings: Vec<(usize, &str)> = choices.headings.iter().map(|(at, heading)| (*at, heading.as_str())).collect();
+    let shown = choices.place(&s.material).unwrap_or(0);
+    let mut material = shown;
+    let laser = s.kind == ToolKind::Laser;
+    let mut fields = vec![
         Field::content("figure_caption", Content::Caption(tr!("routing_tools_panel.live_profile"))),
         Field::content("heading_tool", Content::Heading(tr!("routing_tool.section_tool"))),
         Field::text(keys[0], tr!("routing_tool.name"), &mut s.name, "").target(&targets[0]),
@@ -337,16 +472,37 @@ pub fn rows(host: &mut impl ToolBody, s: &mut EditTool) {
             .target(&targets[8]),
         Field::text(keys[10], tr!("routing_tool.notes"), &mut s.notes, "").target(&targets[10]),
         Field::content("heading_cutting", Content::Heading(cutting_label.as_str())),
+        Field::content(
+            keys[16],
+            Content::GroupedChoice { label: tr!("routing.setup.material_name"), selected: &mut material, options: &names, headings: &headings },
+        )
+        .target(&targets[16]),
+        Field::action(keys[20], tr!("routing_material_pick.manage"), true, &mut s.manage).target(&targets[20]),
         Field::numeric(keys[11], Numeric::Number(tr!("routing_tool.feed"), &mut s.feed, 0.001..=1e6, 10.0, &per_minute)).target(&targets[11]),
-        Field::numeric(keys[12], Numeric::Number(tr!("routing_tool.plunge_feed"), &mut s.plunge_feed, 0.001..=1e6, 10.0, &per_minute))
-            .target(&targets[12]),
-        Field::numeric(keys[13], Numeric::Number(tr!("routing_tool.rpm"), &mut s.rpm, 1.0..=1e7, 100.0, " rpm")).target(&targets[13]),
-        Field::numeric(keys[14], Numeric::BoundedLength(tr!("routing_tool.pass_depth"), &mut s.pass_depth, unit, decimals, 0.001..=1e6, 0.5))
-            .target(&targets[14]),
-        Field::numeric(keys[15], Numeric::Number(tr!("routing_tool.stepover"), &mut s.stepover, MIN_STEPOVER..=MAX_STEPOVER, 0.05, " × Ø"))
-            .target(&targets[15]),
     ];
+    if laser {
+        fields.extend([
+            Field::numeric(keys[17], Numeric::Number(tr!("routing_tool.power"), &mut s.power_pct, 0.0..=100.0, 5.0, " %")).target(&targets[17]),
+            Field::numeric(keys[18], Numeric::Unsigned(tr!("routing_tool.passes"), &mut s.passes, 1..=100, 1.0, "")).target(&targets[18]),
+            Field::toggle(keys[19], tr!("routing_tool.air_assist"), &mut s.air_assist).target(&targets[19]),
+        ]);
+    } else {
+        fields.extend([
+            Field::numeric(keys[12], Numeric::Number(tr!("routing_tool.plunge_feed"), &mut s.plunge_feed, 0.001..=1e6, 10.0, &per_minute))
+                .target(&targets[12]),
+            Field::numeric(keys[13], Numeric::Number(tr!("routing_tool.rpm"), &mut s.rpm, 1.0..=1e7, 100.0, " rpm")).target(&targets[13]),
+            Field::numeric(keys[14], Numeric::BoundedLength(tr!("routing_tool.pass_depth"), &mut s.pass_depth, unit, decimals, 0.001..=1e6, 0.5))
+                .target(&targets[14]),
+            Field::numeric(keys[15], Numeric::Number(tr!("routing_tool.stepover"), &mut s.stepover, MIN_STEPOVER..=MAX_STEPOVER, 0.05, " × Ø"))
+                .target(&targets[15]),
+        ]);
+    }
     host.show(fields);
+    if material != shown
+        && let Some(name) = choices.names.get(material)
+    {
+        s.show_material(&crate::routing_material_pick::cut_material(app, name));
+    }
     // The create mode's pick is the kind OK sends: the panel's list holds it, so the choice's
     // place reads back as the kind itself.
     if s.creating {
@@ -362,9 +518,20 @@ fn unit_name(units: JobUnits) -> &'static str {
     }
 }
 
-/// The command OK runs.
+/// The commands OK runs: the tool with the material shown, then each other material whose numbers
+/// were changed.
 pub fn commands(s: &EditTool) -> Result<Vec<(String, Value)>, String> {
-    Ok(vec![(command_id(s).to_string(), s.params()?)])
+    let mut commands = vec![(command_id(s).to_string(), s.params()?)];
+    for (material, numbers) in &s.others {
+        let mut p = Map::new();
+        p.insert("tool".into(), json!(s.id));
+        if !material.is_empty() {
+            p.insert("material".into(), json!(material));
+        }
+        numbers.send(&mut p, s.kind, s.units);
+        commands.push((command_id(s).to_string(), Value::Object(p)));
+    }
+    Ok(commands)
 }
 
 /// The New Library form: the name of the library New makes, from the starter set.
@@ -687,12 +854,23 @@ mod tests {
             rpm: 18000.0,
             pass_depth: 1.5,
             stepover: 0.4,
+            power_pct: 100.0,
+            passes: 1,
+            air_assist: false,
+            material: String::new(),
+            job_material: String::new(),
+            machine: String::new(),
+            tool: None,
+            loaded: None,
+            others: Vec::new(),
+            manage: false,
             creating: false,
             cutting_label: String::new(),
             borrowed: None,
         };
+        let h = Harness::new();
         let mut host = FigureCatcher::default();
-        rows(&mut host, &mut s);
+        rows(&h.app, &mut host, &mut s);
         let spec = host.spec.expect("the form presents the figure");
         assert!((spec.diameter - 0.25).abs() < 1e-9, "the diameter in the tool's units: {}", spec.diameter);
         assert!((spec.flute_length - 1.0).abs() < 1e-9, "the flute length likewise: {}", spec.flute_length);
@@ -700,7 +878,7 @@ mod tests {
         // The millimetre tool's spec is unchanged: its scale is 1.
         s.units = JobUnits::Mm;
         let mut host = FigureCatcher::default();
-        rows(&mut host, &mut s);
+        rows(&h.app, &mut host, &mut s);
         let spec = host.spec.expect("the form presents the figure");
         assert_eq!(spec.diameter, 6.35, "a mm tool's lengths go through unscaled");
         assert_eq!(spec.unit, "mm");

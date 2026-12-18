@@ -79,6 +79,8 @@ pub struct MaterialsPanel {
     /// The New or Edit form is open: once it closes the database is read again, and a material it
     /// made is picked.
     form_open: bool,
+    /// The form the New or Edit form opened over, returned once that closes.
+    held: Option<crate::dialogs::Dialog>,
     /// The row the arrows just moved to: it takes the keyboard focus next frame.
     request_row_focus: Option<String>,
 }
@@ -111,13 +113,13 @@ pub(crate) fn set_focus_pending(app: &mut SolveApp, pending: bool) {
     }
 }
 
-/// A command ran: one that changes the database outside the panel has it read again.
+/// A command ran: one that changes the database has the pickers and the panel read it again.
 pub(crate) fn command_ran(app: &mut SolveApp, id: &str) {
-    if id.starts_with("routing.material.")
-        && id != "routing.material.list"
-        && let Some(d) = &mut app.routing_materials_panel
-    {
-        d.stale = true;
+    if id.starts_with("routing.material.") && id != "routing.material.list" {
+        crate::routing_material_pick::refresh(app);
+        if let Some(d) = &mut app.routing_materials_panel {
+            d.stale = true;
+        }
     }
 }
 
@@ -190,7 +192,8 @@ fn run(app: &mut SolveApp, d: &mut MaterialsPanel, command: &str, params: Value)
 }
 
 fn edit(app: &mut SolveApp, d: &mut MaterialsPanel, id: &str) {
-    if let Some(m) = d.find_id(id) {
+    if let Some(m) = d.materials.iter().find(|m| m.id == id) {
+        d.held = crate::routing_material_pick::set_aside(app);
         crate::dialogs_routing_material::open(app, Some(m), &d.materials);
         d.form_open = true;
     }
@@ -244,11 +247,20 @@ pub(crate) fn thickness_list(thicknesses: &[f64], units: JobUnits) -> String {
 }
 
 fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel) -> Option<(egui::Pos2, String)> {
+    if app.dialog.as_ref().is_some_and(|d| !matches!(d.kind, crate::dialogs::Kind::RoutingMaterial(_))) {
+        // Another form took the place of the panel's: the one put aside is given up with it.
+        d.form_open = false;
+        d.held = None;
+    }
     if d.form_open && app.dialog.is_none() {
         d.form_open = false;
         let before: Vec<String> = d.materials.iter().map(|m| m.id.clone()).collect();
         run(app, d, "routing.material.list", json!({}));
-        if let Some(made) = d.materials.iter().find(|m| !before.contains(&m.id)) {
+        let made = d.materials.iter().find(|m| !before.contains(&m.id));
+        if let Some(held) = d.held.take() {
+            crate::routing_material_pick::put_back(app, held, made.map(|m| m.name.as_str()));
+        }
+        if let Some(made) = made {
             d.picked = Some(made.id.clone());
         }
         d.stale = false;
@@ -358,6 +370,7 @@ fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel) {
         let new = ui.push_id("new-material", |ui| ui_kit::button(ui, tr!("cmd.routing.material.add"), ui_kit::Button::Primary)).inner;
         crate::panel_runtime::register_content_focus(ui.ctx(), &new);
         if new.clicked() {
+            d.held = crate::routing_material_pick::set_aside(app);
             crate::dialogs_routing_material::open(app, None, &d.materials);
             d.form_open = true;
         }
@@ -497,4 +510,4 @@ fn second_line(m: &Material, all: &[Material], units: JobUnits) -> Option<String
 
 #[cfg(test)]
 #[path = "routing_materials_panel_tests.rs"]
-mod tests;
+pub(crate) mod tests;

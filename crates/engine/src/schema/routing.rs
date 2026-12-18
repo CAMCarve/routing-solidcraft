@@ -560,6 +560,9 @@ pub struct ToolAddParams {
     #[serde(default)]
     #[schemars(range(min = 1, max = 9999))]
     pub number: Option<u32>,
+    /// The material whose cutting data the call gives, by any of its names (default: the job's).
+    #[serde(default)]
+    pub material: Option<String>,
     /// Deepest cut per pass for the job's material and machine (mm, more than 0).
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
@@ -595,8 +598,8 @@ pub struct ToolAddParams {
 }
 
 /// Parameters for `routing.tool.edit`: the tool to change, and the fields to write; the rest are
-/// left as they are. The cutting data written is the job's material and machine's. A field the
-/// command does not know is refused.
+/// left as they are. The cutting data written is for `material`, else the job's, on the job's
+/// machine. A field the command does not know is refused.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct ToolEditParams {
@@ -650,6 +653,9 @@ pub struct ToolEditParams {
     #[serde(default)]
     #[schemars(range(min = 1, max = 9999))]
     pub number: Option<u32>,
+    /// The material whose cutting data the call gives, by any of its names (default: the job's).
+    #[serde(default)]
+    pub material: Option<String>,
     /// Deepest cut per pass for the job's material and machine (mm, more than 0).
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]

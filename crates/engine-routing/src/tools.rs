@@ -51,6 +51,7 @@ const FIELD_KEYS: &[&str] = &[
     "flutes",
     "flute_length",
     "number",
+    "material",
     "pass_depth",
     "stepover",
     "rpm",
@@ -60,6 +61,8 @@ const FIELD_KEYS: &[&str] = &[
     "passes",
     "air_assist",
 ];
+/// The cutting data among [`FIELD_KEYS`]: one material's on one machine.
+const CUTTING_KEYS: &[&str] = &["pass_depth", "stepover", "rpm", "feed", "plunge_feed", "power_pct", "passes", "air_assist"];
 const COPY_KEYS: &[&str] = &["tool", "name"];
 const DELETE_KEYS: &[&str] = &["tool"];
 
@@ -79,6 +82,21 @@ impl JobPair {
             machine: setup.and_then(|s| s.machine_name.clone()),
             cut: setup.map(|s| s.cut_material()).unwrap_or_default(),
         }
+    }
+    /// The pair whose cutting data the call `p` writes: the job's, with the material the call names
+    /// in place of the job's when it names one.
+    fn for_call(s: &Session, p: &Value, cmd: &str) -> Result<Self> {
+        let mut pair = Self::of(s);
+        let Some(name) = opt_str(p, "material", cmd)? else { return Ok(pair) };
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > MAX_NAME {
+            return Err(bad(cmd, format!("`material` must be a material's name, at most {MAX_NAME} characters")));
+        }
+        if !pair.cut.is_named(name) {
+            pair.cut = crate::materials::for_job(name).map_or_else(|| CutMaterial::named(name), |m| CutMaterial::of(name, &m));
+        }
+        pair.material = Some(name.to_string());
+        Ok(pair)
     }
     /// The machine a tool number belongs to: the job's, else none named.
     pub(crate) fn machine(&self) -> &str {
@@ -138,7 +156,7 @@ fn next_number(tools: &ToolSnapshot, machine: &str, cmd: &str) -> Result<u32> {
     (1..=MAX_NUMBER).find(|n| !taken(*n)).ok_or_else(|| bad(cmd, format!("every tool number from 1 to {MAX_NUMBER}{} is taken", on_machine(machine))))
 }
 
-/// The cutting entry a call writes: the job's material and machine's. With neither named it is the
+/// The cutting entry a call writes: the pair's material and machine's. With neither named it is the
 /// tool's first entry. When the tool has no entry for them, one is made from the values it reads
 /// for them now ([`LibTool::cutting_for`]), so writing one field changes only that field of what
 /// the toolpaths read. When it reads none, the call must give the whole set (`given`): the rest
@@ -317,7 +335,7 @@ pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
     if tools.tools.len() >= MAX_TOOLS {
         return Err(bad(ADD, format!("the design already has {MAX_TOOLS} tools, the most it keeps")));
     }
-    let pair = JobPair::of(s);
+    let pair = JobPair::for_call(s, p, ADD)?;
     let name = match opt_str(p, "name", ADD)? {
         Some(n) => checked_name(&n, &tools, None, ADD)?,
         None => tools.fresh_name("New tool"),
@@ -356,7 +374,10 @@ pub(crate) fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     reject_unknown_fields(p, EDIT, &keys)?;
     let key = tool_key(p, EDIT)?;
     let tools = snapshot(s);
-    let pair = JobPair::of(s);
+    let pair = JobPair::for_call(s, p, EDIT)?;
+    if p.get("material").is_some_and(|v| !v.is_null()) && !CUTTING_KEYS.iter().any(|k| p.get(k).is_some_and(|v| !v.is_null())) {
+        return Err(bad(EDIT, "`material` says whose cutting data the call writes: give some of it too"));
+    }
     let at = index_of(&tools, &key, &pair, EDIT)?;
     let mut all = tools.tools.clone();
     let Some(t) = all.get_mut(at) else {

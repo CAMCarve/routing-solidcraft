@@ -1189,6 +1189,7 @@ pub(crate) fn sync_production_visibility(app: &mut crate::SolveApp) -> PanelResu
     sync_bom(app)?;
     sync_toolpaths(app)?;
     sync_tools(app)?;
+    crate::routing_material_pick::tick(app);
     sync_materials(app)
 }
 

@@ -398,7 +398,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<ToolResult>)
         .params(
             "tool (the design tool's id, name or number on the job's machine) and the fields to write, as routing.tool.add takes them; \
-             the rest stay; the first cutting data for a material is given whole (feed, plunge_feed, rpm, pass_depth; a laser's \
+             the rest stay; `material` says whose cutting data is written (default the job's) and needs some with it; the first cutting data for a material is given whole (feed, plunge_feed, rpm, pass_depth; a laser's \
              feed, power_pct, passes) -> tool (its id), tools",
         ),
     CommandSpec::new(tools::COPY, "Copy Tool", solidcraft_engine::checked!("routing.tool.copy", tools::run_copy))
@@ -516,7 +516,7 @@ const TOOL_FIELDS_HELP: &str = "every field optional -> tool (the new tool's id)
      default \"New tool\", \"New tool 2\", ...), notes?, kind? (end_mill|ball_nose|bull_nose|tapered_ball_nose|v_bit|drill|\
      thread_mill|laser; default end_mill), units? (mm|in, display only), sizes in mm: diameter? (> 0), angle_deg? (0..180), \
      tip_diameter?/tip_radius?/corner_radius?/flute_length? (>= 0), flutes? (1..64), number? (1..9999 on the job's machine, \
-     unique; default the next free); cutting data for the job's material and machine: pass_depth? (mm > 0), stepover? \
+     unique; default the next free); cutting data for the job's machine and material? (a material's name; default the job's): pass_depth? (mm > 0), stepover? \
      (0.05..0.95 of the diameter), rpm?, feed?, plunge_feed? (mm/min > 0), power_pct? (0..100), passes? (1..100), air_assist?; a new \
      laser starts at power_pct 100 in 1 pass, but an edit that makes a cutter a laser must give power_pct";
 
