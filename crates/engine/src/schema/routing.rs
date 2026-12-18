@@ -545,8 +545,8 @@ pub struct ToolAddParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub pass_depth: Option<f64>,
-    /// Stepover for the job's material and machine: a fraction of the diameter, more than 0 and
-    /// at most 0.95.
+    /// Stepover for the job's material and machine: a fraction of the diameter, 0.05 to
+    /// 0.95.
     #[serde(default)]
     #[schemars(schema_with = "optional_tool_stepover_schema")]
     pub stepover: Option<f64>,
@@ -635,8 +635,8 @@ pub struct ToolEditParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub pass_depth: Option<f64>,
-    /// Stepover for the job's material and machine: a fraction of the diameter, more than 0 and
-    /// at most 0.95.
+    /// Stepover for the job's material and machine: a fraction of the diameter, 0.05 to
+    /// 0.95.
     #[serde(default)]
     #[schemars(schema_with = "optional_tool_stepover_schema")]
     pub stepover: Option<f64>,
@@ -893,12 +893,12 @@ fn optional_fraction_schema(_: &mut SchemaGenerator) -> Schema {
     })
 }
 
-/// A tool's step-over: at most `feature-routing`'s `MAX_STEPOVER`, which its toolpaths allow.
+/// A tool's step-over: `feature-routing`'s `MIN_STEPOVER` to `MAX_STEPOVER`, which its toolpaths allow.
 fn optional_tool_stepover_schema(_: &mut SchemaGenerator) -> Schema {
     json_schema!({
-        "description": "A fraction of the tool's diameter, more than 0 and at most 0.95.",
+        "description": "A fraction of the tool's diameter, 0.05 to 0.95.",
         "type": ["number", "null"],
-        "exclusiveMinimum": 0,
+        "minimum": 0.05,
         "maximum": 0.95
     })
 }

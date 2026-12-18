@@ -556,17 +556,19 @@ fn tool_edits_that_break_a_rule_are_refused_and_change_nothing() {
     assert_eq!(s.doc.to_json(), before);
 }
 
-/// The widest stepover a tool takes is one a pocket takes too, and the refusal names the range.
+/// Both ends of the stepover a tool takes are ones a pocket takes too, and a refusal names the
+/// range.
 #[test]
-fn a_tool_at_the_widest_stepover_cuts_a_pocket() {
+fn a_tool_at_either_stepover_limit_cuts_a_pocket() {
     let (mut s, sketch) = routed_session();
-    run(&mut s, "routing.tool.add", json!({"name": "Wide", "diameter": 6.0, "stepover": 0.95}));
-    let e = s.execute("routing.tool.edit", &json!({"tool": "Wide", "stepover": 1.0})).unwrap_err().to_string();
-    assert!(e.contains("at most 0.95"), "{e}");
-    // 3D finishing steps finer than the other operations, so a tool still holds it.
-    run(&mut s, "routing.tool.edit", json!({"tool": "Wide", "stepover": 0.02}));
-    run(&mut s, "routing.tool.edit", json!({"tool": "Wide", "stepover": 0.95}));
-    run(&mut s, "routing.toolpath.pocket", json!({"tool": "Wide", "sources": all_profiles(sketch), "depth": 2.0}));
+    for (name, stepover) in [("Fine", 0.05), ("Wide", 0.95)] {
+        run(&mut s, "routing.tool.add", json!({"name": name, "diameter": 6.0, "stepover": stepover}));
+        run(&mut s, "routing.toolpath.pocket", json!({"tool": name, "sources": all_profiles(sketch), "depth": 2.0}));
+    }
+    for stepover in [0.02, 1.0] {
+        let e = s.execute("routing.tool.edit", &json!({"tool": "Wide", "stepover": stepover})).unwrap_err().to_string();
+        assert!(e.contains("0.05 to 0.95"), "{e}");
+    }
 }
 
 #[test]
@@ -630,6 +632,7 @@ fn hostile_tool_params_never_panic() {
         json!({"number": "T1"}),
         json!({"pass_depth": 0}),
         json!({"stepover": 0}),
+        json!({"stepover": 0.049}),
         json!({"stepover": 0.96}),
         json!({"stepover": 1.0}),
         json!({"rpm": -1}),
