@@ -2310,6 +2310,54 @@ fn export_answers_from_the_kept_result_with_the_same_program() {
     assert_eq!(kept, fresh, "the kept results write the same program");
 }
 
+/// The job's material changes: the toolpath goes stale, and its passes are the new material's, by
+/// `paths`, a regeneration and the export alike. So are they when the data itself comes later.
+#[test]
+fn a_toolpaths_passes_follow_the_jobs_material() {
+    let mut s = crate::session();
+    run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "material_name": "MDF"}));
+    run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 6.0, "pass_depth": 3.0, "stepover": 0.4}));
+    let part = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Part"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [10, 10], "p1": [50, 30]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "routing.toolpath.pocket", json!({"name": "P", "tool": "Bit", "sources": all_profiles(part), "depth": 6.0, "ramp_angle_deg": 0.0}));
+    let levels = |points: Vec<f64>| {
+        let mut z: Vec<i64> = points.into_iter().map(|z| (z * 1000.0).round() as i64).filter(|z| *z < 0).collect();
+        z.sort_unstable();
+        z.dedup();
+        z.len()
+    };
+    let computed = |s: &mut Session| {
+        let r = run(s, "routing.toolpath.paths", json!({"toolpath": "P"}));
+        let moves = r["ops"].as_array().unwrap().iter().flat_map(|o| o["passes"].as_array().unwrap().clone());
+        levels(moves.flat_map(|p| p["moves"].as_array().unwrap().clone()).map(|m| m["to"][2].as_f64().unwrap()).collect())
+    };
+    let state = |s: &mut Session| run(s, "routing.list", json!({}))["toolpaths"][0]["state"].as_str().unwrap().to_string();
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!((computed(&mut s), state(&mut s).as_str()), (2, "up_to_date"), "6 mm at MDF's 3 mm a pass");
+
+    run(&mut s, "routing.job_setup", json!({"material_name": "Aluminium"}));
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!(state(&mut s), "up_to_date");
+    // Its data arrives after that regeneration: the toolpath is stale again.
+    run(
+        &mut s,
+        "routing.tool.edit",
+        json!({"tool": "Bit", "feed": 1050.0, "plunge_feed": 200.0, "rpm": 12000.0, "pass_depth": 0.5, "stepover": 0.25}),
+    );
+    assert_eq!(state(&mut s), "stale");
+    let program = |s: &mut Session| run(s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    let fresh = program(&mut s);
+    assert_eq!(levels(g1_points(&fresh).into_iter().map(|p| p[2]).collect()), 12, "6 mm at aluminium's 0.5 mm a pass");
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!((computed(&mut s), state(&mut s).as_str()), (12, "up_to_date"));
+    assert_eq!(program(&mut s), fresh, "the kept result writes the same program");
+
+    // Back in MDF, the toolpath is as it was made.
+    run(&mut s, "routing.job_setup", json!({"material_name": "MDF"}));
+    assert_eq!(computed(&mut s), 2);
+}
+
 /// A tool with data under two names of one material: an edit writes the entry the toolpaths read,
 /// the one under the job's own name for it.
 #[test]

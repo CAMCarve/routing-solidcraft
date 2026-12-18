@@ -792,7 +792,7 @@ pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(PATHS, "the design has no routing job yet: no toolpath to compute"));
     };
     let key = p.get("toolpath").cloned().unwrap_or(Value::Null);
-    let tp = find_toolpath(&routing.job.toolpaths, &key, PATHS)?;
+    let tp = &routing.tools.for_job(find_toolpath(&routing.job.toolpaths, &key, PATHS)?, &routing.setup);
 
     check_found(s, &tp.sources, PATHS)?;
     // A kept result from these very inputs answers without computing (an undo back to it, a
@@ -936,8 +936,9 @@ pub(crate) fn check_found(s: &Session, sources: &[SourceRef], cmd: &str) -> Resu
     Ok(())
 }
 
-/// The toolpath's operations computed now from its sources, each resolved to the geometry its
-/// kind cuts (`compute::needs`): regions, circles, or chained lines with the regions they bound.
+/// The operations of `tp`, the toolpath as the job cuts it (`ToolSnapshot::for_job`), computed now
+/// from its sources, each resolved to the geometry its kind cuts (`compute::needs`): regions,
+/// circles, or chained lines with the regions they bound.
 pub(crate) fn computed(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
     let setup = s.doc.routing.as_ref().map(|r| r.setup.clone()).unwrap_or_default();
     computed_in(&s.model.state(), &s.doc.canvases, &setup, tp, cmd)

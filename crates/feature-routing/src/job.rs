@@ -109,6 +109,13 @@ impl Kind {
         };
         std::iter::once(self.tool()).chain(clearing).collect()
     }
+    /// [`Kind::tools`], to change.
+    pub fn tools_mut(&mut self) -> Vec<&mut Tool> {
+        match self {
+            Kind::Vcarve { v_tool, clear_tool, .. } | Kind::Inlay { v_tool, clear_tool, .. } => std::iter::once(v_tool).chain(clear_tool).collect(),
+            other => vec![other.tool_mut()],
+        }
+    }
     /// The toolpath's main tool, to change (V-carve and inlay: the V-bit).
     pub fn tool_mut(&mut self) -> &mut Tool {
         match self {

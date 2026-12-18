@@ -256,7 +256,8 @@ pub(crate) fn preview_lines(s: &Session, p: &Preview, cmds: &[(String, Value)]) 
     let id = reply.get("toolpath").and_then(Value::as_u64)?;
     let routing = p.doc.routing.as_ref()?;
     let tp = routing.job.toolpaths.iter().find(|t| t.id.0 == id)?;
-    let inputs = fingerprint(&p.model.state(), &p.doc.canvases, &routing.setup, tp).ok()?;
+    let cut = routing.tools.for_job(tp, &routing.setup);
+    let inputs = fingerprint(&p.model.state(), &p.doc.canvases, &routing.setup, &cut).ok()?;
     let ops = s.routing_paths.get(tp.id, &inputs)?;
     Some((id, display_lines(&routing.setup, tp, &ops)))
 }
