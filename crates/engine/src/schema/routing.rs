@@ -473,7 +473,8 @@ pub enum RoutingCuttingData {
     Missing,
 }
 
-/// The result of `routing.list`: the design's toolpaths, in cutting order, and its tools.
+/// The result of `routing.list`: the design's toolpaths, in cutting order, its tools, and the
+/// material and machine of its job, for a reader that may not run the setup commands.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct ListResult {
     /// The toolpaths, in cutting order; empty when the design has no routing job yet.
@@ -482,6 +483,13 @@ pub struct ListResult {
     pub tools: Vec<ToolState>,
     /// The tool library the design's tools came from, or `null`.
     pub library: Option<String>,
+    /// The job's material name, as `routing.job_setup` gives it, or `null`.
+    pub material_name: Option<String>,
+    /// The design's copy of the material database's entry for that name, as `routing.job_setup`
+    /// gives it, or `null`.
+    pub material: Option<MaterialState>,
+    /// The job's machine name, as `routing.machine_setup` gives it, or `null`.
+    pub machine_name: Option<String>,
 }
 
 /// The kinds of cutter a tool can be.
