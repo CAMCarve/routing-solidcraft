@@ -329,6 +329,15 @@ fn store(s: &mut Session, tools: Vec<LibTool>) {
     doc.routing.get_or_insert_with(RoutingJob::default).tools.tools = tools;
 }
 
+/// Refuses a `material` given with no cutting data to write for it, which would do nothing.
+fn material_needs_data(p: &Value, cmd: &str) -> Result<()> {
+    let given = |k: &str| p.get(k).is_some_and(|v| !v.is_null());
+    if given("material") && !CUTTING_KEYS.iter().any(|k| given(k)) {
+        return Err(bad(cmd, "`material` says whose cutting data the call writes: give some of it too"));
+    }
+    Ok(())
+}
+
 pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
     reject_unknown_fields(p, ADD, FIELD_KEYS)?;
     let tools = snapshot(s);
@@ -336,6 +345,7 @@ pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(ADD, format!("the design already has {MAX_TOOLS} tools, the most it keeps")));
     }
     let pair = JobPair::for_call(s, p, ADD)?;
+    material_needs_data(p, ADD)?;
     let name = match opt_str(p, "name", ADD)? {
         Some(n) => checked_name(&n, &tools, None, ADD)?,
         None => tools.fresh_name("New tool"),
@@ -377,9 +387,7 @@ pub(crate) fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
     let key = tool_key(p, EDIT)?;
     let tools = snapshot(s);
     let pair = JobPair::for_call(s, p, EDIT)?;
-    if p.get("material").is_some_and(|v| !v.is_null()) && !CUTTING_KEYS.iter().any(|k| p.get(k).is_some_and(|v| !v.is_null())) {
-        return Err(bad(EDIT, "`material` says whose cutting data the call writes: give some of it too"));
-    }
+    material_needs_data(p, EDIT)?;
     let at = index_of(&tools, &key, &pair, EDIT)?;
     let mut all = tools.tools.clone();
     let Some(t) = all.get_mut(at) else {

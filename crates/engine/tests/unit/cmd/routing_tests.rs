@@ -87,6 +87,23 @@ fn job_setup_write_touches_only_the_fields_given() {
     assert_eq!(r["material_name"], "MDF", "the name not given must survive");
 }
 
+/// A plugin's form may only read, so `routing.list` gives what the two setup commands do.
+#[test]
+fn list_gives_the_jobs_material_and_machine() {
+    let mut s = crate::session();
+    let list = run(&mut s, "routing.list", json!({}));
+    for key in ["material_name", "material", "machine_name"] {
+        assert_eq!(list.get(key), Some(&Value::Null), "{key}");
+    }
+    run(&mut s, "routing.job_setup", json!({"material_name": "MDF"}));
+    run(&mut s, "routing.machine_setup", json!({"machine_name": "Router 1"}));
+    let list = run(&mut s, "routing.list", json!({}));
+    let job = run(&mut s, "routing.job_setup", json!({}));
+    assert_eq!((&list["material_name"], &list["material"]), (&job["material_name"], &job["material"]));
+    assert_eq!(list["material"]["name"], "MDF", "the database's entry, not only the name");
+    assert_eq!(list["machine_name"], "Router 1");
+}
+
 #[test]
 fn job_setup_material_name_set_trimmed_empty_clears() {
     let mut s = crate::session();
@@ -893,6 +910,13 @@ fn import_copies_a_library_file_into_the_folder_once() {
 
 /// A tool added with no cutting data has none, so an export refuses it until it gets some: made-up
 /// numbers would read as the material's own (CAMCarve/routing#34).
+#[test]
+fn a_tool_added_for_a_material_needs_data_for_it() {
+    let mut s = crate::session();
+    let why = refuse(&mut s, "routing.tool.add", json!({"name": "Bare", "material": "Aluminium"}));
+    assert!(why.contains("give some of it too"), "{why}");
+}
+
 #[test]
 fn a_tool_added_without_data_has_none_for_the_jobs_material() {
     for first in ["Aluminium", ""] {

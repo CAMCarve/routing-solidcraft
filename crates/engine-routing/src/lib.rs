@@ -133,7 +133,8 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params(
             "no parameters -> toolpaths: [{id, name, kind (an object tagged with type), sources (count), state \
                  (up_to_date|stale|never_computed|needs_attention), why?}] in cutting order; empty when the design has no routing job yet; \
-                 tools: the design's tools (as routing.tool.add returns them); library: the tool library they came from, or null",
+                 tools: the design's tools (as routing.tool.add returns them); library: the tool library they came from, or null; \
+                 material_name, material, machine_name: the job's, as routing.job_setup and routing.machine_setup give them, or null",
         )
         .read_only(),
     CommandSpec::new(toolpaths::PROFILE, "Profile", solidcraft_engine::checked!("routing.toolpath.profile", toolpaths::run_profile))
@@ -844,7 +845,10 @@ fn run_machine_setup(s: &mut Session, p: &Value) -> Result<Value> {
 
 fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
     let Some(routing) = s.doc.routing.as_ref() else {
-        return value_of(&ListResult { toolpaths: Vec::new(), tools: Vec::new(), library: None }, LIST);
+        return value_of(
+            &ListResult { toolpaths: Vec::new(), tools: Vec::new(), library: None, material_name: None, material: None, machine_name: None },
+            LIST,
+        );
     };
     let model = s.model.state();
     let mut toolpaths = Vec::with_capacity(routing.job.toolpaths.len());
@@ -872,7 +876,18 @@ fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
             material_side: if tp.side == solidcraft_feature_routing::setup::Side::Two { 2 } else { 1 },
         });
     }
-    value_of(&ListResult { toolpaths, tools: tools::tool_states(s), library: routing.tools.library.clone() }, LIST)
+    let setup = &routing.setup;
+    value_of(
+        &ListResult {
+            toolpaths,
+            tools: tools::tool_states(s),
+            library: routing.tools.library.clone(),
+            material_name: setup.material_name.clone(),
+            material: setup.material.as_ref().map(|m| materials::state(&m.material)),
+            machine_name: setup.machine_name.clone(),
+        },
+        LIST,
+    )
 }
 
 /// The Job Setup as the design holds it, or nulls when it has none yet.
