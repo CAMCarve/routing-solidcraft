@@ -53,6 +53,7 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
     // another's feeds, so nothing is written.
     check_cutting_data(&routing, &chosen, cmd)?;
     for def in chosen {
+        let def = &routing.tools.for_job(def, &routing.setup);
         check_found(s, &def.sources, cmd)?;
         for mut op in kept_or_computed(s, &model, &routing, def, cmd)? {
             if let CuttingFit::Like(like) = routing.tools.feeds_for_job(&mut op.tool, &routing.setup) {
@@ -108,9 +109,8 @@ fn check_cutting_data(routing: &RoutingJob, chosen: &[&ToolpathDef], cmd: &str) 
 
 /// `def`'s operations for the export: the result the session keeps for `def`'s inputs as they are
 /// now, when it keeps one — the very computation, so a regeneration that ran beside the window
-/// spares the export computing again — otherwise computed now. The caller gives each operation's
-/// tool the job material's feeds; they move no point of the cut, so both ways write the same
-/// program.
+/// spares the export computing again — otherwise computed now. `def` is the toolpath as the job
+/// cuts it, so both ways write the same program.
 fn kept_or_computed(s: &Session, model: &solidcraft_doc::ModelState, routing: &RoutingJob, def: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
     let kept = fingerprint(model, &s.doc.canvases, &routing.setup, def).ok().and_then(|inputs| s.routing_paths.get(def.id, &inputs));
     match kept {

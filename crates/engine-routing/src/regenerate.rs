@@ -79,7 +79,8 @@ pub(crate) fn run_regenerate(s: &mut Session, p: &Value) -> Result<Value> {
         match toolpath_state(&doc, &model, &setup, tp) {
             ToolpathState::NeedsAttention(why) => reply.skipped.push(entry(Some(why))),
             state => {
-                let Ok(inputs) = fingerprint(&model, &doc.canvases, &setup, tp) else {
+                let cut = doc.routing.as_ref().map_or_else(|| tp.clone(), |r| r.tools.for_job(tp, &setup));
+                let Ok(inputs) = fingerprint(&model, &doc.canvases, &setup, &cut) else {
                     reply.skipped.push(entry(Some("its inputs could not be read".into())));
                     continue;
                 };
@@ -94,7 +95,7 @@ pub(crate) fn run_regenerate(s: &mut Session, p: &Value) -> Result<Value> {
                     }
                 } else {
                     reply.queued.push(entry(None));
-                    queue.push((tp.id, inputs, tp.clone()));
+                    queue.push((tp.id, inputs, cut));
                 }
             }
         }
@@ -206,5 +207,5 @@ fn write_inputs(s: &mut Session, writes: Vec<(ToolpathId, Fingerprint)>) {
 
 /// The toolpath's inputs' fingerprint now.
 fn current(model: &ModelState, canvases: &[Canvas], routing: &RoutingJob, tp: &ToolpathDef) -> Option<Fingerprint> {
-    fingerprint(model, canvases, &routing.setup, tp).ok()
+    fingerprint(model, canvases, &routing.setup, &routing.tools.for_job(tp, &routing.setup)).ok()
 }

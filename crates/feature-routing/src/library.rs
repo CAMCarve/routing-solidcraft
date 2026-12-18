@@ -764,10 +764,20 @@ pub struct ToolSnapshot {
 impl ToolSnapshot {
     /// [`feeds_for_job`] from the design's copy of its tools: the job's material and machine are
     /// the Setup's names (the design carries no library's lists to default them from), so a
-    /// toolpath made before the material changed cuts at the new material's feeds when exported.
+    /// toolpath made before the material changed cuts with the new material's data.
     pub fn feeds_for_job(&self, tool: &mut Tool, setup: &crate::setup::Setup) -> CuttingFit {
         let machine = setup.machine_name.clone().unwrap_or_default();
         feeds_from(tool, &setup.cut_material(), &machine, |k| self.find(k, &machine))
+    }
+    /// The toolpath as the job cuts it: each of its tools with the job material's cutting data
+    /// ([`ToolSnapshot::feeds_for_job`]). Its passes depend on them, so this, and not the toolpath
+    /// as it was made, is what is computed and fingerprinted.
+    pub fn for_job(&self, toolpath: &crate::ToolpathDef, setup: &crate::setup::Setup) -> crate::ToolpathDef {
+        let mut cut = toolpath.clone();
+        for tool in cut.kind.tools_mut() {
+            self.feeds_for_job(tool, setup);
+        }
+        cut
     }
     /// A tool by id, by name (any case), or by its number on `machine`: the same lookup as
     /// [`Library::find`], so code that reads either finds a tool the same way.
@@ -804,11 +814,11 @@ pub fn job_context(lib: &Library, setup: &crate::setup::Setup) -> (String, Strin
     (pick(&setup.material_name, &lib.materials), pick(&setup.machine_name, &lib.machines))
 }
 
-/// Gives `tool` the feeds and speed of the job's material, when it came from the Tool Database
-/// for another material: a toolpath made for MDF, exported for a job in hardwood, takes the
-/// hardwood feeds. A tool whose feeds are already the job material's keeps its own (an edit made
-/// in the toolpath's form stays). Returns how the data fits; a tool with none for the material is
-/// left as it is and reported [`CuttingFit::Missing`].
+/// Gives `tool` the cutting data of the job's material, its pass depth and stepover with its feeds
+/// and speed, when it came from the Tool Database for another material: a toolpath made for MDF,
+/// cut in a job in hardwood, takes the hardwood data. A tool whose data is already the job
+/// material's keeps its own (an edit made in the toolpath's form stays). Returns how the data fits;
+/// a tool with none for the material is left as it is and reported [`CuttingFit::Missing`].
 pub fn feeds_for_job(tool: &mut Tool, lib: &Library, setup: &crate::setup::Setup) -> CuttingFit {
     let (material, machine) = job_context(lib, setup);
     let material = if setup.material_name.is_some() { setup.cut_material() } else { CutMaterial::named(&material) };
@@ -843,8 +853,12 @@ fn feeds_from<'a>(tool: &mut Tool, material: &CutMaterial, machine: &str, find: 
         tool.feed = c.feed;
         tool.plunge_feed = c.plunge_feed;
         tool.rpm = c.rpm;
+        tool.pass_depth = c.pass_depth;
+        tool.stepover = c.stepover;
         if tool.kind == ToolKind::Laser {
             tool.power_pct = c.power_pct;
+            tool.passes = c.passes;
+            tool.air_assist = c.air_assist;
         }
         tool.material = Some(now.to_string());
     }
@@ -1060,11 +1074,12 @@ mod tests {
         let hard = lt.cutting_for(&CutMaterial::named("Hardwood"), &machine).0;
         let setup = |m: &str| Setup { material_name: Some(m.into()), library: Some("shop".into()), ..Setup::default() };
 
-        // Another material: its feeds, plunge and speed; the shape stays.
+        // Another material: its whole cutting data; the shape stays.
         let mut t = made.clone();
         assert_eq!(feeds_for_job(&mut t, &lib, &setup("hardwood")), CuttingFit::Own);
         assert_eq!((t.feed, t.plunge_feed, t.rpm), (hard.feed, hard.plunge_feed, hard.rpm));
-        assert_eq!((t.pass_depth, t.diameter), (made.pass_depth, made.diameter));
+        assert_eq!((t.pass_depth, t.stepover, t.diameter), (hard.pass_depth, hard.stepover, made.diameter));
+        assert_ne!(t.pass_depth, made.pass_depth, "the starter data steps shallower in hardwood");
         assert_eq!(t.material.as_deref(), Some("hardwood"));
 
         // The same material: the toolpath's own values, edits and all.

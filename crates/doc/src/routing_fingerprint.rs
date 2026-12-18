@@ -60,6 +60,9 @@ pub enum ToolpathState {
 /// sorted and its numbers rounded to 0.1 µm, so nothing that does not move what the toolpath cuts
 /// changes it.
 ///
+/// `toolpath` is the toolpath as the job cuts it (`ToolSnapshot::for_job`): its tools' pass depth
+/// and stepover follow the job's material, and the passes follow them.
+///
 /// # Errors
 ///
 /// With why, when a source could not be measured: a sketch that did not solve, a body that is
@@ -108,7 +111,8 @@ pub fn toolpath_state(doc: &Document, state: &ModelState, setup: &Setup, toolpat
             return ToolpathState::NeedsAttention(attention(&status));
         }
     }
-    match fingerprint(state, &doc.canvases, setup, toolpath) {
+    let cut = doc.routing.as_ref().map(|r| r.tools.for_job(toolpath, setup));
+    match fingerprint(state, &doc.canvases, setup, cut.as_ref().unwrap_or(toolpath)) {
         Err(why) => ToolpathState::NeedsAttention(why),
         Ok(now) => match &toolpath.inputs {
             None => ToolpathState::NeverComputed,
