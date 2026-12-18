@@ -12,7 +12,7 @@
 //! reason.
 
 use serde_json::{Map, Value, json};
-use solidcraft_engine::feature_routing::{Cutting, Geometry, JobUnits, LibTool, ToolKind, ToolSnapshot};
+use solidcraft_engine::feature_routing::{Cutting, Geometry, JobUnits, LibTool, MAX_STEPOVER, MIN_STEPOVER, ToolKind, ToolSnapshot};
 
 use crate::SolveApp;
 use crate::dialogs::Kind;
@@ -323,7 +323,8 @@ pub fn rows(host: &mut impl ToolBody, s: &mut EditTool) {
         Field::numeric(keys[13], Numeric::Number(tr!("routing_tool.rpm"), &mut s.rpm, 1.0..=1e7, 100.0, " rpm")).target(&targets[13]),
         Field::numeric(keys[14], Numeric::BoundedLength(tr!("routing_tool.pass_depth"), &mut s.pass_depth, unit, decimals, 0.001..=1e6, 0.5))
             .target(&targets[14]),
-        Field::numeric(keys[15], Numeric::Number(tr!("routing_tool.stepover"), &mut s.stepover, 0.001..=1.0, 0.05, "")).target(&targets[15]),
+        Field::numeric(keys[15], Numeric::Number(tr!("routing_tool.stepover"), &mut s.stepover, MIN_STEPOVER..=MAX_STEPOVER, 0.05, " × Ø"))
+            .target(&targets[15]),
     ];
     host.show(fields);
     // The create mode's pick is the kind OK sends: the panel's list holds it, so the choice's
@@ -444,6 +445,27 @@ mod tests {
         assert_eq!(tool["diameter"].as_f64(), Some(9.525), "{tool}");
         let feed = tool["cutting"].as_array().unwrap().iter().find_map(|c| c["feed"].as_f64());
         assert_eq!(feed, Some(1400.0), "the feed the form wrote: {tool}");
+    }
+
+    /// The Stepover field stops where the toolpaths do: a tool an earlier version saved with the
+    /// full diameter, or too fine a step, opens at the limit, and OK writes a value a pocket takes.
+    #[test]
+    fn the_stepover_stops_at_what_a_toolpath_takes() {
+        let mut h = tooled();
+        let id = h.app.session.execute("routing.list", &json!({})).unwrap()["tools"][0]["id"].as_str().unwrap().to_string();
+        assert!(open_edit(&mut h.app, &id));
+        for (held, shown) in [(0.01, MIN_STEPOVER), (1.0, MAX_STEPOVER)] {
+            if let Some(Kind::RoutingToolEdit(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+                s.stepover = held;
+            }
+            h.frames(3);
+            assert_eq!(form(&h).stepover, shown);
+        }
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let tool = tool_by_name(&mut h, "Flat");
+        assert!(tool["cutting"].as_array().unwrap().iter().any(|c| c["stepover"].as_f64() == Some(MAX_STEPOVER)), "{tool}");
     }
 
     /// Create mode: New Tool opens the form on the engine's defaults, OK runs `routing.tool.add`,
