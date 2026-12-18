@@ -269,9 +269,11 @@ fn check_material(m: &Material) -> Result<(), RoutingError> {
 /// hardwood, particleboard with MDF, HDPE and polycarbonate with acrylic. Amana Tool's 2D/3D
 /// carving chart (ZrN-3D-Profiling-Feed-Chip-Load-Chart-v9) puts sign foam with MDF, and brass
 /// with aluminium; the Techno CNC chart in use at university shops puts solid surface with cast
-/// acrylic, and Sintra with polycarbonate and extruded acrylic. The rest name none, so nothing is
-/// guessed for them. The laser's No is for what university laser shops prohibit, and
-/// for metals, which a diode laser doesn't cut. Thicknesses are ones suppliers list.
+/// acrylic, and Sintra with polycarbonate and extruded acrylic, which lend from cast acrylic here, so
+/// PVC foam board does too. The rest name none, so nothing is guessed for them.
+///
+/// The laser's No is for what university laser shops prohibit, and for metals, which a diode laser
+/// doesn't cut. Thicknesses are ones suppliers list.
 pub fn starter_materials() -> Materials {
     use LaserUse::{No, Unknown, Yes};
     use MaterialCategory::{Composite, Foam, Metal, Plastic, Wood};

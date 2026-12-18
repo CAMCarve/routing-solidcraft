@@ -712,6 +712,8 @@ crate::dialog_descriptor::dialog_descriptors! {
             RoutingToolpath(crate::dialogs_routing_2d::RoutingToolpath),
             /// Edit Tool (`dialogs_routing_tool`): a design tool's geometry and cutting data.
             RoutingToolEdit(crate::dialogs_routing_tool::EditTool),
+            /// New and Edit Material (`dialogs_routing_material`).
+            RoutingMaterial(crate::dialogs_routing_material::MaterialForm),
             /// The tool-library name forms (`dialogs_routing_tool`): Open and New.
             RoutingToolLibrary(crate::dialogs_routing_tool::Library),
             /// Export G-code (`dialogs_routing_export`): the design's toolpaths to write, and how.
@@ -2428,7 +2430,7 @@ impl Dialog {
             Kind::RoutingSetup(_) => return false,
             // Edit Tool and the library name forms are written by OK alone, like a setup: the rows
             // are the tool's own values, and there is nothing to build before the write.
-            Kind::RoutingToolEdit(_) | Kind::RoutingToolLibrary(_) => return false,
+            Kind::RoutingToolEdit(_) | Kind::RoutingToolLibrary(_) | Kind::RoutingMaterial(_) => return false,
             // Export writes its files through its own command after the folder picker; nothing
             // to build before it.
             Kind::RoutingExport(_) => return false,
@@ -4838,6 +4840,7 @@ fn title(k: &Kind) -> &'static str {
         Kind::RoutingToolpath(s) => crate::dialogs_routing_2d::title(s),
         Kind::RoutingToolEdit(s) => crate::dialogs_routing_tool::title(s),
         Kind::RoutingToolLibrary(s) => crate::dialogs_routing_tool::title_lib(s),
+        Kind::RoutingMaterial(s) => crate::dialogs_routing_material::title(s),
         Kind::RoutingExport(s) => crate::dialogs_routing_export::title(s),
         Kind::ShaftSpline(_) => crate::dialogs_shaft_spline::title(),
         Kind::InsertDesign(_) => crate::dialogs_insert_design::title(),
@@ -11932,6 +11935,7 @@ fn feature_commands(app: &SolveApp, d: &Dialog) -> Result<Vec<(String, Value)>, 
         Kind::RoutingToolpath(s) => return crate::dialogs_routing_2d::commands(app, s, sels(d, 0)),
         Kind::RoutingToolEdit(s) => return crate::dialogs_routing_tool::commands(s),
         Kind::RoutingToolLibrary(s) => return crate::dialogs_routing_tool::commands_lib(s),
+        Kind::RoutingMaterial(s) => return crate::dialogs_routing_material::commands(s),
         Kind::ShaftSpline(k) => return crate::dialogs_shaft_spline::commands_with(app, k, &d.inputs),
         Kind::Plastic(k) => return crate::dialogs_plastic::commands(app, k, &d.inputs, &d.extra),
         Kind::Frame(k) => return crate::dialogs_frame::commands(app, k, &d.inputs, &d.extra),

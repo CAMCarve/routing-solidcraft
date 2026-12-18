@@ -34,6 +34,7 @@ pub(super) fn command(kind: &Kind) -> Option<&'static str> {
         Kind::RoutingToolpath(s) => Some(crate::dialogs_routing_2d::command_id(s)),
         Kind::RoutingToolEdit(s) => Some(crate::dialogs_routing_tool::command_id(s)),
         Kind::RoutingToolLibrary(s) => Some(crate::dialogs_routing_tool::command_id_lib(s)),
+        Kind::RoutingMaterial(s) => Some(crate::dialogs_routing_material::command_id(s)),
         Kind::RoutingExport(s) => Some(crate::dialogs_routing_export::command_id(s)),
         Kind::ShaftSpline(_) => Some(crate::dialogs_shaft_spline::COMMAND),
         Kind::InsertDesign(_) => Some("component.insert_design"),
@@ -940,6 +941,7 @@ pub(super) fn describe(app: &mut SolveApp, d: &mut Dialog, host: &mut impl ToolB
         Kind::RoutingToolpath(s) => crate::dialogs_routing_2d::rows(app, host, s),
         Kind::RoutingToolEdit(s) => crate::dialogs_routing_tool::rows(host, s),
         Kind::RoutingToolLibrary(s) => crate::dialogs_routing_tool::rows_lib(host, s),
+        Kind::RoutingMaterial(s) => crate::dialogs_routing_material::rows(host, s),
         Kind::RoutingExport(s) => crate::dialogs_routing_export::rows(host, s),
         Kind::ShaftSpline(k) => {
             // A face taken by a row it does not belong in goes to its own row (a bore out of Shaft, a shaft out

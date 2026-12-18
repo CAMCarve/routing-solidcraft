@@ -1,11 +1,12 @@
 //! The small pieces the two routing panels share: the job's material and machine chips, the text
 //! ellipsised to a row, and the number formatting both panels show. One implementation each, so
 //! the Toolpaths panel and the Tool Database panel draw them alike (the one-implementation rule
-//! the Tool Database review asked for).
+//! the Tool Database review asked for). The Tool Database and the Materials panel also share their
+//! group headers, their two-line rows and the keyboard on them.
 
 use solidcraft_theme::Tokens;
 
-use crate::ui_kit::BackingTooltipExt as _;
+use crate::ui_kit::{self, BackingTooltipExt as _};
 
 /// One of the job's chips: the material or the machine, or the field's name when the job has not
 /// set it; a click opens the setup that owns it.
@@ -68,4 +69,171 @@ pub(crate) fn number(v: f64, decimals: u8) -> String {
     let text = format!("{v:.decimals$}", decimals = usize::from(decimals));
     let text = text.trim_end_matches('0').trim_end_matches('.');
     if text.is_empty() || text == "-" { "0".into() } else { text.to_string() }
+}
+
+/// What a panel's rows and the keyboard on them produced this frame.
+#[derive(Default)]
+pub(crate) struct RowEvents {
+    /// The row clicked (the pick follows it).
+    pub click: Option<String>,
+    /// The row double-clicked, or the row Enter committed on: its Edit form opens.
+    pub edit: Option<String>,
+    /// A right-click, or the row's dots: the row menu opens there.
+    pub menu: Option<(egui::Pos2, String)>,
+    /// Delete pressed on the picked row: the first press arms it, the second removes it.
+    pub delete: Option<String>,
+    /// Escape while a row holds the keyboard: the armed delete stands down.
+    pub stand_down: bool,
+    /// The rows in the order they were drawn, for the arrows to walk.
+    pub visible: Vec<String>,
+    /// A row holds the keyboard.
+    row_focused: bool,
+}
+
+impl RowEvents {
+    /// The keyboard on the rows: Enter edits the pick, Delete asks, Escape stands the ask down, and
+    /// the arrows walk it. The row the arrows moved to, which takes the keyboard next frame.
+    pub(crate) fn keys(&mut self, ui: &egui::Ui, picked: Option<&str>) -> Option<String> {
+        if !self.row_focused {
+            return None;
+        }
+        let (down, up, enter, del, escape) = ui.input(|i| {
+            (
+                i.key_pressed(egui::Key::ArrowDown),
+                i.key_pressed(egui::Key::ArrowUp),
+                i.key_pressed(egui::Key::Enter),
+                i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
+                i.key_pressed(egui::Key::Escape),
+            )
+        });
+        if enter {
+            self.edit = picked.map(str::to_string);
+        }
+        if del {
+            self.delete = picked.map(str::to_string);
+        }
+        self.stand_down |= escape;
+        if !down && !up {
+            return None;
+        }
+        let at = self.visible.iter().position(|id| Some(id.as_str()) == picked)?;
+        let next = if down { at + 1 } else { at.saturating_sub(1) };
+        self.visible.get(next.min(self.visible.len() - 1)).cloned()
+    }
+}
+
+/// A group's header over its rows: the fold, the group's icon when it has one, and its label. A
+/// click folds or unfolds it. `handle` is also the header's target.
+pub(crate) fn group_header(ui: &mut egui::Ui, handle: &str, icon: Option<&'static str>, label: String, open: &mut bool) {
+    let t = Tokens::get();
+    let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), t.control_height + t.space_2));
+    let response = ui.interact(rect, egui::Id::unique(("routing-group", handle)), egui::Sense::click());
+    ui.advance_cursor_after_rect(rect);
+    if response.clicked() {
+        *open = !*open;
+        response.request_focus();
+    }
+    let ink = if response.hovered() || response.has_focus() { t.form_ink } else { t.form_dim };
+    if response.hovered() {
+        ui.painter().rect_filled(rect, t.control_radius, t.hover);
+    }
+    ui_kit::disclosure(ui.painter(), egui::pos2(rect.left() + t.space_12, rect.center().y), *open, ink);
+    let mut label_x = t.space_24;
+    if let Some(icon) = icon {
+        let at = egui::pos2(rect.left() + t.space_24 + t.space_4, rect.center().y);
+        ui_kit::tint::icon(ui.painter(), egui::Rect::from_center_size(at, egui::vec2(t.space_16, t.space_16)), icon, 1.0);
+        label_x += t.space_4 + t.space_16 + t.space_8;
+    }
+    let galley = ui.painter().layout_no_wrap(label, egui::FontId::proportional(t.font_label), ink);
+    let at = egui::Align2::LEFT_CENTER.anchor_size(rect.left_center() + egui::vec2(label_x, 0.0), galley.size()).min;
+    ui.painter().galley(at, galley, ink);
+    solidcraft_ui_registry::publish_target(handle, rect);
+}
+
+/// One two-line row of a panel: its icon, its name and the figures at the right, over a second line.
+pub(crate) struct Row<'a> {
+    pub id: &'a str,
+    /// The row's target, and its widget's identity.
+    pub handle: String,
+    pub icon: &'static str,
+    pub name: &'a str,
+    /// The figures at the first line's right end, the rightmost first.
+    pub right: &'a [String],
+    pub second: &'a str,
+    /// Whether the second line is data (false: a hint, in the dimmer ink).
+    pub has_data: bool,
+    pub picked: bool,
+    /// The row takes the keyboard this frame: the arrows moved to it.
+    pub take_focus: bool,
+}
+
+/// Draw `row`. A click picks it, a double-click edits it, a right-click or its dots open its menu.
+pub(crate) fn two_line_row(ui: &mut egui::Ui, row: &Row<'_>, events: &mut RowEvents) {
+    let t = Tokens::get();
+    let height = t.font_body + t.font_small + t.space_12 + t.space_4;
+    let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), height));
+    let response = ui.interact(rect, egui::Id::unique(("routing-row", row.handle.as_str())), egui::Sense::click());
+    ui.advance_cursor_after_rect(rect);
+    // The row is a button to the keyboard and the harness: its name is its accessible label.
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, row.name.to_string()));
+    if row.picked {
+        ui.painter().rect_filled(rect, t.control_radius, t.selected_bg);
+    } else if response.hovered() {
+        ui.painter().rect_filled(rect, t.control_radius, t.hover);
+    }
+    let ink = if row.picked { t.selected_ink } else { t.form_ink };
+    let dim = if row.picked { t.selected_ink } else { t.form_dim };
+    let icon = egui::Rect::from_center_size(egui::pos2(rect.left() + t.space_16, rect.center().y), egui::vec2(t.space_16, t.space_16));
+    ui_kit::tint::icon(ui.painter(), icon, row.icon, 1.0);
+    // Line one: the figures from the right end, over room for the dots, then the name in what is left.
+    let text_left = rect.left() + t.space_8 + t.space_16 + t.space_8;
+    let text_right = rect.right() - t.space_24 - t.space_8;
+    let line1 = rect.top() + t.space_4;
+    let mut x = text_right;
+    for figure in row.right {
+        let galley = ui.painter().layout_no_wrap(figure.clone(), egui::FontId::monospace(t.font_small), dim);
+        x -= galley.size().x;
+        ui.painter().galley(egui::pos2(x, line1), galley, dim);
+        x -= t.space_12;
+    }
+    let name = fit(ui, row.name, x - text_left, egui::FontId::proportional(t.font_body));
+    let galley = ui.painter().layout_no_wrap(name, egui::FontId::proportional(t.font_body), ink);
+    ui.painter().galley(egui::pos2(text_left, line1), galley, ink);
+    // Line two.
+    let second_ink = if row.has_data { dim } else { t.form_dim.lerp_to_gamma(t.control_fill, 0.4) };
+    let second = fit(ui, row.second, text_right - text_left, egui::FontId::proportional(t.font_small));
+    let galley = ui.painter().layout_no_wrap(second, egui::FontId::proportional(t.font_small), second_ink);
+    ui.painter().galley(egui::pos2(text_left, line1 + t.font_body + t.space_2), galley, second_ink);
+    // The dots at the right: the row menu's affordance, on hover and on the picked row.
+    let dots = egui::Rect::from_min_size(egui::pos2(rect.right() - t.space_24, rect.top()), egui::vec2(t.space_24, rect.height()));
+    if response.hovered() || row.picked {
+        for i in 0..3 {
+            ui.painter().circle_filled(egui::pos2(dots.center().x - 4.0 + i as f32 * 4.0, rect.center().y), 1.4, dim);
+        }
+    }
+    let id = || row.id.to_string();
+    let at = response.interact_pointer_pos().unwrap_or(rect.center());
+    if response.clicked() {
+        response.request_focus();
+        if dots.contains(at) {
+            events.menu = Some((at, id()));
+        } else {
+            events.click = Some(id());
+        }
+    }
+    if response.double_clicked() {
+        events.edit = Some(id());
+    }
+    if response.secondary_clicked() {
+        events.menu = Some((at, id()));
+    }
+    events.row_focused |= response.has_focus();
+    if row.take_focus {
+        response.request_focus();
+    }
+    if row.picked || response.has_focus() {
+        crate::panel_runtime::register_content_focus(ui.ctx(), &response);
+    }
+    solidcraft_ui_registry::publish_target(&row.handle, rect);
+    events.visible.push(id());
 }

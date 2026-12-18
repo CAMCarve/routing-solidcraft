@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use crate::SolveApp;
-use crate::routing_shared::{chip, fit};
+use crate::routing_shared::{Row, RowEvents, chip, group_header, two_line_row};
 use crate::ui_kit;
 use solidcraft_engine::feature_routing::{CutMaterial, CuttingFit, JobUnits, LibTool, ToolKind};
 use solidcraft_theme::Tokens;
@@ -360,25 +360,6 @@ fn apply_delete(d: &mut ToolsPanel, app: &mut SolveApp, id: &str) {
     }
 }
 
-/// What the rows and the keyboard produced this frame.
-#[derive(Default)]
-struct RowEvents {
-    /// The row clicked (the pick follows it).
-    click: Option<String>,
-    /// The row double-clicked, or the row Enter committed on: the Edit form opens on it.
-    edit: Option<String>,
-    /// A right-click, or the row's dots: the row menu opens there.
-    menu: Option<(egui::Pos2, String)>,
-    /// Delete pressed on the picked row: the first press arms it, the second removes it.
-    delete: Option<String>,
-    /// Escape while a row holds the keyboard: the armed delete stands down.
-    stand_down: bool,
-    /// The visible rows in order, for the arrows to walk.
-    visible: Vec<String>,
-    /// A row holds the keyboard.
-    row_focused: bool,
-}
-
 fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
     // A refusal belongs to the design it ran on: the design moving on takes it away.
     if d.refused_at.is_some_and(|rev| rev != app.session.revision) {
@@ -439,34 +420,9 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
 
     // The keyboard on the rows: the arrows walk the pick, Enter edits it, Delete asks, Escape
     // stands the ask down.
-    if events.row_focused {
-        let (down, up, enter, del, escape) = ui.input(|i| {
-            (
-                i.key_pressed(egui::Key::ArrowDown),
-                i.key_pressed(egui::Key::ArrowUp),
-                i.key_pressed(egui::Key::Enter),
-                i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
-                i.key_pressed(egui::Key::Escape),
-            )
-        });
-        if enter {
-            events.edit = d.picked.clone();
-        }
-        if del {
-            events.delete = d.picked.clone();
-        }
-        if escape {
-            events.stand_down = true;
-        }
-        if down || up {
-            let pos = d.picked.as_ref().and_then(|cur| events.visible.iter().position(|id| id == cur));
-            if let Some(pos) = pos {
-                let next = if down { pos.saturating_add(1).min(events.visible.len() - 1) } else { pos.saturating_sub(1) };
-                let id = events.visible[next].clone();
-                d.picked = Some(id.clone());
-                d.request_row_focus = Some(id);
-            }
-        }
+    if let Some(id) = events.keys(ui, d.picked.as_deref()) {
+        d.picked = Some(id.clone());
+        d.request_row_focus = Some(id);
     }
 
     // The row menu: right-click or the row's dots.
@@ -739,24 +695,19 @@ fn unit_name(units: JobUnits) -> &'static str {
 /// The grouped, two-line rows: a collapsible header per kind that holds tools under the filters,
 /// then the rows themselves.
 fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel, events: &mut RowEvents, row_focus: Option<&str>) {
-    let t = Tokens::get();
     let find = d.find.clone();
     let all = rows_of(app, &find);
     let visible: Vec<&RowData> = all.iter().filter(|r| d.kinds.is_empty() || d.kinds.contains(&r.kind)).collect();
     if all.is_empty() {
-        events.visible = Vec::new();
         ui.label(tr!("manage.empty"));
         return;
     }
     if visible.is_empty() {
-        events.visible = Vec::new();
         ui.label(tr!("routing_tools_panel.no_matches"));
         return;
     }
-    // The ids the arrows walk, collected as the rows are drawn below: the drawn order is the
-    // kinds' grouped order with the collapsed groups' rows left out, and walking the filtered
-    // list's storage order would jump over collapsed groups and land on rows nobody sees.
-    let mut drawn: Vec<String> = Vec::with_capacity(visible.len());
+    // The rows tell `events` the order they are drawn in, which the arrows walk: the kinds' grouped
+    // order with the collapsed groups' rows left out, not the filtered list's storage order.
     for kind in KINDS {
         let group: Vec<&&RowData> = visible.iter().filter(|r| r.kind == *kind).collect();
         if group.is_empty() {
@@ -764,131 +715,40 @@ fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel, events: &mut RowE
         }
         let key = kind_key(*kind);
         let mut open = d.open_kinds.get(key).copied().unwrap_or(true);
-        // The header: the fold, the kind's silhouette, its name and how many tools it holds.
-        let height = t.control_height + t.space_2;
-        let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), height));
-        let response = ui.interact(rect, egui::Id::unique(("routing-tools-group", kind_id(*kind))), egui::Sense::click());
-        ui.advance_cursor_after_rect(rect);
-        if response.clicked() {
-            open = !open;
-            response.request_focus();
-        }
-        let ink = if response.hovered() || response.has_focus() { t.form_ink } else { t.form_dim };
-        if response.hovered() {
-            ui.painter().rect_filled(rect, t.control_radius, t.hover);
-        }
-        ui_kit::disclosure(ui.painter(), egui::pos2(rect.left() + t.space_12, rect.center().y), open, ink);
-        let icon =
-            egui::Rect::from_center_size(egui::pos2(rect.left() + t.space_24 + t.space_4, rect.center().y), egui::vec2(t.space_16, t.space_16));
-        ui_kit::tint::icon(ui.painter(), icon, kind_icon(*kind), 1.0);
         // The header names the kind with the kind's own catalog label — the same string the New
         // menu, the kind filter and the Edit Tool form carry — and brackets the count: "End mill
         // (3)", not "End mills (3)". Pluralising each kind's name would make the header a
         // different string from the kind's name everywhere else, and the count already carries
         // the number. (Review decision, recorded with the panel's fixes.)
-        let galley = ui.painter().layout_no_wrap(
-            format!("{} ({})", solidcraft_ui_text::tr_by_id(key), group.len()),
-            egui::FontId::proportional(t.font_label),
-            ink,
-        );
-        // The label after the disclosure and the icon, on the header's middle.
-        let label_x = t.space_24 + t.space_4 + t.space_16 + t.space_8;
-        let at = egui::Align2::LEFT_CENTER.anchor_size(rect.left_center() + egui::vec2(label_x, 0.0), galley.size()).min;
-        ui.painter().galley(at, galley, ink);
-        solidcraft_ui_registry::publish_target(&format!("routing-tools:group:{}", kind_id(*kind)), rect);
+        let label = format!("{} ({})", solidcraft_ui_text::tr_by_id(key), group.len());
+        group_header(ui, &format!("routing-tools:group:{}", kind_id(*kind)), Some(kind_icon(*kind)), label, &mut open);
         d.open_kinds.insert(key.to_string(), open);
         if !open {
             continue;
         }
         for row in group {
             tool_row(ui, d, row, events, row_focus);
-            drawn.push(row.id.clone());
         }
     }
-    events.visible = drawn;
 }
 
 /// One tool's row: its silhouette, name, number and diameter over its cutting data for the job's
 /// material. A click picks it, a double-click or Enter edits it, a right-click or its dots open
 /// the row menu.
-fn tool_row(ui: &mut egui::Ui, d: &mut ToolsPanel, row: &RowData, events: &mut RowEvents, row_focus: Option<&str>) {
-    let t = Tokens::get();
-    let picked = d.picked.as_deref() == Some(row.id.as_str());
-    let height = t.font_body + t.font_small + t.space_12 + t.space_4;
-    let rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(ui.available_width(), height));
-    let id = egui::Id::unique(("routing-tools-row", row.id.as_str()));
-    let response = ui.interact(rect, id, egui::Sense::click());
-    ui.advance_cursor_after_rect(rect);
-    // The row is a button to the keyboard and the harness: its name is its accessible label.
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, row.name.clone()));
-    if picked {
-        ui.painter().rect_filled(rect, t.control_radius, t.selected_bg);
-    } else if response.hovered() {
-        ui.painter().rect_filled(rect, t.control_radius, t.hover);
-    }
-    let ink = if picked { t.selected_ink } else { t.form_ink };
-    // The kind's silhouette at the left.
-    let icon = egui::Rect::from_center_size(egui::pos2(rect.left() + t.space_8 + t.space_8, rect.center().y), egui::vec2(t.space_16, t.space_16));
-    ui_kit::tint::icon(ui.painter(), icon, kind_icon(row.kind), 1.0);
-    // Line one: the name, then the number and the diameter at the right, over room for the dots.
-    let text_left = rect.left() + t.space_8 + t.space_16 + t.space_8;
-    let gutter = t.space_24;
-    let line1 = rect.top() + t.space_4;
-    let name = fit(ui, &row.name, rect.right() - gutter - t.space_8 - text_left, egui::FontId::proportional(t.font_body));
-    let galley = ui.painter().layout_no_wrap(name, egui::FontId::proportional(t.font_body), ink);
-    ui.painter().galley(egui::pos2(text_left, line1), galley, ink);
-    let mono = egui::FontId::monospace(t.font_small);
-    let dim = if picked { t.selected_ink } else { t.form_dim };
-    let tno = row.number.map_or_else(|| "—".to_string(), |n| format!("T{n}"));
-    let g_tno = ui.painter().layout_no_wrap(tno, mono.clone(), dim);
-    let g_dia = ui.painter().layout_no_wrap(row.diameter.clone(), mono, dim);
-    let mut x = rect.right() - gutter - t.space_8;
-    // The width is read before the galley moves into the painter.
-    let dia_w = g_dia.size().x;
-    ui.painter().galley(egui::pos2(x - dia_w, line1), g_dia, dim);
-    x -= dia_w + t.space_12;
-    ui.painter().galley(egui::pos2(x - g_tno.size().x, line1), g_tno, dim);
-    // Line two: the cutting data for the job's material, or the hint that it has none.
-    let cut_ink = if row.has_cutting { dim } else { t.form_dim.lerp_to_gamma(t.control_fill, 0.4) };
-    let cutting = fit(ui, &row.cutting, rect.right() - gutter - t.space_8 - text_left, egui::FontId::proportional(t.font_small));
-    let galley = ui.painter().layout_no_wrap(cutting, egui::FontId::proportional(t.font_small), cut_ink);
-    ui.painter().galley(egui::pos2(text_left, line1 + t.font_body + t.space_2), galley, cut_ink);
-    // The dots at the right: the row menu's affordance, on hover and on the picked row.
-    let dots = egui::Rect::from_min_size(egui::pos2(rect.right() - gutter, rect.top()), egui::vec2(gutter, rect.height()));
-    if response.hovered() || picked {
-        let cx = dots.center().x;
-        let cy = rect.center().y;
-        for i in 0..3 {
-            ui.painter().circle_filled(egui::pos2(cx - 4.0 + i as f32 * 4.0, cy), 1.4, dim);
-        }
-    }
-    // The interactions.
-    if response.clicked() {
-        response.request_focus();
-        let at = response.interact_pointer_pos().unwrap_or(rect.center());
-        if dots.contains(at) {
-            events.menu = Some((at, row.id.clone()));
-        } else {
-            events.click = Some(row.id.clone());
-        }
-    }
-    if response.double_clicked() {
-        events.edit = Some(row.id.clone());
-    }
-    if response.secondary_clicked() {
-        let at = response.interact_pointer_pos().unwrap_or(rect.center());
-        events.menu = Some((at, row.id.clone()));
-    }
-    if response.has_focus() {
-        events.row_focused = true;
-    }
-    if row_focus == Some(row.id.as_str()) {
-        response.request_focus();
-    }
-    if picked || response.has_focus() {
-        crate::panel_runtime::register_content_focus(ui.ctx(), &response);
-    }
-    solidcraft_ui_registry::publish_target(&format!("tool:{}", row.id), rect);
+fn tool_row(ui: &mut egui::Ui, d: &ToolsPanel, row: &RowData, events: &mut RowEvents, row_focus: Option<&str>) {
+    let right = [row.diameter.clone(), row.number.map_or_else(|| "—".to_string(), |n| format!("T{n}"))];
+    let shown = Row {
+        id: &row.id,
+        handle: format!("tool:{}", row.id),
+        icon: kind_icon(row.kind),
+        name: &row.name,
+        right: &right,
+        second: &row.cutting,
+        has_data: row.has_cutting,
+        picked: d.picked.as_deref() == Some(row.id.as_str()),
+        take_focus: row_focus == Some(row.id.as_str()),
+    };
+    two_line_row(ui, &shown, events);
 }
 
 #[cfg(test)]
