@@ -450,13 +450,11 @@ fn a_new_tool_takes_defaults_a_free_name_and_the_next_number() {
     let t = &r["tools"][0];
     assert_eq!(t["name"], "New tool");
     assert_eq!(t["kind"], "end_mill");
-    // The model's default cutter, 1/4 in, and the model's default cutting data.
+    // The model's default cutter, 1/4 in, with no cutting data: none was given.
     assert_eq!(t["diameter"], 6.35);
     assert_eq!(t["flutes"], 2);
     assert_eq!(t["numbers"], json!([{"machine": "", "number": 1}]));
-    assert_eq!(t["cutting"][0]["feed"], 1000.0);
-    assert_eq!(t["cutting"][0]["plunge_feed"], 300.0);
-    assert_eq!(t["cutting"][0]["rpm"], 18000.0);
+    assert_eq!(t["cutting"], json!([]));
 
     let r = run(&mut s, "routing.tool.add", json!({"diameter": 3.175, "flutes": 1, "kind": "ball_nose"}));
     assert_eq!(r["tool"], "new-tool-2");
@@ -466,7 +464,7 @@ fn a_new_tool_takes_defaults_a_free_name_and_the_next_number() {
     assert_eq!(t["diameter"], 3.175);
     assert_eq!(t["numbers"][0]["number"], 2, "the number after the highest");
 
-    // A new laser starts at full power in one pass.
+    // A new laser given a speed alone starts at full power in one pass.
     let r = run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.08, "feed": 600.0}));
     assert_eq!(r["tools"][2]["cutting"][0]["power_pct"], 100.0);
     assert_eq!(r["tools"][2]["cutting"][0]["passes"], 1);
@@ -484,7 +482,7 @@ fn cutting_data_is_the_job_materials_on_the_job_machine() {
     let mut s = crate::session();
     run(&mut s, "routing.job_setup", json!({"material_name": "MDF"}));
     run(&mut s, "routing.machine_setup", json!({"machine_name": "Router"}));
-    let r = run(&mut s, "routing.tool.add", json!({"name": "Bit", "feed": 1500.0, "pass_depth": 3.0}));
+    let r = run(&mut s, "routing.tool.add", json!({"name": "Bit", "feed": 1500.0, "pass_depth": 3.0, "plunge_feed": 300.0, "rpm": 18000.0}));
     let t = &r["tools"][0];
     assert_eq!(
         t["cutting"],
@@ -525,7 +523,7 @@ fn cutting_data_is_the_job_materials_on_the_job_machine() {
 #[test]
 fn tool_edits_that_break_a_rule_are_refused_and_change_nothing() {
     let mut s = crate::session();
-    run(&mut s, "routing.tool.add", json!({"name": "Flat", "number": 3}));
+    run(&mut s, "routing.tool.add", json!({"name": "Flat", "number": 3, "feed": 1000.0}));
     run(&mut s, "routing.tool.add", json!({"name": "V", "kind": "v_bit", "diameter": 12.0, "angle_deg": 60.0}));
     for p in [
         // Another tool's name, in any case, or its number.
@@ -893,7 +891,27 @@ fn import_copies_a_library_file_into_the_folder_once() {
     }
 }
 
-/// The names in a material command's reply, in order.
+/// A tool added with no cutting data has none, so an export refuses it until it gets some: made-up
+/// numbers would read as the material's own (CAMCarve/routing#34).
+#[test]
+fn a_tool_added_without_data_has_none_for_the_jobs_material() {
+    for first in ["Aluminium", ""] {
+        let (mut s, sketch) = routed_session();
+        run(&mut s, "routing.job_setup", json!({"material_name": first}));
+        run(&mut s, "routing.tool.add", json!({"name": "Bare", "diameter": 6.0}));
+        run(&mut s, "routing.toolpath.pocket", json!({"name": "P", "tool": "Bare", "sources": all_profiles(sketch), "depth": 2.0}));
+        // A job that named no material when the tool was added gets one now.
+        run(&mut s, "routing.job_setup", json!({"material_name": "Aluminium"}));
+        let list = run(&mut s, "routing.list", json!({}));
+        let path = list["toolpaths"].as_array().unwrap().iter().find(|t| t["name"] == "P").unwrap().clone();
+        assert_eq!((&path["cutting_data"], &path["cutting_note"]), (&json!("missing"), &json!("Bare has no cutting data for Aluminium")), "{first}");
+    }
+    let mut s = crate::session();
+    run(&mut s, "routing.job_setup", json!({"material_name": "Aluminium"}));
+    let why = refuse(&mut s, "routing.tool.add", json!({"name": "Part", "feed": 400.0}));
+    assert!(why.contains("Aluminium") && why.contains("`pass_depth`, `rpm`, `plunge_feed`"), "{why}");
+}
+
 /// `material` writes another material's data than the job's, on the job's machine, under any of its
 /// names; its first data is given whole, as the job's is.
 #[test]
@@ -901,7 +919,7 @@ fn a_tools_data_is_written_for_the_material_the_call_names() {
     let mut s = crate::session();
     run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "material_name": "MDF"}));
     run(&mut s, "routing.machine_setup", json!({"machine_name": "Shop"}));
-    run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 6.0, "feed": 1500.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 6.0, "feed": 1500.0, "pass_depth": 1.5, "plunge_feed": 300.0, "rpm": 18000.0}));
     let whole = json!({"tool": "Bit", "material": "Aluminum", "feed": 400.0, "plunge_feed": 100.0, "rpm": 18000.0, "pass_depth": 0.5});
     let r = run(&mut s, "routing.tool.edit", whole);
     let cutting = &r["tools"][0]["cutting"];
@@ -922,10 +940,15 @@ fn a_tools_data_is_written_for_the_material_the_call_names() {
         assert!(s.execute("routing.tool.edit", &p).is_err(), "{p}");
     }
     assert_eq!(s.doc.to_json(), before);
-    let r = run(&mut s, "routing.tool.add", json!({"name": "Foam bit", "material": "XPS foam", "feed": 2500.0}));
+    let r = run(
+        &mut s,
+        "routing.tool.add",
+        json!({"name": "Foam bit", "material": "XPS foam", "feed": 2500.0, "pass_depth": 1.5, "plunge_feed": 300.0, "rpm": 18000.0}),
+    );
     assert_eq!(r["tools"][1]["cutting"][0]["material"], "XPS foam");
 }
 
+/// The names in a material command's reply, in order.
 fn material_names(r: &Value) -> Vec<String> {
     r["materials"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap().to_string()).collect()
 }
@@ -2340,8 +2363,16 @@ fn export_gcode_refuses_what_it_cannot_write() {
 fn export_answers_from_the_kept_result_with_the_same_program() {
     let mut s = crate::session();
     run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "material_name": "MDF"}));
-    run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 3.175, "pass_depth": 3.0, "feed": 1000.0}));
-    run(&mut s, "routing.tool.add", json!({"name": "V", "kind": "v_bit", "diameter": 12.7, "angle_deg": 60.0, "feed": 800.0}));
+    run(
+        &mut s,
+        "routing.tool.add",
+        json!({"name": "Bit", "diameter": 3.175, "pass_depth": 3.0, "feed": 1000.0, "plunge_feed": 300.0, "rpm": 18000.0}),
+    );
+    run(
+        &mut s,
+        "routing.tool.add",
+        json!({"name": "V", "kind": "v_bit", "diameter": 12.7, "angle_deg": 60.0, "pass_depth": 1.5, "feed": 800.0, "plunge_feed": 300.0, "rpm": 18000.0}),
+    );
     let part = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Part"}))["sketch"].as_u64().unwrap();
     run(&mut s, "sketch.rectangle.two_point", json!({"p0": [10, 10], "p1": [50, 30]}));
     run(&mut s, "sketch.finish", json!({}));
@@ -2389,7 +2420,11 @@ fn export_answers_from_the_kept_result_with_the_same_program() {
 fn a_toolpaths_passes_follow_the_jobs_material() {
     let mut s = crate::session();
     run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "material_name": "MDF"}));
-    run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 6.0, "pass_depth": 3.0, "stepover": 0.4}));
+    run(
+        &mut s,
+        "routing.tool.add",
+        json!({"name": "Bit", "diameter": 6.0, "pass_depth": 3.0, "stepover": 0.4, "feed": 1000.0, "plunge_feed": 300.0, "rpm": 18000.0}),
+    );
     let part = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Part"}))["sketch"].as_u64().unwrap();
     run(&mut s, "sketch.rectangle.two_point", json!({"p0": [10, 10], "p1": [50, 30]}));
     run(&mut s, "sketch.finish", json!({}));
@@ -2437,7 +2472,7 @@ fn a_toolpaths_passes_follow_the_jobs_material() {
 fn an_edit_writes_the_entry_the_toolpaths_read() {
     let mut s = crate::session();
     run(&mut s, "routing.job_setup", json!({"material_name": "Cast acrylic"}));
-    run(&mut s, "routing.tool.add", json!({"name": "Bit", "feed": 1000.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "Bit", "feed": 1000.0, "pass_depth": 1.5, "plunge_feed": 300.0, "rpm": 18000.0}));
     let routing = std::sync::Arc::make_mut(&mut s.doc).routing.as_mut().unwrap();
     let first = routing.tools.tools[0].cutting[0].clone();
     routing.tools.tools[0].cutting.push(solidcraft_feature_routing::Cutting { material: "Plexiglass".into(), ..first });

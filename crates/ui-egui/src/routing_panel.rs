@@ -1109,7 +1109,10 @@ mod tests {
     #[test]
     fn a_laser_row_names_its_kind_with_the_translated_label() {
         let (mut h, sketch) = routed();
-        h.app.session.execute("routing.tool.add", &json!({"name": "Laser", "kind": "laser", "diameter": 0.1})).unwrap();
+        h.app
+            .session
+            .execute("routing.tool.add", &json!({"name": "Laser", "kind": "laser", "diameter": 0.1, "feed": 600.0, "power_pct": 100.0, "passes": 1}))
+            .unwrap();
         let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
         h.app.session.execute("routing.toolpath.laser_profile", &json!({"tool": "Laser", "name": "Cut", "sources": sources})).unwrap();
         let rows = super::rows_of(&h.app, &[], "", 0);

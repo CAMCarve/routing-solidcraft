@@ -1103,7 +1103,7 @@ mod tests {
         let mut h = Harness::new();
         h.app.session.execute("routing.job_setup", &json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "material_name": "MDF"})).unwrap();
         h.app.session.execute("routing.machine_setup", &json!({"machine_name": "Shop"})).unwrap();
-        h.app.session.execute("routing.tool.add", &json!({"name": "Quarter inch", "kind": "end_mill", "diameter": 6.35})).unwrap();
+        h.app.session.execute("routing.tool.add", &json!({"name": "Quarter inch", "kind": "end_mill", "diameter": 6.35, "feed": 1000.0, "plunge_feed": 300.0, "rpm": 18000.0, "pass_depth": 1.5})).unwrap();
         let routing = h.app.session.doc.routing.as_ref().unwrap();
         let tool = &routing.tools.tools[0];
         let (line, has) = super::cutting_line(tool, tool.units(), &super::CutMaterial::named("MDF"), "Shop");

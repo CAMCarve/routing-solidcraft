@@ -123,7 +123,13 @@ fn show(h: &mut Harness, label: &str) {
 #[test]
 fn the_tool_form_edits_the_data_of_any_material() {
     let mut h = setup("MDF");
-    h.app.session.execute("routing.tool.add", &json!({"name": "Flat", "diameter": 6.35})).unwrap();
+    h.app
+        .session
+        .execute(
+            "routing.tool.add",
+            &json!({"name": "Flat", "diameter": 6.35, "feed": 1000.0, "plunge_feed": 300.0, "rpm": 18000.0, "pass_depth": 1.5}),
+        )
+        .unwrap();
     let id = h.app.session.doc.routing.as_ref().unwrap().tools.tools[0].id.clone();
     assert!(crate::dialogs_routing_tool::open_edit(&mut h.app, &id));
     h.frames(3);
@@ -152,7 +158,10 @@ fn the_tool_form_edits_the_data_of_any_material() {
 #[test]
 fn a_lasers_form_has_its_power_and_passes() {
     let mut h = setup("MDF");
-    h.app.session.execute("routing.tool.add", &json!({"name": "Diode", "kind": "laser", "diameter": 0.1, "power_pct": 80.0, "passes": 2})).unwrap();
+    h.app
+        .session
+        .execute("routing.tool.add", &json!({"name": "Diode", "kind": "laser", "diameter": 0.1, "feed": 600.0, "power_pct": 80.0, "passes": 2}))
+        .unwrap();
     let id = h.app.session.doc.routing.as_ref().unwrap().tools.tools[0].id.clone();
     assert!(crate::dialogs_routing_tool::open_edit(&mut h.app, &id));
     h.frames(3);
@@ -172,7 +181,10 @@ fn a_lasers_form_has_its_power_and_passes() {
 #[test]
 fn a_lasers_missing_power_is_never_guessed() {
     let mut h = setup("MDF");
-    h.app.session.execute("routing.tool.add", &json!({"name": "Diode", "kind": "laser", "diameter": 0.1})).unwrap();
+    h.app
+        .session
+        .execute("routing.tool.add", &json!({"name": "Diode", "kind": "laser", "diameter": 0.1, "feed": 600.0, "power_pct": 100.0, "passes": 1}))
+        .unwrap();
     let id = h.app.session.doc.routing.as_ref().unwrap().tools.tools[0].id.clone();
     let mut doc = (*h.app.session.doc).clone();
     doc.routing.as_mut().unwrap().tools.tools[0].cutting[0].power_pct = 0.0;

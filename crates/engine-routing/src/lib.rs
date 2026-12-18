@@ -517,8 +517,9 @@ const TOOL_FIELDS_HELP: &str = "every field optional -> tool (the new tool's id)
      thread_mill|laser; default end_mill), units? (mm|in, display only), sizes in mm: diameter? (> 0), angle_deg? (0..180), \
      tip_diameter?/tip_radius?/corner_radius?/flute_length? (>= 0), flutes? (1..64), number? (1..9999 on the job's machine, \
      unique; default the next free); cutting data for the job's machine and material? (a material's name; default the job's): pass_depth? (mm > 0), stepover? \
-     (0.05..0.95 of the diameter), rpm?, feed?, plunge_feed? (mm/min > 0), power_pct? (0..100), passes? (1..100), air_assist?; a new \
-     laser starts at power_pct 100 in 1 pass, but an edit that makes a cutter a laser must give power_pct";
+     (0.05..0.95 of the diameter), rpm?, feed?, plunge_feed? (mm/min > 0), power_pct? (0..100), passes? (1..100), air_assist?; \
+     without them the tool has no cutting data and G-code export refuses it; a material's first are given whole, as for \
+     routing.tool.edit; an edit that makes a cutter with data a laser must give power_pct";
 
 /// Every key `routing.job_setup` knows. `material_name` is in the list — the command reads it —
 /// but it is not a Job Setup field: it belongs to the setup beside the job, and a call that gives
