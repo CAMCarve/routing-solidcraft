@@ -456,7 +456,8 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&LIBRARY_LIST_CONTRACT)
         .output(output_schema_for::<LibraryListed>)
         .params(
-            "no parameters -> folder, libraries: [{name, tools (count, null when unreadable), error?}], design_library, \
+            "library? (one whose tools to give) -> folder, libraries: [{name, tools (count, null when unreadable), error?}], \
+             library_tools (its tools, as routing.list gives the design's, or null), design_library, \
              starter_error (why the starter library could not be written, or null); the first library command makes the folder \
              with the \"Starter tools\" library in it",
         )

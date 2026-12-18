@@ -459,7 +459,7 @@ pub(crate) fn tool_states(s: &Session) -> Vec<ToolState> {
     s.doc.routing.as_ref().map(|r| r.tools.tools.iter().map(tool_state).collect()).unwrap_or_default()
 }
 
-fn tool_state(t: &LibTool) -> ToolState {
+pub(crate) fn tool_state(t: &LibTool) -> ToolState {
     let g = &t.geometry;
     ToolState {
         id: t.id.clone(),

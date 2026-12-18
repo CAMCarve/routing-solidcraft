@@ -845,10 +845,14 @@ pub struct LibrarySaveParams {
     pub name: Option<String>,
 }
 
-/// Parameters for `routing.library.list`: none. Any key is refused.
+/// Parameters for `routing.library.list`. Any other key is refused.
 #[derive(Debug, Deserialize, JsonSchema, Default)]
 #[schemars(deny_unknown_fields)]
-pub struct LibraryListParams {}
+pub struct LibraryListParams {
+    /// A library in the tool library folder whose tools are given too. The design is unchanged.
+    #[serde(default)]
+    pub library: Option<String>,
+}
 
 /// The result of `routing.library.open`, `.new` and `.import`: the library the design now uses
 /// and what was taken from it.
@@ -901,6 +905,9 @@ pub struct LibraryListed {
     pub folder: String,
     /// The libraries in it, by name.
     pub libraries: Vec<ListedToolLibrary>,
+    /// The tools of the library asked for, as `routing.list` gives the design's; `null` when none
+    /// was asked for, the folder has none of that name, or it can't be read (`libraries` says why).
+    pub library_tools: Option<Vec<ToolState>>,
     /// The library the design uses, or `null`.
     pub design_library: Option<String>,
     /// Why the starter tool library could not be written when the folder was first made, or
