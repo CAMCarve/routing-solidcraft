@@ -378,6 +378,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
         }
         d.create_watch = None;
     }
+    let rows_top = ui.cursor().top();
     let gate = Gate::new(app);
     // The picked tool that is gone takes the pick away, and the delete it was waiting on with it.
     if d.picked.as_ref().is_some_and(|id| !gate.ids.contains(id)) {
@@ -393,7 +394,6 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
     // action, the job's chips and the Library menu.
     let mut action = None;
     toolbar(app, ui, d, &gate, &mut action);
-    let rows_top = ui.cursor().top();
 
     // The rows scroll; the refusal and the delete ask keep their own room below, as the BOM panel
     // keeps its editor's.
@@ -406,7 +406,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
             rows(app, ui, d, &mut events, row_focus.as_deref());
         });
     // All the rows, not the room they have now: capped at that, the panel would never grow to show them.
-    let mut natural = scroll.content_size.y + gap;
+    let mut natural = scroll.content_size.y.min(available) + gap;
     if let Some(e) = &d.error {
         ui.separator();
         ui.label(egui::RichText::new(e).color(Tokens::get().error));

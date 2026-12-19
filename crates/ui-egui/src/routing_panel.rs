@@ -216,6 +216,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
     if selected != d.picked {
         d.picked = selected;
     }
+    let rows_top = ui.cursor().top();
     let gate = Gate::new(app);
     // The picked toolpath that is gone takes the pick away.
     if d.picked.is_some_and(|id| !gate.ids.contains(&id)) {
@@ -230,7 +231,6 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
     let gap = ui.spacing().item_spacing.y;
     let mut action = None;
     toolbar(ui, d, &gate, &mut action);
-    let rows_top = ui.cursor().top();
     // The summary strip and its separator keep their room below the scroll; the refusal its own
     // room below the strip, as the BOM panel keeps its editor's.
     let strip = t.font_small + gap * 2.0;
@@ -243,7 +243,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
         .max_height((available - strip - refused).max(40.0))
         .show(ui, |ui| draw_rows(ui, d, &rows, gate.ids.len(), &mut events));
     // All the rows, not the room they have now: capped at that, the panel would never grow to show them.
-    let mut natural = scroll.content_size.y + gap + strip;
+    let mut natural = scroll.content_size.y.min(available) + gap + strip;
     ui.separator();
     if let Some(a) = summary(app, ui, &gate, total_secs, any_estimate)
         && action.is_none()
