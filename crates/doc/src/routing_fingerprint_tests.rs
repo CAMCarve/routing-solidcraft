@@ -480,6 +480,7 @@ fn a_canvas_source_rides_the_fingerprint_by_its_picture() {
         plane: PlaneRef::Origin { name: "XY".into() },
         center: Vec2::new(0.0, 0.0),
         width: 10.0,
+        height: None,
         angle: 0.0,
         opacity: 1.0,
         flip: false,
@@ -491,7 +492,7 @@ fn a_canvas_source_rides_the_fingerprint_by_its_picture() {
     let def = ToolpathDef { sources: vec![SourceRef::Canvas { canvas: 9 }], ..rough_toolpath() };
     let at = |c: &crate::canvas::Canvas| fingerprint(&model.state(), std::slice::from_ref(c), &setup(), &def).unwrap();
     let before = at(&picture);
-    let shown_elsewhere = crate::canvas::Canvas { center: Vec2::new(50.0, 20.0), width: 30.0, opacity: 0.2, ..picture.clone() };
+    let shown_elsewhere = crate::canvas::Canvas { center: Vec2::new(50.0, 20.0), width: 30.0, height: Some(5.0), opacity: 0.2, ..picture.clone() };
     assert_eq!(at(&shown_elsewhere), before, "where the canvas shows is the view's");
     let new_bytes = crate::canvas::Canvas { data: b"second picture".into(), ..picture.clone() };
     assert_ne!(at(&new_bytes), before, "a new picture is a new cut");
