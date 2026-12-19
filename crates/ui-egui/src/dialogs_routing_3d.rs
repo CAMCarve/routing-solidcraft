@@ -11,7 +11,8 @@
 //! canvas's picture only, its placement and depth rows standing at the top level (the engine's
 //! `PhotoParams`), where the two 3D kinds nest them under `image`.
 
-use solidcraft_engine::feature_routing::Kind;
+use solidcraft_engine::doc::canvas::object_canvas_id;
+use solidcraft_engine::feature_routing::{CanvasId, Kind};
 
 use crate::SolveApp;
 use crate::dialogs_routing_2d::{Input, KindDef, Row, Section, Shown, Source, cut, row, section, side_section};
@@ -20,12 +21,12 @@ pub const ROUGHING_3D: &str = "routing.toolpath.roughing_3d";
 pub const FINISHING_3D: &str = "routing.toolpath.finishing_3d";
 pub const PHOTO_VCARVE: &str = "routing.toolpath.photo_vcarve";
 
-/// One picture of the design, as the drop-down shows it: its id and its name. The id is the
-/// canvas's number — canvas ids are numbered today, the way `Document::new_object_id` keeps them
-/// (#1017's stage 4 makes them random) — and a routing source carries the number; a random one
-/// would have nothing for a source to hold, so it drops out of the list.
-pub fn canvas_options(app: &SolveApp) -> Vec<(u64, String)> {
-    app.session.doc.canvases.iter().filter_map(|c| c.id.number().map(|n| (n, c.name.clone()))).collect()
+/// One picture of the design, as the drop-down shows it: its id and its name. The id is what a
+/// routing source holds — the number an older design saved, or the 26 characters a random id
+/// writes as (#1017's stage 4 makes canvas ids random) — so a picture with a random id shows in
+/// the list like a numbered one.
+pub fn canvas_options(app: &SolveApp) -> Vec<(CanvasId, String)> {
+    app.session.doc.canvases.iter().map(|c| (object_canvas_id(c.id), c.name.clone())).collect()
 }
 
 /// Which way finishing's raster lines run, the engine's `RasterDir`.
@@ -276,7 +277,7 @@ mod tests {
         let tp = &list["toolpaths"][0];
         let held = h.app.session.doc.routing.as_ref().unwrap().job.toolpaths[0].sources.clone();
         assert!(
-            matches!(&held[..], [solidcraft_engine::feature_routing::SourceRef::Canvas { canvas: c }] if *c == canvas),
+            matches!(&held[..], [solidcraft_engine::feature_routing::SourceRef::Canvas { canvas: c }] if *c == solidcraft_engine::feature_routing::CanvasId::Numbered(canvas)),
             "the picture is the source: {held:?}"
         );
         assert_eq!(tp["kind"]["image"]["width"].as_f64(), Some(40.0), "the picture's width the form set");
@@ -335,7 +336,7 @@ mod tests {
         let tp = &list["toolpaths"][0];
         let held = h.app.session.doc.routing.as_ref().unwrap().job.toolpaths[0].sources.clone();
         assert!(
-            matches!(&held[..], [solidcraft_engine::feature_routing::SourceRef::Canvas { canvas: c }] if *c == canvas),
+            matches!(&held[..], [solidcraft_engine::feature_routing::SourceRef::Canvas { canvas: c }] if *c == solidcraft_engine::feature_routing::CanvasId::Numbered(canvas)),
             "the picture is the source: {held:?}"
         );
         assert_eq!(tp["kind"]["line_spacing"].as_f64(), Some(0.5));

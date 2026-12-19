@@ -23,23 +23,22 @@ use serde_json::Value;
 use cad_values::{Region2, Vec3};
 use solidcore_toolpath::{ChainError, Gray, OnTop, Path, Region, SketchProfile, TurnOver, chain_paths, inked_profiles, inked_regions};
 use solidcraft_doc::ModelState;
-use solidcraft_doc::canvas::Canvas;
-use solidcraft_doc::ids::ObjectId;
+use solidcraft_doc::canvas::{Canvas, canvas_object_id};
 use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
 use solidcraft_doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_state};
 use solidcraft_doc::routing_follow::{SourceStatus, source_status};
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{
-    ComputedMove, ComputedOp, ComputedPass, RoutingCuttingData, RoutingDirection, RoutingFill, RoutingFluteRamp, RoutingImageRelief,
-    RoutingInlayPart, RoutingLineDir, RoutingPassOrder, RoutingPocketStyle, RoutingRasterDir, RoutingSide, RoutingSourceRef, RoutingTabShape,
-    RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
+    ComputedMove, ComputedOp, ComputedPass, RoutingCanvasId, RoutingCuttingData, RoutingDirection, RoutingFill, RoutingFluteRamp,
+    RoutingImageRelief, RoutingInlayPart, RoutingLineDir, RoutingPassOrder, RoutingPocketStyle, RoutingRasterDir, RoutingSide, RoutingSourceRef,
+    RoutingTabShape, RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{Geometry, ModelSamples, Needs, check, compute, model_grid, needs, turned_picture};
 use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
-    CuttingFit, Direction, Fill, FinishParams, FluteRamp, ImageRelief, InlayPart, Job, Kind, LineDir, Op, PassOrder, PhotoParams, PocketStyle,
+    CanvasId, CuttingFit, Direction, Fill, FinishParams, FluteRamp, ImageRelief, InlayPart, Job, Kind, LineDir, Op, PassOrder, PhotoParams, PocketStyle,
     RasterDir, ReliefSource, RoughParams, Side, SourceRef, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
 };
 use solidcraft_kernel::{BoolOp, planar_regions_boolean};
@@ -1006,9 +1005,10 @@ fn image_of(canvases: &[Canvas], tp: &ToolpathDef, cmd: &str) -> Result<Gray> {
     let [SourceRef::Canvas { canvas }] = tp.sources.as_slice() else {
         return Err(bad(cmd, format!("a {} made from a picture cuts one canvas: its source is the canvas, by id", tp.kind.label())));
     };
+    let object_id = canvas_object_id(canvas).map_err(|why| bad(cmd, why))?;
     let c = canvases
         .iter()
-        .find(|c| c.id == ObjectId::numbered(*canvas))
+        .find(|c| c.id == object_id)
         .ok_or_else(|| bad(cmd, format!("canvas {canvas} is gone (it was deleted): pick it again")))?;
     let (w, h, px) = solidcraft_engine::cmd::canvas_gray(c).map_err(|e| bad(cmd, format!("canvas `{}`: {e}", c.name)))?;
     Ok(Gray { w, h, px })
@@ -1382,6 +1382,16 @@ fn source_model(r: &RoutingSourceRef) -> SourceRef {
         RoutingSourceRef::Profiles { sketch, loops } => SourceRef::Profiles { sketch: *sketch, loops: loops.clone() },
         RoutingSourceRef::Curves { sketch, curves } => SourceRef::Curves { sketch: *sketch, curves: curves.clone() },
         RoutingSourceRef::Body { name, seen_pieces } => SourceRef::Body { name: name.clone(), seen_pieces: seen_pieces.clone() },
-        RoutingSourceRef::Canvas { canvas } => SourceRef::Canvas { canvas: *canvas },
+        RoutingSourceRef::Canvas { canvas } => SourceRef::Canvas { canvas: canvas_model(canvas) },
+    }
+}
+
+/// The contract's canvas id as the model holds it: the number and the characters each read as
+/// the model's own spelling, so the command refuses a shape the model does not have rather than
+/// dropping it and cutting something else.
+fn canvas_model(c: &RoutingCanvasId) -> CanvasId {
+    match c {
+        RoutingCanvasId::Numbered(number) => CanvasId::Numbered(*number),
+        RoutingCanvasId::Text(text) => CanvasId::Text(text.clone()),
     }
 }
