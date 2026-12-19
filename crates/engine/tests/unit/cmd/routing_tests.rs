@@ -1691,6 +1691,25 @@ fn a_pocket_of_touching_profiles_clears_their_joined_outline() {
     }
 }
 
+/// Shapes drawn apart still join: two rectangles side by side, each with its own line along the
+/// edge they share (one longer than the other), and two that overlap.
+#[test]
+fn a_pocket_joins_rectangles_that_each_have_their_own_line() {
+    let rect = |p0: [i32; 2], p1: [i32; 2]| ("sketch.rectangle.two_point", json!({"p0": p0, "p1": p1}));
+    for (how, shapes, inside) in [
+        ("side by side", [rect([0, 0], [20, 20]), rect([20, -10], [40, 30])], vec![[20.0, 10.0]]),
+        ("overlapping", [rect([0, 0], [25, 20]), rect([15, 5], [40, 30])], vec![[25.0, 12.0], [15.0, 12.0], [20.0, 5.0], [20.0, 20.0]]),
+    ] {
+        let (mut s, sketch, profiles) = drawn_session(&shapes);
+        for sources in [all_profiles(sketch), json!([{"type": "profiles", "sketch": sketch, "loops": profiles}])] {
+            let cuts = pocket_cuts(&mut s, sources);
+            for p in &inside {
+                assert!(nearest(&cuts, *p) < 1.4, "{how}: the line at {p:?} is crossed, not {} away", nearest(&cuts, *p));
+            }
+        }
+    }
+}
+
 /// A ring keeps its island; picked with the disc that fills it, the two are one area.
 #[test]
 fn a_pocket_fills_a_rings_hole_only_when_it_is_picked_too() {

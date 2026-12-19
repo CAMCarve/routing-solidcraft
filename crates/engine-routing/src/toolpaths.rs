@@ -1186,8 +1186,12 @@ fn regions_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Reg
     let mut out: Vec<Region> = Vec::new();
     for (ss, picked) in picks {
         let top = on_top(ss, tp, cmd)?;
-        // The indices came from lookups on this slice, so every one is there.
-        let profiles: Vec<&solidcraft_sketch::Profile> = picked.iter().filter_map(|i| ss.profiles.get(*i)).collect();
+        // The indices came from lookups on this slice, so every one is there; one that is not is
+        // refused, never left out of the cut.
+        let found = picked.iter().map(|i| {
+            ss.profiles.get(*i).ok_or_else(|| bad(cmd, format!("profile {i} of sketch `{}` is gone (it was deleted): pick it again", ss.name)))
+        });
+        let profiles = found.collect::<Result<Vec<&solidcraft_sketch::Profile>>>()?;
         let shapes = if joins {
             joined_profiles(&profiles).map_err(|e| bad(cmd, format!("sketch `{}`: the picked profiles could not be joined: {e}", ss.name)))?
         } else {
