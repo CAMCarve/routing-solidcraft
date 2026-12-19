@@ -263,3 +263,20 @@ pub(crate) fn two_line_row(ui: &mut egui::Ui, row: &Row<'_>, events: &mut RowEve
     solidcraft_ui_registry::publish_target(&row.handle, rect);
     events.visible.push(id());
 }
+
+/// How tall a right-hand panel opens with no size of its own asked for, in a 1280 × 720 window.
+#[cfg(test)]
+pub(crate) fn opened_height(h: &mut crate::scenario::Harness, start: &str, instance: &str) -> f32 {
+    h.call("ui.resize", serde_json::json!({"width": 1280, "height": 720}));
+    h.step(&serde_json::json!({ "start": start })).unwrap();
+    h.frames(8);
+    panel_height(h, instance)
+}
+
+/// How tall the panel `instance` is now.
+#[cfg(test)]
+pub(crate) fn panel_height(h: &crate::scenario::Harness, instance: &str) -> f32 {
+    let frame = h.app.universal_panel_frame().unwrap();
+    let section = frame.layout.sections.iter().find(|s| s.instance.0 == instance).unwrap();
+    crate::panel_runtime::egui_rect(section.outer).height()
+}
