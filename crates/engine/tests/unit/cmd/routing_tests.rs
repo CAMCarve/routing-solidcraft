@@ -1640,14 +1640,16 @@ fn nearest(cuts: &[[[f64; 2]; 2]], p: [f64; 2]) -> f64 {
         let d = [b[0] - a[0], b[1] - a[1]];
         let l2 = d[0] * d[0] + d[1] * d[1];
         let t = if l2 == 0.0 { 0.0 } else { (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2).clamp(0.0, 1.0) };
-        (a[0] + t * d[0] - p[0]).hypot(a[1] + t * d[1] - p[1])
+        let off = [a[0] + t * d[0] - p[0], a[1] + t * d[1] - p[1]];
+        (off[0] * off[0] + off[1] * off[1]).sqrt()
     };
     cuts.iter().map(to).fold(f64::INFINITY, f64::min)
 }
 
 /// CAMCarve/routing#48: a pocket of touching profiles clears the outline they make together. A
 /// slot (25.8 between its centres, 20.1 wide), a 60 x 5.5 bar along it and a 16 x 8 block in its
-/// middle: the lines inside the shape bound nothing, and left a wall the tool's width along each.
+/// middle: the lines inside the shape bound nothing. Cleared one by one, each profile stops the
+/// tool's centre its radius short of every line, and leaves its corners.
 #[test]
 fn a_pocket_of_touching_profiles_clears_their_joined_outline() {
     let (mut s, sketch, profiles) = drawn_session(&[
@@ -1664,13 +1666,14 @@ fn a_pocket_of_touching_profiles_clears_their_joined_outline() {
         ("a source each", json!(one_by_one)),
     ] {
         let cuts = pocket_cuts(&mut s, sources);
-        // Along each inside line, material is cut: on the block's sides and ends, and where the
-        // bar's sides and the slot's round ends cross the shape.
+        // The tool crosses each inside line: the block's sides and ends, the bar's sides and the
+        // slot's round ends. Its centre comes nearer than its radius (1.27 mm between loops); one
+        // that only follows the line stays the radius away.
         for p in
             [[12.9, 4.0], [12.9, -4.0], [4.9, 0.0], [4.9, 3.5], [20.9, -3.5], [0.0, 2.75], [0.0, -2.75], [25.8, 2.75], [-10.05, 0.0], [35.85, 0.0]]
         {
             let near = nearest(&cuts, p);
-            assert!(near <= R, "{how}: a wall is left at {p:?}, the tool's centre no nearer than {near}");
+            assert!(near < 1.4, "{how}: the line at {p:?} is not crossed, the tool's centre no nearer than {near}");
         }
         // And the outline holds: the bar's ends, the slot's sides, and the corners where the
         // bar's sides (y = 2.75) leave the slot's round ends (x = -sqrt(10.05^2 - 2.75^2)).
@@ -1680,7 +1683,7 @@ fn a_pocket_of_touching_profiles_clears_their_joined_outline() {
         let (y0, y1) = (ys().fold(f64::INFINITY, f64::min), ys().fold(f64::NEG_INFINITY, f64::max));
         assert!((x0 + 17.1 - R).abs() < 1e-3 && (x1 - 42.9 + R).abs() < 1e-3, "{how}: {x0}..{x1}");
         assert!((y0 + 10.05 - R).abs() < 0.01 && (y1 - 10.05 + R).abs() < 0.01, "{how}: {y0}..{y1}");
-        let corner = (10.05_f64.powi(2) - 2.75_f64.powi(2)).sqrt();
+        let corner = (10.05_f64 * 10.05 - 2.75 * 2.75).sqrt();
         for p in [[-corner, 2.75], [-corner, -2.75], [25.8 + corner, 2.75], [25.8 + corner, -2.75]] {
             let near = nearest(&cuts, p);
             assert!((near - R).abs() < 0.01, "{how}: the tool passes the corner {p:?} at its radius, not {near}");
