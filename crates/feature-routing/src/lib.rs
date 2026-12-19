@@ -48,7 +48,8 @@ pub use library::{
     feeds_for_job, job_context, number_clash, starter,
 };
 pub use material::{
-    JobMaterial, LaserUse, MATERIALS_FILE, MATERIALS_VERSION, MAX_MATERIALS, Material, MaterialCategory, Materials, starter_materials,
+    JobMaterial, LaserUse, MATERIALS_FILE, MATERIALS_VERSION, MAX_MATERIALS, Material, MaterialCategory, Materials, MaterialsMerged,
+    starter_materials,
 };
 pub use ops::{
     ChamferParams, Direction, DrillParams, EngraveParams, Fill, FluteParams, FluteRamp, INLAY_PLUG_GAP, InlayParams, PocketParams, PocketStyle,

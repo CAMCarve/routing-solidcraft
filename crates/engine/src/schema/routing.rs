@@ -1086,10 +1086,34 @@ pub struct MaterialResult {
 /// A starter material not restored, as another material has one of its names.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct MaterialSkipped {
-    /// The starter material's name.
+    /// The name of the material left out.
     pub name: String,
     /// The material that has one of its names.
     pub held_by: String,
+}
+
+/// Parameters for `routing.material.import`: add a material database file's materials to the user's.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct MaterialImportParams {
+    /// The JSON material database file to read. It is not changed.
+    pub path: String,
+}
+
+/// The result of `routing.material.import`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MaterialsImported {
+    /// The names of the materials added.
+    pub added: Vec<String>,
+    /// The ones left out: another material has one of their names.
+    pub skipped: Vec<MaterialSkipped>,
+    /// The names of the ones the database already has and the file has differently: they stay as
+    /// they were.
+    pub kept: Vec<String>,
+    /// The names of the ones added that cut like a material left out: they now name none.
+    pub unlinked: Vec<String>,
+    /// The database's materials after the call.
+    pub materials: Vec<MaterialState>,
 }
 
 /// The result of `routing.material.restore_starters`.
