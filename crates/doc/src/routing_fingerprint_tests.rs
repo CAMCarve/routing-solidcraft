@@ -463,9 +463,11 @@ fn a_pocket_moved_to_its_mirror_position_makes_it_stale() {
     assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &def), ToolpathState::Stale);
 }
 
-/// A canvas source counts through its picture: new bytes or a new orientation make the toolpath
-/// stale; moving, resizing or fading the canvas on the screen leaves it up to date (the toolpath
-/// places the picture itself). A deleted canvas cannot be fingerprinted, and says why.
+/// A canvas source counts through its picture: new bytes, a new orientation or a new proportion
+/// make the toolpath stale; moving or fading the canvas on the screen, or resizing it without
+/// changing its proportions, leaves it up to date (the toolpath places the picture itself at its
+/// own width). A canvas stretched apart from its picture's shape is cut as it shows (#45). A
+/// deleted canvas cannot be fingerprinted, and says why.
 #[test]
 fn a_canvas_source_rides_the_fingerprint_by_its_picture() {
     let (doc, _) = two_sketches();
@@ -492,8 +494,10 @@ fn a_canvas_source_rides_the_fingerprint_by_its_picture() {
     let def = ToolpathDef { sources: vec![SourceRef::Canvas { canvas: 9 }], ..rough_toolpath() };
     let at = |c: &crate::canvas::Canvas| fingerprint(&model.state(), std::slice::from_ref(c), &setup(), &def).unwrap();
     let before = at(&picture);
-    let shown_elsewhere = crate::canvas::Canvas { center: Vec2::new(50.0, 20.0), width: 30.0, height: Some(5.0), opacity: 0.2, ..picture.clone() };
-    assert_eq!(at(&shown_elsewhere), before, "where the canvas shows is the view's");
+    let shown_elsewhere = crate::canvas::Canvas { center: Vec2::new(50.0, 20.0), width: 30.0, opacity: 0.2, ..picture.clone() };
+    assert_eq!(at(&shown_elsewhere), before, "where the canvas shows and how large are the view's; its proportions are not");
+    let stretched = crate::canvas::Canvas { height: Some(20.0), ..picture.clone() };
+    assert_ne!(at(&stretched), before, "a canvas stretched apart from its picture's shape is a new cut (#45)");
     let new_bytes = crate::canvas::Canvas { data: b"second picture".into(), ..picture.clone() };
     assert_ne!(at(&new_bytes), before, "a new picture is a new cut");
     let turned = crate::canvas::Canvas { orientation: 6, ..picture.clone() };

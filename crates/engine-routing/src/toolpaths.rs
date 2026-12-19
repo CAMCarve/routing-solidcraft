@@ -995,8 +995,16 @@ pub(crate) fn computed_in(model: &ModelState, canvases: &[Canvas], setup: &Setup
     }
 }
 
+/// The most pixels a stretched picture may hold: the same cap the engine's `canvas_gray` puts on
+/// the picture it reads (its `MAX_PIXELS`), so following a canvas's stretch cannot ask for more
+/// than a picture itself may be.
+const MAX_CUT_PIXELS: f64 = 40_000_000.0;
+
 /// An image toolpath's picture: its canvas's, in gray as the canvas shows it (the engine's
 /// `canvas_gray`), read where compute runs — on the regeneration's worker, never the window.
+/// The picture follows the proportions the canvas shows (#45): a canvas stretched apart from its
+/// picture's shape is cut as it shows, its rows resampled to the canvas's height over its width.
+/// The canvas's own sizes are the user's and are never changed; only the cut's picture follows.
 fn image_of(canvases: &[Canvas], tp: &ToolpathDef, cmd: &str) -> Result<Gray> {
     let [SourceRef::Canvas { canvas }] = tp.sources.as_slice() else {
         return Err(bad(cmd, format!("a {} made from a picture cuts one canvas: its source is the canvas, by id", tp.kind.label())));
@@ -1006,7 +1014,36 @@ fn image_of(canvases: &[Canvas], tp: &ToolpathDef, cmd: &str) -> Result<Gray> {
         .find(|c| c.id == ObjectId::numbered(*canvas))
         .ok_or_else(|| bad(cmd, format!("canvas {canvas} is gone (it was deleted): pick it again")))?;
     let (w, h, px) = solidcraft_engine::cmd::canvas_gray(c).map_err(|e| bad(cmd, format!("canvas `{}`: {e}", c.name)))?;
-    Ok(Gray { w, h, px })
+    let gray = Gray { w, h, px };
+    // A canvas with no height of its own shows its picture's own proportions — its height follows
+    // the picture's shape — which is what the gray already is: nothing to follow.
+    let Some(shown_h) = c.height else {
+        return Ok(gray);
+    };
+    // The rows the canvas's proportions call for: its height over its width, across the picture's
+    // own width. A canvas's sizes are kept within (1e-6, 1e7) mm by canvas.insert and canvas.edit,
+    // so the ratio is finite; the rows are checked before they become a size.
+    let rows = (gray.w as f64 * shown_h / c.width).round();
+    if rows < 1.0 {
+        return Err(bad(
+            cmd,
+            format!(
+                "canvas `{}` is stretched flatter than one row of its picture; its height needs to be at least {} mm to cut it",
+                c.name,
+                c.width / gray.w as f64
+            ),
+        ));
+    }
+    if rows * gray.w as f64 > MAX_CUT_PIXELS {
+        return Err(bad(
+            cmd,
+            format!(
+                "canvas `{}` is stretched to {} x {} pixels of picture; at most 40 megapixels are cut, so bring the canvas nearer its picture's shape",
+                c.name, gray.w, rows as usize
+            ),
+        ));
+    }
+    Ok(gray.stretch_rows(rows as usize))
 }
 
 /// A 3D toolpath's body, read where [`model_grid`] says: a ray straight down at each grid point,
