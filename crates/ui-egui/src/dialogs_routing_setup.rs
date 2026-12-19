@@ -515,6 +515,7 @@ mod tests {
         let mut h = Harness::new();
         h.app.preferences.length_decimals = 2;
         h.app.start(JOB);
+        set(&mut h, "fit_to_part", Slot::Toggle(false));
         h.frames(3);
         assert!(!h.widgets("300.00 mm").is_empty(), "a fresh form opens in millimetres");
         set(&mut h, "units", Slot::Choice(1));
@@ -533,6 +534,7 @@ mod tests {
         let mut h = Harness::new();
         h.app.session.execute(JOB, &json!({"units": "in"})).unwrap();
         h.app.start(JOB);
+        set(&mut h, "fit_to_part", Slot::Toggle(false));
         h.frames(3);
         assert!(!h.widgets("11.811 in").is_empty(), "the saved inch job opens in inches");
         // The kit publishes the length field's own input under its label; queued input is taken
@@ -575,9 +577,8 @@ mod tests {
     #[test]
     fn a_setup_the_engine_refuses_keeps_the_form_open() {
         let mut s = RoutingSetup::from_state(false, &json!({"job": null}));
-        if let Some(Slot::Number(v)) = s.slots.get_mut(2) {
-            *v = f64::NAN;
-        }
+        let thickness = s.rows().iter().position(|r| r.key == "thickness").unwrap();
+        s.slots[thickness] = Slot::Number(f64::NAN);
         assert!(commands(&s).is_err());
         let mut h = Harness::new();
         h.app.start(MACHINE);
