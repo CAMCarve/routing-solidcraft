@@ -26,6 +26,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use crate::SolveApp;
+use crate::routing_panel::SEPARATOR;
 use crate::routing_shared::{Row, RowEvents, chip, group_header, menu_row, two_line_row};
 use crate::ui_kit;
 use solidcraft_engine::feature_routing::{CutMaterial, CuttingFit, JobUnits, LibTool, ToolKind};
@@ -396,27 +397,32 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
     let rows_top = ui.cursor().top();
 
     // The rows scroll; the refusal and the delete ask keep their own room below, as the BOM panel
-    // keeps its editor's.
+    // keeps its editor's. Each line is a separator and a label: its room is the separator's, the
+    // label's real line height and the spacing around it, as the Toolpaths panel keeps its
+    // refusal's. A line of body text's height left the separator and the line's real height out,
+    // and the panel's edge cut the line's last pixels (CAMCarve/routing#44).
     let available = ui.available_height().max(1.0);
     let gap = ui.spacing().item_spacing.y;
-    let strip = if d.error.is_some() || d.pending_delete.is_some() { Tokens::get().font_body + 2.0 * gap } else { 0.0 };
+    let room = SEPARATOR + ui.text_style_height(&egui::TextStyle::Body) + gap * 2.0;
+    let strip = (if d.error.is_some() { room } else { 0.0 }) + (if d.pending_delete.is_some() { room } else { 0.0 });
     let mut events = RowEvents::default();
     let scroll =
         egui::ScrollArea::vertical().id_salt("routing-tools").min_scrolled_height(0.0).max_height((available - strip).max(1.0)).show(ui, |ui| {
             rows(app, ui, d, &mut events, row_focus.as_deref());
         });
     // All the rows, not the room they have now: capped at that, the panel would never grow to show them.
-    let mut natural = scroll.content_size.y + gap;
+    // The lines below take the room kept for each, the spacing before it included.
+    let natural = scroll.content_size.y + strip;
     if let Some(e) = &d.error {
         ui.separator();
-        ui.label(egui::RichText::new(e).color(Tokens::get().error));
-        natural += Tokens::get().font_body + gap * 2.0;
+        let r = ui.label(egui::RichText::new(e).color(Tokens::get().error));
+        solidcraft_ui_registry::publish_target("routing-tools:error", r.rect);
     }
     if let Some(id) = &d.pending_delete {
         let name = tool_name(app, id);
         ui.separator();
-        ui.label(tr!("routing_tools_panel.press_again", name = &name));
-        natural += Tokens::get().font_body + gap * 2.0;
+        let r = ui.label(tr!("routing_tools_panel.press_again", name = &name));
+        solidcraft_ui_registry::publish_target("routing-tools:delete", r.rect);
     }
 
     // The keyboard on the rows: the arrows walk the pick, Enter edits it, Delete asks, Escape
@@ -840,6 +846,31 @@ mod tests {
         assert!(many > 350.0, "{many} with 23 tools, {few} with three");
         assert!(few < many, "three tools take only the room they need: {few}");
         assert!(grown > 350.0, "{grown} once 20 tools are added to the open panel's three, {few} before");
+    }
+
+    /// CAMCarve/routing#44: the refusal and the delete ask are whole with more tools than fit.
+    /// Each is a separator and a label under the scrolling rows; the room kept for them was a
+    /// line of body text's height however many there were, and the panel's edge cut their last
+    /// pixels. Both at once: the room is each line's, separator, real height and spacing.
+    #[test]
+    fn the_error_and_delete_lines_are_whole_with_more_tools_than_fit() {
+        let mut h = tooled();
+        for i in 0..20 {
+            h.app.session.execute("routing.tool.add", &json!({"name": format!("Bit {i}"), "kind": "end_mill", "diameter": 6.0})).unwrap();
+        }
+        open_panel(&mut h);
+        crate::routing_tools_panel::note_refusal(&mut h.app, "the library could not be written: the folder is read-only".into());
+        let tools = h.app.session.execute("routing.list", &json!({})).unwrap()["tools"].as_array().unwrap().clone();
+        let flat = tools.iter().find(|t| t["name"] == "Flat").expect("the Flat tool is there")["id"].as_str().unwrap().to_string();
+        crate::routing_tools_panel::delete_asked(&mut h.app, &flat);
+        h.frames(4);
+        let frame = h.app.universal_panel_frame().unwrap();
+        let section = frame.layout.sections.iter().find(|s| s.instance.0 == "tools").unwrap();
+        let panel = crate::panel_runtime::egui_rect(section.outer);
+        let error = solidcraft_ui_registry::rect_of("routing-tools:error").expect("the refusal's line is published");
+        let ask = solidcraft_ui_registry::rect_of("routing-tools:delete").expect("the delete ask's line is published");
+        assert!(error.bottom() <= panel.bottom(), "the refusal ends at {}, the panel at {}", error.bottom(), panel.bottom());
+        assert!(ask.bottom() <= panel.bottom(), "the delete ask ends at {}, the panel at {}", ask.bottom(), panel.bottom());
     }
 
     /// Open's pick: a library in the tool library folder opens by its name, any other file is
