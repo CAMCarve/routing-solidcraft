@@ -130,6 +130,35 @@ impl Gray {
         }
         Gray { w, h, px }
     }
+
+    /// The picture with its rows resampled to `h`, its width kept: each new row the average of the
+    /// source rows it covers, as the shrinking above averages blocks. A picture cut as its canvas
+    /// shows it uses this: a canvas stretched apart from its picture's shape is cut as it shows,
+    /// so the picture's rows follow the canvas's height over its width. A picture already `h` rows
+    /// is itself; `h` is kept at least one.
+    #[must_use]
+    pub fn stretch_rows(&self, h: usize) -> Gray {
+        let h = h.max(1);
+        if h == self.h || !self.is_valid() {
+            return self.clone();
+        }
+        let w = self.w;
+        let mut px = Vec::with_capacity(w.saturating_mul(h));
+        for j in 0..h {
+            let (y0, y1) = (
+                j * self.h / h,
+                ((j + 1) * self.h / h).max(j * self.h / h + 1),
+            );
+            for i in 0..w {
+                let mut s = 0u64;
+                for y in y0..y1 {
+                    s += u64::from(self.px.get(y * w + i).copied().unwrap_or(0));
+                }
+                px.push(u16::try_from(s / (y1 - y0) as u64).unwrap_or(u16::MAX));
+            }
+        }
+        Gray { w, h, px }
+    }
 }
 
 /// Where an image lies on the stock.
@@ -565,6 +594,35 @@ mod tests {
         assert!(avg.px.iter().copied().max().unwrap() < 65535);
         // Hand-checked: 2000 x 10 over 1024 is a factor 1.953..., so 1024 x 5.
         assert_eq!((max.w, max.h, max.px.len()), (1024, 5, 1024 * 5));
+    }
+
+    #[test]
+    fn stretch_rows_resamples_rows_and_keeps_the_width() {
+        // Hand-checked: two rows, white over black. Stretched to four, each source row covers two
+        // target rows and is kept whole; back down to two, each pair averages to itself.
+        let g = Gray {
+            w: 2,
+            h: 2,
+            px: vec![65535, 65535, 0, 0],
+        };
+        let up = g.stretch_rows(4);
+        assert_eq!((up.w, up.h), (2, 4));
+        assert_eq!(up.px, vec![65535, 65535, 65535, 65535, 0, 0, 0, 0]);
+        assert_eq!(
+            up.stretch_rows(2).px,
+            g.px,
+            "the pairs average back to the source"
+        );
+        // A mixed pair averages: a white row over a black row is halfway between.
+        let mixed = Gray {
+            w: 1,
+            h: 4,
+            px: vec![65535, 0, 0, 65535],
+        };
+        assert_eq!(mixed.stretch_rows(2).px, vec![32767, 32767]);
+        // A picture already at the row count is itself; a zero count is kept at one row.
+        assert_eq!(g.stretch_rows(2), g);
+        assert_eq!(g.stretch_rows(0).h, 1, "a zero count is kept at one row");
     }
 
     fn halves() -> Gray {

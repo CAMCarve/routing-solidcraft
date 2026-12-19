@@ -3356,6 +3356,34 @@ fn photo_vcarve_grooves_follow_the_dark() {
     assert!(points.iter().filter(|p| p[0] > 22.0).all(|p| p[2] > -0.01), "nothing cut over the white half");
 }
 
+/// A canvas stretched apart from its picture's shape is cut as it shows (#45): Photo V-carve's
+/// grooves span the canvas's shown height, not the picture's own proportions — the picture's rows
+/// follow the canvas — and the cut leaves the canvas's entered sizes as the user set them.
+#[test]
+fn a_stretched_canvas_is_cut_as_it_shows() {
+    let (mut s, id) = picture_session();
+    let photo = json!({"tool": "V", "sources": picture(id), "width": 40, "line_spacing": 1.0, "max_depth": 1.5});
+    let deep_rows = |op: &Value| {
+        let mut grooves: Vec<i64> = cut_points(op).iter().filter(|p| p[2] < -1.4).map(|p| (p[1] * 1000.0).round() as i64).collect();
+        grooves.sort_unstable();
+        grooves.dedup();
+        grooves.len()
+    };
+    // Unstretched, the cut is the picture's own shape: 20 mm tall, so 20 grooves a millimetre.
+    let op = computed_op(&mut s, "routing.toolpath.photo_vcarve", photo.clone());
+    assert_eq!(deep_rows(&op), 20, "the picture's own proportions until the canvas is stretched");
+    // The canvas stretched to 40 x 80: the cut follows it, 80 grooves over the 80 mm it shows.
+    run(&mut s, "canvas.edit", json!({"canvas": id, "height": 80}));
+    let canvases = serde_json::to_string(&s.doc.canvases).expect("the canvases serialize");
+    let op = computed_op(&mut s, "routing.toolpath.photo_vcarve", photo);
+    assert_eq!(deep_rows(&op), 80, "the canvas's shown height, not the picture's own shape");
+    assert_eq!(
+        serde_json::to_string(&s.doc.canvases).expect("the canvases serialize"),
+        canvases,
+        "the cut leaves the canvas's entered sizes as they are"
+    );
+}
+
 /// An image toolpath cuts one canvas, and only an image toolpath cuts one; a placement is for a
 /// picture, not a body; a canvas deleted afterwards makes the toolpath need its source again.
 #[test]

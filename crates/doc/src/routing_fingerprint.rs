@@ -133,10 +133,12 @@ fn attention(status: &SourceStatus) -> String {
 /// One source's part of the fingerprint: the pick itself and the geometry it names.
 fn source_input(state: &ModelState, canvases: &[Canvas], source: &SourceRef, seen: &mut BTreeMap<u64, Value>) -> Result<Value, String> {
     match source {
-        // A canvas through the picture as it shows: its bytes' digest and the orientation it
-        // is turned by. Its place, size and look on the screen are the view's, not the cut's
-        // (the toolpath places the picture itself), so moving or fading it leaves the toolpath
-        // up to date.
+        // A canvas through the picture as it shows: its bytes' digest, the orientation it is
+        // turned by, and the proportions it shows — its height over its width. A canvas stretched
+        // apart from its picture's shape is cut as it shows (#45), so the proportions ride. Its
+        // place and look on the screen are still the view's, not the cut's (the toolpath places
+        // the picture itself at its own width), so moving, fading or resizing it without changing
+        // its proportions leaves the toolpath up to date.
         SourceRef::Canvas { canvas } => {
             let c =
                 canvases.iter().find(|c| c.id == ObjectId::numbered(*canvas)).ok_or_else(|| format!("canvas {canvas} is gone (it was deleted)"))?;
@@ -146,6 +148,7 @@ fn source_input(state: &ModelState, canvases: &[Canvas], source: &SourceRef, see
                 "canvas": canvas,
                 "picture": digest,
                 "orientation": c.orientation,
+                "stretch": c.height() / c.width,
             }))
         }
         SourceRef::Profiles { sketch, loops } => Ok(json!({
