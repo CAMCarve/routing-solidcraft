@@ -15,12 +15,13 @@
 //! machine's datum is the export's (a later P4.3 PR, as upstream's `rebuild` places after it
 //! computes).
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde_json::Value;
 
-use cad_values::Vec3;
-use solidcore_toolpath::{Gray, OnTop, Path, Region, SketchProfile, TurnOver, chain_paths, inked_regions};
+use cad_values::{Region2, Vec3};
+use solidcore_toolpath::{ChainError, Gray, OnTop, Path, Region, SketchProfile, TurnOver, chain_paths, inked_profiles, inked_regions};
 use solidcraft_doc::ModelState;
 use solidcraft_doc::canvas::Canvas;
 use solidcraft_doc::ids::ObjectId;
@@ -41,6 +42,7 @@ use solidcraft_feature_routing::{
     CuttingFit, Direction, Fill, FinishParams, FluteRamp, ImageRelief, InlayPart, Job, Kind, LineDir, Op, PassOrder, PhotoParams, PocketStyle,
     RasterDir, ReliefSource, RoughParams, Side, SourceRef, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
 };
+use solidcraft_kernel::{BoolOp, planar_regions_boolean};
 use solidcraft_sketch::profile_by_curves;
 
 use crate::tools::{JobPair, NAMED_IN_ERRORS, index_of, on_machine, snapshot};
@@ -66,6 +68,9 @@ pub(crate) const FLUTING: &str = "routing.toolpath.fluting";
 /// step for every sketch geometry it chained (`job.rs`'s `let step = 0.15`); the params' `step`
 /// is the offset's own flattening step, as upstream's was.
 const SOURCE_STEP: f64 = 0.15;
+/// How far apart two segments of a picked profile may end and still join, mm, when the profiles a
+/// pocket picks are united: a solved sketch's profiles close to rounding.
+const JOIN_TOLERANCE: f64 = 1e-6;
 /// The longest toolpath name, in characters (the tools' bound).
 const MAX_NAME: usize = 100;
 /// The most holding tabs one profile may ask for: past it a pick is a mistake, not a cut.
@@ -1129,11 +1134,15 @@ fn lines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<Path
 /// An empty pick is every closed profile of the sketch, nested ones left out as `inked_regions`
 /// leaves them (the counter of an "O"); a pick is the profiles its curves bound, as upstream's
 /// `picked_regions` took them. Upstream's messages: `job.rs`'s `compute`.
+///
+/// A pocket clears an area, so the profiles of one sketch that touch are one region to it, their
+/// joined outline ([`joined_profiles`]); the other kinds follow each profile's own outline.
 fn regions_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Region>> {
     if tp.sources.is_empty() {
         return Err(bad(cmd, format!("{}: the toolpath has no sources: pick what it cuts", tp.name)));
     }
-    let mut out: Vec<Region> = Vec::new();
+    let joins = matches!(tp.kind, Kind::Pocket(_));
+    let mut picks: Vec<(&solidcraft_doc::SolvedSketch, Vec<usize>)> = Vec::new();
     for source in &tp.sources {
         let (sketch, loops) = match source {
             SourceRef::Profiles { sketch, loops } => (sketch, loops),
@@ -1153,28 +1162,81 @@ fn regions_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Reg
             // answer, never a retarget.
             return Err(bad(cmd, format!("sketch feature {sketch} is gone (it was deleted): pick it again")));
         };
-        let top = on_top(ss, tp, cmd)?;
-        if loops.is_empty() {
+        let unread = |e: ChainError| bad(cmd, format!("sketch `{}`: {e}", ss.name));
+        let picked = if loops.is_empty() {
             let profiles: Vec<SketchProfile> = ss.profiles.iter().map(sketch_profile).collect();
-            let (regions, _skipped) = inked_regions(&profiles, SOURCE_STEP).map_err(|e| bad(cmd, format!("sketch `{}`: {e}", ss.name)))?;
-            if regions.is_empty() {
+            let inked = inked_profiles(&profiles, SOURCE_STEP).map_err(unread)?;
+            if inked.is_empty() {
                 return Err(bad(cmd, format!("{}: sketch '{}' has no closed profiles", tp.name, ss.name)));
             }
-            out.extend(regions.iter().map(|r| top.region(r)));
+            inked
         } else {
-            for curves in loops {
-                let i = profile_by_curves(&ss.profiles, curves)
-                    .map_err(|e| bad(cmd, format!("no profile of sketch `{}` is bounded by exactly the curves {curves:?} ({e:?})", ss.name)))?;
-                // The index came from a lookup on this slice, so it holds; `.get` is the
-                // crash-safety rule's form (review P4.3's nit 5).
-                let Some(picked) = ss.profiles.get(i) else {
-                    return Err(bad(cmd, format!("profile {i} of sketch `{}` is gone (it was deleted): pick it again", ss.name)));
-                };
-                let (regions, _skipped) =
-                    inked_regions(&[sketch_profile(picked)], SOURCE_STEP).map_err(|e| bad(cmd, format!("sketch `{}`: {e}", ss.name)))?;
-                out.extend(regions.iter().map(|r| top.region(r)));
+            let found = loops.iter().map(|curves| {
+                profile_by_curves(&ss.profiles, curves)
+                    .map_err(|e| bad(cmd, format!("no profile of sketch `{}` is bounded by exactly the curves {curves:?} ({e:?})", ss.name)))
+            });
+            found.collect::<Result<Vec<usize>>>()?
+        };
+        // Two sources may pick from one sketch: a pocket joins what they pick together.
+        match picks.iter_mut().find(|(of, _)| joins && of.feature == ss.feature) {
+            Some((_, all)) => all.extend(picked),
+            None => picks.push((ss, picked)),
+        }
+    }
+    let mut out: Vec<Region> = Vec::new();
+    for (ss, picked) in picks {
+        let top = on_top(ss, tp, cmd)?;
+        // The indices came from lookups on this slice, so every one is there; one that is not is
+        // refused, never left out of the cut.
+        let found = picked.iter().map(|i| {
+            ss.profiles.get(*i).ok_or_else(|| bad(cmd, format!("profile {i} of sketch `{}` is gone (it was deleted): pick it again", ss.name)))
+        });
+        let profiles = found.collect::<Result<Vec<&solidcraft_sketch::Profile>>>()?;
+        let shapes = if joins {
+            joined_profiles(&profiles).map_err(|e| bad(cmd, format!("sketch `{}`: the picked profiles could not be joined: {e}", ss.name)))?
+        } else {
+            profiles.into_iter().map(sketch_profile).collect()
+        };
+        for shape in shapes {
+            let (regions, _skipped) = inked_regions(&[shape], SOURCE_STEP).map_err(|e| bad(cmd, format!("sketch `{}`: {e}", ss.name)))?;
+            out.extend(regions.iter().map(|r| top.region(r)));
+        }
+    }
+    Ok(out)
+}
+
+/// The picked profiles of one sketch as the areas a pocket clears: those that share a sketch
+/// curve are united, so a line between two of them bounds nothing, and one that shares none is
+/// itself. Exact (the kernel's planar union), before any flattening: two profiles flatten an arc
+/// they share at different points, which would leave slivers between them.
+fn joined_profiles(profiles: &[&solidcraft_sketch::Profile]) -> std::result::Result<Vec<SketchProfile>, solidcraft_kernel::KernelError> {
+    let mut groups: Vec<(BTreeSet<&str>, Vec<Region2>)> = Vec::new();
+    for p in profiles {
+        let mut curves: BTreeSet<&str> = p.outer_curves.iter().chain(p.hole_curves.iter().flatten()).map(String::as_str).collect();
+        let mut regions = Vec::new();
+        // Every group this profile touches becomes one, where the first of them was.
+        let mut at = groups.len();
+        for i in (0..groups.len()).rev() {
+            if groups.get(i).is_some_and(|(of, _)| !of.is_disjoint(&curves)) {
+                let (of, mut had) = groups.remove(i);
+                curves.extend(of);
+                had.append(&mut regions);
+                regions = had;
+                at = i;
             }
         }
+        if !regions.contains(&p.region) {
+            regions.push(p.region.clone());
+        }
+        groups.insert(at.min(groups.len()), (curves, regions));
+    }
+    let mut out = Vec::new();
+    for (_, regions) in groups {
+        let united = match regions.split_first() {
+            Some((first, rest)) if !rest.is_empty() => planar_regions_boolean(std::slice::from_ref(first), rest, BoolOp::Union, JOIN_TOLERANCE)?,
+            _ => regions,
+        };
+        out.extend(united.iter().map(region_profile));
     }
     Ok(out)
 }
@@ -1198,7 +1260,12 @@ fn on_top(ss: &solidcraft_doc::SolvedSketch, tp: &ToolpathDef, cmd: &str) -> Res
 /// One of a sketch's solved profiles as the maths' [`SketchProfile`]: its region's loops' exact
 /// segments. The flattening and chaining are `inked_regions`' (solidcore), not this crate's.
 fn sketch_profile(p: &solidcraft_sketch::Profile) -> SketchProfile {
-    SketchProfile { outer: p.region.outer.segs.clone(), holes: p.region.holes.iter().map(|h| h.segs.clone()).collect() }
+    region_profile(&p.region)
+}
+
+/// A region's loops' exact segments as the maths' [`SketchProfile`].
+fn region_profile(r: &Region2) -> SketchProfile {
+    SketchProfile { outer: r.outer.segs.clone(), holes: r.holes.iter().map(|h| h.segs.clone()).collect() }
 }
 
 /// How `tp`'s tools' cutting data fits the job's material, the worst of them, and what to say
