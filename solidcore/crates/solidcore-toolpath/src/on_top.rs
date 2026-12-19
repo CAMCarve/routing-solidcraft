@@ -15,8 +15,10 @@
 //! keeps its winding (a mirrored one is reversed), so climb stays climb. The plane's height is
 //! not used, as upstream's was not: depths are measured from the material's top.
 
+use cad_geom::profile::Seg2Geom;
 use cad_geom::ring::Ring;
-use cad_values::{Plane, Vec2};
+use cad_geom::Aabb2;
+use cad_values::{Plane, Seg2, Vec2};
 
 use super::curve::Path;
 use super::region::Region;
@@ -101,15 +103,42 @@ impl OnTop {
         }
     }
 
+    /// The box `segs` fill seen from above: exact where the sketch's axes lie along the machine's
+    /// (turned by quarters, or facing down), else within a thousandth of a millimetre, read off
+    /// the turned curves.
+    pub fn bounds(self, segs: &[Seg2]) -> Aabb2 {
+        let square = (self.x.x == 0.0 && self.y.y == 0.0) || (self.x.y == 0.0 && self.y.x == 0.0);
+        if square {
+            let own = segs.iter().fold(Aabb2::EMPTY, |b, s| b.union(&s.bounds()));
+            if own.is_empty() {
+                return own;
+            }
+            return [own.min, own.max]
+                .into_iter()
+                .map(|p| self.point(p))
+                .collect();
+        }
+        segs.iter()
+            .flat_map(|s| s.polyline(1e-3))
+            .map(|p| self.point(p))
+            .collect()
+    }
+
     /// A circle placed: its centre moves, its radius stays.
     pub fn circle(self, (c, r): (Vec2, f64)) -> (Vec2, f64) {
         (self.point(c), r)
     }
 }
 
+/// Whether two boxes share any area: one that only touches the other's edge does not.
+pub fn boxes_overlap(a: &Aabb2, b: &Aabb2) -> bool {
+    a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cad_geom::vec_geom::Vec2Geom;
     use cad_values::Vec3;
 
     /// A square, anticlockwise.
@@ -167,6 +196,61 @@ mod tests {
             "anticlockwise both"
         );
         assert!(placed.iter().any(|p| *p == Vec2::new(10.0, -10.0)));
+    }
+
+    /// The box of a circle and a line, on the top plane, on one turned a quarter and moved, and on
+    /// one turned an eighth.
+    #[test]
+    fn the_box_seen_from_above_follows_the_plane() {
+        let circle = Seg2::Arc {
+            center: Vec2::new(10.0, 0.0),
+            radius: 2.0,
+            start: 0.3,
+            sweep: std::f64::consts::TAU,
+        };
+        let line = Seg2::Line {
+            a: Vec2::new(0.0, 0.0),
+            b: Vec2::new(5.0, 1.0),
+        };
+        let top = OnTop::of(&Plane::XY).unwrap().bounds(&[circle, line]);
+        assert_eq!(
+            (top.min, top.max),
+            (Vec2::new(0.0, -2.0), Vec2::new(12.0, 2.0))
+        );
+        let turned = Plane {
+            origin: Vec3::new(100.0, 50.0, 18.0),
+            x: Vec3::Y,
+            y: Vec3::new(-1.0, 0.0, 0.0),
+        };
+        let b = OnTop::of(&turned).unwrap().bounds(&[circle, line]);
+        assert_eq!(
+            (b.min, b.max),
+            (Vec2::new(98.0, 50.0), Vec2::new(102.0, 62.0))
+        );
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let eighth = Plane {
+            origin: Vec3::ZERO,
+            x: Vec3::new(h, h, 0.0),
+            y: Vec3::new(-h, h, 0.0),
+        };
+        let b = OnTop::of(&eighth).unwrap().bounds(&[circle]);
+        assert!(
+            (b.center() - Vec2::new(10.0 * h, 10.0 * h)).len() < 2e-3,
+            "{b:?}"
+        );
+        assert!(OnTop::of(&Plane::XY).unwrap().bounds(&[]).is_empty());
+    }
+
+    /// Boxes side by side share no area; one in the other does.
+    #[test]
+    fn boxes_that_only_touch_do_not_overlap() {
+        let b = |x0: f64, x1: f64| Aabb2 {
+            min: Vec2::new(x0, 0.0),
+            max: Vec2::new(x1, 10.0),
+        };
+        assert!(!boxes_overlap(&b(0.0, 10.0), &b(10.0, 20.0)));
+        assert!(boxes_overlap(&b(0.0, 10.0), &b(9.0, 20.0)));
+        assert!(boxes_overlap(&b(0.0, 10.0), &b(2.0, 3.0)));
     }
 
     /// A plane on a side, or one leaning, or one with no numbers, has no view from above.

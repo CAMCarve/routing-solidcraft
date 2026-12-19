@@ -154,6 +154,11 @@ pub struct JobSetup {
     /// The material's lower-left corner in the design, mm.
     pub x: f64,
     pub y: f64,
+    /// Whether no size is set: the material is then the box that just holds the part, and `width`,
+    /// `height`, `x` and `y` are not read. `None` (designs from before this,
+    /// CAMCarve/routing#49): [`JobSetup::fitted`] says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fit_to_part: Option<bool>,
     pub datum: Datum,
     /// Whether X0 Y0 is moved from the datum point by the offset.
     pub use_offset: bool,
@@ -185,6 +190,7 @@ impl Default for JobSetup {
             thickness: 18.0,
             x: 0.0,
             y: 0.0,
+            fit_to_part: None,
             datum: Datum::LowerLeft,
             use_offset: false,
             offset_x: 0.0,
@@ -200,6 +206,15 @@ impl Default for JobSetup {
 }
 
 impl JobSetup {
+    /// Whether the material is the box that just holds the part, no size having been set. A design
+    /// from before it could say so had none set when it holds the size and place every new job
+    /// opened with; any other size or place is the user's and is kept.
+    pub fn fitted(&self) -> bool {
+        self.fit_to_part.unwrap_or_else(|| {
+            let new = JobSetup::default();
+            (self.width, self.height, self.x, self.y) == (new.width, new.height, new.x, new.y)
+        })
+    }
     /// X0 Y0 in design coordinates.
     pub fn origin(&self) -> Vec2 {
         let (fx, fy) = match self.datum {

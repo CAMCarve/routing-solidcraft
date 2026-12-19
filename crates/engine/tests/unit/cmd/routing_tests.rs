@@ -1710,6 +1710,157 @@ fn a_pocket_joins_rectangles_that_each_have_their_own_line() {
     }
 }
 
+/// A session with one rectangle from `p0` to `p1` and a pocket of it called P.
+fn pocketed(p0: [f64; 2], p1: [f64; 2]) -> Session {
+    let (mut s, sketch, _) = drawn_session(&[("sketch.rectangle.two_point", json!({"p0": p0, "p1": p1}))]);
+    run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "rpm": 18000, "feed": 1000, "plunge_feed": 300}));
+    run(&mut s, "routing.toolpath.pocket", json!({"name": "P", "tool": "Bit", "sources": all_profiles(sketch), "depth": 3.0, "ramp_angle_deg": 0.0}));
+    s
+}
+
+/// The middle of what the exported program cuts, from its feed moves, and its warnings.
+fn cut_middle(s: &mut Session, params: Value) -> ([f64; 2], Vec<Value>) {
+    let r = run(s, "routing.export_gcode", params);
+    let word = |l: &str, w: char| l.split_whitespace().find_map(|t| t.strip_prefix(w)).and_then(|n| n.parse::<f64>().ok());
+    let mut at = [0.0; 2];
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for line in r["files"][0]["gcode"].as_str().unwrap().lines().filter(|l| l.starts_with('G')) {
+        at = [word(line, 'X').unwrap_or(at[0]), word(line, 'Y').unwrap_or(at[1])];
+        if line.starts_with("G1 ") {
+            for i in 0..2 {
+                (lo[i], hi[i]) = (lo[i].min(at[i]), hi[i].max(at[i]));
+            }
+        }
+    }
+    assert!(lo[0] < hi[0], "the program cuts");
+    ([(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0], r["warnings"].as_array().unwrap().clone())
+}
+
+fn near(a: [f64; 2], b: [f64; 2]) -> bool {
+    (a[0] - b[0]).abs() < 2e-3 && (a[1] - b[1]).abs() < 2e-3
+}
+
+/// Every zero point, and where it is across a box and up it.
+const POINTS: [(&str, [f64; 2]); 5] =
+    [("lower_left", [0.0, 0.0]), ("lower_right", [1.0, 0.0]), ("upper_left", [0.0, 1.0]), ("upper_right", [1.0, 1.0]), ("center", [0.5, 0.5])];
+
+/// CAMCarve/routing#49: with no size set, X0 Y0 is the chosen point of the part's box wherever the
+/// part is drawn; with a size and position set, the chosen point of that box.
+#[test]
+fn the_zero_is_the_chosen_point_of_the_box_wherever_the_part_is_drawn() {
+    for at in [[-30.0, -10.0], [0.0, 0.0], [200.0, 70.0], [-500.0, 33.0]] {
+        let mut s = pocketed(at, [at[0] + 60.0, at[1] + 20.0]);
+        run(&mut s, "routing.job_setup", json!({"thickness": 18.0}));
+        // The box's size, and how far its corner lies from the part's.
+        for (size, [dx, dy]) in [(None, [0.0, 0.0]), (Some([100.0, 50.0]), [-30.0, -5.0]), (Some([60.0, 20.0]), [0.0, 0.0])] {
+            if let Some([w, h]) = size {
+                run(&mut s, "routing.job_setup", json!({"width": w, "height": h, "x": at[0] + dx, "y": at[1] + dy}));
+            }
+            let [w, h] = size.unwrap_or([60.0, 20.0]);
+            for (point, [fx, fy]) in POINTS {
+                run(&mut s, "routing.job_setup", json!({"datum": point}));
+                let (middle, warnings) = cut_middle(&mut s, json!({}));
+                assert!(near(middle, [30.0 - dx - fx * w, 10.0 - dy - fy * h]), "{at:?} {size:?} {point}: {middle:?}");
+                assert!(warnings.is_empty(), "{warnings:?}");
+            }
+        }
+    }
+}
+
+/// A size or a position given is kept, from the box the material was; asking for both the part's
+/// box and a given one is refused.
+#[test]
+fn a_size_or_a_position_given_is_kept() {
+    let mut s = pocketed([200.0, 70.0], [260.0, 90.0]);
+    let of = |j: &Value| ["fit_to_part", "width", "height", "x", "y"].map(|k| j["job"][k].clone());
+    let r = run(&mut s, "routing.job_setup", json!({"datum": "center"}));
+    assert_eq!(of(&r), [json!(true), json!(60.0), json!(20.0), json!(200.0), json!(70.0)]);
+    let r = run(&mut s, "routing.job_setup", json!({"width": 100.0}));
+    assert_eq!(of(&r), [json!(false), json!(100.0), json!(20.0), json!(200.0), json!(70.0)]);
+    // The centre of a box that is set is that box's, not the part's.
+    assert!(near(cut_middle(&mut s, json!({})).0, [-20.0, 0.0]));
+    let r = run(&mut s, "routing.job_setup", json!({"fit_to_part": true}));
+    assert_eq!(of(&r), [json!(true), json!(60.0), json!(20.0), json!(200.0), json!(70.0)]);
+    let e = s.execute("routing.job_setup", &json!({"fit_to_part": true, "x": 9.0})).unwrap_err().to_string();
+    assert!(e.contains("not both"), "{e}");
+}
+
+/// The body under a pocket is the part: its middle is the zero, not the pocket's.
+#[test]
+fn a_pocket_in_a_plates_corner_is_measured_from_the_plates_middle() {
+    let mut s = pocketed([10.0, 10.0], [30.0, 30.0]);
+    run(&mut s, "solid.box", json!({"length": 200.0, "width": 100.0, "height": 18.0, "corner": [0.0, 0.0, -18.0]}));
+    // Beside it, touching nothing that is cut: not the part.
+    run(&mut s, "solid.box", json!({"length": 50.0, "width": 50.0, "height": 18.0, "corner": [500.0, 0.0, -18.0]}));
+    run(&mut s, "routing.job_setup", json!({"datum": "center", "thickness": 18.0}));
+    let (middle, _) = cut_middle(&mut s, json!({}));
+    assert!(near(middle, [20.0 - 100.0, 20.0 - 50.0]), "{middle:?}");
+}
+
+/// Files exported apart share the zero, side 2 is turned over about the same middle, and a second
+/// toolpath leaves the first up to date.
+#[test]
+fn every_file_of_a_fitted_job_shares_its_zero() {
+    let mut s = pocketed([0.0, 0.0], [60.0, 20.0]);
+    run(&mut s, "routing.job_setup", json!({"datum": "center", "thickness": 18.0, "job_type": "double_sided"}));
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    let sketch = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Far"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [100.0, 40.0], "p1": [140.0, 60.0]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let id = sketch["sketch"].as_u64().or(sketch["id"].as_u64()).or(sketch["feature"].as_u64()).unwrap();
+    run(
+        &mut s,
+        "routing.toolpath.pocket",
+        json!({"name": "Q", "tool": "Bit", "sources": all_profiles(id), "depth": 3.0, "ramp_angle_deg": 0.0, "material_side": 2}),
+    );
+    let listed = run(&mut s, "routing.list", json!({}));
+    assert_eq!(listed["toolpaths"][0]["state"], json!("up_to_date"), "{listed}");
+    // The part is 0..140 by 0..60: P's middle is 40 left of and 20 below it.
+    assert!(near(cut_middle(&mut s, json!({"toolpaths": ["P"]})).0, [-40.0, -20.0]));
+    // Q's is 50 right of and 20 above it, seen from above; turned end over end, 20 below.
+    assert!(near(cut_middle(&mut s, json!({"toolpaths": ["Q"]})).0, [50.0, -20.0]));
+}
+
+/// A design saved before the part's box could be the material: one still at the size and place a
+/// new job opened with had none set, and its export says the zero moved; any other keeps its box,
+/// and a part outside it is said.
+#[test]
+fn a_design_from_before_keeps_the_box_it_was_given() {
+    let saved = |job: Value| {
+        let mut s = pocketed([200.0, 70.0], [260.0, 90.0]);
+        run(&mut s, "routing.job_setup", job);
+        let doc = std::sync::Arc::make_mut(&mut s.doc);
+        doc.routing.as_mut().unwrap().setup.job.as_mut().unwrap().fit_to_part = None;
+        s
+    };
+    let mut s = saved(json!({"datum": "center", "width": 300.0, "height": 200.0, "x": 0.0, "y": 0.0}));
+    let (middle, warnings) = cut_middle(&mut s, json!({}));
+    assert!(near(middle, [0.0, 0.0]), "{middle:?}");
+    assert!(warnings.iter().any(|w| w.as_str().unwrap().contains("the part's own box")), "{warnings:?}");
+    let mut s = saved(json!({"datum": "center", "width": 400.0, "height": 200.0, "x": 0.0, "y": 0.0}));
+    assert_eq!(cut_middle(&mut s, json!({})), ([30.0, -20.0], vec![]));
+    let mut s = saved(json!({"datum": "center", "width": 60.0, "height": 20.0, "x": 0.0, "y": 0.0}));
+    let (_, warnings) = cut_middle(&mut s, json!({}));
+    assert!(warnings.iter().any(|w| w.as_str().unwrap().contains("turn on Size to part")), "{warnings:?}");
+}
+
+/// A zero does not move unsaid: with a toolpath's source gone, the export is refused.
+#[test]
+fn a_fitted_job_with_a_lost_source_is_not_exported() {
+    let mut s = pocketed([0.0, 0.0], [60.0, 20.0]);
+    run(&mut s, "routing.job_setup", json!({"datum": "center"}));
+    let doc = std::sync::Arc::make_mut(&mut s.doc);
+    let job = &mut doc.routing.as_mut().unwrap().job;
+    let mut lost = job.toolpaths[0].clone();
+    lost.id = solidcraft_engine::feature_routing::ToolpathId(9_999);
+    lost.name = "Lost".into();
+    lost.enabled = false;
+    lost.sources = vec![solidcraft_engine::feature_routing::SourceRef::Body { name: "Gone".into(), seen_pieces: vec![] }];
+    job.toolpaths.push(lost);
+    let e = s.execute("routing.export_gcode", &json!({"toolpaths": ["P"]})).unwrap_err().to_string();
+    assert!(e.contains("cannot be worked out") && e.contains("Lost"), "{e}");
+}
+
 /// A ring keeps its island; picked with the disc that fills it, the two are one area.
 #[test]
 fn a_pocket_fills_a_rings_hole_only_when_it_is_picked_too() {

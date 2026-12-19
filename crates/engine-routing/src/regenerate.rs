@@ -21,6 +21,7 @@ use serde_json::Value;
 use solidcraft_doc::canvas::Canvas;
 use solidcraft_doc::routing::RoutingJob;
 use solidcraft_doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_state};
+use solidcraft_doc::routing_place::shown_setup;
 use solidcraft_doc::{Document, ModelState};
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{RegenerateResult, RegeneratedToolpath};
@@ -70,7 +71,7 @@ pub(crate) fn run_regenerate(s: &mut Session, p: &Value) -> Result<Value> {
     // The queue, from the design as it is now (after any adoption above).
     let doc = Arc::clone(&s.doc);
     let model = s.model.state();
-    let setup = doc.routing.as_ref().map(|r| r.setup.clone()).unwrap_or_default();
+    let setup = doc.routing.as_ref().map(|r| shown_setup(&model, &doc.canvases, &r.setup, &r.job)).unwrap_or_default();
     let mut queue: Vec<(ToolpathId, Fingerprint, ToolpathDef)> = Vec::new();
     let mut from_kept: Vec<(ToolpathId, Fingerprint)> = Vec::new();
     for asked in &asked {
@@ -211,5 +212,6 @@ fn write_inputs(s: &mut Session, writes: Vec<(ToolpathId, Fingerprint)>) {
 
 /// The toolpath's inputs' fingerprint now.
 fn current(model: &ModelState, canvases: &[Canvas], routing: &RoutingJob, tp: &ToolpathDef) -> Option<Fingerprint> {
-    fingerprint(model, canvases, &routing.setup, &routing.tools.for_job(tp, &routing.setup)).ok()
+    let placed = shown_setup(model, canvases, &routing.setup, &routing.job);
+    fingerprint(model, canvases, &placed, &routing.tools.for_job(tp, &routing.setup)).ok()
 }

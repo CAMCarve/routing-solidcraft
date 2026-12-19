@@ -17,6 +17,7 @@
 
 use serde_json::{Value, json};
 use solidcraft_engine::doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_state};
+use solidcraft_engine::doc::routing_place::shown_setup;
 
 use crate::SolveApp;
 use crate::dialogs::Kind;
@@ -168,11 +169,12 @@ pub fn run(app: &mut SolveApp, f: &RoutingExport) -> Result<(), String> {
 fn unready(app: &SolveApp, ids: &[u64]) -> Vec<u64> {
     let Some(routing) = app.session.doc.routing.as_ref() else { return Vec::new() };
     let model = app.session.model.state();
+    let placed = shown_setup(&model, &app.session.doc.canvases, &routing.setup, &routing.job);
     ids.iter()
         .copied()
         .filter(|id| {
             routing.job.toolpaths.iter().find(|t| t.id.0 == *id).is_some_and(|tp| {
-                fingerprint(&model, &app.session.doc.canvases, &routing.setup, &routing.tools.for_job(tp, &routing.setup))
+                fingerprint(&model, &app.session.doc.canvases, &placed, &routing.tools.for_job(tp, &routing.setup))
                     .ok()
                     .and_then(|inputs| app.session.routing_paths.get(tp.id, &inputs))
                     .is_none()
@@ -243,6 +245,7 @@ pub(crate) fn resume(app: &mut SolveApp, reply: Option<&Value>) {
 fn left_reasons(app: &SolveApp, left: &[u64], reply: Option<&Value>) -> String {
     let Some(routing) = app.session.doc.routing.as_ref() else { return String::new() };
     let model = app.session.model.state();
+    let placed = shown_setup(&model, &app.session.doc.canvases, &routing.setup, &routing.job);
     let from_reply = |id: u64| -> Option<String> {
         let r = reply?;
         ["failed", "skipped", "discarded"]
@@ -252,7 +255,7 @@ fn left_reasons(app: &SolveApp, left: &[u64], reply: Option<&Value>) -> String {
     left.iter()
         .filter_map(|id| routing.job.toolpaths.iter().find(|t| t.id.0 == *id))
         .map(|tp| {
-            let why = from_reply(tp.id.0).or_else(|| match toolpath_state(&app.session.doc, &model, &routing.setup, tp) {
+            let why = from_reply(tp.id.0).or_else(|| match toolpath_state(&app.session.doc, &model, &placed, tp) {
                 ToolpathState::NeedsAttention(why) => Some(why),
                 _ => None,
             });

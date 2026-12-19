@@ -116,6 +116,7 @@ pub mod routes;
 pub mod routing;
 pub mod routing_fingerprint;
 pub mod routing_follow;
+pub mod routing_place;
 pub mod worker_scope;
 pub use thread_forms::ScrewThread;
 pub use thread_forms::read_thread;

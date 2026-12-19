@@ -560,12 +560,13 @@ pub fn check_against(ops: &[Op], job: &JobSetup) -> Vec<String> {
                 }
             }
         }
-        if lo[0] <= hi[0] {
+        // With no size set there is no edge to pass: an outside cut runs round the part's box.
+        if lo[0] <= hi[0] && job.fit_to_part != Some(true) {
             let tol = 1e-3;
             let out = lo[0] < job.x - tol || lo[1] < job.y - tol || hi[0] > job.x + job.width + tol || hi[1] > job.y + job.height + tol;
             if out {
                 notes.push(format!(
-                    "{} goes outside the material (it spans X {:.1} to {:.1}, Y {:.1} to {:.1} in the design)",
+                    "{} goes outside the material (it spans X {:.1} to {:.1}, Y {:.1} to {:.1} in the design): turn on Size to part in Job Setup, or correct the size and position",
                     o.name, lo[0], hi[0], lo[1], hi[1]
                 ));
             }

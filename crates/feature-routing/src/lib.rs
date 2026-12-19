@@ -66,7 +66,9 @@ pub use tool::{MAX_STEPOVER, MIN_STEPOVER, Tool, ToolKind};
 // The toolpath types the writer's API is made of (Op carries a Toolpath, Syntax a DwellWord,
 // estimate_ops an Estimate) and the duration's wording, for a caller that shows an estimate's time
 // without naming solidcore; the side-2 turn-over, for a caller that keeps what it drew by it.
-pub use solidcore_toolpath::{DwellWord, Estimate, Move, Pass, Segment, Stroke, Tick, Toolpath, TurnOver, duration_text, ticks_along};
+pub use solidcore_toolpath::{
+    DwellWord, Estimate, Move, OnTop, Pass, Segment, Stroke, Tick, Toolpath, TurnOver, boxes_overlap, duration_text, ticks_along,
+};
 
 /// Why the model refused a value: upstream's message, verbatim.
 #[derive(Debug, Clone, PartialEq, Eq)]

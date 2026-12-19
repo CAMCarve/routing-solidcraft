@@ -8,6 +8,7 @@
 //! expressions included (the kit's length field parses them); the commands take mm.
 
 use serde_json::{Map, Value, json};
+use solidcraft_engine::doc::routing_place::shown_setup;
 use solidcraft_ui_text::tr;
 
 use crate::SolveApp;
@@ -34,11 +35,12 @@ enum Input {
     Toggle,
 }
 
-/// When a row is shown: always, or only with a toggle on or a choice made.
+/// When a row is shown: always, or only with a toggle on or off or a choice made.
 #[derive(Clone, Copy, Debug)]
 enum Shown {
     Always,
     With(&'static str),
+    Without(&'static str),
     WhenIs(&'static str, &'static str),
 }
 
@@ -79,11 +81,12 @@ const DIALECTS: &[(&str, &str)] = &[("grbl", "GRBL"), ("mach", "Mach"), ("masso"
 const JOB_ROWS: &[Row] = &[
     row("job_type", "routing.setup.job_type", Input::Choice(JOB_TYPES)),
     row("units", "ui.units", Input::Choice(JOB_UNITS)),
-    row("width", "ui.width", Input::Positive),
-    row("height", "ui.height", Input::Positive),
+    row("fit_to_part", "routing.setup.fit_to_part", Input::Toggle),
+    Row { shown: Shown::Without("fit_to_part"), ..row("width", "ui.width", Input::Positive) },
+    Row { shown: Shown::Without("fit_to_part"), ..row("height", "ui.height", Input::Positive) },
     row("thickness", "ui.thickness", Input::Positive),
-    row("x", "routing.setup.x", Input::Signed),
-    row("y", "routing.setup.y", Input::Signed),
+    Row { shown: Shown::Without("fit_to_part"), ..row("x", "routing.setup.x", Input::Signed) },
+    Row { shown: Shown::Without("fit_to_part"), ..row("y", "routing.setup.y", Input::Signed) },
     row("datum", "routing.setup.datum", Input::Choice(DATUMS)),
     row("use_offset", "routing.setup.use_offset", Input::Toggle),
     Row { shown: Shown::With("use_offset"), ..row("offset_x", "routing.setup.offset_x", Input::Signed) },
@@ -168,6 +171,7 @@ impl RoutingSetup {
         match r.shown {
             Shown::Always => true,
             Shown::With(key) => self.value_of(key) == Some(Value::Bool(true)),
+            Shown::Without(key) => self.value_of(key) == Some(Value::Bool(false)),
             Shown::WhenIs(key, value) => self.value_of(key).as_ref().and_then(Value::as_str) == Some(value),
         }
     }
@@ -196,7 +200,7 @@ impl RoutingSetup {
 fn job_defaults() -> Map<String, Value> {
     let v = json!({
         "job_type": "single_sided", "units": "mm", "width": 300.0, "height": 200.0, "thickness": 18.0,
-        "x": 0.0, "y": 0.0, "datum": "lower_left", "use_offset": false, "offset_x": 0.0, "offset_y": 0.0,
+        "x": 0.0, "y": 0.0, "fit_to_part": true, "datum": "lower_left", "use_offset": false, "offset_x": 0.0, "offset_y": 0.0,
         "z_zero": "surface", "zero_same_side": false, "flip": "end_over_end", "resolution": "standard",
     });
     v.as_object().cloned().unwrap_or_default()
@@ -246,7 +250,15 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
         MACHINE => true,
         _ => return None,
     };
-    let state = app.session.doc.routing.as_ref().and_then(|r| serde_json::to_value(&r.setup).ok()).unwrap_or(Value::Null);
+    let setup = app.session.doc.routing.as_ref().map(|r| {
+        // With the material's box, so turning Size to part off starts from the part's.
+        let mut setup = shown_setup(&app.session.model.state(), &app.session.doc.canvases, &r.setup, &r.job);
+        if let Some(job) = setup.job.as_mut() {
+            job.fit_to_part = Some(job.fitted());
+        }
+        setup
+    });
+    let state = setup.and_then(|s| serde_json::to_value(s).ok()).unwrap_or(Value::Null);
     Some((Kind::RoutingSetup(RoutingSetup::from_state(machine, &state)), vec![]))
 }
 
@@ -370,7 +382,7 @@ mod tests {
     /// OK would send are the ones the engine fills in when one field is given.
     #[test]
     fn a_new_designs_form_opens_on_the_engines_defaults() {
-        for (machine, id, part, one) in [(false, JOB, "job", json!({"width": 300.0})), (true, MACHINE, "machine", json!({"safe_z": 5.0}))] {
+        for (machine, id, part, one) in [(false, JOB, "job", json!({"thickness": 18.0})), (true, MACHINE, "machine", json!({"safe_z": 5.0}))] {
             let mut h = Harness::new();
             let empty = h.app.session.execute(id, &json!({})).unwrap();
             assert!(empty[part].is_null(), "{empty}");
@@ -421,6 +433,8 @@ mod tests {
         assert!(handle_at("dialog:routing_job:thickness").is_some(), "the fields are drawn");
         assert!(handle_at("dialog:routing_job:offset_x").is_none(), "no offset until it is used");
         assert!(handle_at("dialog:routing_job:flip").is_none(), "one side has nothing to turn over");
+        assert!(handle_at("dialog:routing_job:width").is_none(), "the size is the part's until one is set");
+        set(&mut h, "fit_to_part", Slot::Toggle(false));
         set(&mut h, "width", Slot::Number(610.0));
         set(&mut h, "thickness", Slot::Number(12.5));
         set(&mut h, "use_offset", Slot::Toggle(true));
@@ -447,6 +461,26 @@ mod tests {
         h.settle();
         h.app.session.execute("edit.undo", &json!({})).unwrap();
         assert!(h.app.session.execute(JOB, &json!({})).unwrap()["job"].is_null(), "one undo step takes the whole setup away");
+    }
+
+    /// A new job has no size set and the form asks for none; with Size to part off, the size and
+    /// position show, and OK writes them.
+    #[test]
+    fn the_size_and_position_show_once_the_material_is_not_the_parts_size() {
+        let mut h = Harness::new();
+        h.app.start(JOB);
+        h.frames(3);
+        let keys = ["width", "height", "x", "y"].map(|k| format!("dialog:routing_job:{k}"));
+        assert!(handle_at("dialog:routing_job:fit_to_part").is_some());
+        assert!(keys.iter().all(|k| handle_at(k).is_none()), "nothing to type while it is the part's");
+        set(&mut h, "fit_to_part", Slot::Toggle(false));
+        set(&mut h, "x", Slot::Number(12.0));
+        h.frames(2);
+        assert!(keys.iter().all(|k| handle_at(k).is_some()));
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        let job = &h.app.session.execute(JOB, &json!({})).unwrap()["job"];
+        assert_eq!((&job["fit_to_part"], &job["x"], &job["y"]), (&json!(false), &json!(12.0), &json!(0.0)));
     }
 
     /// The Machine Setup writes the controller and how the spindle starts; the wait shows only
@@ -481,6 +515,7 @@ mod tests {
         let mut h = Harness::new();
         h.app.preferences.length_decimals = 2;
         h.app.start(JOB);
+        set(&mut h, "fit_to_part", Slot::Toggle(false));
         h.frames(3);
         assert!(!h.widgets("300.00 mm").is_empty(), "a fresh form opens in millimetres");
         set(&mut h, "units", Slot::Choice(1));
@@ -499,6 +534,7 @@ mod tests {
         let mut h = Harness::new();
         h.app.session.execute(JOB, &json!({"units": "in"})).unwrap();
         h.app.start(JOB);
+        set(&mut h, "fit_to_part", Slot::Toggle(false));
         h.frames(3);
         assert!(!h.widgets("11.811 in").is_empty(), "the saved inch job opens in inches");
         // The kit publishes the length field's own input under its label; queued input is taken
@@ -541,9 +577,8 @@ mod tests {
     #[test]
     fn a_setup_the_engine_refuses_keeps_the_form_open() {
         let mut s = RoutingSetup::from_state(false, &json!({"job": null}));
-        if let Some(Slot::Number(v)) = s.slots.get_mut(2) {
-            *v = f64::NAN;
-        }
+        let thickness = s.rows().iter().position(|r| r.key == "thickness").unwrap();
+        s.slots[thickness] = Slot::Number(f64::NAN);
         assert!(commands(&s).is_err());
         let mut h = Harness::new();
         h.app.start(MACHINE);

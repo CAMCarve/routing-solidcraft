@@ -26,6 +26,7 @@ use solidcraft_engine::Preview;
 use solidcraft_engine::Sel;
 use solidcraft_engine::Session;
 use solidcraft_engine::doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_state};
+use solidcraft_engine::doc::routing_place::shown_setup;
 use solidcraft_engine::doc::{Document, ModelState};
 use solidcraft_engine::feature_routing::display::{display_lines, turn_of};
 use solidcraft_engine::feature_routing::{Op, Segment, Stroke, Tick, TurnOver, ticks_along};
@@ -134,9 +135,10 @@ fn build(app: &SolveApp, hidden: &std::collections::HashSet<u64>, prev: Option<&
         return Built { drawn: Vec::new(), statuses: Vec::new(), states: Arc::default(), thinned: Default::default() };
     };
     let model = app.session.model.state();
+    let placed = shown_setup(&model, &app.session.doc.canvases, &routing.setup, &routing.job);
     let states = match prev {
         Some(c) if Arc::ptr_eq(&c.doc, &app.session.doc) && Arc::ptr_eq(&c.model, &model) => Arc::clone(&c.states),
-        _ => Arc::new(routing.job.toolpaths.iter().map(|tp| (tp.id.0, toolpath_state(&app.session.doc, &model, &routing.setup, tp))).collect()),
+        _ => Arc::new(routing.job.toolpaths.iter().map(|tp| (tp.id.0, toolpath_state(&app.session.doc, &model, &placed, tp))).collect()),
     };
     // A job under way computes its queue in order: a toolpath it holds and has not recorded is
     // computing; a finished job (adopted or not yet) says nothing, the fingerprints do.
@@ -161,7 +163,7 @@ fn build(app: &SolveApp, hidden: &std::collections::HashSet<u64>, prev: Option<&
         statuses.push(ToolpathStatus { id: tp.id.0, state, why, missing });
         let Some(inputs) = &tp.inputs else { continue };
         let Some(ops) = app.session.routing_paths.get(tp.id, inputs) else { continue };
-        let turn = turn_of(&routing.setup, tp);
+        let turn = turn_of(&placed, tp);
         let last = prev.and_then(|c| c.thinned.get(&tp.id.0)).filter(|t| Arc::ptr_eq(&t.ops, &ops) && t.turn == turn);
         if !tp.enabled || hidden.contains(&tp.id.0) {
             // Not drawn: its lines are not thinned now, but those already thinned are kept, so
@@ -173,7 +175,7 @@ fn build(app: &SolveApp, hidden: &std::collections::HashSet<u64>, prev: Option<&
         }
         let lines = match last {
             Some(t) => Arc::clone(&t.lines),
-            None => Arc::new(display_lines(&routing.setup, tp, &ops)),
+            None => Arc::new(display_lines(&placed, tp, &ops)),
         };
         let up_to_date = matches!(tp_state, ToolpathState::UpToDate);
         drawn.push(Drawn { id: tp.id.0, up_to_date, lines: Arc::clone(&lines) });
@@ -261,9 +263,11 @@ pub(crate) fn preview_lines(s: &Session, p: &Preview, cmds: &[(String, Value)]) 
     let routing = p.doc.routing.as_ref()?;
     let tp = routing.job.toolpaths.iter().find(|t| t.id.0 == id)?;
     let cut = routing.tools.for_job(tp, &routing.setup);
-    let inputs = fingerprint(&p.model.state(), &p.doc.canvases, &routing.setup, &cut).ok()?;
+    let model = p.model.state();
+    let placed = shown_setup(&model, &p.doc.canvases, &routing.setup, &routing.job);
+    let inputs = fingerprint(&model, &p.doc.canvases, &placed, &cut).ok()?;
     let ops = s.routing_paths.get(tp.id, &inputs)?;
-    Some((id, display_lines(&routing.setup, tp, &ops)))
+    Some((id, display_lines(&placed, tp, &ops)))
 }
 
 /// Draws the toolpaths over the view. Joined segments of one kind are drawn as one line, so a

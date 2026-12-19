@@ -96,7 +96,7 @@ pub use inlay::{
 pub use laser::{laser_profile, LaserError, LaserSpec, PassOrder};
 pub use medial::{max_inscribed_radius, TriangulationError};
 pub use offset::{concentric_loops, inset, side_loops, Side, ToolSpec};
-pub use on_top::OnTop;
+pub use on_top::{boxes_overlap, OnTop};
 pub use passes::{joined_by_travel, ticks_along, with_direction_ticks, Tick};
 pub use pocket::{
     link_stays_in, pocket, raster_paths, region_loops_contain, start_nearest, stay_down, Piece,
