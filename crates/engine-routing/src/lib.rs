@@ -31,6 +31,7 @@ use serde_json::Value;
 
 use solidcraft_doc::routing::RoutingJob;
 use solidcraft_doc::routing_fingerprint::{ToolpathState, toolpath_state};
+use solidcraft_doc::routing_place::shown_setup;
 use solidcraft_engine::cmd::CommandSpec;
 use solidcraft_engine::params::{bad, bool_, num, str_};
 use solidcraft_engine::schema::routing::{
@@ -108,7 +109,10 @@ pub static COMMANDS: &[CommandSpec] = &[
              the model's own checks before anything is saved, a refusal leaving the design unchanged; material_name alone writes the \
              name and leaves the job as it is, and a field the command does not know is refused \
              -> job (the Job Setup's fields, or null when the design has none), material_name?; \
-             fields: job_type? (single_sided|double_sided), units? (mm|in), width?/height?/thickness? (mm > 0), x?/y? (mm), \
+             fields: job_type? (single_sided|double_sided), units? (mm|in), width?/height?/thickness? (mm > 0; giving a width, height, x or y turns fit_to_part off), \
+             fit_to_part? (no size set: the material is the box that just holds the part, which is what the toolpaths cut and the bodies there; \
+             a new job's default), \
+             x?/y? (mm: the material's lower-left corner in the design), \
              datum? (lower_left|lower_right|upper_left|upper_right|center), use_offset?, offset_x?/offset_y? (mm), \
              z_zero? (surface|bed), zero_same_side?, flip? (end_over_end|side_over_side), resolution? (standard|high|very_high), \
              model_position? (gap_above|gap_below), model_gap? (mm >= 0), material_name? (empty clears)",
@@ -541,6 +545,7 @@ const JOB_KEYS: &[&str] = &[
     "thickness",
     "x",
     "y",
+    "fit_to_part",
     "datum",
     "use_offset",
     "offset_x",
@@ -716,7 +721,24 @@ fn run_job_setup(s: &mut Session, p: &Value) -> Result<Value> {
         }
         return job_setup_result(s, JOB_SETUP);
     }
-    let mut job = s.doc.routing.as_ref().and_then(|r| r.setup.job).unwrap_or_default();
+    // A new job has no size set: its material is the part's box. A size or a position given is the
+    // user's and is kept.
+    let held = s.doc.routing.as_ref().and_then(|r| r.setup.job);
+    let mut job = held.unwrap_or(JobSetup { fit_to_part: Some(true), ..JobSetup::default() });
+    let fit = opt_bool(p, "fit_to_part", JOB_SETUP)?;
+    let boxed = ["width", "height", "x", "y"].iter().any(|k| given(p, k));
+    if fit == Some(true) && boxed {
+        return Err(bad(JOB_SETUP, "`fit_to_part` works the material's size and position out: give it, or `width`, `height`, `x` and `y`, not both"));
+    }
+    if fit == Some(true) {
+        job.fit_to_part = fit;
+    } else if boxed || fit == Some(false) {
+        // From the box the material is now, so giving one number leaves the others.
+        if let Some(now) = placed_job(s).filter(|_| job.fitted()) {
+            (job.width, job.height, job.x, job.y) = (now.width, now.height, now.x, now.y);
+        }
+        job.fit_to_part = Some(false);
+    }
     if let Some(v) = opt_num(p, "width", JOB_SETUP)? {
         job.width = v;
     }
@@ -859,11 +881,12 @@ fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
         );
     };
     let model = s.model.state();
+    let placed = shown_setup(&model, &s.doc.canvases, &routing.setup, &routing.job);
     let mut toolpaths = Vec::with_capacity(routing.job.toolpaths.len());
     for tp in &routing.job.toolpaths {
         // P3.3's state: the design's sources and setups as they are now, against the fingerprint
         // the toolpath was last computed from.
-        let (state, why) = match toolpath_state(&s.doc, &model, &routing.setup, tp) {
+        let (state, why) = match toolpath_state(&s.doc, &model, &placed, tp) {
             ToolpathState::UpToDate => (RoutingToolpathState::UpToDate, None),
             ToolpathState::Stale => (RoutingToolpathState::Stale, None),
             ToolpathState::NeverComputed => (RoutingToolpathState::NeverComputed, None),
@@ -898,12 +921,18 @@ fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
     )
 }
 
+/// The Job Setup with the material's box: the part's when no size is set.
+fn placed_job(s: &Session) -> Option<JobSetup> {
+    let routing = s.doc.routing.as_ref()?;
+    shown_setup(&s.model.state(), &s.doc.canvases, &routing.setup, &routing.job).job
+}
+
 /// The Job Setup as the design holds it, or nulls when it has none yet.
 fn job_setup_result(s: &Session, cmd: &str) -> Result<Value> {
     let setup = s.doc.routing.as_ref().map(|r| &r.setup);
     value_of(
         &JobSetupResult {
-            job: setup.and_then(|s| s.job.as_ref()).map(job_setup_state),
+            job: placed_job(s).as_ref().map(job_setup_state),
             material_name: setup.and_then(|s| s.material_name.clone()),
             material: setup.and_then(|s| s.material.as_ref()).map(|m| materials::state(&m.material)),
         },
@@ -936,6 +965,7 @@ fn job_setup_state(job: &JobSetup) -> JobSetupState {
         thickness: job.thickness,
         x: job.x,
         y: job.y,
+        fit_to_part: job.fitted(),
         datum: datum_out(job.datum),
         use_offset: job.use_offset,
         offset_x: job.offset_x,

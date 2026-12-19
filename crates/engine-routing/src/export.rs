@@ -10,10 +10,11 @@
 use serde_json::Value;
 use solidcraft_doc::routing::RoutingJob;
 use solidcraft_doc::routing_fingerprint::fingerprint;
+use solidcraft_doc::routing_place::placed_setup;
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{GcodeExport, GcodeFile, RoutingExportSplit};
 use solidcraft_engine::{EngineError, Result, Session};
-use solidcraft_feature_routing::{CuttingFit, ExportFile, Op, Split, ToolpathDef, export_files, require_job};
+use solidcraft_feature_routing::{CuttingFit, ExportFile, JobSetup, Op, Split, ToolpathDef, export_files, require_job};
 
 use crate::toolpaths::{check_found, computed, find_toolpath, like_note};
 use crate::tools::NAMED_IN_ERRORS;
@@ -43,12 +44,16 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
         None if !s.doc.name.trim().is_empty() => s.doc.name.trim().to_string(),
         None => DEFAULT_JOB_NAME.to_string(),
     };
-    let routing = s.doc.routing.clone().unwrap_or_default();
+    let mut routing = s.doc.routing.clone().unwrap_or_default();
     // The Job Setup first: without one nothing is computed for an export that cannot be written.
     require_job(&routing.setup).map_err(|e| bad(cmd, e.0))?;
     let chosen = chosen(&routing.job.toolpaths, p, cmd)?;
     let mut ops: Vec<(String, Op, solidcraft_feature_routing::setup::Side)> = Vec::new();
     let model = s.model.state();
+    // Saved before the part's box could be the material, and read as that now: its zero moved.
+    let moved = routing.setup.job.is_some_and(|j| j.fit_to_part.is_none() && j.fitted());
+    // The material's box, for everything below.
+    routing.setup = placed_setup(&model, &s.doc.canvases, &routing.setup, &routing.job).map_err(|e| bad(cmd, e))?;
     // Before anything is computed: a tool with no cutting data for the job's material would cut at
     // another's feeds, so nothing is written.
     check_cutting_data(&routing, &chosen, cmd)?;
@@ -63,7 +68,16 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
             ops.push((def.name.clone(), op, def.side));
         }
     }
-    let (files, warnings) = export_files(ops, &routing.setup, split, &job_name, numbered).map_err(|e| bad(cmd, e.0))?;
+    let (files, mut warnings) = export_files(ops, &routing.setup, split, &job_name, numbered).map_err(|e| bad(cmd, e.0))?;
+    if moved && let Some(j) = &routing.setup.job {
+        warnings.push(format!(
+            "X0 Y0 is now on the part's own box, {:.2} x {:.2} mm: this design had no material size set, and was cut as a {:.0} x {:.0} mm sheet with its lower-left corner at 0, 0. Files written then have another zero. To set a size and position, turn off Size to part in Job Setup",
+            j.width,
+            j.height,
+            JobSetup::default().width,
+            JobSetup::default().height
+        ));
+    }
     if let Some(path) = &path {
         write_out(path, &files)?;
     }

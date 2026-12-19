@@ -17,6 +17,7 @@ fn schemas_and_the_key_check_agree() {
         input_schema_for::<JobSetupParams>(),
         &[
             "datum",
+            "fit_to_part",
             "flip",
             "height",
             "job_type",

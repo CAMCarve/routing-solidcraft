@@ -192,6 +192,10 @@ pub struct JobSetupParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_finite_mm_schema")]
     pub y: Option<f64>,
+    /// Whether no size is set, so the material is the box that just holds the part (a new job's
+    /// default); giving a size or a position turns it off.
+    #[serde(default)]
+    pub fit_to_part: Option<bool>,
     /// Which corner or point of the material X0 Y0 is measured from.
     #[serde(default)]
     pub datum: Option<RoutingDatum>,
@@ -356,6 +360,8 @@ pub struct JobSetupState {
     pub x: f64,
     /// The material's lower-left corner in the design, Y (mm).
     pub y: f64,
+    /// Whether no size is set; `width` and `height` are then the part's.
+    pub fit_to_part: bool,
     /// Which corner or point of the material X0 Y0 is measured from.
     pub datum: RoutingDatum,
     /// Whether X0 Y0 is moved from the datum point by the offset.

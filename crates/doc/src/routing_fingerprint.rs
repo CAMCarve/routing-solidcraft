@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use solidcraft_feature_routing::setup::Side;
-use solidcraft_feature_routing::{Fingerprint, Setup, SourceRef, ToolpathDef};
+use solidcraft_feature_routing::{Fingerprint, JobSetup, Setup, SourceRef, ToolpathDef};
 
 use crate::canvas::Canvas;
 use crate::routing_follow::{SourceStatus, source_statuses};
@@ -75,12 +75,23 @@ pub fn fingerprint(state: &ModelState, canvases: &[Canvas], setup: &Setup, toolp
         sources.push(source_input(state, canvases, source, &mut seen)?);
     }
     let kind = serde_json::to_value(&toolpath.kind).map_err(|e| format!("a toolpath's parameters did not serialize: {e}"))?;
+    // The material's box moves a toolpath only when it is turned over about the material's middle
+    // (side 2). The part's own box grows with every other toolpath, and those on side 1 stay up to
+    // date; how the box came about is no input. A design from before reads the same.
+    let mut job = setup.job;
+    if let Some(j) = job.as_mut() {
+        if j.fitted() && j.turn_for(toolpath.side).is_none() {
+            let new = JobSetup::default();
+            (j.width, j.height, j.x, j.y) = (new.width, new.height, new.x, new.y);
+        }
+        j.fit_to_part = None;
+    }
     let mut value = json!({
         // The payload's version: a change to what goes in is a new fingerprint for every
         // toolpath, which is what it should be.
         "v": 1,
         "setup": {
-            "job": setup.job.clone(),
+            "job": job,
             "machine": setup.machine.clone(),
             "material": setup.material_name.clone(),
         },
