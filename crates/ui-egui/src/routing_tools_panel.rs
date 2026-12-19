@@ -378,7 +378,6 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
         }
         d.create_watch = None;
     }
-    let top = ui.cursor().top();
     let gate = Gate::new(app);
     // The picked tool that is gone takes the pick away, and the delete it was waiting on with it.
     if d.picked.as_ref().is_some_and(|id| !gate.ids.contains(id)) {
@@ -394,6 +393,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
     // action, the job's chips and the Library menu.
     let mut action = None;
     toolbar(app, ui, d, &gate, &mut action);
+    let rows_top = ui.cursor().top();
 
     // The rows scroll; the refusal and the delete ask keep their own room below, as the BOM panel
     // keeps its editor's.
@@ -405,7 +405,8 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
         egui::ScrollArea::vertical().id_salt("routing-tools").min_scrolled_height(0.0).max_height((available - strip).max(1.0)).show(ui, |ui| {
             rows(app, ui, d, &mut events, row_focus.as_deref());
         });
-    let mut natural = scroll.content_size.y.min(available) + gap;
+    // All the rows, not the room they have now: capped at that, the panel would never grow to show them.
+    let mut natural = scroll.content_size.y + gap;
     if let Some(e) = &d.error {
         ui.separator();
         ui.label(egui::RichText::new(e).color(Tokens::get().error));
@@ -444,7 +445,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
     if let Some(action) = action {
         act(app, d, action);
     }
-    crate::panel_runtime::report_content_extent(ui, top, natural, false);
+    crate::panel_runtime::report_content_extent(ui, rows_top, natural, false);
 }
 
 /// The toolbar: the find box and the kind filter on one row, the one primary action, the job's
@@ -817,6 +818,28 @@ mod tests {
         h.step(&json!({"key": "Backspace"})).unwrap();
         h.frames(2);
         assert!(h.widget("Flat").is_some() && h.widget("V").is_some(), "clearing the box brings them back");
+    }
+
+    /// CAMCarve/routing#33: the panel opened with room for two tools and free space below it.
+    #[test]
+    fn with_many_tools_the_panel_opens_tall() {
+        let add = |h: &mut Harness| {
+            for i in 0..20 {
+                h.app.session.execute("routing.tool.add", &json!({"name": format!("Bit {i}"), "kind": "end_mill", "diameter": 6.0})).unwrap();
+            }
+        };
+        let mut h = tooled();
+        let few = crate::routing_shared::opened_height(&mut h, "routing.library.list", "tools");
+        add(&mut h);
+        h.frames(8);
+        let grown = crate::routing_shared::panel_height(&h, "tools");
+        let mut h = tooled();
+        add(&mut h);
+        let many = crate::routing_shared::opened_height(&mut h, "routing.library.list", "tools");
+        // The window leaves a right-hand panel about 373.
+        assert!(many > 350.0, "{many} with 23 tools, {few} with three");
+        assert!(few < many, "three tools take only the room they need: {few}");
+        assert!(grown > 350.0, "{grown} once 20 tools are added to the open panel's three, {few} before");
     }
 
     /// Open's pick: a library in the tool library folder opens by its name, any other file is

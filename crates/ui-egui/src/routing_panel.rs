@@ -216,7 +216,6 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
     if selected != d.picked {
         d.picked = selected;
     }
-    let top = ui.cursor().top();
     let gate = Gate::new(app);
     // The picked toolpath that is gone takes the pick away.
     if d.picked.is_some_and(|id| !gate.ids.contains(&id)) {
@@ -231,6 +230,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
     let gap = ui.spacing().item_spacing.y;
     let mut action = None;
     toolbar(ui, d, &gate, &mut action);
+    let rows_top = ui.cursor().top();
     // The summary strip and its separator keep their room below the scroll; the refusal its own
     // room below the strip, as the BOM panel keeps its editor's.
     let strip = t.font_small + gap * 2.0;
@@ -242,7 +242,8 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
         .min_scrolled_height(0.0)
         .max_height((available - strip - refused).max(40.0))
         .show(ui, |ui| draw_rows(ui, d, &rows, gate.ids.len(), &mut events));
-    let mut natural = scroll.content_size.y.min(available) + gap + strip;
+    // All the rows, not the room they have now: capped at that, the panel would never grow to show them.
+    let mut natural = scroll.content_size.y + gap + strip;
     ui.separator();
     if let Some(a) = summary(app, ui, &gate, total_secs, any_estimate)
         && action.is_none()
@@ -276,7 +277,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
     if let Some(action) = action {
         act(app, d, action);
     }
-    crate::panel_runtime::report_content_extent(ui, top, natural, false);
+    crate::panel_runtime::report_content_extent(ui, rows_top, natural, false);
 }
 
 /// The toolbar: the find box and the All / Attention filter on top, then Regenerate All, the
@@ -896,6 +897,29 @@ mod tests {
             )
             .unwrap();
         h.frames(4);
+    }
+
+    /// CAMCarve/routing#33: like the Tool Database, the panel kept to the room it opened with.
+    #[test]
+    fn with_many_toolpaths_the_panel_opens_tall() {
+        let (mut h, sketch) = routed();
+        make_profile(&mut h, sketch, "Only", 3.0);
+        let few = crate::routing_shared::opened_height(&mut h, "routing.list", "toolpaths");
+        let add = |h: &mut Harness, sketch| {
+            for i in 0..20 {
+                make_profile(h, sketch, &format!("Cut {i}"), 3.0);
+            }
+        };
+        add(&mut h, sketch);
+        h.frames(8);
+        let grown = crate::routing_shared::panel_height(&h, "toolpaths");
+        let (mut h, sketch) = routed();
+        add(&mut h, sketch);
+        let many = crate::routing_shared::opened_height(&mut h, "routing.list", "toolpaths");
+        // The window leaves a right-hand panel about 373.
+        assert!(many > 350.0, "{many} with 20 toolpaths, {few} with one");
+        assert!(few < many, "one toolpath takes only the room it needs: {few}");
+        assert!(grown > 350.0, "{grown} once 20 toolpaths are added to the open panel's one, {few} before");
     }
 
     fn names(h: &mut Harness) -> Vec<String> {
