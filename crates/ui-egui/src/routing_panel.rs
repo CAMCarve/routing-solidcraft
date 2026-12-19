@@ -231,10 +231,11 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
     let mut action = None;
     toolbar(ui, d, &gate, &mut action);
     let rows_top = ui.cursor().top();
-    // The summary strip and its separator keep their room below the scroll; the refusal its own
-    // room below the strip, as the BOM panel keeps its editor's.
-    let strip = t.font_small + gap * 2.0;
-    let refused = if d.error.is_some() { t.font_body + gap * 2.0 } else { 0.0 };
+    // The summary strip (a row of chips, so a button's height) and its separator keep their room
+    // below the scroll; the refusal its own room below the strip, as the BOM panel keeps its
+    // editor's.
+    let strip = SEPARATOR + ui.spacing().interact_size.y.max(t.control_height - t.space_4) + gap * 3.0;
+    let refused = if d.error.is_some() { SEPARATOR + ui.text_style_height(&egui::TextStyle::Body) + gap * 2.0 } else { 0.0 };
     let available = ui.available_height().max(1.0);
     let mut events = RowEvents::default();
     let scroll = egui::ScrollArea::vertical()
@@ -243,7 +244,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
         .max_height((available - strip - refused).max(40.0))
         .show(ui, |ui| draw_rows(ui, d, &rows, gate.ids.len(), &mut events));
     // All the rows, not the room they have now: capped at that, the panel would never grow to show them.
-    let mut natural = scroll.content_size.y + gap + strip;
+    let mut natural = scroll.content_size.y + strip;
     ui.separator();
     if let Some(a) = summary(app, ui, &gate, total_secs, any_estimate)
         && action.is_none()
@@ -472,6 +473,8 @@ struct RowEvents {
     moved: Option<(u64, usize)>,
 }
 
+/// The room egui gives a separator line.
+const SEPARATOR: f32 = 6.0;
 const GRIP: u8 = 1;
 const EYE: u8 = 2;
 
@@ -920,6 +923,24 @@ mod tests {
         assert!(many > 350.0, "{many} with 20 toolpaths, {few} with one");
         assert!(few < many, "one toolpath takes only the room it needs: {few}");
         assert!(grown > 350.0, "{grown} once 20 toolpaths are added to the open panel's one, {few} before");
+    }
+
+    /// The summary strip under the rows is whole, whether the panel has room to spare or not: its
+    /// room was a line of small text's, and the panel's edge cut its chips.
+    #[test]
+    fn the_summary_strip_is_never_cut_off() {
+        for count in [1, 20] {
+            let (mut h, sketch) = routed();
+            for i in 0..count {
+                make_profile(&mut h, sketch, &format!("Cut {i}"), 3.0);
+            }
+            crate::routing_shared::opened_height(&mut h, "routing.list", "toolpaths");
+            let frame = h.app.universal_panel_frame().unwrap();
+            let section = frame.layout.sections.iter().find(|s| s.instance.0 == "toolpaths").unwrap();
+            let panel = crate::panel_runtime::egui_rect(section.outer);
+            let chip = solidcraft_ui_registry::rect_of("routing-panel:chip:machine").unwrap();
+            assert!(chip.bottom() <= panel.bottom(), "{count} toolpaths: the strip ends at {}, the panel at {}", chip.bottom(), panel.bottom());
+        }
     }
 
     fn names(h: &mut Harness) -> Vec<String> {
