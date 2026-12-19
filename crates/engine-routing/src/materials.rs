@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use solidcraft_engine::io::vfs;
 use solidcraft_engine::params::bad;
-use solidcraft_engine::schema::routing::{MaterialListed, MaterialResult, MaterialSkipped, MaterialState, MaterialsRestored};
+use solidcraft_engine::schema::routing::{MaterialListed, MaterialResult, MaterialSkipped, MaterialState, MaterialsImported, MaterialsRestored};
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::{JobMaterial, LaserUse, MATERIALS_FILE, Material, MaterialCategory, Materials, starter_materials};
 
@@ -27,6 +27,7 @@ pub(crate) const ADD: &str = "routing.material.add";
 pub(crate) const EDIT: &str = "routing.material.edit";
 pub(crate) const COPY: &str = "routing.material.copy";
 pub(crate) const DELETE: &str = "routing.material.delete";
+pub(crate) const IMPORT: &str = "routing.material.import";
 pub(crate) const RESTORE: &str = "routing.material.restore_starters";
 
 /// The largest database file read: the starter set is about 6 KB.
@@ -54,7 +55,12 @@ fn read(dir: &Path, cmd: &str) -> Result<Materials> {
         return Ok(starter_materials());
     }
     let bytes = vfs::read(&file, MAX_BYTES).map_err(|e| bad(cmd, format!("{file} can't be read: {e}")))?;
-    let text = std::str::from_utf8(&bytes).map_err(|_| bad(cmd, format!("{file} isn't UTF-8 text")))?;
+    parse(&bytes, &file, cmd)
+}
+
+/// The database in the file `file`, whose content is `bytes`.
+fn parse(bytes: &[u8], file: &str, cmd: &str) -> Result<Materials> {
+    let text = std::str::from_utf8(bytes).map_err(|_| bad(cmd, format!("{file} isn't UTF-8 text")))?;
     Materials::parse(text).map_err(|e| bad(cmd, format!("{file}: {}", e.0)))
 }
 
@@ -265,8 +271,42 @@ pub fn restore_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     if !added.is_empty() || !vfs::exists(&file_in(dir)) {
         write(dir, &db, RESTORE)?;
     }
-    let skipped = skipped.into_iter().map(|(name, held_by)| MaterialSkipped { name, held_by }).collect();
-    value_of(&MaterialsRestored { added, skipped, materials: states(&db) }, RESTORE)
+    value_of(&MaterialsRestored { added, skipped: left_out(skipped), materials: states(&db) }, RESTORE)
+}
+
+fn left_out(skipped: Vec<(String, String)>) -> Vec<MaterialSkipped> {
+    skipped.into_iter().map(|(name, held_by)| MaterialSkipped { name, held_by }).collect()
+}
+
+pub(crate) fn run_import(s: &mut Session, p: &Value) -> Result<Value> {
+    let dir = folder_or_refuse(IMPORT)?;
+    import_in(s, p, &dir)
+}
+
+/// `routing.material.import` into the database in `dir`. There is one database per user, so the
+/// file's materials are merged into it, and the file is neither kept nor changed.
+pub fn import_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
+    reject_unknown_fields(p, IMPORT, &["path"])?;
+    let path = opt_str(p, "path", IMPORT)?
+        .filter(|x| !x.trim().is_empty())
+        .ok_or_else(|| bad(IMPORT, "`path` is required: the material database file to import"))?;
+    let ext = Path::new(&path).extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    if ext != "json" {
+        return Err(bad(IMPORT, format!("{path} isn't a material database: import a .json material database file")));
+    }
+    let bytes = vfs::read(&path, MAX_BYTES).map_err(|e| bad(IMPORT, format!("{path} can't be read: {e}")))?;
+    let from = parse(&bytes, &path, IMPORT)?;
+    if from.materials.is_empty() {
+        // Another program's JSON file reads as a database with nothing in it.
+        return Err(bad(IMPORT, format!("{path} holds no materials")));
+    }
+    let mut db = read(dir, IMPORT)?;
+    let merged = db.merge(from);
+    if !merged.added.is_empty() || !vfs::exists(&file_in(dir)) {
+        write(dir, &db, IMPORT)?;
+    }
+    let (added, skipped, kept, unlinked) = (merged.added, left_out(merged.skipped), merged.kept, merged.unlinked);
+    value_of(&MaterialsImported { added, skipped, kept, unlinked, materials: states(&db) }, IMPORT)
 }
 
 fn missing(cmd: &str) -> EngineError {

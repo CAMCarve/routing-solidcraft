@@ -358,6 +358,7 @@ routing_material_add	false
 routing_material_copy	false
 routing_material_delete	false
 routing_material_edit	false
+routing_material_import	false
 routing_material_list	false
 routing_material_restore	false
 routing_photo_vcarve	false

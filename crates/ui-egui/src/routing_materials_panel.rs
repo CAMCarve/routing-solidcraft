@@ -54,6 +54,8 @@ pub(crate) fn category_id(category: MaterialCategory) -> &'static str {
 
 /// The most tools the delete ask names.
 const NAMED_TOOLS: usize = 4;
+/// The most materials a line of what Import or Restore Starters did names.
+const NAMED_MATERIALS: usize = 12;
 
 #[derive(Default)]
 pub struct MaterialsPanel {
@@ -72,7 +74,7 @@ pub struct MaterialsPanel {
     folded: Vec<MaterialCategory>,
     /// The last command's refusal, until the next one runs.
     pub error: Option<String>,
-    /// What Restore Starters did, until the next command.
+    /// What Import or Restore Starters did, until the next command.
     note: Option<String>,
     /// The material a first Delete asked about: a second Delete removes it.
     pending_delete: Option<String>,
@@ -331,7 +333,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel) -> Option
     events.menu
 }
 
-/// What the panel says under its rows: the refusal, the delete ask or what Restore did; else the
+/// What the panel says under its rows: the refusal, the delete ask or what Import or Restore did; else the
 /// picked material's warning and notes.
 fn strip(app: &SolveApp, d: &MaterialsPanel) -> Vec<(String, egui::Color32)> {
     let t = Tokens::get();
@@ -354,7 +356,8 @@ fn strip(app: &SolveApp, d: &MaterialsPanel) -> Vec<(String, egui::Color32)> {
     says
 }
 
-/// The find box and the category filter on one row, New Material and Restore Starters on the next.
+/// The find box and the category filter on one row; New Material, Import and Restore Starters on the
+/// next.
 fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel) {
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -382,8 +385,71 @@ fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel) {
             {
                 d.note = Some(restored(&reply));
             }
+            let import = ui_kit::button(ui, tr!("routing_materials_panel.import"), ui_kit::Button::Ghost);
+            solidcraft_ui_registry::publish_target("routing-materials:import", import.rect);
+            if import.clicked() {
+                pick_import(app, d);
+            }
         });
     });
+}
+
+/// Pick a material database file and add its materials to the user's.
+fn pick_import(app: &mut SolveApp, d: &MaterialsPanel) {
+    let document = d.document.clone();
+    app.pick_file(tr!("cmd.routing.material.import"), &["json"], move |app, path| {
+        let Some(path) = path else { return };
+        if app.session.document_id != document {
+            return;
+        }
+        with_panel(app, |app, d| {
+            if let Some(reply) = run(app, d, "routing.material.import", json!({ "path": path })) {
+                d.note = Some(imported(&reply));
+            }
+        });
+    });
+}
+
+/// What Import did: the materials added, and for the rest why each was not or is not as in the file.
+fn imported(reply: &Value) -> String {
+    let names = |key: &str| {
+        let all: Vec<&str> = reply[key].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        (!all.is_empty()).then(|| named(&all))
+    };
+    let mut says = vec![match names("added") {
+        Some(names) => tr!("routing_materials_panel.imported", names = &names),
+        None => tr!("routing_materials_panel.nothing_to_import").to_string(),
+    }];
+    says.extend(skipped_lines(reply));
+    says.extend(names("kept").map(|names| tr!("routing_materials_panel.import_kept", names = &names)));
+    says.extend(names("unlinked").map(|names| tr!("routing_materials_panel.import_unlinked", names = &names)));
+    says.join("\n")
+}
+
+/// The first few of `names`, and how many there are when that isn't all.
+fn named(names: &[&str]) -> String {
+    let mut says = names.iter().take(NAMED_MATERIALS).copied().collect::<Vec<_>>().join(", ");
+    if names.len() > NAMED_MATERIALS {
+        says.push_str(&format!(", … ({})", names.len()));
+    }
+    says
+}
+
+/// A line for each material a reply says another one's name kept out, the first few when many.
+fn skipped_lines(reply: &Value) -> Vec<String> {
+    let skipped = reply["skipped"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut says: Vec<String> = skipped
+        .iter()
+        .take(NAMED_MATERIALS)
+        .map(|s| {
+            let (name, held_by) = (s["name"].as_str().unwrap_or_default(), s["held_by"].as_str().unwrap_or_default());
+            tr!("routing_materials_panel.restore_skipped", name = name, held_by = held_by)
+        })
+        .collect();
+    if skipped.len() > NAMED_MATERIALS {
+        says.push(format!("… ({})", skipped.len()));
+    }
+    says
 }
 
 /// What Restore Starters did: the materials added, and the ones another material's name kept out.
@@ -394,10 +460,9 @@ fn restored(reply: &Value) -> String {
     } else {
         tr!("routing_materials_panel.restored", names = &added.join(", "))
     };
-    for s in reply["skipped"].as_array().into_iter().flatten() {
-        let (name, held_by) = (s["name"].as_str().unwrap_or_default(), s["held_by"].as_str().unwrap_or_default());
+    for line in skipped_lines(reply) {
         says.push('\n');
-        says.push_str(&tr!("routing_materials_panel.restore_skipped", name = name, held_by = held_by));
+        says.push_str(&line);
     }
     says
 }

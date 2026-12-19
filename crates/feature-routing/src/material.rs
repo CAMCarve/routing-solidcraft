@@ -107,6 +107,18 @@ pub struct Materials {
     pub materials: Vec<Material>,
 }
 
+/// What [`Materials::merge`] did, each material by its name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MaterialsMerged {
+    pub added: Vec<String>,
+    /// The ones left out, and the material that has one of their names.
+    pub skipped: Vec<(String, String)>,
+    /// The ones already here that the other database has differently: they stay as they are here.
+    pub kept: Vec<String>,
+    /// The ones that cut like a material left out, and now like none.
+    pub unlinked: Vec<String>,
+}
+
 impl Default for Materials {
     fn default() -> Self {
         Materials { version: MATERIALS_VERSION, materials: Vec::new() }
@@ -175,27 +187,46 @@ impl Materials {
     /// starter one of whose names is another material's is left out. Returns the names added, and
     /// for each left out its name and the material in its place.
     pub fn restore_starters(&mut self) -> (Vec<String>, Vec<(String, String)>) {
-        let (mut added, mut skipped) = (Vec::new(), Vec::new());
-        for m in starter_materials().materials {
-            if self.materials.iter().any(|h| h.id == m.id) {
+        let merged = self.merge(starter_materials());
+        (merged.added, merged.skipped)
+    }
+
+    /// Add the materials of `other` the database lacks, leaving every material it has as it is. One
+    /// whose id is here is the same material, and stays as it is here; one of whose names is another
+    /// material's is left out.
+    pub fn merge(&mut self, other: Materials) -> MaterialsMerged {
+        let mut merged = MaterialsMerged::default();
+        let mut ids: BTreeMap<String, usize> = self.materials.iter().enumerate().map(|(at, m)| (m.id.clone(), at)).collect();
+        let mut names: BTreeMap<String, usize> = BTreeMap::new();
+        for (at, m) in self.materials.iter().enumerate() {
+            names.extend(m.names().map(|n| (folded(n), at)));
+        }
+        for m in other.materials {
+            if let Some(held) = ids.get(&m.id).and_then(|at| self.materials.get(*at)) {
+                if *held != m {
+                    merged.kept.push(held.name.clone());
+                }
                 continue;
             }
-            match self.materials.iter().find(|h| m.names().any(|n| h.is_named(n))) {
-                Some(h) => skipped.push((m.name, h.name.clone())),
-                None => {
-                    added.push(m.name.clone());
-                    self.materials.push(m);
-                }
+            let held_by = m.names().filter_map(|n| names.get(&folded(n))).min().and_then(|at| self.materials.get(*at));
+            if let Some(held) = held_by {
+                merged.skipped.push((m.name, held.name.clone()));
+                continue;
             }
+            let at = self.materials.len();
+            ids.insert(m.id.clone(), at);
+            names.extend(m.names().map(|n| (folded(n), at)));
+            merged.added.push(m.name.clone());
+            self.materials.push(m);
         }
-        // One that cut like a starter left out names none.
-        let ids: BTreeSet<String> = self.materials.iter().map(|m| m.id.clone()).collect();
+        // One that cut like a material left out names none.
         for m in &mut self.materials {
-            if m.cuts_like.as_ref().is_some_and(|id| !ids.contains(id)) {
+            if m.cuts_like.as_ref().is_some_and(|id| !ids.contains_key(id)) {
                 m.cuts_like = None;
+                merged.unlinked.push(m.name.clone());
             }
         }
-        (added, skipped)
+        merged
     }
 
     /// What every database holds to, read or written: names and ids of one material each, sizes
@@ -407,5 +438,43 @@ mod tests {
         assert_eq!(db.materials[0].notes, "mine");
         db.check().unwrap();
         assert_eq!(db.restore_starters().0, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_merge_adds_what_is_missing_and_says_what_it_left() {
+        let m = |id: &str, name: &str, other: &[&str], like: Option<&str>| Material {
+            id: id.into(),
+            name: name.into(),
+            other_names: other.iter().map(|n| n.to_string()).collect(),
+            cuts_like: like.map(Into::into),
+            ..Material::default()
+        };
+        let of = |materials| Materials { materials, ..Materials::default() };
+        let mut db = of(vec![m("mine", "Shop MDF", &["MDF"], None), m("oak", "Oak", &[], None), m("pine", "Pine", &[], None)]);
+        let before = db.clone();
+        let merged = db.merge(of(vec![
+            m("pine", "Pine", &[], None),
+            m("oak", "White oak", &["Shop MDF"], None),
+            m("mdf", "Fibreboard", &["mdf "], None),
+            m("bamboo", "Bamboo", &[], Some("oak")),
+            m("ply", "Bamboo ply", &[], Some("bamboo")),
+            m("hdf", "HDF", &[], Some("mdf")),
+        ]));
+        assert_eq!(
+            merged,
+            MaterialsMerged {
+                added: vec!["Bamboo".into(), "Bamboo ply".into(), "HDF".into()],
+                skipped: vec![("Fibreboard".into(), "Shop MDF".into())],
+                kept: vec!["Oak".into()],
+                unlinked: vec!["HDF".into()],
+            }
+        );
+        assert_eq!(db.materials[..3], before.materials[..], "every material it had is as it was");
+        let links: Vec<_> = db.materials[3..].iter().map(|m| m.cuts_like.as_deref()).collect();
+        assert_eq!(links, [Some("oak"), Some("bamboo"), None]);
+        db.check().unwrap();
+        let again = db.clone();
+        assert_eq!(db.merge(again.clone()), MaterialsMerged::default(), "its own copy has nothing new");
+        assert_eq!(db, again);
     }
 }

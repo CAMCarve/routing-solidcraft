@@ -587,6 +587,7 @@ routing.material.add              routing's CAM commands: toolpaths, G-code and 
 routing.material.copy             routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.material.delete           routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.material.edit             routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
+routing.material.import           routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.material.list             routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.material.restore_starters routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.tool.add                  routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs

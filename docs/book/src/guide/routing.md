@@ -41,7 +41,14 @@ pick from it, and so do the Material fields of the routing plugins.
 The **Materials** panel (the ROUTING tab's Materials button) lists them by category. Add, edit, copy
 or delete one there, or with `routing.material.add`, `.edit`, `.copy` and `.delete`;
 `routing.material.restore_starters` adds back the starter materials you deleted and changes none you
-have. A material has:
+have.
+
+**Import…** (`routing.material.import`) adds the materials of another `materials.json` file: one from
+another computer, or one kept with [tooldb](https://github.com/CAMCarve/tooldb). It changes no
+material you have. A material you already have stays as it is here, one whose name another of yours
+has is left out, and the panel says which. The file itself is not changed.
+
+A material has:
 
 - a name, and **other names** it also goes by, so Plexiglass finds Cast acrylic;
 - its usual thicknesses, notes, a warning, and whether a laser may cut it;
