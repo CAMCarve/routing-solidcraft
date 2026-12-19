@@ -473,8 +473,8 @@ struct RowEvents {
     moved: Option<(u64, usize)>,
 }
 
-/// The room egui gives a separator line.
-const SEPARATOR: f32 = 6.0;
+/// The room egui gives a separator line, shared with the Tool Library panel's own lines.
+pub(crate) const SEPARATOR: f32 = 6.0;
 const GRIP: u8 = 1;
 const EYE: u8 = 2;
 
