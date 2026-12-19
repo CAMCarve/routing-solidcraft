@@ -1170,6 +1170,93 @@ fn a_bad_material_call_is_refused_and_changes_nothing() {
     }
 }
 
+/// CAMCarve/routing#42: a file's materials join the user's; what the user has stays as it is.
+#[test]
+fn a_material_file_is_merged_into_the_users_database() {
+    let temp = tempfile::tempdir().unwrap();
+    let (dir, file) = (temp.path().join("data"), temp.path().join("shop.JSON"));
+    let mut s = crate::session();
+    run(&mut s, "routing.job_setup", json!({"material_name": "MDF"}));
+    let design = s.doc.to_json();
+    materials::list_in(&mut s, &json!({}), &dir).unwrap();
+    materials::edit_in(&mut s, &json!({"material": "mdf", "notes": "mine"}), &dir).unwrap();
+    let text = json!({"version": 1, "materials": [
+        {"id": "mdf", "name": "MDF", "notes": "theirs"},
+        {"id": "softwood", "name": "Softwood"},
+        {"id": "acrylic-sheet", "name": "Plexiglass"},
+        {"id": "cork", "name": "Cork", "cuts_like": "softwood"},
+        {"id": "display-acrylic", "name": "Display acrylic", "cuts_like": "acrylic-sheet"},
+    ]})
+    .to_string();
+    std::fs::write(&file, &text).unwrap();
+    let p = json!({"path": file.to_string_lossy()});
+    let r = materials::import_in(&mut s, &p, &dir).unwrap();
+    assert_eq!(
+        (&r["added"], &r["skipped"], &r["kept"], &r["unlinked"]),
+        (
+            &json!(["Cork", "Display acrylic"]),
+            &json!([{"name": "Plexiglass", "held_by": "Cast acrylic"}]),
+            &json!(["MDF", "Softwood"]),
+            &json!(["Display acrylic"])
+        )
+    );
+    let now = materials::list_in(&mut s, &json!({}), &dir).unwrap();
+    assert_eq!((&now["materials"], material_names(&now).len()), (&r["materials"], 21), "the reply is what the file holds now");
+    let of = |id: &str| now["materials"].as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap();
+    assert_eq!((&of("mdf")["notes"], &of("cork")["cuts_like"]), (&json!("mine"), &json!("softwood")));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "the imported file is left as it is");
+    assert_eq!(s.doc.to_json(), design, "the design is not touched");
+    // Again: nothing is new, and nothing is written.
+    let files = folder_files(&dir);
+    let r = materials::import_in(&mut s, &p, &dir).unwrap();
+    // Display acrylic lost its link on the way in, so it differs from the file's too.
+    assert_eq!((&r["added"], &r["kept"]), (&json!([]), &json!(["MDF", "Softwood", "Display acrylic"])));
+    assert_eq!(folder_files(&dir), files);
+    // Before any other command, the starter materials are there to merge into.
+    let fresh = temp.path().join("fresh");
+    assert_eq!(material_names(&materials::import_in(&mut s, &p, &fresh).unwrap()).len(), 21);
+    assert!(fresh.join("materials.json").is_file());
+}
+
+#[test]
+fn a_material_file_that_is_not_one_changes_nothing() {
+    let (dir, from) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut s = crate::session();
+    materials::list_in(&mut s, &json!({}), dir.path()).unwrap();
+    let good = r#"{"version": 1, "materials": [{"id": "cork", "name": "Cork"}]}"#;
+    let path = |name: &str, text: &str| {
+        let file = from.path().join(name);
+        std::fs::write(&file, text).unwrap();
+        json!({"path": file.to_string_lossy()})
+    };
+    let many: Vec<Value> = (0..990).map(|i| json!({"id": format!("m{i}"), "name": format!("Many {i}")})).collect();
+    let refused = [
+        json!({}),
+        json!({"path": ""}),
+        json!({"path": 5}),
+        json!({"path": from.path().join("gone.json").to_string_lossy()}),
+        json!({"path": from.path().to_string_lossy()}),
+        path("good.txt", good),
+        path("empty.json", ""),
+        path("broken.json", "{"),
+        path("other-program.json", "{\"name\": \"x\"}"),
+        path("newer.json", &good.replace("1,", "2,")),
+        path("twice.json", r#"{"materials": [{"id": "a", "name": "A"}, {"id": "b", "name": "a"}]}"#),
+        path("tools.json", &starter().to_text()),
+        path("too-many.json", &json!({"version": 1, "materials": many}).to_string()),
+        path("large.json", &format!("{good}{}", " ".repeat(8 << 20))),
+    ];
+    for p in refused {
+        refuse_in(&mut s, materials::import_in, p, dir.path());
+    }
+    let mut extra = path("good.json", good);
+    extra["name"] = json!("Shop");
+    refuse_in(&mut s, materials::import_in, extra, dir.path());
+    // The user's own database can't be read: it is never written over.
+    std::fs::write(dir.path().join("materials.json"), "{").unwrap();
+    refuse_in(&mut s, materials::import_in, path("good.json", good), dir.path());
+}
+
 /// The job keeps its own copy of its material, found by any of its names, with the one it cuts
 /// like; the name stays as it was given. A name the database lacks is kept alone.
 #[test]
@@ -1210,6 +1297,7 @@ fn library_and_export_commands_are_in_the_file_group_and_tool_commands_in_none()
         "routing.material.edit",
         "routing.material.copy",
         "routing.material.delete",
+        "routing.material.import",
         "routing.material.restore_starters",
         "routing.export_gcode",
     ] {

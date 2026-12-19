@@ -161,3 +161,46 @@ fn the_panel_follows_changes_made_elsewhere() {
         h.app.run("routing.material.delete", json!({"material": id})).unwrap();
     }
 }
+
+/// CAMCarve/routing#42: Import picks a file, adds its materials to the user's and says what it did;
+/// a cancel does nothing, and a file that is no material database is refused in the panel.
+#[test]
+fn import_adds_a_picked_files_materials_and_says_what_it_left() {
+    use std::sync::Arc;
+    let Some((mut h, _turn)) = opened() else { return };
+    let _ = h.app.session.execute("routing.material.delete", &json!({"material": "Panel test felt"}));
+    let file = h.dir.join("shop.json");
+    let text = json!({"version": 1, "materials": [{"id": "panel-test-felt", "name": "Panel test felt"}, {"id": "theirs", "name": "Plexiglass"}]});
+    std::fs::write(&file, text.to_string()).unwrap();
+    let answer: Arc<Mutex<Option<String>>> = Arc::default();
+    let given = answer.clone();
+    h.app.services.pick_file = Some(Box::new(move |_, exts, _| {
+        assert_eq!(exts, ["json"]);
+        Box::pin(std::future::ready(given.lock().unwrap().clone()))
+    }));
+    let import = |h: &mut Harness, path: Option<String>| {
+        *answer.lock().unwrap() = path;
+        h.step(&json!({"click": {"handle": "routing-materials:import"}})).unwrap();
+        h.frames(4);
+        let d = h.app.routing_materials_panel.as_ref().unwrap();
+        (d.note.clone(), d.error.clone())
+    };
+    let before = listed(&mut h);
+    let undo = h.app.session.undo.len();
+    assert_eq!(import(&mut h, None), (None, None), "a cancel does nothing");
+    assert_eq!(listed(&mut h), before);
+
+    let (note, error) = import(&mut h, Some(file.to_string_lossy().into_owned()));
+    assert_eq!(error, None);
+    let note = note.expect("the panel says what it did");
+    assert!(note.starts_with("Imported: Panel test felt\n") && note.contains("Plexiglass was left out: Cast acrylic"), "{note}");
+    assert!(super::holds(&h.app, "panel-test-felt"), "the panel lists it");
+    assert_eq!(h.app.session.undo.len(), undo, "the database is not the design's");
+
+    let (note, _) = import(&mut h, Some(file.to_string_lossy().into_owned()));
+    assert!(note.unwrap().starts_with("Nothing new to import"));
+    std::fs::write(&file, "{}").unwrap();
+    let (note, error) = import(&mut h, Some(file.to_string_lossy().into_owned()));
+    assert!(note.is_none() && error.unwrap().contains("holds no materials"));
+    h.app.run("routing.material.delete", json!({"material": "panel-test-felt"})).unwrap();
+}

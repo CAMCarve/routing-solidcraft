@@ -92,6 +92,7 @@ fn schemas_and_the_key_check_agree() {
     assert_keys(input_schema_for::<LibraryNewParams>(), &["name", "starter"]);
     assert_keys(input_schema_for::<LibraryImportParams>(), &["name", "path"]);
     assert_keys(input_schema_for::<LibraryListParams>(), &["library"]);
+    assert_keys(input_schema_for::<crate::schema::routing::MaterialImportParams>(), &["path"]);
 }
 
 #[test]
@@ -149,7 +150,7 @@ fn valid_results_conform_to_output_schema() {
     let schema = schema.as_value();
     assert!(conforms(schema, schema, &listed), "{listed} doesn't match {schema}");
     // The material results, in the same folder.
-    use crate::schema::routing::{MaterialListed, MaterialResult, MaterialsRestored};
+    use crate::schema::routing::{MaterialListed, MaterialResult, MaterialsImported, MaterialsRestored};
     use solidcraft_engine_app::routing_materials as materials;
     let listed = materials::list_in(&mut s, &json!({}), dir.path()).unwrap_or_else(|e| panic!("{e}"));
     let schema = output_schema_for::<MaterialListed>();
@@ -163,6 +164,13 @@ fn valid_results_conform_to_output_schema() {
     let schema = output_schema_for::<MaterialsRestored>();
     let schema = schema.as_value();
     assert!(conforms(schema, schema, &restored), "{restored} doesn't match {schema}");
+    let file = dir.path().join("other.json");
+    let other = r#"{"version": 1, "materials": [{"id": "cork", "name": "Cork"}, {"id": "x", "name": "MDF"}, {"id": "brass", "name": "Brass"}]}"#;
+    std::fs::write(&file, other).unwrap_or_else(|e| panic!("{e}"));
+    let imported = materials::import_in(&mut s, &json!({"path": file.to_string_lossy()}), dir.path()).unwrap_or_else(|e| panic!("{e}"));
+    let schema = output_schema_for::<MaterialsImported>();
+    let schema = schema.as_value();
+    assert!(conforms(schema, schema, &imported), "{imported} doesn't match {schema}");
 }
 
 #[test]

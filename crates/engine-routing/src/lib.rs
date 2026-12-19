@@ -36,13 +36,13 @@ use solidcraft_engine::params::{bad, bool_, num, str_};
 use solidcraft_engine::schema::routing::{
     ImportCarvepathParams, ImportCarvepathResult, JobSetupParams, JobSetupResult, JobSetupState, LibraryImportParams, LibraryListParams,
     LibraryListed, LibraryNewParams, LibraryOpenParams, LibraryOpened, LibrarySaveParams, LibrarySaved, ListParams, ListResult, MachineSetupParams,
-    MachineSetupResult, MachineSetupState, MaterialAddParams, MaterialCopyParams, MaterialDeleteParams, MaterialEditParams, MaterialListParams,
-    MaterialListed, MaterialResult, MaterialsRestored, RoutingDatum, RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingJobType, RoutingJobUnits,
-    RoutingModelPosition, RoutingResolution, RoutingSpindleStart, RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero,
-    ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams, ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry,
-    ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams, ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams,
-    ToolpathPhotoVcarveParams, ToolpathPocketParams, ToolpathPrismParams, ToolpathProfileParams, ToolpathQuickEngraveParams,
-    ToolpathRoughing3dParams, ToolpathSaved, ToolpathThreadMillParams, ToolpathVcarveParams,
+    MachineSetupResult, MachineSetupState, MaterialAddParams, MaterialCopyParams, MaterialDeleteParams, MaterialEditParams, MaterialImportParams,
+    MaterialListParams, MaterialListed, MaterialResult, MaterialsImported, MaterialsRestored, RoutingDatum, RoutingDialect, RoutingFlip,
+    RoutingGcodeUnits, RoutingJobType, RoutingJobUnits, RoutingModelPosition, RoutingResolution, RoutingSpindleStart, RoutingToolChange,
+    RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams, ToolResult,
+    ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams,
+    ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams, ToolpathPrismParams,
+    ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathThreadMillParams, ToolpathVcarveParams,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
 use solidcraft_engine::{EngineError, Result, Session};
@@ -71,6 +71,7 @@ const MATERIAL_LIST_CONTRACT: TypedContract<MaterialListParams> = TypedContract:
 const MATERIAL_ADD_CONTRACT: TypedContract<MaterialAddParams> = TypedContract::new();
 const MATERIAL_EDIT_CONTRACT: TypedContract<MaterialEditParams> = TypedContract::new();
 const MATERIAL_COPY_CONTRACT: TypedContract<MaterialCopyParams> = TypedContract::new();
+const MATERIAL_IMPORT_CONTRACT: TypedContract<MaterialImportParams> = TypedContract::new();
 const MATERIAL_DELETE_CONTRACT: TypedContract<MaterialDeleteParams> = TypedContract::new();
 const IMPORT_CARVEPATH_CONTRACT: TypedContract<ImportCarvepathParams> = TypedContract::new();
 const TOOLPATH_PROFILE_CONTRACT: TypedContract<ToolpathProfileParams> = TypedContract::new();
@@ -491,6 +492,12 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&MATERIAL_DELETE_CONTRACT)
         .output(output_schema_for::<MaterialResult>)
         .params("material (id or any of its names) -> material: null, unlinked (the materials that cut like it, which now name none), materials; designs and tools keep what they hold")
+        .noundo(),
+    CommandSpec::new(materials::IMPORT, "Import Materials", solidcraft_engine::checked!("routing.material.import", materials::run_import))
+        .icon("routing_material_import")
+        .contract(&MATERIAL_IMPORT_CONTRACT)
+        .output(output_schema_for::<MaterialsImported>)
+        .params("path (a .json material database file) -> added, skipped: [{name, held_by}] (another material has one of its names), kept (already in the database by id and different in the file: left as they are), unlinked (added, but the material it cuts like was left out, so it names none), materials; adds the file's materials to the user's material database, not the design, and changes none it has")
         .noundo(),
     CommandSpec::new(materials::RESTORE, "Restore Starter Materials", solidcraft_engine::checked!("routing.material.restore_starters", materials::run_restore))
         .icon("routing_material_restore")
