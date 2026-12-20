@@ -18,7 +18,10 @@
 //! Deviations: decoding PNG and JPEG files and keeping images in a design (upstream's `decode`,
 //! `encode`, `decode_kept`, the keep budget) are the app's (P2), so [`Gray`] has no `deep` flag,
 //! which only those read. [`ImagePlace`] has no image name: the caller hands over the pixels,
-//! so upstream's "no image named" check goes with the file lookup. Upstream's two
+//! so upstream's "no image named" check goes with the file lookup. Upstream set the placed
+//! height by the image's own proportions; [`ImagePlace::height`] gives one of its own when the
+//! picture is shown at other than its proportions (a canvas stretched apart from its picture's
+//! shape is cut as it shows, #45), and refuses a height not above 0. Upstream's two
 //! `ImageRelief::heightmap` entry points are one, with `detail` an argument (1 is upstream's
 //! `heightmap`). [`PhotoSpec`] carries the V-bit's angle, the only tool quantity the maths
 //! reads; upstream set the operation's tool pass depth to the black depth so its writer fed
@@ -135,8 +138,13 @@ impl Gray {
 /// Where an image lies on the stock.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImagePlace {
-    /// Width on the stock, mm (the height follows the image's proportions).
+    /// Width on the stock, mm.
     pub width: f64,
+    /// Height on the stock, mm; `None`: the image's own proportions set it, as upstream did
+    /// (the width times the image's height over its width). A canvas shown stretched apart from
+    /// its picture's shape is cut as it shows (#45), so its place carries the canvas's shown
+    /// height; [`Gray::at`] then blends between the picture's rows, and a thin ridge is not lost.
+    pub height: Option<f64>,
     /// The lower-left corner's X on the stock, mm.
     pub x: f64,
     /// The lower-left corner's Y on the stock, mm.
@@ -150,6 +158,7 @@ impl Default for ImagePlace {
     fn default() -> Self {
         ImagePlace {
             width: 100.0,
+            height: None,
             x: 0.0,
             y: 0.0,
             invert: false,
@@ -164,6 +173,8 @@ pub enum ImageError {
     BadImage,
     /// The image's width on the stock is not above 0.
     WidthNotPositive,
+    /// The image's height on the stock is not above 0 (the crate's own).
+    HeightNotPositive,
     /// A placement, depth, resolution or spacing is not finite (the crate's own).
     NotFinite,
     /// The relief's depth is not above 0.
@@ -192,6 +203,7 @@ impl std::fmt::Display for ImageError {
         f.write_str(match self {
             ImageError::BadImage => "the image has no pixels, or not as many as its size says",
             ImageError::WidthNotPositive => "image width must be above 0",
+            ImageError::HeightNotPositive => "image height must be above 0",
             ImageError::NotFinite => {
                 "the image's placement, depths, resolution and spacing must be finite numbers"
             }
@@ -224,31 +236,50 @@ impl ImagePlace {
         if !(self.width > 0.0) {
             return Err(ImageError::WidthNotPositive);
         }
-        if ![self.width, self.x, self.y, self.height(g)]
-            .iter()
-            .all(|v| v.is_finite())
+        if ![
+            self.width,
+            self.x,
+            self.y,
+            self.height.unwrap_or_else(|| self.height(g)),
+        ]
+        .iter()
+        .all(|v| v.is_finite())
         {
             return Err(ImageError::NotFinite);
+        }
+        // A height given but not above 0 (the picture's own proportions, the `None` case, are
+        // above 0 once the width is): it would sample the picture through no rows at all. NaN
+        // never reaches here: the finiteness check above refuses it first.
+        if let Some(h) = self.height {
+            if !(h > 0.0) {
+                return Err(ImageError::HeightNotPositive);
+            }
         }
         Ok(())
     }
 
-    /// The image's height on the stock, mm.
+    /// The image's height on the stock, mm: the given height, or the image's own proportions.
     pub fn height(&self, g: &Gray) -> f64 {
-        self.width * g.h as f64 / g.w.max(1) as f64
+        self.height
+            .unwrap_or(self.width * g.h as f64 / g.w.max(1) as f64)
     }
 
-    /// mm per pixel.
+    /// mm per pixel across.
     pub fn pixel(&self, g: &Gray) -> f64 {
         self.width / g.w.max(1) as f64
     }
 
+    /// mm per pixel down: a stretched picture's rows are further apart than its columns (#45).
+    pub fn pixel_y(&self, g: &Gray) -> f64 {
+        self.height(g) / g.h.max(1) as f64
+    }
+
     /// Value 0..1 (inverted if asked) at a stock point; `None` outside the image.
     pub fn value(&self, g: &Gray, x: f64, y: f64) -> Option<f64> {
-        let p = self.pixel(g);
+        let (p, q) = (self.pixel(g), self.pixel_y(g));
         let (u, v) = (
             (x - self.x) / p - 0.5,
-            (self.y + self.height(g) - y) / p - 0.5,
+            (self.y + self.height(g) - y) / q - 0.5,
         );
         if !(u >= -0.5 && v >= -0.5 && u <= g.w as f64 - 0.5 && v <= g.h as f64 - 0.5) {
             return None;
@@ -315,7 +346,10 @@ impl ImageRelief {
             let k = if detail > 0.0 { detail } else { 1.0 };
             (w.max(h) / (600.0 * k))
                 .max(tool_diameter / (24.0 * k))
-                .max(self.place.pixel(g))
+                // The finer of the two pixel sizes (#45's review): a squashed picture's rows are
+                // closer together than its columns, and a grid coarser than either would step
+                // over the relief in that direction.
+                .max(self.place.pixel(g).min(self.place.pixel_y(g)))
                 .max(0.02)
         };
         while ((w / res).floor() + 1.0) * ((h / res).floor() + 1.0) > MAX_SAMPLES as f64 {
@@ -334,22 +368,24 @@ impl ImageRelief {
             self.place.y + (h - (ny - 1) as f64 * res) / 2.0,
         );
         let floor = -self.depth - top_offset;
-        let px = self.place.pixel(g);
-        // Pixels whose squares overlap the sample's cell.
-        let reach = (res / (2.0 * px) + 0.5).ceil() as i64;
+        let (px, py) = (self.place.pixel(g), self.place.pixel_y(g));
+        // Pixels whose squares overlap the sample's cell, per axis: a stretched picture's rows
+        // are further apart than its columns (#45), so its cell reaches further down.
+        let reach_x = (res / (2.0 * px) + 0.5).ceil() as i64;
+        let reach_y = (res / (2.0 * py) + 0.5).ceil() as i64;
         let (gw, gh) = (g.w as i64, g.h as i64);
         Ok(Heightmap::from_fn(nx, ny, x0, y0, res, |x, y| {
             let Some(mut v) = self.place.value(g, x, y) else {
                 return floor;
             };
-            if reach > 0 {
+            if reach_x > 0 || reach_y > 0 {
                 let (u, wv) = (
                     (x - self.place.x) / px - 0.5,
-                    (self.place.y + h - y) / px - 0.5,
+                    (self.place.y + h - y) / py - 0.5,
                 );
                 let (ci, cj) = (u.round() as i64, wv.round() as i64);
-                for j in (cj - reach).max(0)..=(cj + reach).min(gh - 1) {
-                    for i in (ci - reach).max(0)..=(ci + reach).min(gw - 1) {
+                for j in (cj - reach_y).max(0)..=(cj + reach_y).min(gh - 1) {
+                    for i in (ci - reach_x).max(0)..=(ci + reach_x).min(gw - 1) {
                         let p = g.px_at(i as usize, j as usize);
                         v = v.max(if self.place.invert { 1.0 - p } else { p });
                     }
@@ -451,7 +487,14 @@ pub fn photo_vcarve(g: &Gray, p: &PhotoSpec) -> Result<Toolpath, ImageError> {
     let (w, h) = (p.place.width, p.place.height(g));
     let along_y = p.direction == LineDir::Y;
     let (span_u, span_v) = if along_y { (h, w) } else { (w, h) };
-    let step = (p.place.pixel(g) / 2.0).max(0.02);
+    // The samples step along the groove: half a pixel across it, so a stretched picture's rows
+    // (further apart down than across, #45) are not stepped over by grooves running along Y.
+    let step = (if along_y {
+        p.place.pixel_y(g)
+    } else {
+        p.place.pixel(g)
+    } / 2.0)
+        .max(0.02);
     let lines_f = (span_v / p.line_spacing).floor();
     if lines_f < 1.0 {
         return Err(ImageError::TooNarrow);
@@ -585,6 +628,7 @@ mod tests {
         let r = ImageRelief {
             place: ImagePlace {
                 width: 40.0,
+                height: None,
                 x: 10.0,
                 y: 5.0,
                 invert: false,
@@ -607,6 +651,79 @@ mod tests {
         assert!((hi.sample(15.0, 15.0) + 3.0).abs() < 1e-9 && hi.sample(45.0, 15.0).abs() < 1e-9);
         // Hand-checked size: 40 x 20 mm at 0.5 mm is 81 x 41 samples.
         assert_eq!((hm.nx, hm.ny), (81, 41));
+    }
+
+    #[test]
+    fn a_squashed_picture_keeps_its_thin_ridges() {
+        // Not ported (#45): a one-row white ridge on black, the place squashed to a quarter of
+        // the picture's own height. The ridge still stands at the top, not averaged into the
+        // black — as `shrink_max` and the heightmap's highest-pixel-in-cell keep it, the row
+        // resampling this replaces did not (it cut the ridge to a quarter of its height).
+        let g = Gray {
+            w: 100,
+            h: 10,
+            px: (0..1000)
+                .map(|k| if k / 100 == 5 { 65535 } else { 0 })
+                .collect(),
+        };
+        let r = ImageRelief {
+            place: ImagePlace {
+                width: 40.0,
+                // The picture's own proportions would stand it 4 mm; the canvas shows it 1 mm.
+                height: Some(1.0),
+                ..Default::default()
+            },
+            depth: 2.0,
+        };
+        let hm = r.heightmap(&g, 0.2, 1.0, 0.0, 3.0).unwrap();
+        // Hand-checked: the map is the squashed picture's shape, 40 x 1 mm at 0.2 is 201 x 6
+        // samples; the ridge row covers y 0.45 to 0.55 mm, and the sample rows at 0.4 and 0.6
+        // reach it (two rows down, their cells overlapping it), so both stand at the top.
+        assert_eq!((hm.nx, hm.ny), (201, 6));
+        assert_eq!(
+            hm.z.iter().filter(|&&z| z == 0.0).count(),
+            2 * 201,
+            "{:?}",
+            hm.z
+        );
+    }
+
+    #[test]
+    fn a_stretched_slope_has_no_flat_steps() {
+        // Not ported (#45): a slope down the picture's rows, the place stretched to four times
+        // the picture's own height. The place's height samples the picture through `Gray::at`,
+        // which blends between the rows, so the values step smoothly down the slope — the row
+        // resampling this replaces repeated each row four times, and 3D finishing would have cut
+        // those repeats as terraces.
+        let g = Gray {
+            w: 4,
+            h: 10,
+            // Row by row, black at the top to white at the bottom: row r's value is r / 9, each
+            // row a step above the last, so the blend between any two rises. (Row-major, four
+            // columns a row: k / 4 is the row, the same value across it.)
+            px: (0..40)
+                .map(|k| (f64::from(k / 4) / 9.0 * 65535.0) as u16)
+                .collect(),
+        };
+        let place = ImagePlace {
+            width: 4.0,
+            // The picture's own proportions would stand it 10 mm; the canvas shows it 40 mm.
+            height: Some(40.0),
+            ..Default::default()
+        };
+        // Down the picture's middle column, 100 samples from its top row to its bottom: every
+        // sample a hair further down the slope, none level with the last.
+        let mut last = -1.0;
+        for k in 0..100 {
+            let v = f64::from(k) * 9.0 / 99.0;
+            let y = 40.0 - (v + 0.5) * 4.0;
+            let value = place.value(&g, 2.0, y).unwrap();
+            assert!(
+                value > last,
+                "no step down at sample {k}: {value} after {last}"
+            );
+            last = value;
+        }
     }
 
     #[test]
@@ -787,6 +904,29 @@ mod tests {
                 "image width must be above 0"
             );
         }
+        // A height given but not above 0; a NaN one is refused as not finite first.
+        for height in [0.0, -1.0] {
+            assert_eq!(
+                msg(PhotoSpec {
+                    place: ImagePlace {
+                        height: Some(height),
+                        ..Default::default()
+                    },
+                    ..photo()
+                }),
+                "image height must be above 0"
+            );
+        }
+        assert_eq!(
+            err(PhotoSpec {
+                place: ImagePlace {
+                    height: Some(f64::NAN),
+                    ..Default::default()
+                },
+                ..photo()
+            }),
+            ImageError::NotFinite
+        );
         for angle in [0.0, 180.0, f64::NAN] {
             assert_eq!(
                 msg(PhotoSpec {

@@ -27,8 +27,14 @@ use crate::tool::Tool;
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ImagePlace {
-    /// Width on the stock, mm (the height follows the image's proportions).
+    /// Width on the stock, mm.
     pub width: f64,
+    /// Height on the stock, mm; `None`: the image's own proportions set it. Not a setting of the
+    /// document's: the engine sets it from the canvas's shown proportions when a canvas is shown
+    /// stretched apart from its picture's shape (#45), on the toolpath it computes, so it never
+    /// loads or saves.
+    #[serde(skip)]
+    pub height: Option<f64>,
     /// Lower-left corner on the stock, mm.
     pub x: f64,
     pub y: f64,
@@ -38,7 +44,7 @@ pub struct ImagePlace {
 
 impl Default for ImagePlace {
     fn default() -> Self {
-        ImagePlace { width: 100.0, x: 0.0, y: 0.0, invert: false }
+        ImagePlace { width: 100.0, height: None, x: 0.0, y: 0.0, invert: false }
     }
 }
 
@@ -110,6 +116,7 @@ mod tests {
     fn defaults_are_upstreams() {
         let p = ImagePlace::default();
         assert_eq!((p.width, p.x, p.y, p.invert), (100.0, 0.0, 0.0, false));
+        assert!(p.height.is_none(), "the picture's own proportions until the engine says otherwise");
         let r = ImageRelief::default();
         assert_eq!(r.depth, 3.0);
         let p = PhotoParams::default();
@@ -120,12 +127,17 @@ mod tests {
 
     #[test]
     fn photo_params_flatten_their_place_and_round_trip() {
-        let p = PhotoParams { line_spacing: 0.5, place: ImagePlace { width: 80.0, invert: true, ..ImagePlace::default() }, ..PhotoParams::default() };
+        let mut p =
+            PhotoParams { line_spacing: 0.5, place: ImagePlace { width: 80.0, invert: true, ..ImagePlace::default() }, ..PhotoParams::default() };
+        p.place.height = Some(20.0); // the engine's height: it must not ride out with the document.
         let json = serde_json::to_string(&p).unwrap();
-        // The place's fields sit beside the operation's own, as upstream's flatten did.
+        // The place's fields sit beside the operation's own, as upstream's flatten did. The
+        // engine's height is the engine's: it is neither saved nor loaded (#45).
         assert!(json.contains("\"width\":80.0") && json.contains("\"line_spacing\":0.5"), "{json}");
+        assert!(!json.contains("\"height\""), "{json}");
         let back: PhotoParams = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.place, p.place);
+        assert!(back.place.height.is_none(), "loading gives the picture's own proportions");
+        assert_eq!((back.place.width, back.place.x, back.place.y, back.place.invert), (80.0, 0.0, 0.0, true));
         assert_eq!(back.line_spacing, 0.5);
         assert_eq!(back.tool.kind, ToolKind::VBit);
     }
