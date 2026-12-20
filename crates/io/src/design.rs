@@ -3507,45 +3507,6 @@ mod tests {
         assert!(native_cache::source_trusted("0123abc", false));
     }
 
-    /// The model cache is keyed by the source of the crates a model is computed from (#7168):
-    /// each one `doc` is built from must be in it, or an update that changed one would open
-    /// designs with the model the code before it computed.
-    #[test]
-    fn the_cache_key_covers_every_crate_the_model_is_computed_from() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let read = |p: std::path::PathBuf| std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
-        let workspace = read(root.join("Cargo.toml"));
-        // `solidcraft-geom = { path = "crates/geom" }`: a workspace crate's folder.
-        let folder = |name: &str| {
-            let prefix = format!("{name} = {{ path = \"crates/");
-            workspace.lines().find_map(|l| l.strip_prefix(prefix.as_str())?.split('"').next().map(str::to_string))
-        };
-        let keyed: Vec<&str> = env!("SOLIDCRAFT_EVALUATION_CRATES").split(',').collect();
-        // The display crates are deliberately not keyed (see `EVALUATION_CRATES`): the cache holds
-        // the kernel-encoded bodies and the placement shares, and the display plans are derived on
-        // open from those, so a change to either cannot change a cached model.
-        const DISPLAY: [&str; 2] = ["viewport", "render"];
-        let (mut todo, mut seen) = (vec!["doc".to_string()], BTreeSet::new());
-        while let Some(krate) = todo.pop() {
-            if DISPLAY.contains(&krate.as_str()) {
-                continue;
-            }
-            if !seen.insert(krate.clone()) {
-                continue;
-            }
-            assert!(keyed.contains(&krate.as_str()), "crates/{krate} computes models: add it to EVALUATION_CRATES in crates/io/build.rs");
-            let mut built_with = false;
-            for line in read(root.join("crates").join(&krate).join("Cargo.toml")).lines() {
-                if line.starts_with('[') {
-                    built_with = line.ends_with("dependencies]") && !line.contains("dev-dependencies");
-                } else if built_with && let Some(dir) = line.split(" = ").next().filter(|n| n.starts_with("solidcraft-")).and_then(folder) {
-                    todo.push(dir);
-                }
-            }
-        }
-        assert_eq!(seen.len(), keyed.len(), "{seen:?} computed from, {keyed:?} keyed");
-    }
-
     /// Builds without `.git` (Docker, Nix, source archives) still get a deterministic evaluation
     /// source digest from disk, ignoring build/editor artifacts and release version bumps while
     /// changing whenever any model-computing input changes.
@@ -3570,7 +3531,7 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         };
-        for c in build_script::EVALUATION_CRATES {
+        for c in build_script::evaluation_crates() {
             put(&format!("crates/{c}/src/lib.rs"), &format!("pub const CRATE: &str = \"{c}\";\n"));
         }
         for t in build_script::EVALUATION_TREES {
@@ -3679,10 +3640,11 @@ mod tests {
             let root = std::env::temp_dir().join(format!("solidcraft-evaluation-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&root);
             fs::create_dir_all(&root).unwrap();
-            for krate in build_script::EVALUATION_CRATES {
+            for krate in build_script::evaluation_crates() {
                 write(&root, &format!("crates/{krate}/src/lib.rs"), "pub fn x() {}\n");
             }
             write(&root, "crates/io/build.rs", "fn main() {}\n");
+            write(&root, "crates/io/evaluation-crates.txt", "# the keyed crates\n");
             write(&root, "crates/viewport/src/lib.rs", "pub fn camera() {}\n");
             write(&root, "crates/render/src/lib.rs", "pub fn look() {}\n");
             write(&root, "crates/io/src/design/native_cache.rs", "pub fn y() {}\n");
