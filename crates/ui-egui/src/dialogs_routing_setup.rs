@@ -123,10 +123,10 @@ const MACHINE_ROWS: &[Row] = &[
     Row { shown: Shown::Laser, ..row("laser.return_home", "routing.setup.laser_return_home", Input::Toggle) },
 ];
 
-/// The laser's defaults (`LaserSetup::default`), for a design with none saved.
+/// The laser's defaults, for a design with none saved: the model's own (`LaserSetup::default`),
+/// under the names the command takes, so the two cannot differ.
 fn laser_defaults() -> Map<String, Value> {
-    let v = json!({"s_max": 1000.0, "dynamic_power": true, "enable_steppers": true, "air_assist_codes": false, "return_home": true});
-    v.as_object().cloned().unwrap_or_default()
+    serde_json::to_value(solidcraft_engine::feature_routing::LaserSetup::default()).ok().and_then(|v| v.as_object().cloned()).unwrap_or_default()
 }
 
 /// Whether the design has a laser: a laser tool, a laser toolpath, or laser settings saved.
@@ -660,7 +660,12 @@ mod tests {
         h.app.start(MACHINE);
         h.frames(3);
         assert!(handle_at("dialog:routing_machine:laser.s_max").is_some(), "the Laser section with a laser tool");
-        assert_eq!(form(&h).value_of("laser.s_max"), Some(json!(1000.0)), "on the defaults");
+        // On the engine's defaults, every one: what a design with none saved exports with.
+        let defaults = serde_json::to_value(solidcraft_engine::feature_routing::LaserSetup::default()).unwrap();
+        for key in ["s_max", "dynamic_power", "enable_steppers", "air_assist_codes", "return_home"] {
+            assert_eq!(form(&h).value_of(&format!("laser.{key}")).as_ref(), defaults.get(key), "{key} opens on the default");
+        }
+        assert_eq!(form(&h).value_of("laser.s_max"), Some(json!(1000.0)));
         set(&mut h, "laser.s_max", Slot::Number(255.0));
         set(&mut h, "laser.dynamic_power", Slot::Toggle(false));
         h.frames(1);
