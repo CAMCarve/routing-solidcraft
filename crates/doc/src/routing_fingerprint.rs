@@ -26,9 +26,9 @@ use sha2::{Digest, Sha256};
 use solidcraft_feature_routing::setup::Side;
 use solidcraft_feature_routing::{Fingerprint, JobSetup, Setup, SourceRef, ToolpathDef};
 
-use crate::canvas::Canvas;
+use crate::canvas::{Canvas, canvas_object_id};
 use crate::routing_follow::{SourceStatus, source_statuses};
-use crate::{Document, ModelState, ids::ObjectId};
+use crate::{Document, ModelState};
 
 /// The keys the fingerprint drops at any depth: the solver's flags. Carvepath's `settled` dropped
 /// them from the sketch's inspect output; a curve's or a point's `fixed` flag is the same thing
@@ -149,8 +149,8 @@ fn source_input(state: &ModelState, canvases: &[Canvas], source: &SourceRef, see
         // (the toolpath places the picture itself), so moving or fading it leaves the toolpath
         // up to date.
         SourceRef::Canvas { canvas } => {
-            let c =
-                canvases.iter().find(|c| c.id == ObjectId::numbered(*canvas)).ok_or_else(|| format!("canvas {canvas} is gone (it was deleted)"))?;
+            let object_id = canvas_object_id(canvas)?;
+            let c = canvases.iter().find(|c| c.id == object_id).ok_or_else(|| format!("canvas {canvas} is gone (it was deleted)"))?;
             let digest: String = Sha256::digest(c.data.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
             Ok(json!({
                 "type": "canvas",
