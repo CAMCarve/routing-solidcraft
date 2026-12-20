@@ -408,15 +408,12 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
     let gap = ui.spacing().item_spacing.y;
     let refusal = d.error.clone();
     let ask = d.pending_delete.as_ref().map(|id| tr!("routing_tools_panel.press_again", name = &tool_name(app, id)));
-    let wrapped = |text: &str, ink: egui::Color32| {
-        ui.painter().layout(text.to_owned(), egui::TextStyle::Body.resolve(ui.style()), ink, ui.available_width()).size().y
-    };
     let mut strip = 0.0;
     if let Some(text) = &refusal {
-        strip += SEPARATOR + wrapped(text, Tokens::get().error) + gap * 2.0;
+        strip += SEPARATOR + crate::routing_shared::wrapped_height(ui, text) + gap * 2.0;
     }
     if let Some(text) = &ask {
-        strip += SEPARATOR + wrapped(text, ui.visuals().text_color()) + gap * 2.0;
+        strip += SEPARATOR + crate::routing_shared::wrapped_height(ui, text) + gap * 2.0;
     }
     let strip = if refusal.is_none() && ask.is_none() { 0.0 } else { (strip + gap).min(available * 0.5) };
     let mut events = RowEvents::default();

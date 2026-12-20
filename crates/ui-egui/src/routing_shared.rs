@@ -31,6 +31,12 @@ pub(crate) fn chip(ui: &mut egui::Ui, handle: &str, value: &str, placeholder: &s
     response.backing_on_hover_text(if set { text.to_string() } else { placeholder.to_string() })
 }
 
+/// The height of a line of body text as the panel shows it, wrapped at the panel's width.
+pub(crate) fn wrapped_height(ui: &egui::Ui, text: &str) -> f32 {
+    // The colour does not change the height; any theme colour measures the same.
+    ui.painter().layout(text.to_owned(), egui::TextStyle::Body.resolve(ui.style()), Tokens::get().form_ink, ui.available_width()).size().y
+}
+
 /// The text trimmed to fit `width`, ending in an ellipsis when it does not: the longest prefix
 /// that fits with the ellipsis, by binary search over the characters.
 pub(crate) fn fit(ui: &egui::Ui, text: &str, width: f32, font: egui::FontId) -> String {
