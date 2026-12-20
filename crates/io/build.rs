@@ -32,45 +32,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The workspace crates a design's model is computed from: `doc` and every workspace crate it
-/// depends on, except the display ones (a test checks the list against their manifests).
-///
-/// `viewport` and `render` are deliberately not keyed. The cache stores the kernel-encoded bodies
-/// and the placement shares, never a display plan: the plans are derived on open from the decoded
-/// bodies, so a change to either crate cannot change a cached model. Keying them made every
-/// interface change rebuild every design (25 s on grid100) for nothing;
-/// `a_model_is_computed_without_the_display_crates` keeps doc's model computation from naming them.
-pub(crate) const EVALUATION_CRATES: &[&str] = &[
-    "color",
-    "geom",
-    "math",
-    "profile",
-    "smlib",
-    "sketch",
-    "kernel",
-    "kernel/services",
-    "kernel-solidcore",
-    "kernel-api",
-    "derive",
-    "doc",
-    "format",
-    "image-orientation",
-    "feature-cam",
-    "feature-cell-grid",
-    "feature-drawing",
-    "feature-fabrication",
-    "feature-forms",
-    "feature-frames",
-    "feature-holes",
-    "feature-mesh-fit",
-    "feature-plastic",
-    "feature-route",
-    "feature-routing",
-    "feature-shaft-spline",
-    "feature-sheet-metal",
-    "feature-weld",
-];
+/// depends on, except the display ones. The list is `evaluation-crates.txt` beside this script,
+/// one crate a line, so `cargo xtask cache-key` checks the same file against the workspace
+/// manifests; its header says why the display crates are not keyed.
+pub(crate) fn evaluation_crates() -> Vec<&'static str> {
+    include_str!("evaluation-crates.txt").lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).collect()
+}
 /// The other files the saved model depends on, relative to the workspace root.
-pub(crate) const EVALUATION_FILES: &[&str] = &["crates/io/build.rs", "crates/io/src/design/native_cache.rs", ".cargo/config.toml"];
+pub(crate) const EVALUATION_FILES: &[&str] =
+    &["crates/io/build.rs", "crates/io/evaluation-crates.txt", "crates/io/src/design/native_cache.rs", ".cargo/config.toml"];
 /// The committed trees whose every file computes models, hashed as one tree id each: the vendored
 /// kernel, so any change under `solidcore/` invalidates the models the old kernel computed.
 pub(crate) const EVALUATION_TREES: &[&str] = &["solidcore"];
@@ -87,7 +57,7 @@ const SOLIDCORE_OUTSIDE: &[&str] = &["docs", "plan", "fixtures", "harness", "scr
 const DIRECTORY_OUTSIDE: &[&str] = &["tests", "benches", "examples", "goldens"];
 
 fn evaluation_paths() -> Vec<String> {
-    let mut paths: Vec<String> = EVALUATION_CRATES.iter().map(|c| format!("crates/{c}")).collect();
+    let mut paths: Vec<String> = evaluation_crates().iter().map(|c| format!("crates/{c}")).collect();
     paths.extend(EVALUATION_TREES.iter().map(|t| (*t).to_string()));
     paths.extend(EVALUATION_FILES.iter().map(|f| (*f).to_string()));
     paths
@@ -320,7 +290,7 @@ fn solidcore_evaluated(path: &str) -> bool {
 /// reruns when any of it changes, and its uncommitted changes are part of the git digest.
 pub(crate) fn watched(root: &Path) -> Vec<String> {
     let mut paths: Vec<String> = Vec::new();
-    for c in EVALUATION_CRATES {
+    for c in evaluation_crates() {
         let crate_path = root.join(format!("crates/{c}"));
         if let Some(entries) = sorted_dir(&crate_path) {
             let mut added = false;
@@ -589,7 +559,6 @@ fn main() {
     let has_git = root.join(".git").exists();
     let source = evaluation_source(&root).or_else(|| evaluation_source_from_disk(&root, true)).unwrap_or_else(|| "unknown".into());
     println!("cargo:rustc-env=SOLIDCRAFT_EVALUATION_SOURCE={source}");
-    println!("cargo:rustc-env=SOLIDCRAFT_EVALUATION_CRATES={}", EVALUATION_CRATES.join(","));
     // An edit to what computes models restamps the digest: it carries uncommitted changes.
     if has_git {
         for path in watched(&root) {

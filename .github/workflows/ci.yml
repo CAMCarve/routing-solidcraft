@@ -793,6 +793,13 @@ jobs:
           cargo test -p xtask ui_modules --locked
       - name: Sorted lists
         run: cargo xtask lists
+      # The model cache's key names every crate the model is computed from (#43): a dependency
+      # edge added anywhere must be listed, or a design could open with the model the code before
+      # it computed. Fast: it reads manifests only, no features to compile.
+      - name: Model cache key
+        run: |
+          cargo xtask cache-key
+          cargo test -p xtask cache_key --locked
       # New UI text must reach every complete catalog; report it here, before review (#8542).
       # Catalog coverage only: the command labels need the app's command table, which this job
       # never builds (a release build of the CLI took 9-15 minutes). The `tests` job checks them
