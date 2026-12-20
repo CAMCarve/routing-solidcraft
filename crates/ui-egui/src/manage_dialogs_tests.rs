@@ -1931,3 +1931,74 @@ fn seeding_never_replaces_a_designs_own_tools() {
     assert!(routing.setup.library.is_none());
     let _ = std::fs::remove_file(&file);
 }
+
+/// A design an agent or a plugin kept to some folders starts has the remembered library's tools
+/// too: the app opens its own library, which is outside those folders (#64).
+#[test]
+fn a_new_design_of_a_caller_kept_to_some_folders_takes_the_remembered_tool_library() {
+    use solidcraft_engine::io::vfs;
+    let Some(folder) = solidcraft_engine::recovery::data_dir() else { return };
+    let _turn = TOOL_LIBRARIES.lock().unwrap_or_else(|e| e.into_inner());
+    let (name, file) = tool_library_name(&folder);
+    let inside = vfs::temp_dir().join(format!("solidcraft-seed-scope-{}", std::process::id()));
+    std::fs::create_dir_all(&inside).unwrap();
+    let mut h = Harness::new();
+    h.app.session.execute("routing.tool.add", &json!({"name": "Scoped flat", "kind": "end_mill", "diameter": 6.35})).unwrap();
+    h.app.run("routing.library.save", json!({"name": name})).unwrap();
+    h.app.run("routing.library.open", json!({"name": name})).unwrap();
+    for params in [json!({}), json!({"new_tab": true})] {
+        let scope = Some(vfs::PathScope::new([inside.clone()]));
+        let refused = vfs::scoped(scope, || {
+            h.app.run("file.new", params.clone()).unwrap();
+            h.app.session.execute("routing.library.open", &json!({"name": name})).is_err()
+        });
+        assert!(refused, "the caller itself still can't open a library outside its folders");
+        let routing = h.app.session.doc.routing.as_ref().unwrap();
+        assert_eq!(routing.tools.tools.len(), 1, "{params}");
+        assert_eq!(routing.setup.library.as_deref(), Some(name.as_str()), "{params}");
+        assert!(!h.app.session.is_dirty() && h.app.session.undo.is_empty(), "{params}");
+    }
+    let _ = std::fs::remove_dir_all(&inside);
+    let _ = std::fs::remove_file(&file);
+}
+
+/// New Design on a blank design seeded earlier takes the library remembered now, and only its
+/// tools. One whose library is gone, or with anything of the user's in it, keeps what it has (#64).
+#[test]
+fn a_blank_design_seeded_earlier_takes_the_library_opened_last() {
+    let Some(folder) = solidcraft_engine::recovery::data_dir() else { return };
+    let _turn = TOOL_LIBRARIES.lock().unwrap_or_else(|e| e.into_inner());
+    let (first, first_file) = tool_library_name(&folder);
+    let (second, second_file) = tool_library_name(&folder);
+    let mut g = Harness::new();
+    for (library, tool) in [(&first, "First flat"), (&second, "Second flat")] {
+        g.app.session = Default::default();
+        g.app.session.execute("routing.tool.add", &json!({"name": tool, "kind": "end_mill", "diameter": 6.35})).unwrap();
+        g.app.run("routing.library.save", json!({"name": library})).unwrap();
+    }
+    let held = |h: &Harness| {
+        let routing = h.app.session.doc.routing.as_ref().unwrap();
+        (routing.setup.library.clone().unwrap(), routing.tools.tools.iter().map(|t| t.name.clone()).collect::<Vec<_>>())
+    };
+    let with_first = (first.clone(), vec!["First flat".to_string()]);
+    let with_second = (second.clone(), vec!["Second flat".to_string()]);
+    let mut h = Harness::new();
+    h.app.preferences.routing_library_last = first.clone();
+    crate::documents::new_design(&mut h.app);
+    assert_eq!(held(&h), with_first);
+    h.app.preferences.routing_library_last = "Remembered test that is gone".into();
+    crate::documents::new_design(&mut h.app);
+    assert_eq!(held(&h), with_first, "a library that is gone changes nothing");
+    assert!(!h.app.session.is_dirty() && h.app.session.undo.is_empty());
+    h.app.preferences.routing_library_last = second.clone();
+    crate::documents::new_design(&mut h.app);
+    assert_eq!(held(&h), with_second, "the first library's tools are gone with it");
+    assert!(!h.app.session.is_dirty() && h.app.session.undo.is_empty());
+    // A tool of the user's own in it: it is theirs now.
+    h.app.session.execute("routing.tool.add", &json!({"name": "Own flat", "kind": "end_mill", "diameter": 4.0})).unwrap();
+    h.app.preferences.routing_library_last = first.clone();
+    crate::prefs::apply_new_design(&mut h.app);
+    assert_eq!(held(&h), (second.clone(), vec!["Second flat".to_string(), "Own flat".to_string()]));
+    let _ = std::fs::remove_file(&first_file);
+    let _ = std::fs::remove_file(&second_file);
+}
