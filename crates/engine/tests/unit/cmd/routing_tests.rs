@@ -1555,6 +1555,47 @@ fn laser_profile_toolpath_computes_through_paths() {
     assert!((ymax - 50.05).abs() < 1e-6, "{ymax}");
 }
 
+/// CAMCarve/routing#67: the laser's settings are saved in the Machine Setup, apart from the
+/// machine's own fields, and its files are written with them: full power at S255 and M3 here,
+/// in one undo step, saved with the design; `null` puts back the defaults; a full-power S out of
+/// range is refused, leaving the design as it was.
+#[test]
+fn the_machine_setup_saves_the_lasers_settings_and_its_file_uses_them() {
+    let (mut s, sketch) = routed_session();
+    run(&mut s, "routing.job_setup", json!({"thickness": 3.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1, "feed": 300.0, "power_pct": 80.0, "passes": 1}));
+    run(&mut s, "routing.toolpath.laser_profile", json!({"tool": "Diode", "sources": all_profiles(sketch), "bridges": 0}));
+    let program = |s: &mut Session| run(s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    assert_eq!(run(&mut s, "routing.machine_setup", json!({}))["laser"], Value::Null, "none saved");
+    let before = program(&mut s);
+    assert!(before.contains("M4 S0") && before.contains("S800 ") && before.contains("M17"), "the defaults:\n{before}");
+
+    let r = run(&mut s, "routing.machine_setup", json!({"laser": {"s_max": 255.0, "dynamic_power": false}}));
+    assert_eq!(r["laser"], json!({"s_max": 255.0, "dynamic_power": false, "enable_steppers": true, "air_assist_codes": false, "return_home": true}));
+    assert_eq!(r["machine"], Value::Null, "the machine's own fields are not written");
+    let after = program(&mut s);
+    assert!(after.contains("M3 S0") && after.contains("S204 ") && !after.contains("S800"), "80% of S255, M3:\n{after}");
+    let back = solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap();
+    assert_eq!(back.routing, s.doc.routing, "saved with the design");
+
+    // Written over what is held; a bad S leaves it as it was.
+    run(&mut s, "routing.machine_setup", json!({"safe_z": 8.0, "laser": {"return_home": false}}));
+    let held = s.doc.routing.as_ref().unwrap().setup.laser.unwrap();
+    assert_eq!((held.s_max, held.return_home), (255.0, false));
+    for bad in [json!({"s_max": 0.0}), json!({"s_max": 200_000.0}), json!({"power": 1})] {
+        let e = refuse(&mut s, "routing.machine_setup", json!({"laser": bad}));
+        assert!(e.contains("S must be 1 to 100000") || e.contains("unknown field"), "{e}");
+        assert_eq!(s.doc.routing.as_ref().unwrap().setup.laser, Some(held));
+    }
+
+    // One undo step each.
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(s.doc.routing.as_ref().unwrap().setup.laser.map(|l| l.return_home), Some(true));
+    run(&mut s, "routing.machine_setup", json!({"laser": null}));
+    assert_eq!(s.doc.routing.as_ref().unwrap().setup.laser, None, "null: the defaults again");
+    assert_eq!(program(&mut s), before);
+}
+
 #[test]
 fn laser_profile_refuses_a_router_tool() {
     let (mut s, sketch) = routed_session();

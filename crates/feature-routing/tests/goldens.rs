@@ -12,7 +12,7 @@
 //! golden (`laser-xtool-d1.nc`) is written by `laser_gcode`, over the toolpath `compute` makes
 //! from the same regions and parameters Carvepath's builder used.
 //!
-//! The remaining four (`mach-inch`, `masso-inch`, `linuxcnc-inch`, `marlin-inch`) are SolidCraft's
+//! The remaining five (`mach-inch`, `masso-inch`, `linuxcnc-inch`, `marlin-inch`, `laser-s255-m3`) are SolidCraft's
 //! own: the dialect × units cases the Carvepath set does not cover (it has the five dialects in
 //! millimetres and GRBL with M6 in inches). They were generated once from this same `programs()`
 //! builder, hand-checked against each controller's spellings, and committed; there is no bless
@@ -28,11 +28,24 @@ use solidcraft_feature_routing::{
 /// a square hole and a 240-point disc, cut twice with two bridges each, on the xTool D1 Pro's
 /// setup with air-assist codes. Built through `compute` (P4.3), as the app builds it.
 fn laser() -> String {
+    laser_on(&solidcraft_feature_routing::LaserSetup { air_assist_codes: true, ..solidcraft_feature_routing::LaserSetup::default() })
+}
+
+/// The same job on another laser's saved setup (#67): full power at S255, M3, no M17, no
+/// air-assist codes, and no return home. SolidCraft's own golden, generated once and hand-checked
+/// against `laser-xtool-d1.nc`: every S scaled from 1000 to 255, M3 for M4, no M17, M8 and M9 and
+/// the move home left out, and nothing else.
+fn laser_s255() -> String {
+    use solidcraft_feature_routing::LaserSetup;
+    laser_on(&LaserSetup { s_max: 255.0, dynamic_power: false, enable_steppers: false, air_assist_codes: false, return_home: false })
+}
+
+fn laser_on(setup: &solidcraft_feature_routing::LaserSetup) -> String {
     use cad_geom::ring::Ring;
     use cad_values::Vec2;
     use solidcore_toolpath::Region;
     use solidcraft_feature_routing::compute::{Geometry, compute};
-    use solidcraft_feature_routing::{Kind, LaserParams, LaserSetup, laser_gcode};
+    use solidcraft_feature_routing::{Kind, LaserParams, laser_gcode};
     let v = |x: f64, y: f64| Vec2::new(x, y);
     let square = |x: f64, y: f64, w: f64, h: f64| Ring::new(vec![v(x, y), v(x + w, y), v(x + w, y + h), v(x, y + h)]);
     // The disc, as Carvepath's golden test built it (std trig, the same scoped allow as `job`).
@@ -60,7 +73,7 @@ fn laser() -> String {
     };
     let kind = Kind::LaserProfile(LaserParams { tool, bridges: 2, bridge_length: 0.6, ..LaserParams::default() });
     let ops = compute(&kind, "Laser Profile 1", &Geometry::Regions(&regions)).unwrap();
-    laser_gcode(&ops, "Golden laser job", &LaserSetup { air_assist_codes: true, ..LaserSetup::default() }, &[]).unwrap()
+    laser_gcode(&ops, "Golden laser job", setup, &[]).unwrap()
 }
 
 fn cut(pts: impl IntoIterator<Item = cad_values::Vec3>) -> Vec<Move> {
@@ -216,6 +229,7 @@ fn programs() -> Vec<(&'static str, String)> {
         ("marlin", dialect(Dialect::Marlin)),
         ("dwell-s", job_gcode_post(&ops, "Golden job", &Post { syntax: s_dwell, ..post(MachineSetup::default(), ZZero::Surface) }, None).unwrap()),
         ("laser-xtool-d1", laser()),
+        ("laser-s255-m3", laser_s255()),
         ("mach-inch", dialect_inch(Dialect::Mach)),
         ("masso-inch", dialect_inch(Dialect::Masso)),
         ("linuxcnc-inch", dialect_inch(Dialect::LinuxCnc)),
