@@ -56,3 +56,63 @@ pub fn run(root: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::run;
+    use std::fs;
+    use std::path::PathBuf;
+
+    /// A stand-in workspace under the system's temporary folder: `doc`, built with `geom` or not,
+    /// and the list as given. Each test takes its own folder, removed once the check is read; the
+    /// process's own id keeps two concurrent test runs from sharing folders.
+    fn workspace(name: &str, list: &str, geom: bool) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("xtask-cache-key-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root); // A failed run's leftovers, cleaned before the check.
+        fs::create_dir_all(root.join("crates").join("io")).unwrap();
+        fs::create_dir_all(root.join("crates").join("doc")).unwrap();
+        fs::write(root.join("Cargo.toml"), "[workspace]\nsolidcraft-doc = { path = \"crates/doc\" }\nsolidcraft-geom = { path = \"crates/geom\" }\n")
+            .unwrap();
+        fs::write(root.join("crates").join("io").join("evaluation-crates.txt"), list).unwrap();
+        let deps = if geom { "solidcraft-geom = { path = \"../geom\" }\n" } else { "" };
+        fs::write(root.join("crates").join("doc").join("Cargo.toml"), format!("[package]\nname = \"solidcraft-doc\"\n\n[dependencies]\n{deps}"))
+            .unwrap();
+        if geom {
+            fs::create_dir_all(root.join("crates").join("geom")).unwrap();
+            fs::write(root.join("crates").join("geom").join("Cargo.toml"), "[package]\nname = \"solidcraft-geom\"\n").unwrap();
+        }
+        root
+    }
+
+    /// The list matching the workspace passes: comment lines and a blank one aside, `doc` and the
+    /// crate it is built with, and nothing else.
+    #[test]
+    fn the_list_matching_the_workspace_passes() {
+        let root = workspace("passes", "# why each crate is here\n\ndoc\ngeom\n", true);
+        run(&root).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A dependency edge the list does not name: the error says which crate to add, and to which
+    /// file — the walk reaches `geom` through doc's manifest, and the list holds neither.
+    #[test]
+    fn a_crate_the_walk_reaches_but_the_list_omits_is_refused() {
+        let root = workspace("missing", "doc\n", true);
+        assert_eq!(run(&root).unwrap_err(), "crates/geom computes models: add it to crates/io/evaluation-crates.txt");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A listed crate nothing is built from, and the same line twice: both leave the counts
+    /// disagreeing, and the error names both sets.
+    #[test]
+    fn a_crate_listed_with_nothing_to_reach_it_or_twice_is_refused() {
+        let root = workspace("extra", "doc\ngeom\nviewport\n", true);
+        let why = run(&root).unwrap_err();
+        assert!(why.contains("a listed crate nothing is built from has to go"), "{why}");
+        fs::remove_dir_all(&root).unwrap();
+        let root = workspace("twice", "doc\ndoc\ngeom\n", true);
+        let why = run(&root).unwrap_err();
+        assert!(why.contains("compute models"), "{why}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+}
