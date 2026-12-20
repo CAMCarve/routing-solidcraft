@@ -133,6 +133,11 @@ macro_rules! unpaged_preferences {
             /// in any design and across restarts, so a name is typed once. Set by the window; no
             /// Preferences page shows or resets it. Empty until a row is added with one.
             revision_drawn_last: String = String::new();
+            /// The tool library the Tools panel opened last into a design (`routing.library.open`,
+            /// `.new` or `.import`): every new design is seeded with it, as the personal materials
+            /// are, until a different one is opened. Empty: none remembered, a new design has no
+            /// library. Set by those commands; no Preferences page shows or resets it.
+            routing_library_last: String = String::new();
             /// Save as mesh: the last format (`stl` or `3mf`). Older versions also kept a "send to slicer"
             /// choice here (`save_mesh_send`, `save_mesh_slicer`); a settings file that still has them loads,
             /// and they are ignored.
