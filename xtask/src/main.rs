@@ -10,6 +10,7 @@ mod app_geometry;
 mod app_icons;
 mod assets;
 mod book;
+mod cache_key;
 mod ci;
 mod document_icons;
 mod drawing_corpus;
@@ -209,6 +210,10 @@ commands:
   lists [--fix]   check that files many changes add to are sorted one item per line (the
                   message catalogs in assets/locales, tests/KNOWN_FAILING_TESTS); --fix sorts
                   the catalogs
+  cache-key       check that the model cache's key names every crate the model is computed from:
+                  every workspace crate `doc` is built from, except the display ones, is in
+                  crates/io/evaluation-crates.txt, and the list has none else (the file
+                  crates/io/build.rs keys; xtask/src/cache_key.rs walks the manifests)
   skills          check that AGENTS.md, skills/ and .agents/skills/ cite files, `cargo xtask` commands and skills
                   that exist, that the router table lists exactly the skills there are, and that
                   AGENTS.md and new skills stay short
@@ -348,6 +353,7 @@ fn main() -> ExitCode {
             _ => Err("usage: cargo xtask fmt [--check]".into()),
         },
         Some("lists") => lists::run(&root(), rest.contains(&"--fix")),
+        Some("cache-key") => cache_key::run(&root()),
         Some("test") => {
             let (cargo_args, test_args) = rest.iter().position(|a| *a == "--").map_or((&rest[..], &[][..]), |i| (&rest[..i], &rest[i + 1..]));
             test::run(cargo_args, test_args, vec![test::doc_tests(cargo_args, test_args)])
