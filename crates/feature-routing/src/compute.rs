@@ -274,10 +274,12 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
             }
             CurvePoint::check_all(&p.start_points)?;
             CurvePoint::check_all(&p.tab_points)?;
+            set_passes_within(p.passes, p.pass_count, &p.pass_depths)?;
         }
         Kind::Pocket(p) => {
             p.tool.validate("pocket")?;
             spec_pocket(p).validate().map_err(|e| RoutingError(e.to_string()))?;
+            set_passes_within(p.passes, p.pass_count, &p.pass_depths)?;
             bounded(p.depth, p.tool.pass_depth, p.ramp_angle_deg, p.allowance)?;
             distances(&[("start_depth", p.start_depth), ("ramp_distance", p.ramp_distance)])?;
             more_tools_within(&p.more_tools)?;
@@ -725,6 +727,16 @@ fn not_negative(sizes: &[(&str, f64)]) -> Result<(), RoutingError> {
     Ok(())
 }
 
+/// Passes set by a count or a list within [`MAX_PASSES`] (CAMCarve/routing#71); the maths checks
+/// the rest. A choice that does not read them leaves them unchecked.
+fn set_passes_within(by: crate::ops::PassesBy, count: u32, each: &[f64]) -> Result<(), RoutingError> {
+    match by {
+        crate::ops::PassesBy::Count => passes_within(count as usize, "passes", "ask for fewer"),
+        crate::ops::PassesBy::Each => passes_within(each.len(), "pass depths", "list fewer"),
+        _ => Ok(()),
+    }
+}
+
 /// A pass (or peck) count within [`MAX_PASSES`].
 fn passes_within(passes: usize, what: &str, way_out: &str) -> Result<(), RoutingError> {
     if passes > MAX_PASSES {
@@ -1116,6 +1128,7 @@ fn spec_profile(p: &ProfileParams, starts: &[Option<Vec2>], tabs: &[Option<Vec2>
         tab_length: p.tab_length,
         tab_thickness: p.tab_thickness,
         final_pass: p.final_pass,
+        passes: p.passes.spec(p.pass_count, p.last_pass, &p.pass_depths),
         step: p.step,
     }
 }
@@ -1151,6 +1164,7 @@ fn spec_pocket(p: &PocketParams) -> PocketSpec {
         allowance: p.allowance,
         ramp_angle_deg: p.ramp_angle_deg,
         final_pass: p.final_pass,
+        passes: p.passes.spec(p.pass_count, p.last_pass, &p.pass_depths),
         step: p.step,
         edge_pass: edge_spec(p.edge_pass),
         ramp_distance: p.ramp_distance,

@@ -156,7 +156,8 @@ pub static COMMANDS: &[CommandSpec] = &[
              (climb|conventional), allowance? (mm, negative cuts into the part), ramp_angle_deg? (degrees; 0: plunge), tabs? \
              (count >= 0), tab_spacing? (mm >= 0), tab_shape? (flat|ramped), tab_avoid_corners?, tab_length? (mm > 0), \
              tab_thickness? (mm > 0), tab_points? (tabs placed by hand, as routing.toolpath.places gives them; they take the \
-             place of the counted ones), final_pass? (mm >= 0), final_pass_reversed?, step? (mm > 0), start_depth? (mm >= 0: the cut \
+             place of the counted ones), final_pass? (mm >= 0), final_pass_reversed?, passes? (tool|count|last|each: equal passes by the tool, pass_count? equal ones, the tool's then a last_pass? mm thick, or \
+             the depths pass_depths? [mm] lists), step? (mm > 0), start_depth? (mm >= 0: the cut \
              starts this far down), order? (as_selected|optimized|left_to_right|bottom_to_top|grid; a shape inside another is \
              always cut first), start_at? (outline|nearest|bottom_left|bottom|bottom_right|left|right|top_left|top|top_right|\
              picked), start_points? (for picked, as tab_points), lead? (none|straight|arc), lead_length? (mm), lead_angle_deg?, \
@@ -187,7 +188,8 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params(
             "a pocket toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); the same create/update \
              shape, the pocket's kind fields: depth? (mm > 0), style? (offset|raster), direction? (climb|conventional; a \
-             raster's lines run both ways, its lap of the edge this way), raster_angle_deg? (degrees), allowance? (mm), ramp_angle_deg? (degrees; 0: plunge), final_pass? (mm >= 0), step? (mm > 0), \
+             raster's lines run both ways, its lap of the edge this way), raster_angle_deg? (degrees), allowance? (mm), ramp_angle_deg? (degrees; 0: plunge), final_pass? (mm >= 0), passes? (tool|count|last|each: equal passes by the tool, pass_count? equal ones, the tool's then a last_pass? mm thick, or \
+             the depths pass_depths? [mm] lists), step? (mm > 0), \
              start_depth? (mm >= 0), more_tools? ([design tools]: smaller ones that clear, in turn, what the tool before could not \
              reach), edge_pass? (first|last|none: a raster's lap of the edge), ramp_distance? (mm; 0: by ramp_angle_deg), order? \
              (as routing.toolpath.profile's)",

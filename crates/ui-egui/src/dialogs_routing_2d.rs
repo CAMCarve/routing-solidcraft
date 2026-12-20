@@ -72,6 +72,9 @@ pub(crate) enum Input {
     /// The face of the material the toolpath cuts: 1, or 2 on a double-sided job.
     Side,
     Toggle,
+    /// Lengths, typed in the job's units and separated by `;` or `,` (a Profile's or a Pocket's
+    /// pass depths, #71).
+    Lengths,
 }
 
 /// When a row is shown: always, only on a double-sided job, only with another row's value, or —
@@ -265,6 +268,17 @@ pub(crate) const EDGE_PASSES: &[(&str, &str)] =
     &[("first", "routing.2d.edge_first"), ("last", "routing.2d.edge_last"), ("none", "routing.2d.edge_none")];
 
 pub(crate) const START_DEPTH_ROW: Row = row("start_depth", "routing.2d.start_depth", Input::Length(0.0, 500.0));
+/// How a Profile's or a Pocket's depth is split into passes, and each choice's own value (#71).
+const PASSES: &[(&str, &str)] = &[
+    ("tool", "routing.2d.passes_tool"),
+    ("count", "routing.2d.passes_count"),
+    ("last", "routing.2d.passes_last"),
+    ("each", "routing.2d.passes_each"),
+];
+const PASSES_ROW: Row = row("passes", "routing.2d.passes", Input::Choice(PASSES));
+const PASS_COUNT_ROW: Row = Row { shown: Shown::WhenIs("passes", "count"), ..row("pass_count", "routing.2d.pass_count", Input::Count(1, 1000)) };
+const LAST_PASS_ROW: Row = Row { shown: Shown::WhenIs("passes", "last"), ..row("last_pass", "routing.2d.last_pass", Input::Length(0.0, 500.0)) };
+const PASS_DEPTHS_ROW: Row = Row { shown: Shown::WhenIs("passes", "each"), ..row("pass_depths", "routing.2d.pass_depths", Input::Lengths) };
 pub(crate) const ORDER_ROW: Row = row("order", "routing.2d.order", Input::Choice(ORDERS));
 pub(crate) const RAMP_DISTANCE_ROW: Row =
     Row { help: Some("routing.2d.ramp_distance_help"), ..row("ramp_distance", "routing.2d.ramp_distance", Input::Length(0.0, 1000.0)) };
@@ -298,6 +312,10 @@ const PROFILE_SECTIONS: &[Section] = &[
         row("allowance", "routing.2d.allowance", Input::Signed(-100.0, 100.0)),
         row("final_pass", "routing.2d.final_pass", Input::Length(0.0, 50.0)),
         Row { shown: Shown::WhenAbove("final_pass"), ..row("final_pass_reversed", "routing.2d.final_pass_reversed", Input::Toggle) },
+        PASSES_ROW,
+        PASS_COUNT_ROW,
+        LAST_PASS_ROW,
+        PASS_DEPTHS_ROW,
         ORDER_ROW,
     ]),
     section(
@@ -351,6 +369,10 @@ const POCKET_SECTIONS: &[Section] = &[
         Row { shown: Shown::WhenIs("style", "raster"), ..row("raster_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 360.0)) },
         Row { shown: Shown::WhenIs("style", "raster"), ..row("edge_pass", "routing.2d.edge_pass", Input::Choice(EDGE_PASSES)) },
         row("allowance", "routing.2d.allowance", Input::Signed(-100.0, 100.0)),
+        PASSES_ROW,
+        PASS_COUNT_ROW,
+        LAST_PASS_ROW,
+        PASS_DEPTHS_ROW,
         ORDER_ROW,
     ]),
     entry(&[
@@ -623,6 +645,9 @@ pub(crate) enum Slot {
     Count(u32),
     Choice(usize),
     Toggle(bool),
+    /// Lengths, mm, as the design holds them, and the text the field shows: none until it is
+    /// first drawn, which writes them in the job's units. OK reads the text when there is one.
+    Lengths(Vec<f64>, Option<String>),
 }
 
 /// The form: which kind, whether editing, the name, the tool's place in the picker, a slot for
@@ -838,6 +863,12 @@ impl RoutingToolpath {
             {
                 return Err(tr!("routing.2d.not_a_number", field = tr(r.label)));
             }
+            if let Slot::Lengths(_, Some(text)) = s {
+                let units = app.session.doc.routing.as_ref().map_or_default(|r| r.setup.job.as_ref().map_or_default(|j| j.units));
+                let typed = typed_lengths(text, units).ok_or_else(|| tr!("routing.2d.not_lengths", field = tr(r.label)))?;
+                insert_at(&mut p, r.key, json!(typed));
+                continue;
+            }
             // A choice the toolpath was made without, left at what the form shows for none.
             if self.unset.contains(&r.key) && *s == Slot::Choice(0) {
                 continue;
@@ -948,6 +979,9 @@ fn slot(r: &Row, value: Option<&Value>) -> Slot {
         }
         Input::Count(..) => Slot::Count(value.and_then(Value::as_u64).unwrap_or(0) as u32),
         Input::Toggle => Slot::Toggle(value.and_then(Value::as_bool).unwrap_or(false)),
+        Input::Lengths => {
+            Slot::Lengths(value.and_then(Value::as_array).map_or_else(Vec::new, |a| a.iter().filter_map(Value::as_f64).collect()), None)
+        }
         Input::Choice(options) => Slot::Choice(options.iter().position(|(v, _)| value.and_then(Value::as_str) == Some(v)).unwrap_or(0)),
         Input::Side => Slot::Choice(match value.and_then(Value::as_u64) {
             Some(2) => 1,
@@ -964,7 +998,28 @@ fn slot_value(r: &Row, s: &Slot) -> Value {
         (_, Slot::Number(v)) => json!(v),
         (_, Slot::Count(n)) => json!(n),
         (_, Slot::Toggle(b)) => Value::Bool(*b),
+        (_, Slot::Lengths(mm, _)) => json!(mm),
         (_, Slot::Choice(_)) => Value::Null,
+    }
+}
+
+/// Lengths as the field shows them: in the job's units, separated by `; `.
+fn lengths_text(mm: &[f64], units: solidcraft_engine::feature_routing::JobUnits) -> String {
+    let per_mm = units_per_mm(units);
+    mm.iter().map(|v| number(v * per_mm)).collect::<Vec<_>>().join("; ")
+}
+
+/// The lengths typed into a field, mm: each item, between `;` or `,`, a length in the job's units
+/// (or with its own unit, or a fraction). None when an item is not a length.
+fn typed_lengths(text: &str, units: solidcraft_engine::feature_routing::JobUnits) -> Option<Vec<f64>> {
+    text.split([';', ',']).map(str::trim).filter(|t| !t.is_empty()).map(|t| crate::prefs::parse_length_mm(t, units_per_mm(units))).collect()
+}
+
+/// How many of the job's units make a millimetre.
+fn units_per_mm(units: solidcraft_engine::feature_routing::JobUnits) -> f64 {
+    match units {
+        solidcraft_engine::feature_routing::JobUnits::Mm => 1.0,
+        solidcraft_engine::feature_routing::JobUnits::In => 1.0 / 25.4,
     }
 }
 
@@ -1308,6 +1363,10 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
             (Input::Count(a, b), Slot::Count(n)) => Field::numeric(r.key, Numeric::Unsigned(label, n, a..=b, 1.0, "")),
             (Input::Ratio(a, b), Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, a..=b, 0.05, "")),
             (Input::Toggle, Slot::Toggle(b)) => Field::toggle(r.key, label, b),
+            (Input::Lengths, Slot::Lengths(mm, text)) => {
+                let text = text.get_or_insert_with(|| lengths_text(mm, units));
+                Field::text(r.key, label, text, tr("routing.2d.pass_depths_hint"))
+            }
             (Input::Choice(_), Slot::Choice(c)) => Field::choice(r.key, label, c, choices),
             (Input::Side, Slot::Choice(c)) => Field::choice(r.key, label, c, choices),
             _ => continue,
@@ -1837,6 +1896,41 @@ mod tests {
         inputs[0].items = vec![Sel::Profile { sketch: second, index: 0 }];
         let cmds = commands(&h.app, &s, &inputs).unwrap();
         assert_eq!(cmds[0].1["sources"][0]["sketch"], json!(second), "a changed pick sends the picks");
+    }
+
+    /// A Profile's passes (#71): the count, the last pass and the depths show only for their own
+    /// choice, and the depths are typed in the job's units, fractions too, and sent in mm. Text
+    /// that is not lengths is refused by name.
+    #[test]
+    fn the_pass_depths_are_typed_in_the_jobs_units() {
+        let (mut h, sketch) = routed();
+        h.app.session.execute("routing.job_setup", &json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "units": "in"})).unwrap();
+        h.app.start(PROFILE);
+        h.frames(3);
+        assert!(handle_at("dialog:routing_2d:passes").is_some(), "the choice is drawn");
+        assert!(handle_at("dialog:routing_2d:pass_depths").is_none(), "by the tool, no depths are asked for");
+        set(&mut h, "passes", Slot::Choice(3));
+        h.frames(2);
+        assert!(handle_at("dialog:routing_2d:pass_depths").is_some(), "each pass's depth is asked for");
+        assert!(handle_at("dialog:routing_2d:pass_count").is_none());
+        set(&mut h, "pass_depths", Slot::Lengths(Vec::new(), Some("1/16; 1/8, 0.2".into())));
+        h.app.dialog.as_mut().unwrap().inputs[0].items.push(Sel::Profile { sketch, index: 0 });
+        let params = form(&h).params(&h.app).unwrap();
+        let sent: Vec<f64> = params["pass_depths"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect();
+        let want = [1.5875, 3.175, 5.08];
+        assert!(sent.len() == 3 && sent.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-9), "{sent:?}");
+        assert_eq!(params["passes"], json!("each"));
+        set(&mut h, "pass_depths", Slot::Lengths(Vec::new(), Some("2; deep".into())));
+        let e = form(&h).params(&h.app).unwrap_err();
+        assert!(e.contains(&tr("routing.2d.pass_depths")), "{e}");
+        // Held depths show in the job's units when the form opens on them.
+        set(&mut h, "pass_depths", Slot::Lengths(vec![2.54, 6.35], None));
+        h.frames(2);
+        assert!(
+            matches!(form(&h).slot_at("pass_depths"), Some(Slot::Lengths(_, Some(t))) if t == "0.1; 0.25"),
+            "{:?}",
+            form(&h).slot_at("pass_depths")
+        );
     }
 
     /// An inch job shows the lengths in inches (6 mm as 0.2362 in, the kit's fourth digit for

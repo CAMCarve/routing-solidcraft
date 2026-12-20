@@ -1460,6 +1460,62 @@ fn extents(op: &Value) -> (f64, f64, f64, f64, f64, f64) {
     (all[0], hi[0], all[1], hi[1], all[2], hi[2])
 }
 
+/// The depth of each pass of an operation that plunges (ramp angle 0): one z a pass.
+fn pass_levels(op: &Value) -> Vec<f64> {
+    op["passes"].as_array().unwrap().iter().map(|pass| pass["moves"][0]["to"][2].as_f64().unwrap()).collect()
+}
+
+/// CAMCarve/routing#71: a Profile's and a Pocket's passes are set by the tool (3 mm a pass), a
+/// count, a thin last pass or each pass's depth; what can't cut the depth is refused, and a
+/// toolpath that leaves them as they were is up to date still.
+#[test]
+fn a_profile_or_pocket_cuts_the_passes_it_sets() {
+    let (mut s, sketch) = routed_session();
+    for (cmd, extra) in [("routing.toolpath.profile", json!({})), ("routing.toolpath.pocket", json!({"style": "raster", "edge_pass": "none"}))] {
+        let mut p = json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0, "ramp_angle_deg": 0.0});
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let id = run(&mut s, cmd, p)["toolpath"]["id"].clone();
+        let levels = |s: &mut Session, set: Value| {
+            let mut set = set;
+            set["id"] = id.clone();
+            run(s, cmd, set);
+            let mut seen: Vec<f64> = Vec::new();
+            for op in run(s, "routing.toolpath.paths", json!({"toolpath": id}))["ops"].as_array().unwrap() {
+                for z in pass_levels(op) {
+                    if seen.last().is_none_or(|last| (last - z).abs() > 1e-9) {
+                        seen.push(z);
+                    }
+                }
+            }
+            seen
+        };
+        assert_eq!(levels(&mut s, json!({})), [-3.0, -6.0], "{cmd}: by the tool");
+        assert_eq!(levels(&mut s, json!({"passes": "count", "pass_count": 4})), [-1.5, -3.0, -4.5, -6.0], "{cmd}: four");
+        assert_eq!(levels(&mut s, json!({"passes": "last", "last_pass": 0.5})), [-2.75, -5.5, -6.0], "{cmd}: thin last");
+        assert_eq!(levels(&mut s, json!({"passes": "each", "pass_depths": [1.0, 5.0]})), [-1.0, -5.0, -6.0], "{cmd}: each");
+        for (bad, why) in [
+            (json!({"passes": "count", "pass_count": 0}), "pass_count"),
+            (json!({"passes": "last", "last_pass": 6.0}), "the last pass must be"),
+            (json!({"passes": "each", "pass_depths": []}), "list the depth"),
+            (json!({"passes": "each", "pass_depths": [3.0, 2.0]}), "each deeper"),
+            (json!({"passes": "each", "pass_depths": [2.0, 7.0]}), "deeper than the cut"),
+        ] {
+            let mut bad = bad;
+            bad["id"] = id.clone();
+            let e = refuse(&mut s, cmd, bad);
+            assert!(e.contains(why), "{cmd}: {e}");
+        }
+        // Back to the tool's passes: the count, the last pass and the depths left in it cut
+        // nothing, so its fingerprint is the one it had before passes could be set.
+        run(&mut s, cmd, json!({"id": id, "passes": "tool"}));
+        run(&mut s, "routing.toolpath.regenerate", json!({"toolpath": id, "wait": true}));
+        let tp = run(&mut s, "routing.list", json!({}))["toolpaths"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap().clone();
+        let kind = &tp["kind"];
+        assert_eq!((kind["passes"].as_str(), kind["pass_count"].as_u64()), (Some("tool"), Some(4)), "{cmd}: the values are kept");
+        assert_eq!(tp["state"], "up_to_date");
+    }
+}
+
 #[test]
 fn profile_toolpath_measures_the_cut_through_paths() {
     let (mut s, sketch) = routed_session();

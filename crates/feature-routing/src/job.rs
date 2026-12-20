@@ -38,7 +38,7 @@ use crate::fingerprint::Fingerprint;
 use crate::image::{ImagePlace, PhotoParams};
 use crate::laser::LaserParams;
 use crate::ops::{
-    ChamferParams, DrillParams, EngraveParams, FluteParams, InlayParams, PocketParams, PrismParams, ProfileParams, StartAt, ThreadParams,
+    ChamferParams, DrillParams, EngraveParams, FluteParams, InlayParams, PassesBy, PocketParams, PrismParams, ProfileParams, StartAt, ThreadParams,
     VCarveParams,
 };
 use crate::relief::{Boundary, FinishParams, ReliefSource, RoughParams};
@@ -134,6 +134,11 @@ const LATER_SETTINGS: &[(&str, &str, Before)] = &[
     ("", "order", Before::Null),
     ("", "more_tools", Before::Empty),
     ("", "edge_pass", Before::Word("last")),
+    // A Profile's or Pocket's passes (#71).
+    ("", "passes", Before::Word("tool")),
+    ("", "pass_count", Before::Number(2.0)),
+    ("", "last_pass", Before::Number(0.5)),
+    ("", "pass_depths", Before::Empty),
     // V-carve and inlay.
     ("params", "more_clear_tools", Before::Empty),
     ("params", "clear_style", Before::Word("offset")),
@@ -317,6 +322,22 @@ impl Kind {
             Kind::Finishing3d(_) => &[("", "pattern", Before::Word("raster")), ("", "raster_angle_deg", Before::Number(0.0))],
             _ => &[],
         };
+        // The values of the passes' other choices cut nothing: changing one leaves the toolpath
+        // as it was (#71).
+        let unread: &[&str] = match self {
+            Kind::Profile(ProfileParams { passes, .. }) | Kind::Pocket(PocketParams { passes, .. }) => match passes {
+                PassesBy::Tool => &["pass_count", "last_pass", "pass_depths"],
+                PassesBy::Count => &["last_pass", "pass_depths"],
+                PassesBy::Last => &["pass_count", "pass_depths"],
+                PassesBy::Each => &["pass_count", "last_pass"],
+            },
+            _ => &[],
+        };
+        if let Some(fields) = all.as_object_mut() {
+            for key in unread {
+                fields.remove(*key);
+            }
+        }
         for (holder, key, before) in LATER_SETTINGS.iter().chain(own) {
             let at = if holder.is_empty() { Some(&mut all) } else { all.get_mut(*holder) };
             if let Some(fields) = at.and_then(serde_json::Value::as_object_mut)
@@ -725,6 +746,25 @@ mod tests {
             assert_eq!(serde_json::from_value::<Kind>(v).unwrap(), kind);
         }
         assert_eq!(seen, include_str!("testdata/kinds_before.txt"));
+    }
+
+    /// A pass setting's values that the chosen way of setting passes does not read cut nothing:
+    /// changing them leaves a toolpath's inputs as they were (#71). The value it reads does not.
+    #[test]
+    fn the_pass_values_a_choice_does_not_read_are_no_inputs() {
+        let profile = |p: ProfileParams| Kind::Profile(p).inputs().unwrap();
+        let pocket = |p: PocketParams| Kind::Pocket(p).inputs().unwrap();
+        let others = ProfileParams { pass_count: 7, last_pass: 1.0, pass_depths: vec![1.0], ..Default::default() };
+        assert_eq!(profile(others.clone()), profile(Default::default()), "by the tool, none is read");
+        let count = |n| ProfileParams { passes: PassesBy::Count, pass_count: n, ..Default::default() };
+        assert_eq!(profile(ProfileParams { last_pass: 2.0, ..count(3) }), profile(count(3)));
+        assert_ne!(profile(count(4)), profile(count(3)), "the count is read");
+        let last = |t| PocketParams { passes: PassesBy::Last, last_pass: t, ..Default::default() };
+        assert_eq!(pocket(PocketParams { pass_count: 9, ..last(0.4) }), pocket(last(0.4)));
+        assert_ne!(pocket(last(0.3)), pocket(last(0.4)), "the last pass is read");
+        let each = |d: Vec<f64>| PocketParams { passes: PassesBy::Each, pass_depths: d, ..Default::default() };
+        assert_eq!(pocket(PocketParams { last_pass: 0.9, ..each(vec![1.0]) }), pocket(each(vec![1.0])));
+        assert_ne!(pocket(each(vec![1.0])), pocket(each(vec![2.0])), "the depths are read");
     }
 
     /// A toolpath with a final pass, last computed before a narrow place was cut level by level,
