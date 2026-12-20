@@ -232,11 +232,13 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
     toolbar(ui, d, &gate, &mut action);
     let rows_top = ui.cursor().top();
     // The summary strip (a row of chips, so a button's height) and its separator keep their room
-    // below the scroll; the refusal its own room below the strip, as the BOM panel keeps its
-    // editor's.
+    // below the scroll; the refusal its own room below the strip, its real height however many
+    // lines it wraps to at the panel's width (CAMCarve/routing#46). It takes half the panel at most,
+    // so a very long one can't squeeze the rows out, and scrolls in that.
     let strip = SEPARATOR + ui.spacing().interact_size.y.max(t.control_height - t.space_4) + gap * 3.0;
-    let refused = if d.error.is_some() { SEPARATOR + ui.text_style_height(&egui::TextStyle::Body) + gap * 2.0 } else { 0.0 };
     let available = ui.available_height().max(1.0);
+    let says = d.error.as_ref().map_or(0.0, |e| SEPARATOR + crate::routing_shared::wrapped_height(ui, e) + gap * 3.0);
+    let refused = says.min(available * 0.5);
     let mut events = RowEvents::default();
     let scroll = egui::ScrollArea::vertical()
         .id_salt("routing-toolpaths")
@@ -253,7 +255,10 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
     }
     if let Some(e) = &d.error {
         ui.separator();
-        ui.label(egui::RichText::new(e).color(t.error));
+        egui::ScrollArea::vertical().id_salt("routing-toolpaths-says").min_scrolled_height(0.0).show(ui, |ui| {
+            let r = ui.label(egui::RichText::new(e).color(t.error));
+            solidcraft_ui_registry::publish_target("routing-panel:error", r.rect);
+        });
         natural += refused;
     }
     // The row's own events: the pick, the Edit form, the row menu, the eye and the drag.
@@ -940,6 +945,38 @@ mod tests {
             let panel = crate::panel_runtime::egui_rect(section.outer);
             let chip = solidcraft_ui_registry::rect_of("routing-panel:chip:machine").unwrap();
             assert!(chip.bottom() <= panel.bottom(), "{count} toolpaths: the strip ends at {}, the panel at {}", chip.bottom(), panel.bottom());
+        }
+    }
+
+    /// A refusal under the rows is whole however many lines it wraps to, with more toolpaths than
+    /// fit, and the strip above it too: its room was one line's, and the panel's edge cut the rest
+    /// (CAMCarve/routing#46). One too long for the panel leaves the rows half of it.
+    #[test]
+    fn a_wrapped_refusal_is_whole_with_more_toolpaths_than_fit() {
+        let (mut h, sketch) = routed();
+        for i in 0..20 {
+            make_profile(&mut h, sketch, &format!("Cut {i}"), 3.0);
+        }
+        open_panel(&mut h);
+        let line = "Cut 3 can't be cut: the sketch it follows was deleted, so pick what it cuts again in its form, then regenerate it";
+        for times in [1, 2, 40] {
+            let text = vec![line; times].join(". ");
+            let mut d = h.app.routing_panel.take().expect("the panel is open");
+            super::refuse(&mut d, &h.app, &text);
+            h.app.routing_panel = Some(d);
+            h.frames(4);
+            let frame = h.app.universal_panel_frame().unwrap();
+            let section = frame.layout.sections.iter().find(|s| s.instance.0 == "toolpaths").unwrap();
+            let panel = crate::panel_runtime::egui_rect(section.outer);
+            let chip = solidcraft_ui_registry::rect_of("routing-panel:chip:machine").unwrap();
+            assert!(chip.bottom() <= panel.bottom(), "{times}: the strip ends at {}, the panel at {}", chip.bottom(), panel.bottom());
+            let error = solidcraft_ui_registry::rect_of("routing-panel:error").expect("the refusal's line is published");
+            if times < 40 {
+                assert!(error.height() > 20.0, "{times}: it wraps: {}", error.height());
+                assert!(error.bottom() <= panel.bottom(), "{times}: it ends at {}, the panel at {}", error.bottom(), panel.bottom());
+            } else {
+                assert!(error.top() > panel.center().y - 60.0, "the rows keep their half: it starts at {}, {panel:?}", error.top());
+            }
         }
     }
 

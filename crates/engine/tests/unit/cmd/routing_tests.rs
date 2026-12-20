@@ -3691,6 +3691,33 @@ fn the_3d_toolpaths_cut_the_bodys_exact_shape() {
     assert!(in_pocket >= -6.0 + 0.3 - 0.05, "the allowance stays over the pocket's floor: {in_pocket}");
 }
 
+/// A sphere's top point has no normal of its own, and its height is all a 3D toolpath needs
+/// there: the ball's tip rides the sphere, as far from its centre as the two radii make it (#62).
+#[test]
+fn a_3d_toolpath_cuts_a_body_with_a_round_top() {
+    let mut s = crate::session();
+    run(&mut s, "solid.sphere", json!({"center": [110, 85, -12], "radius": 18, "body_name": "Ball top"}));
+    run(&mut s, "routing.tool.add", json!({"name": "Flat", "kind": "end_mill", "diameter": 6.0, "pass_depth": 2.0, "stepover": 0.4}));
+    run(&mut s, "routing.tool.add", json!({"name": "Ball", "kind": "ball_nose", "diameter": 6.0, "pass_depth": 10.0, "stepover": 0.1}));
+    let top = json!([{"type": "body", "name": "Ball top"}]);
+    let op = computed_op(&mut s, "routing.toolpath.finishing_3d", json!({"tool": "Ball", "sources": top}));
+    let (_, _, _, _, _, hi) = extents(&op);
+    assert!(hi.abs() < 0.02, "the sphere's top is the material top: {hi}");
+    let mut seen = 0;
+    for p in cut_points(&op) {
+        let off = (p[0] - 110.0) * (p[0] - 110.0) + (p[1] - 85.0) * (p[1] - 85.0);
+        if off < 10.0 * 10.0 {
+            // The tool's ball (3 mm) rests on the sphere (18 mm), whose top is at 0.
+            let want = (21.0_f64 * 21.0 - off).sqrt() - 21.0;
+            assert!((p[2] - want).abs() < 0.1, "{p:?}: {want}");
+            seen += 1;
+        }
+    }
+    assert!(seen > 20, "the top is cut: {seen} points");
+    let op = computed_op(&mut s, "routing.toolpath.roughing_3d", json!({"tool": "Flat", "sources": top}));
+    assert!(!cut_points(&op).is_empty());
+}
+
 /// The Job Setup places the model in the material: a 10 mm block in 25 mm material 5 mm off
 /// the bed sits 10 mm down, and the whole cut goes with it. The toolpath is out of date once the
 /// setup changes, and computes again from the new one.

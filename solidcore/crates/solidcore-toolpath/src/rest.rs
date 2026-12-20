@@ -90,6 +90,32 @@ impl Near {
     }
 }
 
+/// Whether some of a line, closed or open, runs further than `reach` from every line of `cut`:
+/// there the tool meets what those never took off.
+pub(crate) fn strays<'a>(
+    line: &[Vec2],
+    closed: bool,
+    cut: impl IntoIterator<Item = (&'a [Vec2], bool)>,
+    reach: f64,
+) -> bool {
+    fn sides(pts: &[Vec2], closed: bool) -> impl Iterator<Item = (&Vec2, &Vec2)> {
+        let close = pts.last().zip(pts.first()).filter(|_| closed);
+        pts.iter().zip(pts.iter().skip(1)).chain(close)
+    }
+    let near = Near::to_sides(
+        cut.into_iter().flat_map(|(pts, closed)| sides(pts, closed)),
+        reach,
+    );
+    let look = LOOK.max(near.reach / 4.0);
+    sides(line, closed).any(|(a, b)| {
+        let n = (a.dist(*b) / look).ceil().clamp(1.0, MAX_LOOKS as f64) as usize;
+        (0..=n).any(|k| {
+            let t = k as f64 / n as f64;
+            !near.hit(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t))
+        })
+    })
+}
+
 /// Where one earlier tool leaves nothing for a smaller one.
 pub(crate) enum Cleared {
     /// It cleared all its centre could reach, and went round the edge of that.

@@ -325,6 +325,18 @@ impl Kind {
                 fields.remove(*key);
             }
         }
+        // A final pass used to cut a place the passes down can't reach to full depth in one go.
+        // Those saved from before read as changed, so none is cut that way again.
+        let final_pass = match self {
+            Kind::Profile(p) => p.final_pass,
+            Kind::Pocket(p) => p.final_pass,
+            _ => 0.0,
+        };
+        if final_pass > 0.0
+            && let Some(fields) = all.as_object_mut()
+        {
+            fields.insert("final_pass_by_levels".into(), true.into());
+        }
         Ok(all)
     }
     /// For toolpaths made from an image: where it is placed.
@@ -713,6 +725,21 @@ mod tests {
             assert_eq!(serde_json::from_value::<Kind>(v).unwrap(), kind);
         }
         assert_eq!(seen, include_str!("testdata/kinds_before.txt"));
+    }
+
+    /// A toolpath with a final pass, last computed before a narrow place was cut level by level,
+    /// reads as changed: its saved form alone is no longer its inputs. One without is as it was.
+    #[test]
+    fn a_final_pass_from_before_the_levels_reads_as_changed() {
+        for (kind, changed) in [
+            (Kind::Profile(ProfileParams { final_pass: 0.5, ..Default::default() }), true),
+            (Kind::Pocket(PocketParams { final_pass: 0.5, ..Default::default() }), true),
+            (Kind::Profile(Default::default()), false),
+            (Kind::Pocket(Default::default()), false),
+        ] {
+            assert_eq!(kind.inputs().unwrap().get("final_pass_by_levels").is_some(), changed);
+            assert!(serde_json::to_value(&kind).unwrap().get("final_pass_by_levels").is_none(), "it is not saved as a setting");
+        }
     }
 
     #[test]

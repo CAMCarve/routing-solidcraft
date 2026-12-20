@@ -1503,9 +1503,17 @@ fn model_of(model: &ModelState, setup: &Setup, tp: &ToolpathDef, turn: Option<Tu
         })
         .collect();
     let mut samples = Vec::with_capacity(rays.len());
-    for hit in body.body.fire_rays(&rays) {
-        let hit = hit.map_err(|e| bad(cmd, format!("body `{name}` could not be read: {e}")))?;
-        samples.push(hit.map(|h| h.point.z));
+    for (hit, &(from, down)) in body.body.fire_rays(&rays).into_iter().zip(&rays) {
+        // A point where the face has no normal (a sphere's top, a cone's tip) still has a height,
+        // which is all that is read here.
+        let height = match hit {
+            Ok(hit) => hit.map(|h| h.point.z),
+            Err(_) => {
+                let met = body.body.ray_meeting(from, down).map_err(|e| bad(cmd, format!("body `{name}` could not be read: {e}")))?;
+                met.map(|(point, _)| point.z)
+            }
+        };
+        samples.push(height);
     }
     let shape = boundary_shape(model, tp, turn, cmd)?;
     Ok(ModelSamples { grid, min, max, samples, setup: setup.clone(), shape })
