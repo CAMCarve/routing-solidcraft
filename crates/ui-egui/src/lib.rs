@@ -1552,6 +1552,24 @@ impl Drop for SolveApp {
     }
 }
 
+/// Whether all an untouched blank design holds is the tool library it was seeded with
+/// ([`SolveApp::seed_routing_library_on`]): never saved, changed or drawn in, with nothing to undo
+/// or redo and no Job Setup or toolpath of its own.
+fn only_seeded(session: &solidcraft_engine::Session) -> bool {
+    let doc = &session.doc;
+    let blank = session.path.is_none() && doc.features.is_empty() && doc.params.is_empty() && doc.components.is_empty();
+    blank
+        && session.undo.is_empty()
+        && session.redo.is_empty()
+        && !session.is_dirty()
+        && doc.routing.as_ref().is_some_and(|routing| {
+            let mut rest = routing.clone();
+            rest.tools = Default::default();
+            rest.setup.library = None;
+            rest == Default::default()
+        })
+}
+
 impl SolveApp {
     /// For a host that ends the process without dropping the app: waits for the GPU work
     /// dropping it waits for, the Home pictures and the plan evaluation's compile. Either one cut
@@ -2408,6 +2426,45 @@ impl SolveApp {
         }
     }
 
+    /// Seed the remembered tool library into a new design, as [`Self::seed_personal_materials_on`]
+    /// seeds the personal materials: the library's tools are copied in and it becomes the design's
+    /// library, without dirtying a clean design. A design that already has tools of its own or
+    /// already names a library keeps them, unless all it holds is an earlier seeding
+    /// ([`only_seeded`]): that blank design takes the library remembered now, as it is now. A
+    /// library that is gone or can't be read changes nothing.
+    pub(crate) fn seed_routing_library_on(session: &mut solidcraft_engine::Session, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        let fresh = session.doc.routing.as_ref().is_none_or(|r| r.tools.tools.is_empty() && r.setup.library.is_none());
+        let again = !fresh && only_seeded(session);
+        if !fresh && !again {
+            return;
+        }
+        let saved = !session.is_dirty();
+        let before = session.doc.clone();
+        if again {
+            // The open adds to the tools a design has: the earlier library's go first.
+            session.doc_mut().routing = None;
+        }
+        // The open copies the library's tools into the design and names it the design's, as
+        // opening it by hand does; the undo step it made is dropped, as the new design's units'
+        // is, and a clean design stays clean. The app opens its own library by the name in its own
+        // settings, so the folders an agent or a plugin is kept to don't apply: a design it starts
+        // has the tools the user's has. A refusal (no library of that name, no data folder)
+        // leaves the design as it was.
+        let opened = solidcraft_engine::io::vfs::scoped(None, || session.execute("routing.library.open", &json!({ "name": name })));
+        if opened.is_ok() {
+            session.undo.pop();
+        } else if again {
+            *session.doc_mut() = (*before).clone();
+        }
+        if saved {
+            session.mark_saved();
+        }
+    }
+
     /// Run a command programmatically (JSON parameters, no dialogs).
     pub fn run(&mut self, id: &str, mut params: Value) -> Result<Value, String> {
         // The rules below name registered ids; a command spelled in another case is the same
@@ -2661,6 +2718,14 @@ impl SolveApp {
             } else {
                 self.set_status(tr!(self, "ui.material_saved_design_only", limit = &solidcraft_engine::doc::MAX_USER_MATERIALS.to_string()), false);
             }
+        }
+        if matches!(id, "routing.library.open" | "routing.library.new" | "routing.library.import")
+            && let Some(library) = r.as_ref().ok().and_then(|v| v.get("library")).and_then(Value::as_str)
+        {
+            // The library a design took its tools from is remembered for every new design, until a
+            // different one is opened. Every route records here: the Tools panel's Open and Import
+            // pickers and the New Library form all run the engine's command.
+            self.preferences.routing_library_last = library.to_string();
         }
         if self.dialog.as_ref().is_some_and(|dialog| dialog.command() == Some(id)) {
             self.sketch_edit_sequences.insert(self.session.uid, self.session.edit_start_sequence());
