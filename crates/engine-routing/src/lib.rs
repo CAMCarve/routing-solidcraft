@@ -914,7 +914,7 @@ fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
         );
     };
     let model = s.model.state();
-    let placed = shown_setup(&model, &s.doc.canvases, &routing.setup, &routing.job);
+    let placed = shown_setup(&model, &s.doc.canvases, &routing.setup, &routing.job, &s.hidden_body_names());
     let mut toolpaths = Vec::with_capacity(routing.job.toolpaths.len());
     for tp in &routing.job.toolpaths {
         // P3.3's state: the design's sources and setups as they are now, against the fingerprint
@@ -957,7 +957,7 @@ fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
 /// The Job Setup with the material's box: the part's when no size is set.
 fn placed_job(s: &Session) -> Option<JobSetup> {
     let routing = s.doc.routing.as_ref()?;
-    shown_setup(&s.model.state(), &s.doc.canvases, &routing.setup, &routing.job).job
+    shown_setup(&s.model.state(), &s.doc.canvases, &routing.setup, &routing.job, &s.hidden_body_names()).job
 }
 
 /// The Job Setup as the design holds it, or nulls when it has none yet.

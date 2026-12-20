@@ -1407,6 +1407,25 @@ impl Session {
         true
     }
 
+    /// The bodies hidden in the browser, by name: by their own eye, or by a hidden folder or
+    /// placement above them. The bodies an open sketch hides (removed by later features) are not
+    /// among them. Empty, without looking at a body, while nothing is hidden. The routing job's
+    /// size leaves these out (CAMCarve/routing#70).
+    pub fn hidden_body_names(&self) -> std::collections::BTreeSet<String> {
+        let v = &self.visibility;
+        if v.hidden_bodies.is_empty() && v.hidden_occurrences.is_empty() && v.hidden_folders.is_empty() {
+            return std::collections::BTreeSet::new();
+        }
+        let by_parents = !(v.hidden_occurrences.is_empty() && v.hidden_folders.is_empty());
+        let model = self.model.state();
+        model
+            .bodies
+            .iter()
+            .filter(|b| self.body_hidden_itself(&b.name) || (by_parents && self.read_hidden_by_parents(|h| h.contains_key(b.name.as_str()))))
+            .map(|b| b.name.clone())
+            .collect()
+    }
+
     /// Whether an occurrence shows in the world: its own eye and every ancestor placement's
     /// eye along its path. A hidden placement hides its Origin folder and items too (#7313).
     ///

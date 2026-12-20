@@ -252,7 +252,7 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
     };
     let setup = app.session.doc.routing.as_ref().map(|r| {
         // With the material's box, so turning Size to part off starts from the part's.
-        let mut setup = shown_setup(&app.session.model.state(), &app.session.doc.canvases, &r.setup, &r.job);
+        let mut setup = shown_setup(&app.session.model.state(), &app.session.doc.canvases, &r.setup, &r.job, &app.session.hidden_body_names());
         if let Some(job) = setup.job.as_mut() {
             job.fit_to_part = Some(job.fitted());
         }

@@ -1797,6 +1797,28 @@ fn a_pocket_in_a_plates_corner_is_measured_from_the_plates_middle() {
     assert!(near(middle, [20.0 - 100.0, 20.0 - 50.0]), "{middle:?}");
 }
 
+/// CAMCarve/routing#70: a hidden body is not the part. With the plate under the pocket hidden, the
+/// material is the pocket's own box and its middle the zero; shown again, the plate's.
+#[test]
+fn a_hidden_body_is_left_out_of_the_jobs_size() {
+    let mut s = pocketed([10.0, 10.0], [30.0, 30.0]);
+    run(&mut s, "solid.box", json!({"length": 200.0, "width": 100.0, "height": 18.0, "corner": [0.0, 0.0, -18.0]}));
+    let plate = s.model.state().bodies.last().map(|b| b.name.clone()).unwrap();
+    let size = |s: &mut Session| {
+        let j = run(s, "routing.job_setup", json!({"datum": "center", "thickness": 18.0}))["job"].clone();
+        [j["width"].as_f64().unwrap(), j["height"].as_f64().unwrap()]
+    };
+    assert_eq!(size(&mut s), [200.0, 100.0], "shown, the plate is the part");
+    run(&mut s, "browser.visibility", json!({"items": [plate], "visible": false}));
+    assert_eq!(size(&mut s), [20.0, 20.0], "hidden, the pocket is");
+    let (middle, _) = cut_middle(&mut s, json!({}));
+    assert!(near(middle, [0.0, 0.0]), "the zero is the pocket's middle: {middle:?}");
+    run(&mut s, "browser.visibility", json!({"items": [plate], "visible": true}));
+    assert_eq!(size(&mut s), [200.0, 100.0]);
+    let (middle, _) = cut_middle(&mut s, json!({}));
+    assert!(near(middle, [20.0 - 100.0, 20.0 - 50.0]), "the plate's middle again: {middle:?}");
+}
+
 /// A line engraved along a plate's very edge is cut on the plate: the plate is the part, as it is
 /// for one inside it. One beside the plate is the part on its own.
 #[test]

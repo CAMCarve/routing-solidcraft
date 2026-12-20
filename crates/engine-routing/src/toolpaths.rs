@@ -1061,7 +1061,7 @@ pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
     // A kept result from these very inputs answers without computing (an undo back to it, a
     // regeneration that adopted it); a new one is kept for the next call.
     let model = s.model.state();
-    let placed = shown_setup(&model, &s.doc.canvases, &routing.setup, &routing.job);
+    let placed = shown_setup(&model, &s.doc.canvases, &routing.setup, &routing.job, &s.hidden_body_names());
     let inputs = fingerprint(&model, &s.doc.canvases, &placed, tp).ok();
     let kept = inputs.as_ref().and_then(|f| s.routing_paths.get(tp.id, f));
     let fresh = kept.is_none();
@@ -1207,7 +1207,7 @@ pub(crate) fn check_found(s: &Session, sources: &[SourceRef], cmd: &str) -> Resu
 /// circles, or chained lines with the regions they bound.
 pub(crate) fn computed(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
     let model = s.model.state();
-    let setup = s.doc.routing.as_ref().map(|r| shown_setup(&model, &s.doc.canvases, &r.setup, &r.job)).unwrap_or_default();
+    let setup = s.doc.routing.as_ref().map(|r| shown_setup(&model, &s.doc.canvases, &r.setup, &r.job, &s.hidden_body_names())).unwrap_or_default();
     computed_in(&model, &s.doc.canvases, &setup, tp, cmd)
 }
 
@@ -1770,12 +1770,13 @@ pub(crate) fn entry_of(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Toolp
     let Some(routing) = s.doc.routing.as_ref() else {
         return Err(EngineError::Internal(cmd.to_string(), "the toolpath's routing section is missing".into()));
     };
-    let (state, why) = match toolpath_state(&s.doc, &model, &shown_setup(&model, &s.doc.canvases, &routing.setup, &routing.job), tp) {
-        ToolpathState::UpToDate => (RoutingToolpathState::UpToDate, None),
-        ToolpathState::Stale => (RoutingToolpathState::Stale, None),
-        ToolpathState::NeverComputed => (RoutingToolpathState::NeverComputed, None),
-        ToolpathState::NeedsAttention(w) => (RoutingToolpathState::NeedsAttention, Some(w)),
-    };
+    let (state, why) =
+        match toolpath_state(&s.doc, &model, &shown_setup(&model, &s.doc.canvases, &routing.setup, &routing.job, &s.hidden_body_names()), tp) {
+            ToolpathState::UpToDate => (RoutingToolpathState::UpToDate, None),
+            ToolpathState::Stale => (RoutingToolpathState::Stale, None),
+            ToolpathState::NeverComputed => (RoutingToolpathState::NeverComputed, None),
+            ToolpathState::NeedsAttention(w) => (RoutingToolpathState::NeedsAttention, Some(w)),
+        };
     let (cutting_data, cutting_note) = cutting_of(routing, tp);
     Ok(ToolpathEntry {
         cutting_data,
