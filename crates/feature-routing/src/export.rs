@@ -276,6 +276,10 @@ fn material_note(job: &JobSetup) -> String {
 /// outside cut along the very edge does (upstream's `lasers_within`).
 fn lasers_within<'a>(ops: impl IntoIterator<Item = (&'a Op, &'a str)>, job: &JobSetup) -> Result<(), RoutingError> {
     let mut out = Vec::new();
+    // With no size set there is no edge to run past.
+    if job.fit_to_part == Some(true) {
+        return Ok(());
+    }
     for (o, name) in ops {
         if !o.tool.is_laser() {
             continue;

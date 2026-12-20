@@ -482,6 +482,13 @@ pub fn model_grid(kind: &Kind, min: [f64; 3], max: [f64; 3], setup: &Setup) -> R
     spec_source(source, setup).grid(min, max, diameter).map_err(|e| RoutingError(e.to_string()))
 }
 
+/// The box a 3D toolpath's model fills as it is cut, seen from above, from the body's own box:
+/// `source`'s scale grows it from the corner the cut grows it from. `turn` is the toolpath's, when
+/// its side is turned over.
+pub fn model_footprint(source: &ReliefSource, min: [f64; 3], max: [f64; 3], turn: Option<TurnOver>) -> ([f64; 3], [f64; 3]) {
+    spec_source(source, &Setup::default()).footprint(min, max, turn)
+}
+
 /// The model as the cut sees it: the samples as heights below the material top, lowered by the
 /// setup's model position and gap (upstream's `gap_for_map`: the gap above a model as thick as
 /// its depth below its own top), then grown past the body's box so the tool comes down beside it

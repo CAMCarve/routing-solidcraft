@@ -3,6 +3,8 @@
  {"call": "ui.set", "params": {"tab": "ROUTING"}},
  {"start": "routing.job_setup"},
  {"frames": 3},
+ {"click": {"handle": "dialog:routing_job:fit_to_part"}},
+ {"frames": 3},
  {"click": {"handle": "dialog:routing_job:width"}},
  {"text": "300"},
  {"click": {"handle": "dialog:routing_job:height"}},

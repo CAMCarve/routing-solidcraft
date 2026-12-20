@@ -261,7 +261,7 @@ impl ImagePlace {
     /// The image's height on the stock, mm: the given height, or the image's own proportions.
     pub fn height(&self, g: &Gray) -> f64 {
         self.height
-            .unwrap_or(self.width * g.h as f64 / g.w.max(1) as f64)
+            .unwrap_or_else(|| self.width * g.h as f64 / g.w.max(1) as f64)
     }
 
     /// mm per pixel across.
