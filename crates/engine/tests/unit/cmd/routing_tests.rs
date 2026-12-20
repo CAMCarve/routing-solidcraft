@@ -2808,6 +2808,46 @@ fn export_gcode_splits_names_and_writes_files() {
     assert_eq!(in_zip, expected);
 }
 
+/// An export never replaces a file: with any of its names taken, all of it is the next copy.
+#[test]
+fn an_export_never_replaces_a_file() {
+    let mut s = export_session();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("2 Hole.nc"), "mine").unwrap();
+    let p = json!({"path": dir.path().to_string_lossy()});
+    for n in 1..=2 {
+        let r = run(&mut s, "routing.export_gcode", p.clone());
+        assert_eq!(r["copy"], n);
+        for (f, name) in r["files"].as_array().unwrap().iter().zip([format!("1 Outline copy {n}.nc"), format!("2 Hole copy {n}.nc")]) {
+            assert_eq!(f["name"], name);
+            assert_eq!(std::fs::read(dir.path().join(&name)).unwrap().len(), f["bytes"].as_u64().unwrap() as usize);
+        }
+    }
+    assert!(!dir.path().join("1 Outline.nc").exists(), "the files of one export stay together");
+    assert_eq!(std::fs::read_to_string(dir.path().join("2 Hole.nc")).unwrap(), "mine");
+    let zip = dir.path().join("job.zip");
+    let first = run(&mut s, "routing.export_gcode", json!({"path": zip.to_string_lossy()}));
+    assert!(first.get("copy").is_none());
+    let held = std::fs::read(&zip).unwrap();
+    let r = run(&mut s, "routing.export_gcode", json!({"path": zip.to_string_lossy()}));
+    assert_eq!(r["path"], dir.path().join("job copy 1.zip").to_string_lossy().as_ref());
+    assert!(dir.path().join("job copy 1.zip").is_file());
+    assert_eq!(std::fs::read(&zip).unwrap(), held);
+}
+
+/// A renamed toolpath's program and warnings say its name now, though its kept result was computed
+/// under the old one.
+#[test]
+fn an_export_after_a_rename_says_the_new_name() {
+    let mut s = pocketed([200.0, 70.0], [260.0, 90.0]);
+    run(&mut s, "routing.job_setup", json!({"width": 60.0, "height": 20.0, "x": 0.0, "y": 0.0}));
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    run(&mut s, "routing.toolpath.rename", json!({"toolpath": "P", "name": "Pocket 33"}));
+    let r = run(&mut s, "routing.export_gcode", json!({}));
+    assert!(r["warnings"][0].as_str().unwrap().starts_with("Pocket 33 goes outside"), "{}", r["warnings"]);
+    assert!(r["files"][0]["gcode"].as_str().unwrap().contains("( -- Pocket 33 -- )"));
+}
+
 #[test]
 fn export_gcode_refuses_what_it_cannot_write() {
     // No Job Setup: nothing to place the job on.

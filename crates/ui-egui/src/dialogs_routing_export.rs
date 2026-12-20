@@ -17,7 +17,7 @@
 
 use serde_json::{Value, json};
 use solidcraft_engine::doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_state};
-use solidcraft_engine::doc::routing_place::shown_setup;
+use solidcraft_engine::doc::routing_place::{part_outside_material, shown_setup};
 
 use crate::SolveApp;
 use crate::dialogs::Kind;
@@ -48,6 +48,9 @@ pub struct RoutingExport {
     pub split: usize,
     /// Number each file after what it holds.
     pub numbered: bool,
+    /// The part lies outside the material's set size and position, so X0 Y0 would be off it: the
+    /// window says so and offers Size to part, ticked (CAMCarve/routing#49). `None`: it does not.
+    pub fit_to_part: Option<bool>,
 }
 
 /// An export waiting on a regeneration beside the window: the form and folder it was asked with,
@@ -78,7 +81,8 @@ pub fn open(app: &mut SolveApp) -> bool {
         .map(|tp| Row { id: tp.id.0, label: format!("{} ({})", tp.name, tp.kind.tool().name()), checked: true })
         .collect();
     let off = routing.job.toolpaths.iter().filter(|tp| !tp.enabled).count();
-    let form = RoutingExport { rows, off, split: 0, numbered: true };
+    let outside = part_outside_material(&app.session.model.state(), &app.session.doc.canvases, &routing.setup, &routing.job);
+    let form = RoutingExport { rows, off, split: 0, numbered: true, fit_to_part: outside.then_some(true) };
     app.dialog = Some(crate::dialogs::Dialog::new(Kind::RoutingExport(form), Vec::new()));
     true
 }
@@ -127,6 +131,11 @@ pub fn params(s: &RoutingExport, path: &str) -> Value {
 /// The form's rows: the design's toolpaths that are on, in cutting order, each ticked or not, the
 /// line saying how many are off, then how the files are written and whether they are numbered.
 pub fn rows(host: &mut impl ToolBody, s: &mut RoutingExport) {
+    if let Some(fit) = &mut s.fit_to_part {
+        let (note, id) = ("dialog:routing_export:outside", "dialog:routing_export:fit_to_part");
+        host.show([Field::hint(note, tr!("routing_export.part_outside")).target(note)]);
+        host.show([Field::toggle(id, tr!("routing.setup.fit_to_part"), fit).target(id)]);
+    }
     for row in &mut s.rows {
         let id = format!("dialog:routing_export:toolpath:{}", row.id);
         host.show([Field::toggle(&id, &row.label, &mut row.checked).target(&id)]);
@@ -186,6 +195,13 @@ fn unready(app: &SolveApp, ids: &[u64]) -> Vec<u64> {
 /// Export `form` into the folder at `path`: at once when every ticked toolpath's result is kept,
 /// else after a regeneration beside the window computes the missing ones ([`resume`]).
 pub(crate) fn start(app: &mut SolveApp, form: RoutingExport, path: String) {
+    // Saved in the Job Setup, as ticking it there is: the next export has the same zero.
+    if form.fit_to_part == Some(true)
+        && let Err(e) = app.run("routing.job_setup", json!({"fit_to_part": true}))
+    {
+        app.set_status(e.to_string(), true);
+        return;
+    }
     if unready(app, &ticked(&form)).is_empty() {
         write(app, &form, &path);
         return;
@@ -281,7 +297,11 @@ fn write(app: &mut SolveApp, form: &RoutingExport, path: &str) {
 pub(crate) fn report(app: &mut SolveApp, path: &str, r: &Value) {
     let shown = crate::display_user_path(path).to_string();
     let count = r["files"].as_array().map_or(0, Vec::len).to_string();
-    app.set_localized_status(solidcraft_ui_text::format("routing_export.done", &[("count", &count), ("path", &shown)]), false);
+    let said = match r["copy"].as_u64() {
+        Some(n) => solidcraft_ui_text::format("routing_export.done_copy", &[("count", &count), ("path", &shown), ("copy", &n.to_string())]),
+        None => solidcraft_ui_text::format("routing_export.done", &[("count", &count), ("path", &shown)]),
+    };
+    app.set_localized_status(said, false);
     if let Some(warnings) = r["warnings"].as_array() {
         for w in warnings.iter().filter_map(Value::as_str) {
             app.session.echo(solidcraft_ui_text::format("routing_export.warning", &[("warning", w)]));
@@ -340,6 +360,7 @@ mod tests {
             off: 0,
             split: 1,
             numbered: false,
+            fit_to_part: None,
         };
         assert_eq!(params(&s, "/cuts"), json!({"path": "/cuts", "toolpaths": [7, 11], "files": "tool", "numbered": false}));
     }
@@ -448,6 +469,56 @@ mod tests {
             "the status says how many and where: {:?}",
             h.app.messages.iter().map(|m| &m.text).collect::<Vec<_>>()
         );
+    }
+
+    /// CAMCarve/routing#49: a design whose set size the part lies outside says so in the window,
+    /// with Size to part ticked; OK saves it, and the program's zero is on the part. A part inside
+    /// its material is asked nothing, and unticking keeps the size that was set.
+    #[test]
+    fn a_part_outside_its_material_is_offered_its_own_size() {
+        for (x, keep) in [(0.0, false), (0.0, true), (10.0, false)] {
+            let (mut h, sketch) = routed();
+            make_profile(&mut h, sketch, "Cut", 4.0);
+            // The part is 10..50 by 10..20.
+            let set = json!({"width": 40.0, "height": 10.0, "x": x, "y": x, "datum": "center"});
+            h.app.session.execute("routing.job_setup", &set).unwrap();
+            assert!(open(&mut h.app));
+            h.frames(3);
+            let asked = crate::scenario::handle_at("dialog:routing_export:fit_to_part").is_some();
+            assert_eq!((asked, form(&h).fit_to_part), if x == 0.0 { (true, Some(true)) } else { (false, None) });
+            if keep {
+                h.step(&json!({"click": {"handle": "dialog:routing_export:fit_to_part"}})).unwrap();
+                assert_eq!(form(&h).fit_to_part, Some(false));
+            }
+            let out = h.dir.join("zero");
+            let s = form(&h);
+            start(&mut h.app, s, out.to_string_lossy().into_owned());
+            settle_export(&mut h);
+            let job = h.app.session.execute("routing.job_setup", &json!({})).unwrap()["job"].clone();
+            assert_eq!(job["fit_to_part"], json!(x == 0.0 && !keep), "{job}");
+            let file = std::fs::read_dir(&out).unwrap().next().unwrap().unwrap().path();
+            let program = std::fs::read_to_string(file).unwrap();
+            assert_eq!(program.contains("goes outside the material"), keep || x != 0.0, "{program}");
+        }
+    }
+
+    /// A second export to the same folder keeps the first's file and says what it wrote instead.
+    #[test]
+    fn a_second_export_keeps_the_first_and_says_so() {
+        let (mut h, sketch) = routed();
+        make_profile(&mut h, sketch, "Cut", 4.0);
+        assert!(open(&mut h.app));
+        let s = form(&h);
+        let out = h.dir.join("twice");
+        let path = out.to_string_lossy().into_owned();
+        for _ in 0..2 {
+            start(&mut h.app, s.clone(), path.clone());
+            settle_export(&mut h);
+        }
+        assert!(out.join("Cut.nc").is_file() && out.join("Cut copy 1.nc").is_file());
+        let want =
+            solidcraft_ui_text::format("routing_export.done_copy", &[("count", "1"), ("path", crate::display_user_path(&path)), ("copy", "1")]);
+        assert!(statuses(&h).contains(&want), "{:?}", statuses(&h));
     }
 
     /// Draws frames until a waiting export has written (or stopped), however long the worker
