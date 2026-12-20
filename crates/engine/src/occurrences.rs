@@ -1411,9 +1411,14 @@ impl Session {
     /// placement above them. The bodies an open sketch hides (removed by later features) are not
     /// among them. Empty, without looking at a body, while nothing is hidden. The routing job's
     /// size leaves these out (CAMCarve/routing#70).
+    ///
+    /// Isolate is only a way of looking (the owner, on #70): while bodies are isolated, those
+    /// hidden are the ones hidden before the first Isolate — not shown then, and hidden now or
+    /// hidden by their own eye then. The bodies Isolate hid count; a body made since counts.
     pub fn hidden_body_names(&self) -> std::collections::BTreeSet<String> {
         let v = &self.visibility;
-        if v.hidden_bodies.is_empty() && v.hidden_occurrences.is_empty() && v.hidden_folders.is_empty() {
+        let before = v.before_isolate.as_ref();
+        if before.is_none() && v.hidden_bodies.is_empty() && v.hidden_occurrences.is_empty() && v.hidden_folders.is_empty() {
             return std::collections::BTreeSet::new();
         }
         let by_parents = !(v.hidden_occurrences.is_empty() && v.hidden_folders.is_empty());
@@ -1421,7 +1426,13 @@ impl Session {
         model
             .bodies
             .iter()
-            .filter(|b| self.body_hidden_itself(&b.name) || (by_parents && self.read_hidden_by_parents(|h| h.contains_key(b.name.as_str()))))
+            .filter(|b| {
+                let now = self.body_hidden_itself(&b.name) || (by_parents && self.read_hidden_by_parents(|h| h.contains_key(b.name.as_str())));
+                match before {
+                    None => now,
+                    Some(before) => !before.shown_bodies.contains(&b.name) && (now || before.hidden_bodies.contains(&b.name)),
+                }
+            })
             .map(|b| b.name.clone())
             .collect()
     }

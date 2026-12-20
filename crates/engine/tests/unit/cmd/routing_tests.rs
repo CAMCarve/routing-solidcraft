@@ -1819,6 +1819,53 @@ fn a_hidden_body_is_left_out_of_the_jobs_size() {
     assert!(near(middle, [20.0 - 100.0, 20.0 - 50.0]), "the plate's middle again: {middle:?}");
 }
 
+/// CAMCarve/routing#70: only what is hidden in the browser leaves the job's size. While a sketch
+/// is edited, a body a later feature removes is not shown, yet it counts as it did; and Isolate
+/// is a way of looking: the size stays what it was before the first Isolate, whichever bodies
+/// are isolated, until Unisolate.
+#[test]
+fn neither_a_sketch_edit_nor_isolate_changes_the_jobs_size() {
+    let size = |s: &mut Session| {
+        let j = run(s, "routing.job_setup", json!({}))["job"].clone();
+        [j["width"].as_f64().unwrap(), j["height"].as_f64().unwrap()]
+    };
+    // A plate, removed after the sketch `Edited`; rolled back to the sketch, the plate is there.
+    let mut s = pocketed([10.0, 10.0], [30.0, 30.0]);
+    run(&mut s, "routing.job_setup", json!({"datum": "center", "thickness": 18.0}));
+    run(&mut s, "solid.box", json!({"length": 200.0, "width": 100.0, "height": 18.0, "corner": [0.0, 0.0, -18.0]}));
+    let plate = s.model.state().bodies.last().map(|b| b.name.clone()).unwrap();
+    run(&mut s, "sketch.create", json!({"plane": "XY", "offset": "30 mm", "name": "Edited"}));
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [5, 5]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "solid.remove", json!({"bodies": [plate]}));
+    assert_eq!(size(&mut s), [20.0, 20.0], "removed, the pocket is the part");
+    run(&mut s, "timeline.roll_to", json!({"feature": "Edited"}));
+    assert_eq!(size(&mut s), [200.0, 100.0], "rolled back, the plate is");
+    run(&mut s, "sketch.edit", json!({"sketch": "Edited"}));
+    assert!(s.body_removed_later(&plate) && !s.body_visible(&plate), "the sketch edit hides the plate");
+    assert_eq!(size(&mut s), [200.0, 100.0], "and the size is as it was");
+    run(&mut s, "sketch.finish", json!({}));
+
+    // Isolate: a plate, and a block beside it hidden first.
+    let mut s = pocketed([10.0, 10.0], [30.0, 30.0]);
+    run(&mut s, "routing.job_setup", json!({"datum": "center", "thickness": 18.0}));
+    run(&mut s, "solid.box", json!({"length": 200.0, "width": 100.0, "height": 18.0, "corner": [0.0, 0.0, -18.0]}));
+    let plate = s.model.state().bodies.last().map(|b| b.name.clone()).unwrap();
+    run(&mut s, "solid.box", json!({"length": 20.0, "width": 20.0, "height": 18.0, "corner": [300.0, 0.0, -18.0]}));
+    let block = s.model.state().bodies.last().map(|b| b.name.clone()).unwrap();
+    run(&mut s, "browser.visibility", json!({"items": [block], "visible": false}));
+    assert_eq!(size(&mut s), [200.0, 100.0], "the hidden block is left out");
+    for (isolated, why) in [(&block, "the block isolated stays out, the plate Isolate hid counts"), (&plate, "the plate isolated")] {
+        run(&mut s, "select.set", json!({"items": [{"type": "body", "name": isolated}]}));
+        run(&mut s, "browser.isolate", json!({}));
+        assert!(s.body_visible(isolated), "{why}: isolated");
+        assert_eq!(size(&mut s), [200.0, 100.0], "{why}");
+    }
+    run(&mut s, "browser.unisolate", json!({}));
+    assert!(!s.body_visible(&block), "Unisolate hides the block again");
+    assert_eq!(size(&mut s), [200.0, 100.0]);
+}
+
 /// A line engraved along a plate's very edge is cut on the plate: the plate is the part, as it is
 /// for one inside it. One beside the plate is the part on its own.
 #[test]
