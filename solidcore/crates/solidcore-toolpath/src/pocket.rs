@@ -327,7 +327,8 @@ fn clear_region(
         return Ok(()); // the tool does not fit
     }
     // What one depth cuts, in order: loops (innermost first, out to the edge) or raster runs
-    // with a lap of the edge to clean the scallops off. Climb: material on the right.
+    // with a lap of the edge to clean the scallops off. The material is on the right for a climb
+    // cut and on the left for a conventional one.
     let mut pieces: Vec<Piece> = Vec::new();
     let lap = |ring: Ring<Vec2>| {
         let island = signed_area(&ring) < 0.0;
@@ -1362,11 +1363,13 @@ mod tests {
         }];
         // The turn of each wall's final lap, which is a pass of its own or the end of one: the
         // area its moves at full depth sweep about the pocket's middle.
-        let sweep = |style, direction| {
+        // With a final pass the laps before it stop short of the walls: it alone is measured.
+        let sweep = |style, direction, final_pass| {
             let p = PocketSpec {
                 tool: end_mill(6.0),
                 style,
                 direction,
+                final_pass,
                 ramp_angle_deg: 0.0,
                 ..PocketSpec::default()
             };
@@ -1393,10 +1396,18 @@ mod tests {
             )
         };
         for style in [PocketStyle::Offset, PocketStyle::Raster] {
-            let (wall, island) = sweep(style, Direction::Climb);
-            assert!(wall > 0.0 && island < 0.0, "{style:?}: {wall} {island}");
-            let (wall, island) = sweep(style, Direction::Conventional);
-            assert!(wall < 0.0 && island > 0.0, "{style:?}: {wall} {island}");
+            for last in [0.0, 0.5] {
+                let (wall, island) = sweep(style, Direction::Climb, last);
+                assert!(
+                    wall > 0.0 && island < 0.0,
+                    "{style:?} {last}: {wall} {island}"
+                );
+                let (wall, island) = sweep(style, Direction::Conventional, last);
+                assert!(
+                    wall < 0.0 && island > 0.0,
+                    "{style:?} {last}: {wall} {island}"
+                );
+            }
         }
     }
 
