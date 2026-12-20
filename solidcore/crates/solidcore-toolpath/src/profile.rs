@@ -2825,7 +2825,7 @@ mod tests {
                             let first = op
                                 .passes
                                 .iter()
-                                .flat_map(|ps| ps.points())
+                                .flat_map(Pass::points)
                                 .find(|q| v2(q.x, q.y).dist(middle) < 25.0)
                                 .unwrap();
                             assert!(first.z >= -step - 1e-6, "{k} {order:?}: in at {}", first.z);
