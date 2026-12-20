@@ -38,11 +38,12 @@ use crate::fingerprint::Fingerprint;
 use crate::image::{ImagePlace, PhotoParams};
 use crate::laser::LaserParams;
 use crate::ops::{
-    ChamferParams, DrillParams, EngraveParams, FluteParams, InlayParams, PocketParams, PrismParams, ProfileParams, ThreadParams, VCarveParams,
+    ChamferParams, DrillParams, EngraveParams, FluteParams, InlayParams, PocketParams, PrismParams, ProfileParams, StartAt, ThreadParams,
+    VCarveParams,
 };
-use crate::relief::{FinishParams, ReliefSource, RoughParams};
+use crate::relief::{Boundary, FinishParams, ReliefSource, RoughParams};
 use crate::setup::Side;
-use crate::source::SourceRef;
+use crate::source::{CurvePoint, SourceRef};
 use crate::tool::{Tool, ToolKind};
 use crate::{RoutingError, err};
 
@@ -82,6 +83,76 @@ pub enum Kind {
     LaserProfile(LaserParams),
 }
 
+/// What a setting was before there was a choice.
+enum Before {
+    Word(&'static str),
+    Number(f64),
+    Off,
+    Empty,
+    Null,
+}
+
+impl Before {
+    fn is(&self, v: &serde_json::Value) -> bool {
+        match self {
+            Before::Word(w) => v.as_str() == Some(w),
+            Before::Number(n) => v.as_f64() == Some(*n),
+            Before::Off => v.as_bool() == Some(false),
+            Before::Empty => v.as_array().is_some_and(Vec::is_empty),
+            Before::Null => v.is_null(),
+        }
+    }
+}
+
+/// The settings added after toolpaths were first saved with their inputs' fingerprint, and what
+/// each was before: the object that holds it (none: the kind itself), its name and that value.
+/// Those that were something else from kind to kind are in [`Kind::inputs`].
+///
+/// An inlay's plug always had its own `start_depth`, in the object `inlay`, which is not listed.
+const LATER_SETTINGS: &[(&str, &str, Before)] = &[
+    ("", "start_depth", Before::Number(0.0)),
+    ("params", "start_depth", Before::Number(0.0)),
+    ("inlay", "pocket_start_depth", Before::Number(0.0)),
+    // Profile.
+    ("", "start_at", Before::Word("outline")),
+    ("", "start_points", Before::Empty),
+    ("", "lead", Before::Word("none")),
+    ("", "lead_length", Before::Number(5.0)),
+    ("", "lead_angle_deg", Before::Number(45.0)),
+    ("", "lead_radius", Before::Number(3.0)),
+    ("", "lead_out", Before::Off),
+    ("", "overcut", Before::Number(0.0)),
+    ("", "final_pass_reversed", Before::Off),
+    ("", "sharp_outside_corners", Before::Off),
+    ("", "sharp_inside_corners", Before::Off),
+    ("", "ramp_distance", Before::Number(0.0)),
+    ("", "ramp_on_lead", Before::Off),
+    ("", "tab_points", Before::Empty),
+    ("", "open_side", Before::Word("on")),
+    // A profile's ramp; fluting's `ramp` is never `smooth`.
+    ("", "ramp", Before::Word("smooth")),
+    ("", "order", Before::Null),
+    ("", "more_tools", Before::Empty),
+    ("", "edge_pass", Before::Word("last")),
+    // V-carve and inlay.
+    ("params", "more_clear_tools", Before::Empty),
+    ("params", "clear_style", Before::Word("offset")),
+    ("params", "clear_angle_deg", Before::Number(0.0)),
+    ("params", "clear_direction", Before::Word("climb")),
+    ("params", "ramp_distance", Before::Number(0.0)),
+    ("params", "order", Before::Word("optimized")),
+    ("params", "start_at", Before::Word("outline")),
+    ("params", "start_points", Before::Empty),
+    // 3D.
+    ("", "boundary", Before::Word("around")),
+    ("", "boundary_offset", Before::Number(0.0)),
+    ("", "retract", Before::Off),
+    ("", "cut_direction", Before::Word("climb")),
+    ("", "least_detail", Before::Number(0.05)),
+    ("", "rest_offset", Before::Number(0.5)),
+    ("", "depth_order", Before::Word("each_level")),
+];
+
 impl Kind {
     /// The toolpath's main tool (V-carve and inlay: the V-bit).
     pub fn tool(&self) -> &Tool {
@@ -101,18 +172,25 @@ impl Kind {
             Kind::LaserProfile(p) => &p.tool,
         }
     }
-    /// Every tool the toolpath cuts with: its main tool, then a V-carve's or inlay's clearing tool.
+    /// Every tool the toolpath cuts with: its main tool, then a V-carve's or inlay's clearing
+    /// tools, or those that run after it.
     pub fn tools(&self) -> Vec<&Tool> {
-        let clearing = match self {
-            Kind::Vcarve { clear_tool, .. } | Kind::Inlay { clear_tool, .. } => clear_tool.as_ref(),
-            _ => None,
+        let (clearing, more): (Option<&Tool>, &[Tool]) = match self {
+            Kind::Vcarve { clear_tool, params, .. } | Kind::Inlay { clear_tool, params, .. } => (clear_tool.as_ref(), &params.more_clear_tools),
+            Kind::Pocket(p) => (None, &p.more_tools),
+            Kind::Finishing3d(p) => (None, &p.more_tools),
+            _ => (None, &[]),
         };
-        std::iter::once(self.tool()).chain(clearing).collect()
+        std::iter::once(self.tool()).chain(clearing).chain(more).collect()
     }
     /// [`Kind::tools`], to change.
     pub fn tools_mut(&mut self) -> Vec<&mut Tool> {
         match self {
-            Kind::Vcarve { v_tool, clear_tool, .. } | Kind::Inlay { v_tool, clear_tool, .. } => std::iter::once(v_tool).chain(clear_tool).collect(),
+            Kind::Vcarve { v_tool, clear_tool, params } | Kind::Inlay { v_tool, clear_tool, params, .. } => {
+                std::iter::once(v_tool).chain(clear_tool).chain(&mut params.more_clear_tools).collect()
+            }
+            Kind::Pocket(p) => std::iter::once(&mut p.tool).chain(&mut p.more_tools).collect(),
+            Kind::Finishing3d(p) => std::iter::once(&mut p.tool).chain(&mut p.more_tools).collect(),
             other => vec![other.tool_mut()],
         }
     }
@@ -153,7 +231,8 @@ impl Kind {
         use ToolKind::*;
         match self {
             Kind::Vcarve { .. } | Kind::Inlay { .. } | Kind::Chamfer(_) | Kind::Prism(_) | Kind::PhotoVcarve(_) => &[VBit],
-            Kind::Profile(_) | Kind::Pocket(_) => &[EndMill, BullNose],
+            Kind::Profile(_) => &[EndMill, BullNose, VBit],
+            Kind::Pocket(_) => &[EndMill, BullNose],
             Kind::Drill(_) => &[Drill, EndMill],
             Kind::QuickEngrave(_) => &[VBit, EndMill],
             Kind::Fluting(_) => &[BallNose, VBit, EndMill],
@@ -185,9 +264,68 @@ impl Kind {
     pub fn relief(&self) -> Option<(&ReliefSource, f64)> {
         match self {
             Kind::Roughing3d(p) if p.image.is_none() => Some((&p.source, p.tool.diameter)),
-            Kind::Finishing3d(p) if p.image.is_none() => Some((&p.source, p.tool.diameter)),
+            Kind::Finishing3d(p) if p.image.is_none() => Some((&p.source, p.more_tools.iter().map(|t| t.diameter).fold(p.tool.diameter, f64::min))),
             _ => None,
         }
+    }
+    /// How far below the material's top the cut starts, mm: what its depths are measured from.
+    pub fn start_depth(&self) -> f64 {
+        match self {
+            Kind::Vcarve { params, .. } => params.start_depth,
+            Kind::Inlay { inlay, .. } => inlay.pocket_start_depth,
+            Kind::Profile(p) => p.start_depth,
+            Kind::Pocket(p) => p.start_depth,
+            Kind::Drill(p) => p.start_depth,
+            Kind::Chamfer(p) => p.start_depth,
+            Kind::QuickEngrave(p) => p.start_depth,
+            Kind::Fluting(p) => p.start_depth,
+            Kind::Prism(p) => p.start_depth,
+            Kind::ThreadMill(p) => p.start_depth,
+            Kind::PhotoVcarve(p) => p.start_depth,
+            Kind::Roughing3d(_) | Kind::Finishing3d(_) | Kind::LaserProfile(_) => 0.0,
+        }
+    }
+    /// The places picked on curves that the cut depends on.
+    pub fn places(&self) -> impl Iterator<Item = &CurvePoint> {
+        let (starts, tabs): (&[CurvePoint], &[CurvePoint]) = match self {
+            Kind::Profile(p) => (if p.start_at == StartAt::Picked { &p.start_points } else { &[] }, &p.tab_points),
+            Kind::Vcarve { params, .. } if params.start_at == StartAt::Picked => (&params.start_points, &[]),
+            _ => (&[], &[]),
+        };
+        starts.iter().chain(tabs)
+    }
+    /// Where a 3D toolpath's tool may go.
+    pub fn boundary(&self) -> Option<Boundary> {
+        match self {
+            Kind::Roughing3d(p) => Some(p.boundary),
+            Kind::Finishing3d(p) => Some(p.boundary),
+            _ => None,
+        }
+    }
+    /// The kind's parameters as a toolpath's inputs: its saved form without the settings that came
+    /// later, where they are as the toolpaths from before them were cut. A toolpath last computed
+    /// then is so still up to date, and reads as changed once one of them is set.
+    pub fn inputs(&self) -> Result<serde_json::Value, serde_json::Error> {
+        let mut all = serde_json::to_value(self)?;
+        let own: &[(&str, &str, Before)] = match self {
+            Kind::Pocket(_) => &[("", "direction", Before::Word("climb")), ("", "order", Before::Word("as_selected"))],
+            Kind::Drill(_) => &[("", "order", Before::Word("optimized"))],
+            Kind::Chamfer(_) | Kind::QuickEngrave(_) | Kind::Fluting(_) | Kind::Prism(_) | Kind::ThreadMill(_) => {
+                &[("", "order", Before::Word("as_selected"))]
+            }
+            Kind::Roughing3d(_) => &[("", "pattern", Before::Word("offset")), ("", "raster_angle_deg", Before::Number(0.0))],
+            Kind::Finishing3d(_) => &[("", "pattern", Before::Word("raster")), ("", "raster_angle_deg", Before::Number(0.0))],
+            _ => &[],
+        };
+        for (holder, key, before) in LATER_SETTINGS.iter().chain(own) {
+            let at = if holder.is_empty() { Some(&mut all) } else { all.get_mut(*holder) };
+            if let Some(fields) = at.and_then(serde_json::Value::as_object_mut)
+                && fields.get(*key).is_some_and(|v| before.is(v))
+            {
+                fields.remove(*key);
+            }
+        }
+        Ok(all)
     }
     /// For toolpaths made from an image: where it is placed.
     pub fn image(&self) -> Option<&ImagePlace> {
@@ -384,7 +522,7 @@ mod tests {
     #[test]
     fn each_kind_accepts_its_tools() {
         use ToolKind::*;
-        assert_eq!(Kind::Profile(ProfileParams::default()).accepts(), &[EndMill, BullNose]);
+        assert_eq!(Kind::Profile(ProfileParams::default()).accepts(), &[EndMill, BullNose, VBit]);
         assert_eq!(Kind::Drill(DrillParams::default()).accepts(), &[Drill, EndMill]);
         assert_eq!(Kind::Chamfer(ChamferParams::default()).accepts(), &[VBit]);
         assert_eq!(Kind::QuickEngrave(EngraveParams::default()).accepts(), &[VBit, EndMill]);
@@ -530,5 +668,72 @@ mod tests {
         let mut k = Kind::Vcarve { params: VCarveParams::default(), v_tool: Tool::default(), clear_tool: None };
         let refused = k.use_library_tool(&lib_tool).unwrap_err();
         assert_eq!(refused.0, "1/4 in end mill is a EndMill; V-carve needs VBit");
+    }
+
+    fn every_kind() -> Vec<Kind> {
+        vec![
+            Kind::Profile(Default::default()),
+            Kind::Pocket(Default::default()),
+            Kind::Drill(Default::default()),
+            Kind::Chamfer(Default::default()),
+            Kind::QuickEngrave(Default::default()),
+            Kind::Fluting(Default::default()),
+            Kind::Prism(Default::default()),
+            Kind::ThreadMill(Default::default()),
+            Kind::Vcarve { params: Default::default(), v_tool: Tool::default(), clear_tool: None },
+            Kind::Inlay {
+                inlay: Default::default(),
+                params: Default::default(),
+                v_tool: Tool::default(),
+                clear_tool: None,
+                part: Default::default(),
+            },
+            Kind::Roughing3d(Default::default()),
+            Kind::Finishing3d(Default::default()),
+            Kind::PhotoVcarve(Default::default()),
+            Kind::LaserProfile(Default::default()),
+        ]
+    }
+
+    /// The settings that came after toolpaths were first saved add nothing to their inputs while
+    /// they are as the cut always was: the keys here are those of SolidCraft 0.68.0's designs.
+    #[test]
+    fn a_toolpath_from_before_the_later_settings_has_the_inputs_it_had() {
+        let keys = |v: &serde_json::Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(" ");
+        let mut seen = String::new();
+        for kind in every_kind() {
+            let v = kind.inputs().unwrap();
+            seen.push_str(&format!("{}: {}\n", v["type"].as_str().unwrap(), keys(&v)));
+            for nested in ["params", "inlay"] {
+                if let Some(v) = v.get(nested) {
+                    seen.push_str(&format!("  {nested}: {}\n", keys(v)));
+                }
+            }
+            // And such a design loads, as the toolpath it was.
+            assert_eq!(serde_json::from_value::<Kind>(v).unwrap(), kind);
+        }
+        assert_eq!(seen, include_str!("testdata/kinds_before.txt"));
+    }
+
+    #[test]
+    fn a_later_setting_that_is_set_is_an_input() {
+        let p = ProfileParams::default();
+        for changed in [
+            ProfileParams { start_depth: 1.0, ..p.clone() },
+            ProfileParams { order: Some(crate::CutOrder::AsSelected), ..p.clone() },
+            ProfileParams { lead: crate::Lead::Arc, ..p.clone() },
+            ProfileParams { tab_points: vec![CurvePoint { sketch: 1, curve: "c".into(), at: 0.5 }], ..p.clone() },
+            ProfileParams { open_side: crate::OpenSide::Left, ..p.clone() },
+        ] {
+            assert_ne!(Kind::Profile(changed).inputs().unwrap(), Kind::Profile(p.clone()).inputs().unwrap());
+        }
+        let p = FinishParams::default();
+        for changed in [
+            FinishParams { boundary: Boundary::Shape, ..p.clone() },
+            FinishParams { more_tools: vec![Tool::default()], ..p.clone() },
+            FinishParams { pattern: crate::FinishPattern::Offset, ..p.clone() },
+        ] {
+            assert_ne!(Kind::Finishing3d(changed).inputs().unwrap(), Kind::Finishing3d(p.clone()).inputs().unwrap());
+        }
     }
 }

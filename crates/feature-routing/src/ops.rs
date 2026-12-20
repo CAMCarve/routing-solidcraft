@@ -33,6 +33,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::source::CurvePoint;
 use crate::tool::{Tool, ToolKind};
 
 /// Which way round the cut the tool travels.
@@ -53,6 +54,89 @@ pub enum Side {
     Inside,
     /// Tool centre on the outline.
     On,
+}
+
+/// The order a toolpath's shapes or holes are cut in. A shape inside another is always cut
+/// before the one round it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CutOrder {
+    /// As they were picked.
+    #[default]
+    AsSelected,
+    /// Each next one the nearest left, for the least travel.
+    Optimized,
+    LeftToRight,
+    BottomToTop,
+    /// Row by row from the bottom, the rows run in turn to the right and to the left.
+    Grid,
+}
+
+/// Where a cut starts on each shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartAt {
+    /// Where the shape's outline does (a V-carve: where the machine's X0 Y0 is nearest).
+    #[default]
+    Outline,
+    /// Nearest to where the tool comes from.
+    Nearest,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+    Left,
+    Right,
+    TopLeft,
+    Top,
+    TopRight,
+    /// At the places picked.
+    Picked,
+}
+
+/// How the tool comes onto a cut from the waste beside it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Lead {
+    /// It goes in on the cut.
+    #[default]
+    None,
+    /// Along a straight line at an angle to the cut.
+    Straight,
+    /// Along an arc that runs into the cut.
+    Arc,
+}
+
+/// How the tool goes down into each pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RampStyle {
+    /// Down along the cut, which then goes once round at depth.
+    #[default]
+    Smooth,
+    /// Out along the cut and back while going down.
+    Zigzag,
+    /// Down all the way round, never lifting.
+    Spiral,
+}
+
+/// Which side of an open line the cut is on, seen along it from its start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenSide {
+    #[default]
+    On,
+    Left,
+    Right,
+}
+
+/// When a raster clearing goes round the edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EdgePass {
+    First,
+    #[default]
+    Last,
+    None,
 }
 
 /// The shape of a holding tab.
@@ -95,6 +179,47 @@ pub struct ProfileParams {
     /// depth, mm (0: none). Inside and outside only.
     pub final_pass: f64,
     pub step: f64,
+    /// How far below the material's top the cut starts, mm; `depth` is measured from there.
+    pub start_depth: f64,
+    /// The order the shapes are cut in. None: each region's outline before its holes, the way
+    /// profiles saved before there was a choice were cut.
+    pub order: Option<CutOrder>,
+    pub start_at: StartAt,
+    /// [`StartAt::Picked`]'s places.
+    pub start_points: Vec<CurvePoint>,
+    pub lead: Lead,
+    /// How far the tool runs before it is on the cut, mm.
+    pub lead_length: f64,
+    /// A straight lead's angle to the cut, degrees.
+    pub lead_angle_deg: f64,
+    /// An arc lead's radius, mm.
+    pub lead_radius: f64,
+    /// Leave the cut the same way.
+    pub lead_out: bool,
+    /// How far each pass goes on past where it started, mm.
+    pub overcut: f64,
+    /// The last pass goes the other way round.
+    pub final_pass_reversed: bool,
+    pub sharp_outside_corners: bool,
+    /// A V-bit climbs into the inside corners.
+    pub sharp_inside_corners: bool,
+    pub ramp: RampStyle,
+    /// How far along the cut the tool goes down in each pass, mm (0: at `ramp_angle_deg`).
+    pub ramp_distance: f64,
+    /// Go down on the lead instead of on the cut.
+    pub ramp_on_lead: bool,
+    /// Tabs placed by hand, as well as the counted ones.
+    pub tab_points: Vec<CurvePoint>,
+    /// The side open lines are cut on.
+    pub open_side: OpenSide,
+}
+
+impl ProfileParams {
+    /// A new toolpath's: the defaults, its shapes cut in the order they were picked. One saved
+    /// before there was a choice holds no order, and is cut as it was.
+    pub fn fresh() -> Self {
+        Self { order: Some(CutOrder::AsSelected), ..Self::default() }
+    }
 }
 
 impl Default for ProfileParams {
@@ -114,6 +239,24 @@ impl Default for ProfileParams {
             tab_thickness: 1.5,
             final_pass: 0.0,
             step: 0.15,
+            start_depth: 0.0,
+            order: None,
+            start_at: StartAt::Outline,
+            start_points: Vec::new(),
+            lead: Lead::None,
+            lead_length: 5.0,
+            lead_angle_deg: 45.0,
+            lead_radius: 3.0,
+            lead_out: false,
+            overcut: 0.0,
+            final_pass_reversed: false,
+            sharp_outside_corners: false,
+            sharp_inside_corners: false,
+            ramp: RampStyle::Smooth,
+            ramp_distance: 0.0,
+            ramp_on_lead: false,
+            tab_points: Vec::new(),
+            open_side: OpenSide::On,
         }
     }
 }
@@ -146,6 +289,15 @@ pub struct PocketParams {
     /// at full depth, mm (0: none). The floor is cleared as before.
     pub final_pass: f64,
     pub step: f64,
+    /// How far below the material's top the pocket starts, mm; `depth` is measured from there.
+    pub start_depth: f64,
+    /// The tools that run after `tool`, in order: each cuts what those before it could not reach.
+    pub more_tools: Vec<Tool>,
+    /// When a raster goes round the edge.
+    pub edge_pass: EdgePass,
+    /// How far along the cut the tool goes down in each pass, mm (0: at `ramp_angle_deg`).
+    pub ramp_distance: f64,
+    pub order: CutOrder,
 }
 
 impl Default for PocketParams {
@@ -160,6 +312,11 @@ impl Default for PocketParams {
             ramp_angle_deg: 3.0,
             final_pass: 0.0,
             step: 0.15,
+            start_depth: 0.0,
+            more_tools: Vec::new(),
+            edge_pass: EdgePass::Last,
+            ramp_distance: 0.0,
+            order: CutOrder::AsSelected,
         }
     }
 }
@@ -179,6 +336,10 @@ pub struct DrillParams {
     /// Only circles with a diameter in this range, mm (0: no limit).
     pub min_diameter: f64,
     pub max_diameter: f64,
+    /// How far below the material's top the cut starts, mm; its depth is measured from there.
+    pub start_depth: f64,
+    /// The order the holes are drilled in.
+    pub order: CutOrder,
 }
 
 impl Default for DrillParams {
@@ -191,6 +352,8 @@ impl Default for DrillParams {
             dwell_s: 0.0,
             min_diameter: 0.0,
             max_diameter: 0.0,
+            start_depth: 0.0,
+            order: CutOrder::Optimized,
         }
     }
 }
@@ -208,6 +371,10 @@ pub struct ChamferParams {
     pub side: Side,
     pub direction: Direction,
     pub step: f64,
+    /// How far below the material's top the cut starts, mm; its depth is measured from there.
+    pub start_depth: f64,
+    /// The order the shapes are cut in.
+    pub order: CutOrder,
 }
 
 impl Default for ChamferParams {
@@ -218,6 +385,8 @@ impl Default for ChamferParams {
             side: Side::Outside,
             direction: Direction::Climb,
             step: 0.15,
+            start_depth: 0.0,
+            order: CutOrder::AsSelected,
         }
     }
 }
@@ -247,6 +416,10 @@ pub struct EngraveParams {
     pub fill_stepover: f64,
     pub raster_angle_deg: f64,
     pub step: f64,
+    /// How far below the material's top the cut starts, mm; its depth is measured from there.
+    pub start_depth: f64,
+    /// The order the shapes are cut in.
+    pub order: CutOrder,
 }
 
 impl Default for EngraveParams {
@@ -258,6 +431,8 @@ impl Default for EngraveParams {
             fill_stepover: 0.5,
             raster_angle_deg: 0.0,
             step: 0.15,
+            start_depth: 0.0,
+            order: CutOrder::AsSelected,
         }
     }
 }
@@ -290,6 +465,10 @@ pub struct FluteParams {
     /// Smooth (eased) ramps instead of straight ones.
     pub smooth: bool,
     pub step: f64,
+    /// How far below the material's top the cut starts, mm; its depth is measured from there.
+    pub start_depth: f64,
+    /// The order the shapes are cut in.
+    pub order: CutOrder,
 }
 
 impl Default for FluteParams {
@@ -301,6 +480,8 @@ impl Default for FluteParams {
             ramp_length: 0.0,
             smooth: true,
             step: 0.15,
+            start_depth: 0.0,
+            order: CutOrder::AsSelected,
         }
     }
 }
@@ -316,6 +497,10 @@ pub struct PrismParams {
     pub height: f64,
     pub direction: Direction,
     pub step: f64,
+    /// How far below the material's top the cut starts, mm; its depth is measured from there.
+    pub start_depth: f64,
+    /// The order the shapes are cut in.
+    pub order: CutOrder,
 }
 
 impl Default for PrismParams {
@@ -325,6 +510,8 @@ impl Default for PrismParams {
             height: 0.0,
             direction: Direction::Climb,
             step: 0.15,
+            start_depth: 0.0,
+            order: CutOrder::AsSelected,
         }
     }
 }
@@ -351,6 +538,10 @@ pub struct ThreadParams {
     pub radial_passes: usize,
     pub min_diameter: f64,
     pub max_diameter: f64,
+    /// How far below the material's top the cut starts, mm; its depth is measured from there.
+    pub start_depth: f64,
+    /// The order the shapes are cut in.
+    pub order: CutOrder,
 }
 
 impl Default for ThreadParams {
@@ -366,6 +557,8 @@ impl Default for ThreadParams {
             radial_passes: 2,
             min_diameter: 0.0,
             max_diameter: 0.0,
+            start_depth: 0.0,
+            order: CutOrder::AsSelected,
         }
     }
 }
@@ -384,11 +577,14 @@ pub struct InlayParams {
     pub male_depth: f64,
     /// Background around the male plug, mm.
     pub margin: f64,
+    /// How far below the material's top the pocket starts, mm; `pocket_depth` is measured from
+    /// there. The plug's carve has its own `start_depth`, which is something else.
+    pub pocket_start_depth: f64,
 }
 
 impl Default for InlayParams {
     fn default() -> Self {
-        InlayParams { pocket_depth: 5.0, start_depth: 2.5, male_depth: 5.0, margin: 5.0 }
+        InlayParams { pocket_depth: 5.0, start_depth: 2.5, male_depth: 5.0, margin: 5.0, pocket_start_depth: 0.0 }
     }
 }
 
@@ -398,7 +594,7 @@ pub const INLAY_PLUG_GAP: f64 = 10.0;
 /// The V-carve itself: the bit's angle and how deep it may go, the boundary
 /// sampling, and the flat end mill that clears the floor where `max_depth`
 /// caps the bit. Upstream's `lib.rs::Params`.
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct VCarveParams {
     /// Included angle of the V-bit, degrees (60, 90, …).
@@ -430,6 +626,25 @@ pub struct VCarveParams {
     pub ramp_angle_deg: f64,
     /// Spindle speed, rpm (M3 S...).
     pub rpm: f64,
+    /// How far below the material's top a V-carve starts, mm (an inlay: its pocket's is
+    /// [`InlayParams::pocket_start_depth`]).
+    pub start_depth: f64,
+    /// The clearing tools that run after the first, in order: each cuts what those before it
+    /// could not reach.
+    pub more_clear_tools: Vec<Tool>,
+    /// How the floor is cleared, and the lines' angle.
+    pub clear_style: PocketStyle,
+    pub clear_angle_deg: f64,
+    pub clear_direction: Direction,
+    /// How far along the cut a clearing tool goes down in each layer, mm (0: at
+    /// `ramp_angle_deg`).
+    pub ramp_distance: f64,
+    /// The order the shapes are carved in.
+    pub order: CutOrder,
+    /// Where the carving starts.
+    pub start_at: StartAt,
+    /// [`StartAt::Picked`]'s places.
+    pub start_points: Vec<CurvePoint>,
 }
 
 impl Default for VCarveParams {
@@ -449,6 +664,15 @@ impl Default for VCarveParams {
             floor_ridge: 0.1,
             ramp_angle_deg: 3.0,
             rpm: 18000.0,
+            start_depth: 0.0,
+            more_clear_tools: Vec::new(),
+            clear_style: PocketStyle::Offset,
+            clear_angle_deg: 0.0,
+            clear_direction: Direction::Climb,
+            ramp_distance: 0.0,
+            order: CutOrder::Optimized,
+            start_at: StartAt::Outline,
+            start_points: Vec::new(),
         }
     }
 }

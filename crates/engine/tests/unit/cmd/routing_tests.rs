@@ -4046,3 +4046,285 @@ fn a_face_down_sketch_on_side_2_cuts_as_the_same_drawing_on_xy() {
     let (t1, t2) = (turning(&flat), turning(&down));
     assert!(t1.abs() > 1.0 && t1.signum() == t2.signum(), "the same direction: {t1} and {t2}");
 }
+
+/// Every 2D kind starts its cut as far down as it is told, and is as much deeper for it.
+#[test]
+fn a_start_depth_takes_the_whole_cut_down() {
+    let (mut s, _, rect, _) = shapes_session();
+    run(&mut s, "routing.tool.add", json!({"name": "Flat6", "kind": "end_mill", "diameter": 6.0, "pass_depth": 2.0}));
+    for (cmd, p) in [
+        ("routing.toolpath.profile", json!({"tool": "Flat6", "depth": 2.0})),
+        ("routing.toolpath.pocket", json!({"tool": "Flat6", "depth": 2.0})),
+        ("routing.toolpath.quick_engrave", json!({"tool": "V90", "depth": 1.0})),
+        ("routing.toolpath.vcarve", json!({"tool": "V90", "max_depth": 1.0})),
+        ("routing.toolpath.chamfer", json!({"tool": "V90", "width": 1.0})),
+    ] {
+        let mut p = p;
+        p["sources"] = all_profiles(rect);
+        let made = run(&mut s, cmd, p);
+        let id = made["toolpath"]["id"].as_u64().unwrap();
+        let deepest = |s: &mut Session| run(s, "routing.toolpath.paths", json!({"toolpath": id}))["deepest"].as_f64().unwrap();
+        let was = deepest(&mut s);
+        run(&mut s, cmd, json!({"id": id, "start_depth": 1.25}));
+        let now = deepest(&mut s);
+        assert!((now - was - 1.25).abs() < 1e-9, "{cmd}: {was} to {now}");
+        refuse(&mut s, cmd, json!({"id": id, "start_depth": -1.0}));
+    }
+}
+
+/// An open line is cut along itself, or the tool's radius to its left or its right as it was
+/// drawn.
+#[test]
+fn a_profile_cuts_open_lines_on_them_or_to_a_side() {
+    let (mut s, sketch, _) = drawn_session(&[("sketch.line", json!({"points": [[0, 0], [40, 0]]}))]);
+    let seen = run(&mut s, "sketch.inspect", json!({"sketch": sketch}));
+    let curve = seen["curves"][0]["id"].clone();
+    let sources = json!([{"type": "curves", "sketch": sketch, "curves": [curve]}]);
+    for (side, y) in [("on", 0.0), ("left", 1.5875), ("right", -1.5875)] {
+        let op = computed_op(
+            &mut s,
+            "routing.toolpath.profile",
+            json!({"tool": "Bit", "sources": sources, "depth": 3.0, "ramp_angle_deg": 0.0, "open_side": side}),
+        );
+        let (x0, x1, y0, y1, lo, _) = extents(&op);
+        assert!(x0.abs() < 1e-6 && (x1 - 40.0).abs() < 1e-6 && (lo + 3.0).abs() < 1e-9, "{side}: {op}");
+        assert!((y0 - y).abs() < 1e-6 && (y1 - y).abs() < 1e-6, "{side}: {y0}..{y1}");
+    }
+}
+
+/// Where the cut stands up over tabs: the highest place of the last pass near `at`.
+fn held_at(op: &Value, at: [f64; 2]) -> bool {
+    let last = op["passes"].as_array().unwrap().last().unwrap();
+    let point = |m: &Value| [0, 1, 2].map(|k| m["to"][k].as_f64().unwrap());
+    let deep = extents(op).4;
+    last["moves"].as_array().unwrap().windows(2).any(|w| {
+        let (a, b) = (point(&w[0]), point(&w[1]));
+        a[2] > deep + 0.5 && b[2] > deep + 0.5 && nearest(&[[[a[0], a[1]], [b[0], b[1]]]], at) < 2.0
+    })
+}
+
+/// Tabs placed on the outline: evenly, at a click, where a drawn line crosses it. They stay on
+/// their stretch when the sketch changes, and one whose stretch is gone is reported.
+#[test]
+fn placed_tabs_stay_on_their_stretch_and_a_lost_one_is_reported() {
+    let (mut s, sketch) = routed_session();
+    let places = |s: &mut Session, mut p: Value| {
+        p["sources"] = all_profiles(sketch);
+        run(s, "routing.toolpath.places", p)["places"].as_array().unwrap().clone()
+    };
+    let at = |p: &Value| [p["x"].as_f64().unwrap(), p["y"].as_f64().unwrap()];
+    let point = |p: &Value| json!({"sketch": p["sketch"], "curve": p["curve"], "at": p["at"]});
+    assert_eq!(places(&mut s, json!({"count": 4})).len(), 4);
+    assert!(places(&mut s, json!({"spacing": 50.0})).len() >= 6, "300 mm round");
+    let before = s.doc.to_json();
+    let clicked = places(&mut s, json!({"near": [25.0, -4.0]}));
+    assert_eq!(s.doc.to_json(), before, "asking changes nothing");
+    assert!(near(at(&clicked[0]), [25.0, 0.0]), "{clicked:?}");
+
+    let made = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Across"}));
+    let across = made["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.line", json!({"points": [[70, -10], [70, 60]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let line = run(&mut s, "sketch.inspect", json!({"sketch": across}))["curves"][0]["id"].clone();
+    let crossed = places(&mut s, json!({"crossing": {"type": "curves", "sketch": across, "curves": [line]}}));
+    assert_eq!(crossed.len(), 2, "both sides of the rectangle");
+    assert!(crossed.iter().all(|p| (at(p)[0] - 70.0).abs() < 1e-6));
+
+    let tabs: Vec<Value> = clicked.iter().chain(&crossed).map(point).collect();
+    let made = run(
+        &mut s,
+        "routing.toolpath.profile",
+        json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0, "ramp_angle_deg": 0.0, "tabs": 8, "tab_length": 6.0, "tab_thickness": 2.0, "tab_points": tabs}),
+    );
+    let id = made["toolpath"]["id"].as_u64().unwrap();
+    let paths = |s: &mut Session| run(s, "routing.toolpath.paths", json!({"toolpath": id}));
+    let op = paths(&mut s)["ops"][0].clone();
+    for q in [[25.0, 0.0], [70.0, 0.0], [70.0, 50.0]] {
+        assert!(held_at(&op, q), "a tab at {q:?}");
+    }
+    assert!(!held_at(&op, [0.0, 25.0]) && !held_at(&op, [100.0, 25.0]), "the placed tabs take the even ones' place");
+    assert!(op["warnings"].as_array().unwrap().is_empty(), "{op}");
+
+    // The clicked tab's line goes: two hold, and the third is reported.
+    let gone = clicked[0]["curve"].clone();
+    let mut doc: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    let text = doc.to_string();
+    assert!(text.contains(&format!("\"curve\":{gone}")));
+    for t in doc.pointer_mut("/routing/job/toolpaths").unwrap().as_array_mut().unwrap() {
+        t["tab_points"][0]["curve"] = json!("gone");
+    }
+    s.doc = Arc::new(solidcraft_doc::Document::from_json(&doc.to_string()).unwrap());
+    let warned = paths(&mut s)["ops"][0]["warnings"].to_string();
+    assert!(warned.contains("tab"), "{warned}");
+}
+
+/// A pocket's tools are each their own operation, exported in order with their own tool; what is
+/// not a clearing tool of the design is refused.
+#[test]
+fn a_pocket_with_several_tools_exports_each_with_its_tool() {
+    let (mut s, sketch, _) = drawn_session(&[("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [60, 40]}))]);
+    for (name, d) in [("Big", 12.0), ("Small", 3.0)] {
+        run(
+            &mut s,
+            "routing.tool.add",
+            json!({"name": name, "kind": "end_mill", "diameter": d, "pass_depth": 3.0, "rpm": 18000, "feed": 1000, "plunge_feed": 300}),
+        );
+    }
+    run(&mut s, "routing.tool.add", json!({"name": "V", "kind": "v_bit", "diameter": 12.0, "angle_deg": 60.0}));
+    run(&mut s, "routing.job_setup", json!({"thickness": 18.0}));
+    let made = run(
+        &mut s,
+        "routing.toolpath.pocket",
+        json!({"name": "Tray", "tool": "Big", "more_tools": ["Small"], "sources": all_profiles(sketch), "depth": 3.0}),
+    );
+    let id = made["toolpath"]["id"].as_u64().unwrap();
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": id}));
+    let tools: Vec<&str> = paths["ops"].as_array().unwrap().iter().map(|o| o["tool"].as_str().unwrap()).collect();
+    assert_eq!(tools, ["Big", "Small"]);
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    let out = run(&mut s, "routing.export_gcode", json!({}));
+    let held: String = out["files"].as_array().unwrap().iter().map(|f| f.to_string()).collect();
+    assert!(held.contains("Big") && held.contains("Small"), "{held}");
+    for bad in [json!(["V"]), json!(["Nothing"]), json!("Small"), json!(vec!["Small"; 9]), json!([1])] {
+        refuse(&mut s, "routing.toolpath.pocket", json!({"id": id, "more_tools": bad}));
+    }
+    // An edit that does not name them keeps them; an empty list takes them out.
+    let r = run(&mut s, "routing.toolpath.pocket", json!({"id": id, "edge_pass": "first"}));
+    assert_eq!(r["toolpath"]["kind"]["more_tools"].as_array().unwrap().len(), 1);
+    let r = run(&mut s, "routing.toolpath.pocket", json!({"id": id, "more_tools": []}));
+    assert_eq!(r["toolpath"]["kind"]["more_tools"].as_array().map_or(0, Vec::len), 0);
+}
+
+/// A shape bounds a 3D cut, and must be given for it.
+#[test]
+fn a_3d_cut_stays_in_the_shape_that_bounds_it() {
+    let mut s = block_session();
+    let made = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Area"}));
+    let sketch = made["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [10, 5], "p1": [30, 25]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let sources = json!([{"type": "body", "name": "Block"}, {"type": "profiles", "sketch": sketch, "loops": []}]);
+    for (cmd, tool) in [("routing.toolpath.finishing_3d", "Ball"), ("routing.toolpath.roughing_3d", "Flat")] {
+        let op = computed_op(&mut s, cmd, json!({"tool": tool, "sources": sources, "resolution": 0.25, "boundary": "shape", "boundary_offset": 1.0}));
+        let (x0, x1, y0, y1, _, _) = extents(&op);
+        assert!(x0 > 8.7 && x1 < 31.3 && y0 > 3.7 && y1 < 26.3, "{cmd}: {x0}..{x1}, {y0}..{y1}");
+        refuse(&mut s, cmd, json!({"tool": tool, "sources": block(), "boundary": "shape"}));
+        refuse(&mut s, cmd, json!({"tool": tool, "sources": sources}));
+    }
+}
+
+/// A design saved before these settings opens with its toolpaths as they were, and up to date.
+#[test]
+fn toolpaths_saved_without_the_later_settings_stay_up_to_date() {
+    const LATER: &[&str] = &[
+        "start_depth",
+        "order",
+        "start_at",
+        "start_points",
+        "lead",
+        "lead_length",
+        "lead_angle_deg",
+        "lead_radius",
+        "lead_out",
+        "overcut",
+        "final_pass_reversed",
+        "sharp_outside_corners",
+        "sharp_inside_corners",
+        "ramp",
+        "ramp_distance",
+        "ramp_on_lead",
+        "tab_points",
+        "open_side",
+        "more_tools",
+        "edge_pass",
+        "more_clear_tools",
+        "clear_style",
+        "clear_angle_deg",
+        "clear_direction",
+        "boundary",
+        "boundary_offset",
+        "retract",
+        "cut_direction",
+        "least_detail",
+        "rest_offset",
+        "pattern",
+        "raster_angle_deg",
+        "depth_order",
+        "direction",
+    ];
+    let (mut s, _, rect, _) = shapes_session();
+    run(&mut s, "routing.tool.add", json!({"name": "Flat2", "kind": "end_mill", "diameter": 2.0, "pass_depth": 2.0}));
+    let pocket = run(&mut s, "routing.toolpath.pocket", json!({"tool": "Flat2", "sources": all_profiles(rect), "depth": 2.0}));
+    let carve =
+        run(&mut s, "routing.toolpath.vcarve", json!({"tool": "V90", "clear_tool": "Flat2", "sources": all_profiles(rect), "max_depth": 1.0}));
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    let ids = [&pocket, &carve].map(|m| m["toolpath"]["id"].as_u64().unwrap());
+    let was: Vec<Value> = ids.iter().map(|id| run(&mut s, "routing.toolpath.paths", json!({"toolpath": id}))["ops"].clone()).collect();
+    let mut doc: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+    let mut gone = 0;
+    for t in doc.pointer_mut("/routing/job/toolpaths").unwrap().as_array_mut().unwrap() {
+        // The kind's fields stand beside the toolpath's own.
+        let kind = t.as_object_mut().unwrap();
+        let raster = kind.remove("raster_angle_deg");
+        for key in LATER {
+            gone += usize::from(kind.remove(*key).is_some());
+        }
+        // A pocket always had its angle.
+        kind.extend(raster.map(|v| ("raster_angle_deg".to_string(), v)));
+        if let Some(params) = kind.get_mut("params").and_then(Value::as_object_mut) {
+            for key in LATER {
+                gone += usize::from(params.remove(*key).is_some());
+            }
+        }
+    }
+    assert!(gone > 5, "the later settings were there to take out");
+    s.doc = Arc::new(solidcraft_doc::Document::from_json(&doc.to_string()).unwrap());
+    for (id, was) in ids.iter().zip(was) {
+        assert_eq!(state_of(&mut s, *id), "up_to_date");
+        assert_eq!(run(&mut s, "routing.toolpath.paths", json!({"toolpath": id}))["ops"], was);
+    }
+}
+
+#[test]
+fn hostile_cut_settings_never_panic() {
+    let (mut s, sketch) = routed_session();
+    run(&mut s, "routing.tool.add", json!({"name": "V90", "kind": "v_bit", "diameter": 12.0, "angle_deg": 90.0}));
+    let made = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 3.0}));
+    let id = made["toolpath"]["id"].as_u64().unwrap();
+    for (key, bad) in [
+        ("start_depth", json!(1e300)),
+        ("start_depth", json!("deep")),
+        ("order", json!("random")),
+        ("start_at", json!("middle")),
+        ("start_points", json!([{"sketch": sketch}])),
+        ("start_points", json!([{"sketch": sketch, "curve": "c", "at": 7.0}])),
+        ("lead", json!("wavy")),
+        ("lead_length", json!(-1.0)),
+        ("lead_angle_deg", json!(720.0)),
+        ("lead_radius", json!(-3.0)),
+        ("lead_out", json!("yes")),
+        ("overcut", json!(-1.0)),
+        ("ramp", json!("steep")),
+        ("ramp_distance", json!(-5.0)),
+        ("tab_points", json!("all")),
+        ("open_side", json!("middle")),
+    ] {
+        let mut p = json!({"id": id});
+        p[key] = bad;
+        refuse(&mut s, "routing.toolpath.profile", p);
+    }
+    for p in [
+        json!({}),
+        json!({"sources": all_profiles(sketch)}),
+        json!({"sources": all_profiles(sketch), "count": 0}),
+        json!({"sources": all_profiles(sketch), "count": 4, "near": [0, 0]}),
+        json!({"sources": all_profiles(sketch), "spacing": 0.0}),
+        json!({"sources": all_profiles(sketch), "near": [0]}),
+        json!({"sources": all_profiles(sketch), "near": "here"}),
+        json!({"sources": all_profiles(99999), "near": [0, 0]}),
+        json!({"sources": [{"type": "body", "name": "B"}], "near": [0, 0]}),
+        json!({"sources": all_profiles(sketch), "crossing": 3}),
+    ] {
+        refuse(&mut s, "routing.toolpath.places", p);
+    }
+}

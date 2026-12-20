@@ -1256,6 +1256,206 @@ pub enum RoutingFluteRamp {
     Both,
 }
 
+/// The order a toolpath cuts its shapes in. A shape inside another is always cut before it.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingCutOrder {
+    /// As they were picked.
+    AsSelected,
+    /// The shortest way round, by the nearest next.
+    Optimized,
+    /// From the left to the right.
+    LeftToRight,
+    /// From the bottom to the top.
+    BottomToTop,
+    /// In rows, every other one back.
+    Grid,
+}
+
+/// Where on each closed outline the cut starts.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingStartAt {
+    /// Where the outline was drawn from.
+    Outline,
+    /// The nearest to where the tool is.
+    Nearest,
+    /// By the lower left of the outline's box.
+    BottomLeft,
+    /// By the middle of its bottom.
+    Bottom,
+    /// By its lower right.
+    BottomRight,
+    /// By the middle of its left side.
+    Left,
+    /// By the middle of its right side.
+    Right,
+    /// By its upper left.
+    TopLeft,
+    /// By the middle of its top.
+    Top,
+    /// By its upper right.
+    TopRight,
+    /// At the places in `start_points`.
+    Picked,
+}
+
+/// How the tool comes to a profile's cut.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingLead {
+    /// Straight down onto it.
+    None,
+    /// Along a straight line beside the part.
+    Straight,
+    /// Round an arc that meets the cut along it.
+    Arc,
+}
+
+/// How the tool ramps down into a profile's cut.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingRampStyle {
+    /// On along the cut, down each pass at its start.
+    Smooth,
+    /// Back and forth over one stretch.
+    Zigzag,
+    /// All the way round, down without a stop.
+    Spiral,
+}
+
+/// Where a profile cuts an open line, seen along it as it was drawn.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingOpenSide {
+    /// The tool's centre on the line.
+    On,
+    /// Beside it, on its left.
+    Left,
+    /// Beside it, on its right.
+    Right,
+}
+
+/// When a raster goes round the edge.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingEdgePass {
+    /// Before the lines.
+    First,
+    /// After the lines.
+    Last,
+    /// Not at all: the lines' ends are left as they are.
+    None,
+}
+
+/// Where a 3D toolpath's tool may go.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingBoundary {
+    /// Over the model, and round it.
+    Around,
+    /// Over the model, as seen from above.
+    Model,
+    /// Over the whole material.
+    Material,
+    /// Inside the closed profiles given as sources.
+    Shape,
+}
+
+/// How 3D roughing clears.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingRoughPattern {
+    /// Level by level, in loops that follow the outline.
+    Offset,
+    /// Level by level, in straight lines.
+    Raster,
+    /// In straight lines that follow the surface, level by level down to it.
+    Surface,
+}
+
+/// How 3D finishing goes over the model.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingFinishPattern {
+    /// In straight lines.
+    Raster,
+    /// In loops that follow the boundary.
+    Offset,
+}
+
+/// Whether 3D roughing goes down everywhere together.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingDepthOrder {
+    /// One level everywhere, then the next.
+    EachLevel,
+    /// One area to its bottom, then the next.
+    EachArea,
+}
+
+/// A place on a drawn curve, kept as a share of the curve's length so that it moves with it.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct RoutingCurvePoint {
+    /// The sketch feature's id.
+    pub sketch: u64,
+    /// The curve's id in it.
+    pub curve: String,
+    /// How far along the curve, as a share of its length: 0 its start, 1 its end.
+    #[schemars(schema_with = "share_schema")]
+    pub at: f64,
+}
+
+fn share_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({"description": "A share of a length, 0 to 1.", "type": "number", "minimum": 0, "maximum": 1})
+}
+
+/// Parameters for `routing.toolpath.places`: places on sketch curves to start a cut at or to hold
+/// a part by. One of `near`, `count` or `spacing`, and `crossing`.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathPlacesParams {
+    /// The curves to find places on: `profiles` or `curves` sources, as a toolpath takes them.
+    pub sources: Vec<RoutingSourceRef>,
+    /// The nearest place to this point, [x, y], mm, seen from above.
+    #[serde(default)]
+    pub near: Option<[f64; 2]>,
+    /// So many places evenly round each outline (and along each open line).
+    #[serde(default)]
+    pub count: Option<u32>,
+    /// One place about every this far along each outline, mm; more than 0.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub spacing: Option<f64>,
+    /// The places where these drawn lines cross the curves: a `curves` or `profiles` source.
+    #[serde(default)]
+    pub crossing: Option<RoutingSourceRef>,
+}
+
+/// One place `routing.toolpath.places` found.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RoutingPlace {
+    /// The sketch feature's id.
+    pub sketch: u64,
+    /// The curve's id in it.
+    pub curve: String,
+    /// How far along the curve, as a share of its length.
+    pub at: f64,
+    /// Where it is now, mm, seen from above.
+    pub x: f64,
+    /// Where it is now, mm, seen from above.
+    pub y: f64,
+}
+
+/// What `routing.toolpath.places` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct PlacesResult {
+    /// The places found, to give (without `x` and `y`) as a toolpath's `start_points` or
+    /// `tab_points`.
+    pub places: Vec<RoutingPlace>,
+}
+
 /// One source a toolpath cuts, as `routing.toolpath.profile` and `.pocket` take them: the model's
 /// `SourceRef` repeated here the way this module repeats the model's other types (same field
 /// names, same `snake_case` tag). A profile or a pocket cuts `profiles` sources; the other
@@ -1376,6 +1576,66 @@ pub struct ToolpathProfileParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub step: Option<f64>,
+    /// How far below the material's top the cut starts, mm: its depths are measured from there.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_depth: Option<f64>,
+    /// The order the shapes are cut in; a shape inside another is always cut before it.
+    #[serde(default)]
+    pub order: Option<RoutingCutOrder>,
+    /// Where on each closed outline the cut starts.
+    #[serde(default)]
+    pub start_at: Option<RoutingStartAt>,
+    /// The places the cuts start at when `start_at` is `picked`, as `routing.toolpath.places` finds them.
+    #[serde(default)]
+    pub start_points: Option<Vec<RoutingCurvePoint>>,
+    /// How the tool comes to the cut. A lead that would enter the part, or another shape's cut, is made shorter or left out, with a warning.
+    #[serde(default)]
+    pub lead: Option<RoutingLead>,
+    /// A straight lead's length, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub lead_length: Option<f64>,
+    /// A straight lead's angle to the cut, degrees.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_degrees_schema")]
+    pub lead_angle_deg: Option<f64>,
+    /// An arc lead's radius, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub lead_radius: Option<f64>,
+    /// Leave the cut as it was come to.
+    #[serde(default)]
+    pub lead_out: Option<bool>,
+    /// Go on past the start by this much before leaving, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub overcut: Option<f64>,
+    /// Cut the last pass the other way round.
+    #[serde(default)]
+    pub final_pass_reversed: Option<bool>,
+    /// Run on past outside corners, so they are left sharp, not rolled round.
+    #[serde(default)]
+    pub sharp_outside_corners: Option<bool>,
+    /// A V-bit climbs into inside corners, so they come out sharp.
+    #[serde(default)]
+    pub sharp_inside_corners: Option<bool>,
+    /// How the tool ramps down.
+    #[serde(default)]
+    pub ramp: Option<RoutingRampStyle>,
+    /// Ramp down over this distance, mm, in place of the ramp's angle; 0: by the angle.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub ramp_distance: Option<f64>,
+    /// Ramp down along the lead, not along the cut.
+    #[serde(default)]
+    pub ramp_on_lead: Option<bool>,
+    /// Holding tabs placed by hand, as `routing.toolpath.places` finds them; given, they take the place of `tabs` and `tab_spacing`.
+    #[serde(default)]
+    pub tab_points: Option<Vec<RoutingCurvePoint>>,
+    /// Where the cut is on an open line.
+    #[serde(default)]
+    pub open_side: Option<RoutingOpenSide>,
 }
 
 /// Parameters for `routing.toolpath.laser_profile`: a laser profile toolpath, created or updated.
@@ -1497,6 +1757,23 @@ pub struct ToolpathPocketParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub step: Option<f64>,
+    /// How far below the material's top the cut starts, mm: its depths are measured from there.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_depth: Option<f64>,
+    /// Smaller tools that clear, in turn, what the one before could not reach: design tools' ids, names or numbers on the job's machine; an empty list: none. Each is its own operation with its tool change.
+    #[serde(default)]
+    pub more_tools: Option<Vec<String>>,
+    /// When a raster goes round the edge.
+    #[serde(default)]
+    pub edge_pass: Option<RoutingEdgePass>,
+    /// Ramp down over this distance, mm, in place of the ramp's angle; 0: by the angle.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub ramp_distance: Option<f64>,
+    /// The order the shapes are cut in; a shape inside another is always cut before it.
+    #[serde(default)]
+    pub order: Option<RoutingCutOrder>,
 }
 
 /// Parameters for `routing.toolpath.drill`: a drilling toolpath created or updated, as
@@ -1548,6 +1825,13 @@ pub struct ToolpathDrillParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub max_diameter: Option<f64>,
+    /// How far below the material's top the cut starts, mm: its depths are measured from there.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_depth: Option<f64>,
+    /// The order the shapes are cut in; a shape inside another is always cut before it.
+    #[serde(default)]
+    pub order: Option<RoutingCutOrder>,
 }
 
 /// Parameters for `routing.toolpath.thread_mill`: a thread milling toolpath created or updated, as
@@ -1609,6 +1893,13 @@ pub struct ToolpathThreadMillParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub max_diameter: Option<f64>,
+    /// How far below the material's top the cut starts, mm: its depths are measured from there.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_depth: Option<f64>,
+    /// The order the shapes are cut in; a shape inside another is always cut before it.
+    #[serde(default)]
+    pub order: Option<RoutingCutOrder>,
 }
 
 /// Parameters for `routing.toolpath.vcarve`: a V-carve toolpath created or updated, as
@@ -1670,6 +1961,36 @@ pub struct ToolpathVcarveParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub step: Option<f64>,
+    /// How far below the material's top the cut starts, mm: its depths are measured from there.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_depth: Option<f64>,
+    /// More clearing tools, each for what the one before could not reach: design tools' ids, names or numbers on the job's machine; an empty list: none.
+    #[serde(default)]
+    pub more_clear_tools: Option<Vec<String>>,
+    /// How the floor is cleared.
+    #[serde(default)]
+    pub clear_style: Option<RoutingPocketStyle>,
+    /// The clearing raster's angle, degrees.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_degrees_schema")]
+    pub clear_angle_deg: Option<f64>,
+    /// Which way round the clearing goes.
+    #[serde(default)]
+    pub clear_direction: Option<RoutingDirection>,
+    /// Ramp down over this distance, mm, in place of the ramp's angle; 0: by the angle.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub ramp_distance: Option<f64>,
+    /// The order the shapes are cut in; a shape inside another is always cut before it.
+    #[serde(default)]
+    pub order: Option<RoutingCutOrder>,
+    /// Where on each outline the clearing and the carving start.
+    #[serde(default)]
+    pub start_at: Option<RoutingStartAt>,
+    /// The places to start at when `start_at` is `picked`, as `routing.toolpath.places` finds them.
+    #[serde(default)]
+    pub start_points: Option<Vec<RoutingCurvePoint>>,
 }
 
 /// Which part of a V-carve inlay a toolpath cuts.
@@ -1759,6 +2080,30 @@ pub struct ToolpathInlayParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub step: Option<f64>,
+    /// How far below the material's top the pocket starts, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub pocket_start_depth: Option<f64>,
+    /// More clearing tools, each for what the one before could not reach: design tools' ids, names or numbers on the job's machine; an empty list: none.
+    #[serde(default)]
+    pub more_clear_tools: Option<Vec<String>>,
+    /// How the floor is cleared.
+    #[serde(default)]
+    pub clear_style: Option<RoutingPocketStyle>,
+    /// The clearing raster's angle, degrees.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_degrees_schema")]
+    pub clear_angle_deg: Option<f64>,
+    /// Which way round the clearing goes.
+    #[serde(default)]
+    pub clear_direction: Option<RoutingDirection>,
+    /// Ramp down over this distance, mm, in place of the ramp's angle; 0: by the angle.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub ramp_distance: Option<f64>,
+    /// The order the shapes are cut in; a shape inside another is always cut before it.
+    #[serde(default)]
+    pub order: Option<RoutingCutOrder>,
 }
 
 /// A design tool's id, name or number as text, or null, optional: `clear_tool`'s schema.
@@ -1806,6 +2151,13 @@ pub struct ToolpathChamferParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub step: Option<f64>,
+    /// How far below the material's top the cut starts, mm: its depths are measured from there.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_depth: Option<f64>,
+    /// The order the shapes are cut in; a shape inside another is always cut before it.
+    #[serde(default)]
+    pub order: Option<RoutingCutOrder>,
 }
 
 /// Parameters for `routing.toolpath.prism`: a prism toolpath created or updated, as
@@ -1845,6 +2197,13 @@ pub struct ToolpathPrismParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub step: Option<f64>,
+    /// How far below the material's top the cut starts, mm: its depths are measured from there.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_depth: Option<f64>,
+    /// The order the shapes are cut in; a shape inside another is always cut before it.
+    #[serde(default)]
+    pub order: Option<RoutingCutOrder>,
 }
 
 /// Parameters for `routing.toolpath.quick_engrave`: a quick engrave toolpath created or updated, as
@@ -1892,6 +2251,13 @@ pub struct ToolpathQuickEngraveParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub step: Option<f64>,
+    /// How far below the material's top the cut starts, mm: its depths are measured from there.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_depth: Option<f64>,
+    /// The order the shapes are cut in; a shape inside another is always cut before it.
+    #[serde(default)]
+    pub order: Option<RoutingCutOrder>,
 }
 
 /// Parameters for `routing.toolpath.fluting`: a fluting toolpath created or updated, as
@@ -1938,6 +2304,13 @@ pub struct ToolpathFlutingParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub step: Option<f64>,
+    /// How far below the material's top the cut starts, mm: its depths are measured from there.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_depth: Option<f64>,
+    /// The order the shapes are cut in; a shape inside another is always cut before it.
+    #[serde(default)]
+    pub order: Option<RoutingCutOrder>,
 }
 
 /// How `routing.export_gcode` splits the toolpaths into files.
@@ -2251,6 +2624,8 @@ pub enum RoutingRasterDir {
     Y,
     /// Along X, then again along Y.
     Xy,
+    /// Along lines at `raster_angle_deg`.
+    Angle,
 }
 
 /// Parameters for `routing.toolpath.roughing_3d`: a 3D roughing toolpath created or updated, as
@@ -2312,6 +2687,26 @@ pub struct ToolpathRoughing3dParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub resolution: Option<f64>,
+    /// Where the tool may go.
+    #[serde(default)]
+    pub boundary: Option<RoutingBoundary>,
+    /// How far past the boundary, mm; negative: short of it.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_mm_schema")]
+    pub boundary_offset: Option<f64>,
+    /// How the material is cleared.
+    #[serde(default)]
+    pub pattern: Option<RoutingRoughPattern>,
+    /// The straight lines' angle, degrees.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_degrees_schema")]
+    pub raster_angle_deg: Option<f64>,
+    /// When a raster goes round each level's edge.
+    #[serde(default)]
+    pub edge_pass: Option<RoutingEdgePass>,
+    /// Down everywhere together, or one area at a time.
+    #[serde(default)]
+    pub depth_order: Option<RoutingDepthOrder>,
 }
 
 /// Parameters for `routing.toolpath.finishing_3d`: a 3D finishing toolpath created or updated,
@@ -2374,6 +2769,37 @@ pub struct ToolpathFinishing3dParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub resolution: Option<f64>,
+    /// Where the tool may go.
+    #[serde(default)]
+    pub boundary: Option<RoutingBoundary>,
+    /// How far past the boundary, mm; negative: short of it.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_mm_schema")]
+    pub boundary_offset: Option<f64>,
+    /// How the model is gone over.
+    #[serde(default)]
+    pub pattern: Option<RoutingFinishPattern>,
+    /// The lines' angle, degrees, when `direction` is `angle`.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_degrees_schema")]
+    pub raster_angle_deg: Option<f64>,
+    /// Which way round an offset's loops go.
+    #[serde(default)]
+    pub cut_direction: Option<RoutingDirection>,
+    /// Lift between an offset's loops, not step across.
+    #[serde(default)]
+    pub retract: Option<bool>,
+    /// Finer tools that go, in turn, over the detail the one before could not reach: design tools' ids, names or numbers on the job's machine; an empty list: none.
+    #[serde(default)]
+    pub more_tools: Option<Vec<String>>,
+    /// The least material left standing that a finer tool goes back for, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub least_detail: Option<f64>,
+    /// How far past that detail it goes, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub rest_offset: Option<f64>,
 }
 
 /// Where a picture lies on the stock, as a 3D toolpath made from a canvas reads it: its
@@ -2473,6 +2899,10 @@ pub struct ToolpathPhotoVcarveParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub lift_length: Option<f64>,
+    /// How far below the material's top the cut starts, mm: its depths are measured from there.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_depth: Option<f64>,
 }
 
 /// Parameters for `routing.import_carvepath`: convert a design's Carvepath plugin metadata

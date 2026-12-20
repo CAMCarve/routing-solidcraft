@@ -31,6 +31,7 @@ use cad_values::{Vec2, Vec3};
 
 use super::depth::pass_depths;
 use super::offset::ToolSpec;
+use super::order::{cutting_order, CutOrder, Stop};
 use super::{Move, Pass, Toolpath};
 
 /// Above the stock before feeding into a hole, mm (upstream's `DRILL_CLEARANCE`; thread
@@ -54,6 +55,8 @@ pub struct DrillSpec {
     pub min_diameter: f64,
     /// Only circles with a diameter in this range, mm (0: no limit).
     pub max_diameter: f64,
+    /// The order the holes are drilled in.
+    pub order: CutOrder,
 }
 
 impl Default for DrillSpec {
@@ -71,6 +74,7 @@ impl Default for DrillSpec {
             dwell_s: 0.0,
             min_diameter: 0.0,
             max_diameter: 0.0,
+            order: CutOrder::Optimized,
         }
     }
 }
@@ -150,6 +154,14 @@ pub fn drill(circles: &[(Vec2, f64)], p: &DrillSpec) -> Result<Toolpath, DrillEr
     let mut left = picked;
     let mut order = Vec::new();
     let mut at = Vec2::ZERO;
+    if p.order != CutOrder::Optimized {
+        let stops: Vec<Stop> = left.iter().filter_map(|q| Stop::around([q])).collect();
+        order = cutting_order(&stops, p.order, |_, _| false)
+            .into_iter()
+            .filter_map(|i| left.get(i).copied())
+            .collect();
+        left.clear();
+    }
     while !left.is_empty() {
         let (i, _) = left.iter().enumerate().fold((0, f64::MAX), |b, (i, q)| {
             let d = at.dist(*q);

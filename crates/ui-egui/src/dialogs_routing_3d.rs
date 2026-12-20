@@ -14,7 +14,9 @@
 use solidcraft_engine::feature_routing::Kind;
 
 use crate::SolveApp;
-use crate::dialogs_routing_2d::{Input, KindDef, Row, Section, Shown, Source, cut, row, section, side_section};
+use crate::dialogs_routing_2d::{
+    DIRECTIONS, EDGE_PASSES, Input, KindDef, MoreTools, Row, START_DEPTH_ROW, Section, Shown, Source, cut, row, section, side_section,
+};
 
 pub const ROUGHING_3D: &str = "routing.toolpath.roughing_3d";
 pub const FINISHING_3D: &str = "routing.toolpath.finishing_3d";
@@ -29,9 +31,28 @@ pub fn canvas_options(app: &SolveApp) -> Vec<(u64, String)> {
 }
 
 /// Which way finishing's raster lines run, the engine's `RasterDir`.
-const RASTER_DIRS: &[(&str, &str)] = &[("x", "routing.3d.dir_x"), ("y", "routing.3d.dir_y"), ("xy", "routing.3d.dir_xy")];
+const RASTER_DIRS: &[(&str, &str)] =
+    &[("x", "routing.3d.dir_x"), ("y", "routing.3d.dir_y"), ("xy", "routing.3d.dir_xy"), ("angle", "routing.3d.dir_angle")];
 /// Which way Photo V-Carve's grooves run, the engine's `LineDir`.
 const LINE_DIRS: &[(&str, &str)] = &[("x", "routing.3d.dir_x"), ("y", "routing.3d.dir_y")];
+
+/// Where the tool may go, the engine's `Boundary`.
+const BOUNDARIES: &[(&str, &str)] = &[
+    ("around", "routing.3d.boundary_around"),
+    ("model", "routing.3d.boundary_model"),
+    ("material", "routing.3d.boundary_material"),
+    ("shape", "routing.3d.boundary_shape"),
+];
+const ROUGH_PATTERNS: &[(&str, &str)] =
+    &[("offset", "routing.2d.offset"), ("raster", "routing.2d.raster"), ("surface", "routing.3d.pattern_surface")];
+const FINISH_PATTERNS: &[(&str, &str)] = &[("raster", "routing.2d.raster"), ("offset", "routing.2d.offset")];
+const DEPTH_ORDERS: &[(&str, &str)] = &[("each_level", "routing.3d.each_level"), ("each_area", "routing.3d.each_area")];
+
+const BOUNDARY: &str = "routing_3d:boundary";
+const BOUNDARY_ROWS: &[Row] = &[
+    row("boundary", "routing.3d.boundary_to", Input::Choice(BOUNDARIES)),
+    Row { shown: Shown::WhenIsNot("boundary", "around"), ..row("boundary_offset", "routing.3d.boundary_offset", Input::Signed(-500.0, 500.0)) },
+];
 
 /// The Model section's id, shared by the two 3D kinds so a fold made on one is remembered for the
 /// other. The Picture section's too.
@@ -61,9 +82,14 @@ const PICTURE_ROWS: &[Row] = &[
 
 const ROUGHING_SECTIONS: &[Section] = &[
     cut(&[
+        row("pattern", "routing.2d.style", Input::Choice(ROUGH_PATTERNS)),
+        Row { shown: Shown::WhenIsNot("pattern", "offset"), ..row("raster_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 360.0)) },
+        Row { shown: Shown::WhenIs("pattern", "raster"), ..row("edge_pass", "routing.2d.edge_pass", Input::Choice(EDGE_PASSES)) },
+        row("depth_order", "routing.3d.depth_order", Input::Choice(DEPTH_ORDERS)),
         row("allowance", "routing.2d.allowance", Input::Length(0.0, 500.0)),
         row("ramp_angle_deg", "routing.2d.ramp_angle", Input::Angle(0.0, 89.0)),
     ]),
+    section(BOUNDARY, "routing.3d.boundary", BOUNDARY_ROWS),
     section(MODEL, "routing.3d.model", MODEL_ROWS),
     section(PICTURE, "routing.3d.picture", PICTURE_ROWS),
     side_section(),
@@ -71,10 +97,17 @@ const ROUGHING_SECTIONS: &[Section] = &[
 
 const FINISHING_SECTIONS: &[Section] = &[
     cut(&[
-        row("direction", "ui.direction", Input::Choice(RASTER_DIRS)),
+        row("pattern", "routing.2d.style", Input::Choice(FINISH_PATTERNS)),
+        Row { shown: Shown::WhenIs("pattern", "raster"), ..row("direction", "ui.direction", Input::Choice(RASTER_DIRS)) },
+        Row { shown: Shown::WhenIs("direction", "angle"), ..row("raster_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 360.0)) },
+        Row { shown: Shown::WhenIs("pattern", "offset"), ..row("cut_direction", "routing.3d.cut_direction", Input::Choice(DIRECTIONS)) },
+        Row { shown: Shown::WhenIs("pattern", "offset"), ..row("retract", "routing.3d.retract", Input::Toggle) },
         row("allowance", "routing.2d.allowance", Input::Length(0.0, 500.0)),
         row("tolerance", "routing.3d.tolerance", Input::Length(0.0, 10.0)),
+        Row { shown: Shown::MoreTools, ..row("least_detail", "routing.3d.least_detail", Input::Length(0.0, 50.0)) },
+        Row { shown: Shown::MoreTools, ..row("rest_offset", "routing.3d.rest_offset", Input::Length(0.0, 50.0)) },
     ]),
+    section(BOUNDARY, "routing.3d.boundary", BOUNDARY_ROWS),
     section(MODEL, "routing.3d.model", MODEL_ROWS),
     section(PICTURE, "routing.3d.picture", PICTURE_ROWS),
     side_section(),
@@ -92,6 +125,7 @@ const PHOTO_SECTIONS: &[Section] = &[
         row("max_depth", "routing.vcarve.max_depth", Input::Length(0.0, 500.0)),
         row("min_depth", "routing.3d.min_depth", Input::Length(0.0, 500.0)),
         row("direction", "ui.direction", Input::Choice(LINE_DIRS)),
+        START_DEPTH_ROW,
         row("lift_length", "routing.3d.lift_length", Input::Length(0.0, 500.0)),
     ]),
     side_section(),
@@ -106,6 +140,9 @@ pub(crate) const KINDS: &[KindDef] = &[
         source: Source::Body,
         clear: false,
         preview_toggle: true,
+        more: None,
+        starts: false,
+        tabs: false,
         default: || Kind::Roughing3d(Default::default()),
     },
     KindDef {
@@ -115,6 +152,9 @@ pub(crate) const KINDS: &[KindDef] = &[
         source: Source::Body,
         clear: false,
         preview_toggle: true,
+        more: Some(MoreTools { key: "more_tools", label: "routing.3d.more_tool", clears: false }),
+        starts: false,
+        tabs: false,
         default: || Kind::Finishing3d(Default::default()),
     },
     KindDef {
@@ -124,6 +164,9 @@ pub(crate) const KINDS: &[KindDef] = &[
         source: Source::Canvas,
         clear: false,
         preview_toggle: true,
+        more: None,
+        starts: false,
+        tabs: false,
         default: || Kind::PhotoVcarve(Default::default()),
     },
 ];
@@ -263,7 +306,7 @@ mod tests {
         // The body pick is still in the form's pick box; the picture takes precedence.
         h.app.dialog.as_mut().unwrap().inputs[0].items.push(Sel::Body { name: "Block".into() });
         h.frames(2);
-        let cmds = crate::dialogs_routing_2d::commands(&h.app, &form(&h), crate::dialogs::sels(h.app.dialog.as_ref().unwrap(), 0)).unwrap();
+        let cmds = crate::dialogs_routing_2d::commands(&h.app, &form(&h), &h.app.dialog.as_ref().unwrap().inputs).unwrap();
         assert_eq!(cmds[0].1["sources"], json!([{"type": "canvas", "canvas": canvas}]), "the picture is the source");
         assert_eq!(cmds[0].1["image"]["width"].as_f64(), Some(40.0));
         assert_eq!(cmds[0].1["image"]["depth"].as_f64(), Some(2.5));

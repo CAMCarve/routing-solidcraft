@@ -39,8 +39,12 @@ use cad_values::{Vec2, Vec3};
 
 use super::curve::simplify;
 use super::medial::{chains, medial_axis, prune, TriangulationError};
-use super::offset::{concentric_loops, inset};
+use super::offset::{concentric_loops, inset, ToolSpec};
+use super::order::{region_order, CutOrder, Stop};
+use super::pocket::{pocket_tools, PocketError, PocketSpec};
+use super::profile::StartAt;
 use super::region::{seg_dist, Region};
+use super::Toolpath;
 
 /// The V-carve operation's parameters: upstream's `Params` without the machine's quantities
 /// (safe Z, feeds, rpm — the feature crate's operation parameters carry those, P2.1). The
@@ -71,6 +75,27 @@ pub struct VCarveSpec {
     /// horizontal. 0 = plunge straight down. Read by the G-code stage's [`ramp_loop`], and
     /// validated here as upstream's `validate` does.
     pub ramp_angle_deg: f64,
+    /// The order the shapes are carved in. [`CutOrder::Optimized`]: every pass the nearest one
+    /// left, over all the shapes (upstream's way); the others carve each shape to its end first.
+    pub order: CutOrder,
+    /// Where the carving starts: where the machine does with [`StartAt::Outline`] or
+    /// [`StartAt::Nearest`], a place on the shapes' box, or the places picked.
+    pub start: StartAt,
+    /// [`StartAt::Picked`]'s places.
+    pub start_points: Vec<Vec2>,
+    /// The floor cleared as a pocket, with one tool or several, in place of the flat tool's
+    /// loops: its depth and allowance are the carve's. `flat_tool_diameter` is then the smallest
+    /// of its tools'.
+    pub clearing: Option<Clearing>,
+}
+
+/// How a V-carve's floor is cleared as a pocket.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Clearing {
+    /// The pocket's settings, its first tool with them.
+    pub pocket: PocketSpec,
+    /// The tools after it.
+    pub more: Vec<ToolSpec>,
 }
 
 impl Default for VCarveSpec {
@@ -87,6 +112,10 @@ impl Default for VCarveSpec {
             stepdown: 0.0,
             floor_ridge: 0.1,
             ramp_angle_deg: 3.0,
+            order: CutOrder::Optimized,
+            start: StartAt::Outline,
+            start_points: Vec::new(),
+            clearing: None,
         }
     }
 }
@@ -171,6 +200,8 @@ pub enum VCarveError {
     SimplifyTolInvalid,
     /// A region's boundary refused the triangulation.
     Triangulation(TriangulationError),
+    /// The clearing refused.
+    Clearing(PocketError),
 }
 
 impl std::fmt::Display for VCarveError {
@@ -189,6 +220,7 @@ impl std::fmt::Display for VCarveError {
             }
             VCarveError::SimplifyTolInvalid => "simplify_tol must be non-negative and finite",
             VCarveError::Triangulation(e) => return write!(f, "{e}"),
+            VCarveError::Clearing(e) => return write!(f, "clearing: {e}"),
         };
         f.write_str(m)
     }
@@ -205,6 +237,9 @@ pub struct VCarveResult {
     pub passes: Vec<Vec<Vec3>>,
     /// The flat end mill's passes (closed loops, one per layer), cut before the V-bit.
     pub clearing: Vec<Vec<Vec3>>,
+    /// With [`VCarveSpec::clearing`]: each of its tools' cuts, in running order, in place of
+    /// `clearing`.
+    pub cleared: Vec<Toolpath>,
     /// The boundary loops actually carved, for previews.
     pub loops: Vec<Ring<Vec2>>,
     /// The counts and lengths below.
@@ -258,7 +293,17 @@ pub fn vcarve_regions(regions: &[Region], p: &VCarveSpec) -> Result<VCarveResult
     let mut clearing_passes: Vec<Vec<Vec3>> = Vec::new();
     let mut carved = Vec::new();
 
-    for region in regions {
+    // With every pass put in order at the end, which shape is carved first makes no difference.
+    let whole = p.order == CutOrder::Optimized;
+    let order: Vec<usize> = if whole {
+        (0..regions.len()).collect()
+    } else {
+        region_order(regions, p.order)
+    };
+    let mut at = carve_from(regions, p, Vec2::ZERO);
+    let mut done: Vec<Vec<Vec3>> = Vec::new();
+
+    for region in order.iter().filter_map(|&i| regions.get(i)) {
         let mut axis = medial_axis(region).map_err(VCarveError::Triangulation)?;
         prune(&mut axis, p.spur_len);
 
@@ -284,6 +329,7 @@ pub fn vcarve_regions(regions: &[Region], p: &VCarveSpec) -> Result<VCarveResult
                 } else {
                     1
                 };
+                let layers = if p.clearing.is_some() { 0 } else { layers };
                 for k in 1..=layers {
                     let z = -p.max_depth * k as f64 / layers as f64;
                     for l in &mill_loops {
@@ -388,26 +434,82 @@ pub fn vcarve_regions(regions: &[Region], p: &VCarveSpec) -> Result<VCarveResult
         }
         carved.extend(region.loops().cloned());
         stats.regions += 1;
+        if !whole {
+            let from = carve_from(std::slice::from_ref(region), p, at);
+            let shape = order_passes(std::mem::take(&mut passes), from);
+            if let Some(q) = shape.last().and_then(|pts| pts.last()) {
+                at = Vec2::new(q.x, q.y);
+            }
+            done.extend(shape);
+        }
     }
-    let passes = order_passes(passes);
+    let passes = if whole {
+        order_passes(passes, at)
+    } else {
+        done
+    };
+    let cleared = match &p.clearing {
+        None => Vec::new(),
+        Some(c) => {
+            let spec = PocketSpec {
+                depth: p.max_depth,
+                allowance: p.max_depth * tan_half,
+                order: p.order,
+                ..c.pocket.clone()
+            };
+            match pocket_tools(regions, &c.more, &spec) {
+                Ok(all) => all,
+                // Every floor is narrower than the tools: the V-bit cuts it all.
+                Err(PocketError::ToolTooLarge) => Vec::new(),
+                Err(e) => return Err(VCarveError::Clearing(e)),
+            }
+        }
+    };
     stats.passes = passes.len();
     stats.points = passes.iter().map(Vec::len).sum();
     stats.cut_length_mm = passes.iter().map(|p| path_length(p)).sum();
-    stats.clearing_passes = clearing_passes.len();
-    stats.clearing_length_mm = clearing_passes.iter().map(|p| path_length(p)).sum();
+    stats.clearing_passes =
+        clearing_passes.len() + cleared.iter().map(|t| t.passes.len()).sum::<usize>();
+    stats.clearing_length_mm = clearing_passes.iter().map(|p| path_length(p)).sum::<f64>()
+        + cleared.iter().map(Toolpath::cut_length).sum::<f64>();
     Ok(VCarveResult {
         passes,
         clearing: clearing_passes,
+        cleared,
         loops: carved,
         stats,
     })
 }
 
+/// Where the carving of `regions` starts, the tool coming from `at`.
+fn carve_from(regions: &[Region], p: &VCarveSpec, at: Vec2) -> Vec2 {
+    let bounds = Stop::around(regions.iter().flat_map(|r| r.outer.iter()));
+    match (p.start, bounds) {
+        (StartAt::Outline | StartAt::Nearest, _) | (_, None) => at,
+        // The place picked nearest these shapes.
+        (StartAt::Picked, Some(_)) => p
+            .start_points
+            .iter()
+            .min_by(|a, b| {
+                let d = |q: &Vec2| {
+                    regions
+                        .iter()
+                        .map(|r| r.edge_distance(*q))
+                        .fold(f64::MAX, f64::min)
+                };
+                d(a).total_cmp(&d(b))
+            })
+            .copied()
+            .unwrap_or(at),
+        (place, Some(b)) => place.on_box(b.lo, b.hi).unwrap_or(at),
+    }
+}
+
 /// Greedy ordering of passes to shorten rapid moves; passes may be reversed.
-pub(crate) fn order_passes(mut passes: Vec<Vec<Vec3>>) -> Vec<Vec<Vec3>> {
+/// The tool comes from `at`.
+fn order_passes(mut passes: Vec<Vec<Vec3>>, mut at: Vec2) -> Vec<Vec<Vec3>> {
     passes.retain(|p| !p.is_empty());
     let mut out = Vec::with_capacity(passes.len());
-    let mut at = Vec2::new(0.0, 0.0);
     while !passes.is_empty() {
         let (mut best, mut best_d, mut rev) = (0, f64::INFINITY, false);
         for (i, p) in passes.iter().enumerate() {
@@ -440,7 +542,7 @@ mod tests {
     use cad_geom::det;
     use cad_values::{Seg2, Vec2, Vec3};
 
-    use super::{vcarve_regions, VCarveError, VCarveSpec};
+    use super::{vcarve_regions, Clearing, VCarveError, VCarveSpec};
     use crate::ob::{ob_profiles, ob_regions};
     use crate::region::{inked_regions, seg_dist, Region, SketchProfile};
 
@@ -1040,5 +1142,73 @@ mod tests {
             usize::MAX,
             "a zero spacing saturates"
         );
+    }
+
+    #[test]
+    fn several_tools_clear_a_carve_s_floor_inside_its_walls() {
+        let region = vec![Region {
+            outer: cad_geom::ring::Ring::new(vec![
+                v2(0.0, 0.0),
+                v2(60.0, 0.0),
+                v2(60.0, 40.0),
+                v2(0.0, 40.0),
+            ]),
+            holes: vec![cad_geom::ring::Ring::new(vec![
+                v2(20.0, 14.0),
+                v2(20.0, 26.0),
+                v2(34.0, 26.0),
+                v2(34.0, 14.0),
+            ])],
+        }];
+        let tool = |d: f64| crate::ToolSpec {
+            diameter: d,
+            pass_depth: 1.0,
+            stepover_width: 0.4 * d,
+            ..Default::default()
+        };
+        for style in [crate::PocketStyle::Offset, crate::PocketStyle::Raster] {
+            for direction in [crate::Direction::Climb, crate::Direction::Conventional] {
+                for order in [crate::CutOrder::Optimized, crate::CutOrder::LeftToRight] {
+                    let p = VCarveSpec {
+                        bit_angle_deg: 90.0,
+                        max_depth: 2.0,
+                        flat_tool_diameter: 2.0,
+                        order,
+                        clearing: Some(Clearing {
+                            pocket: crate::PocketSpec {
+                                tool: tool(8.0),
+                                style,
+                                direction,
+                                raster_angle_deg: 45.0,
+                                ..Default::default()
+                            },
+                            more: vec![tool(2.0)],
+                        }),
+                        ..VCarveSpec::default()
+                    };
+                    let got = vcarve_regions(&region, &p).unwrap();
+                    assert_eq!(got.cleared.len(), 2);
+                    assert!(!got.passes.is_empty());
+                    for (op, r) in got.cleared.iter().zip([4.0, 1.0]) {
+                        assert!(!op.passes.is_empty());
+                        for w in op.passes.iter().flat_map(|q| q.moves.windows(2)) {
+                            for k in 0..=8 {
+                                let q = w[0].to + (w[1].to - w[0].to) * (f64::from(k) / 8.0);
+                                if q.z >= 0.0 {
+                                    continue;
+                                }
+                                // The wall runs in as it goes down: 2 mm at the floor.
+                                let at = v2(q.x, q.y);
+                                assert!(q.z >= -2.0 - 1e-9 && region[0].contains(at), "{q:?}");
+                                assert!(
+                                    region[0].edge_distance(at) > r - q.z - 0.04,
+                                    "{style:?}: {q:?} with a tool of {r} mm"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

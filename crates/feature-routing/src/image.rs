@@ -84,6 +84,8 @@ pub struct PhotoParams {
     pub direction: LineDir,
     /// Lift over white runs at least this long, mm.
     pub lift_length: f64,
+    /// How far below the material's top white is, mm; the grooves' depths are measured from there.
+    pub start_depth: f64,
 }
 
 impl Default for PhotoParams {
@@ -96,6 +98,7 @@ impl Default for PhotoParams {
             min_depth: 0.0,
             direction: LineDir::X,
             lift_length: 2.0,
+            start_depth: 0.0,
         }
     }
 }

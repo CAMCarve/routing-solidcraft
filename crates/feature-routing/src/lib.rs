@@ -52,22 +52,23 @@ pub use material::{
     starter_materials,
 };
 pub use ops::{
-    ChamferParams, Direction, DrillParams, EngraveParams, Fill, FluteParams, FluteRamp, INLAY_PLUG_GAP, InlayParams, PocketParams, PocketStyle,
-    PrismParams, ProfileParams, Side, TabShape, ThreadParams, VCarveParams,
+    ChamferParams, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, INLAY_PLUG_GAP, InlayParams, Lead,
+    OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, TabShape, ThreadParams, VCarveParams,
 };
 pub use paths::{KEPT_PER_TOOLPATH, Regenerated, Regeneration, RoutingPaths};
-pub use relief::{FinishParams, RasterDir, ReliefSource, RoughParams};
+pub use relief::{Boundary, DepthOrder, FinishParams, FinishPattern, RasterDir, ReliefSource, RoughParams, RoughPattern};
 pub use setup::{
     Comment, Datum, Dialect, Flip, JobSetup, JobType, JobUnits, MachineSetup, ModelPosition, Pause, Post, Resolution, Setup, SpindleStart, Syntax,
     ToolChange, Units, ZZero,
 };
-pub use source::{MAX_CURVES_PER_LOOP, MAX_LOOPS, SourceRef};
+pub use source::{CurvePoint, MAX_CURVES_PER_LOOP, MAX_LOOPS, MAX_POINTS, SourceRef};
 pub use tool::{MAX_STEPOVER, MIN_STEPOVER, Tool, ToolKind};
 // The toolpath types the writer's API is made of (Op carries a Toolpath, Syntax a DwellWord,
 // estimate_ops an Estimate) and the duration's wording, for a caller that shows an estimate's time
 // without naming solidcore; the side-2 turn-over, for a caller that keeps what it drew by it.
 pub use solidcore_toolpath::{
-    DwellWord, Estimate, Move, OnTop, Pass, Segment, Stroke, Tick, Toolpath, TurnOver, boxes_overlap, duration_text, ticks_along,
+    DwellWord, Estimate, Move, OnTop, Pass, Segment, Stroke, Tick, Toolpath, TurnOver, boxes_overlap, duration_text, nearest_place, place_at,
+    polyline, ticks_along,
 };
 
 /// Why the model refused a value: upstream's message, verbatim.

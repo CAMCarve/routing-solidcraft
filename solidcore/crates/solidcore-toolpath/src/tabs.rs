@@ -204,6 +204,68 @@ pub fn tab_intervals(ring: &[Vec2], centres: &[Vec2], within: f64, lift: f64) ->
         .collect()
 }
 
+/// The points of an open line as a ring that runs out along it and back: what the ring functions
+/// measure on it, measured from its start, lies on the way out.
+fn there_and_back(line: &[Vec2]) -> Vec<Vec2> {
+    let back = line.iter().rev().skip(1).take(line.len().saturating_sub(2));
+    line.iter().chain(back).copied().collect()
+}
+
+/// [`tab_centres`] on an open line from its start to its end.
+pub(crate) fn open_tab_centres(
+    line: &[Vec2],
+    n: usize,
+    span: f64,
+    avoid_corners: bool,
+) -> Vec<Vec2> {
+    let ring = there_and_back(line);
+    let long = ring_length(&ring) / 2.0;
+    if n == 0 || long <= 0.0 {
+        return Vec::new();
+    }
+    let reach = ((long / n as f64 - span) / 2.0).max(0.0);
+    // The straight stretches on the way out, each with room for a whole tab.
+    let room: Vec<(f64, f64)> = if avoid_corners {
+        straight_stretches(&ring)
+            .into_iter()
+            .map(|(a, b)| (a.max(0.0), b.min(long)))
+            .filter(|&(a, b)| b - a >= span)
+            .map(|(a, b)| (a + span / 2.0, b - span / 2.0))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    (0..n)
+        .map(|k| {
+            let s = long * (k as f64 + 0.5) / n as f64;
+            let moved = room
+                .iter()
+                .map(|&(a, b)| s.clamp(a, b))
+                .min_by(|x, y| (x - s).abs().total_cmp(&(y - s).abs()))
+                .filter(|c| (c - s).abs() <= reach + 1e-9);
+            point_at(&ring, moved.unwrap_or(s))
+        })
+        .collect()
+}
+
+/// [`tab_intervals`] on an open line from its start.
+pub(crate) fn open_tab_intervals(
+    line: &[Vec2],
+    centres: &[Vec2],
+    within: f64,
+    lift: f64,
+) -> Vec<(f64, f64)> {
+    let ring = there_and_back(line);
+    let long = ring_length(&ring) / 2.0;
+    centres
+        .iter()
+        .map(|&c| nearest_along(&ring, c))
+        .filter(|&(_, dist)| dist <= within)
+        .map(|(at, _)| if at > long { 2.0 * long - at } else { at })
+        .map(|at| ((at - lift / 2.0).max(0.0), (at + lift / 2.0).min(long)))
+        .collect()
+}
+
 /// The most laps one pass segment may run around the ring: a real pass runs a lap or two, and
 /// the cap bounds the interval-edge search where a too-small perimeter would otherwise turn
 /// upstream's `as i64 + 1` into an overflow panic and a loop without bound (as `curve.rs`'s

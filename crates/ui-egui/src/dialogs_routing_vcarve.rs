@@ -12,7 +12,10 @@
 
 use solidcraft_engine::feature_routing::{InlayPart, Kind, Tool};
 
-use crate::dialogs_routing_2d::{Input, KindDef, Row, Section, Source, cut, row, side_section};
+use crate::dialogs_routing_2d::{
+    DIRECTIONS, Input, KindDef, MoreTools, ORDER_ROW, POCKET_STYLES, RAMP_DISTANCE_ROW, Row, START_DEPTH_ROW, Section, Shown, Source, cut, row,
+    side_section, start_section,
+};
 
 pub const VCARVE: &str = "routing.toolpath.vcarve";
 pub const INLAY: &str = "routing.toolpath.inlay";
@@ -36,14 +39,23 @@ const fn section(id: &'static str, label: &'static str, rows: &'static [Row]) ->
 /// The clearing rows, the engine's own ranges: the step-over a fraction of the clearing tool's
 /// diameter, the rest lengths in mm.
 const CLEARING_ROWS: &[Row] = &[
+    row("clear_style", "routing.2d.style", Input::Choice(POCKET_STYLES)),
+    Row { shown: Shown::WhenIs("clear_style", "raster"), ..row("clear_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 360.0)) },
+    row("clear_direction", "ui.direction", Input::Choice(DIRECTIONS)),
     row("stepover", "routing.vcarve.stepover", Input::Ratio(0.05, 0.95)),
     row("stepdown", "routing.vcarve.stepdown", Input::Length(0.0, 500.0)),
     row("floor_ridge", "routing.vcarve.floor_ridge", Input::Length(0.0, 500.0)),
     row("ramp_angle_deg", "routing.2d.ramp_angle", Input::Angle(0.0, 45.0)),
+    RAMP_DISTANCE_ROW,
 ];
 
 const VCARVE_SECTIONS: &[Section] = &[
-    cut(&[Row { help: Some("routing.vcarve.max_depth_help"), ..row("max_depth", "routing.vcarve.max_depth", Input::Length(0.0, 500.0)) }]),
+    cut(&[
+        Row { help: Some("routing.vcarve.max_depth_help"), ..row("max_depth", "routing.vcarve.max_depth", Input::Length(0.0, 500.0)) },
+        START_DEPTH_ROW,
+        ORDER_ROW,
+    ]),
+    start_section(),
     clearing(CLEARING_ROWS),
     side_section(),
 ];
@@ -52,9 +64,11 @@ const INLAY_SECTIONS: &[Section] = &[
     cut(&[
         row("part", "routing.vcarve.part", Input::Choice(PARTS)),
         row("pocket_depth", "routing.vcarve.pocket_depth", Input::Length(0.0, 500.0)),
+        row("pocket_start_depth", "routing.vcarve.pocket_start_depth", Input::Length(0.0, 500.0)),
         row("start_depth", "routing.vcarve.start_depth", Input::Length(0.0, 500.0)),
         row("male_depth", "routing.vcarve.male_depth", Input::Length(0.0, 500.0)),
         row("margin", "routing.vcarve.margin", Input::Length(0.0, 500.0)),
+        ORDER_ROW,
     ]),
     clearing(CLEARING_ROWS),
     side_section(),
@@ -69,6 +83,9 @@ pub(crate) const KINDS: &[KindDef] = &[
         source: Source::Profiles,
         clear: true,
         preview_toggle: false,
+        more: Some(MoreTools { key: "more_clear_tools", label: "routing.2d.more_clearing_tool", clears: true }),
+        starts: true,
+        tabs: false,
         default: || Kind::Vcarve { params: Default::default(), v_tool: Tool::default(), clear_tool: None },
     },
     KindDef {
@@ -78,6 +95,9 @@ pub(crate) const KINDS: &[KindDef] = &[
         source: Source::Profiles,
         clear: true,
         preview_toggle: false,
+        more: Some(MoreTools { key: "more_clear_tools", label: "routing.2d.more_clearing_tool", clears: true }),
+        starts: false,
+        tabs: false,
         default: || Kind::Inlay {
             inlay: Default::default(),
             params: Default::default(),
@@ -128,7 +148,7 @@ mod tests {
     /// A held kind's row value: the V-carve family's engine kinds nest the carve's rows under
     /// `params` and an inlay's own under `inlay`.
     fn held_value(held: &Value, key: &str) -> Value {
-        for group in ["params", "inlay"] {
+        for group in ["inlay", "params"] {
             if let Some(v) = held.get(group).and_then(|g| g.get(key)) {
                 return v.clone();
             }

@@ -111,8 +111,12 @@ fn source_box(model: &ModelState, canvases: &[Canvas], tp: &ToolpathDef, source:
             Ok([corner, corner + size].into_iter().collect())
         }
         SourceRef::Profiles { sketch: id, loops } => {
+            // Beside a model, they say where the tool may go, not what is cut.
+            if matches!(needs(&tp.kind), Needs::Model | Needs::Image) {
+                return Ok(Aabb2::EMPTY);
+            }
             let ss = sketch(*id)?;
-            if !matches!(needs(&tp.kind), Needs::Regions) {
+            if !matches!(needs(&tp.kind), Needs::Regions | Needs::Outlines) {
                 return curves_box(tp, ss, |c| loops.is_empty() || loops.iter().flatten().any(|l| l == c));
             }
             let mut segs: Vec<Seg2> = Vec::new();

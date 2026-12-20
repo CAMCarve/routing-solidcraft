@@ -181,6 +181,7 @@ pub fn inlay(
         let empty = || VCarveResult {
             passes: Vec::new(),
             clearing: Vec::new(),
+            cleared: Vec::new(),
             loops: Vec::new(),
             stats: VCarveStats::default(),
         };
@@ -188,13 +189,13 @@ pub fn inlay(
     }
     let fp = VCarveSpec {
         max_depth: ip.pocket_depth,
-        ..*base
+        ..base.clone()
     };
     let female = vcarve_regions(regions, &fp).map_err(InlayError::VCarve)?;
 
     let mp = VCarveSpec {
         max_depth: ip.male_depth,
-        ..*base
+        ..base.clone()
     };
     let male_regions = inlay_male_regions(regions, ip.margin);
     let mut male = vcarve_regions(&male_regions, &mp).map_err(InlayError::VCarve)?;
@@ -204,6 +205,9 @@ pub fn inlay(
         for q in pass.iter_mut() {
             q.z -= ip.start_depth;
         }
+    }
+    for tool in &mut male.cleared {
+        tool.start_at(ip.start_depth);
     }
     Ok((female, male))
 }

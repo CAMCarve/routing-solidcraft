@@ -13,6 +13,7 @@
     "routing.vcarve.part_female": "الجيب (أنثى)",
     "routing.vcarve.part_male": "الوتد (ذكر)",
     "routing.vcarve.pocket_depth": "عمق الجيب",
+    "routing.vcarve.pocket_start_depth": "عمق بداية الجيب",
     "routing.vcarve.start_depth": "عمق البداية",
     "routing.vcarve.stepdown": "عمق الخطوة",
     "routing.vcarve.stepover": "تجاوز الخطوة"
@@ -31,6 +32,7 @@
     "routing.vcarve.part_female": "Pocket (female)",
     "routing.vcarve.part_male": "Plug (male)",
     "routing.vcarve.pocket_depth": "Pocket depth",
+    "routing.vcarve.pocket_start_depth": "Pocket start depth",
     "routing.vcarve.start_depth": "Start depth",
     "routing.vcarve.stepdown": "Stepdown",
     "routing.vcarve.stepover": "Stepover"
@@ -49,6 +51,7 @@
     "routing.vcarve.part_female": "הכיס (נקבה)",
     "routing.vcarve.part_male": "הפקק (זכר)",
     "routing.vcarve.pocket_depth": "עומק הכיס",
+    "routing.vcarve.pocket_start_depth": "עומק התחלת הכיס",
     "routing.vcarve.start_depth": "עומק התחלה",
     "routing.vcarve.stepdown": "עומק צעד",
     "routing.vcarve.stepover": "צעד הצלבה"
@@ -67,6 +70,7 @@
     "routing.vcarve.part_female": "ポケット (雌)",
     "routing.vcarve.part_male": "プラグ (雄)",
     "routing.vcarve.pocket_depth": "ポケット深度",
+    "routing.vcarve.pocket_start_depth": "ポケットの開始深さ",
     "routing.vcarve.start_depth": "開始深度",
     "routing.vcarve.stepdown": "刻み深度",
     "routing.vcarve.stepover": "横刻み"
@@ -85,6 +89,7 @@
     "routing.vcarve.part_female": "Khoét (nữ)",
     "routing.vcarve.part_male": "Chốt (nam)",
     "routing.vcarve.pocket_depth": "Độ sâu khoét",
+    "routing.vcarve.pocket_start_depth": "Độ sâu bắt đầu của hốc",
     "routing.vcarve.start_depth": "Độ sâu bắt đầu",
     "routing.vcarve.stepdown": "Độ sâu mỗi lớp",
     "routing.vcarve.stepover": "Bước ngang"
@@ -103,6 +108,7 @@
     "routing.vcarve.part_female": "凹腔 (母)",
     "routing.vcarve.part_male": "凸榫 (公)",
     "routing.vcarve.pocket_depth": "凹腔深度",
+    "routing.vcarve.pocket_start_depth": "型腔起始深度",
     "routing.vcarve.start_depth": "起始深度",
     "routing.vcarve.stepdown": "每层切深",
     "routing.vcarve.stepover": "步距"

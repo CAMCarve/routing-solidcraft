@@ -101,7 +101,7 @@ fn ob_vcarve_gcode(p: &VCarveParams) -> String {
         pass_depth: if p.stepdown > 0.0 { p.stepdown } else { p.max_depth },
         ..tool(ToolKind::EndMill, 1)
     });
-    let kind = Kind::Vcarve { params: *p, v_tool, clear_tool };
+    let kind = Kind::Vcarve { params: p.clone(), v_tool, clear_tool };
     let ops = compute(&kind, "Ob", &Geometry::Regions(&regions)).unwrap();
     job_gcode_post(&ops, "Ob", &Post { arcs: false, ..Post::plain(p.safe_z) }, None).unwrap()
 }
