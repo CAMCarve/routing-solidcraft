@@ -186,6 +186,44 @@ impl Canvas {
         let [bl, br, tr, tl] = solidcraft_kernel::affine::rect_of_aspect(xy(bl), xy(br), tl.map(xy), aspect)?.map(|[x, y]| Vec2::new(x, y));
         Some(if self.flip { [br, bl, tl, tr] } else { [bl, br, tr, tl] })
     }
+
+    /// The relative distance within which two shapes are the same shape (see
+    /// [`Canvas::shown_stretch`]). An anchored canvas takes its shape from solved sketch points,
+    /// and the sketch solver stops at 1e-9 mm and accepts up to 1e-6 mm (`crates/sketch`'s `TOL`
+    /// and `ACCEPT`): on a frame of tens of millimetres that is a relative 5e-8 or so, so a frame
+    /// dimensioned to the picture's own shape can read a hair stretched after one solve and not
+    /// after the next — the `stretch` key would come and go and the toolpath go out of date for a
+    /// cut that has not changed. 1e-6 covers the solver's acceptance with room to spare, and is
+    /// 1 µm on a metre, far below any stretch a cut could tell apart.
+    const SAME_SHAPE: f64 = 1e-6;
+
+    /// The proportions `c` shows its picture at, when they differ from the picture's own: the
+    /// shown height over the shown width (#45). An anchored canvas is shown across its anchor's
+    /// frame's corners in the sketch's frame ([`canvas_anchor_frame`]); while that gives none —
+    /// the sketch or a point gone — and a canvas without an anchor, its own width and
+    /// [`Canvas::height`] place it. `None` when the canvas shows the picture's own proportions:
+    /// the cut follows the picture as it is, and the fingerprint says nothing of proportions.
+    pub fn shown_stretch(&self, state: &crate::ModelState) -> Option<f64> {
+        let (sw, sh) = match self.anchor.as_ref().and_then(|a| canvas_anchor_frame(self, a, state).ok()) {
+            // The frame's bottom edge is the shown width, the side to its top-left corner the
+            // shown height (the frame may be a parallelogram: the picture is shown across it).
+            Some([bl, br, _, tl]) => ((br - bl).len(), (tl - bl).len()),
+            None => (self.width, self.height()),
+        };
+        let [pw, ph] = self.shown_pixels();
+        if pw == 0 || ph == 0 || !(sw > 0.0) || !(sh > 0.0) {
+            return None; // No shape to compare; the picture itself is refused where it is read.
+        }
+        let (shown, shape) = (sh / sw, f64::from(ph) / f64::from(pw));
+        // Shapes within [`Canvas::SAME_SHAPE`] of one another are the same shape, however they are
+        // written or solved: a canvas at its picture's own proportions lands a hair above or below
+        // the fourth decimal's midpoint depending on its width — 800 x 531 pixels is a ratio of
+        // exactly 0.66375, which rounds to 0.6637 or 0.6638 — and a solved anchored frame lands a
+        // hair off within the solver's acceptance, so an exact comparison would read a plain
+        // resize or a re-solve as a stretch (#45's review).
+        if (shown - shape).abs() <= Self::SAME_SHAPE * shown.max(shape) { None } else { Some(shown) }
+    }
+
     /// The image file.
     pub fn bytes(&self) -> &[u8] {
         &self.data
@@ -366,7 +404,7 @@ impl crate::Document {
         state: &crate::ModelState,
     ) -> crate::Result<(u64, [Vec3; 4])> {
         if let Some(anchor) = &c.anchor
-            && let Ok(corners) = self.canvas_anchor_frame(c, anchor, state)
+            && let Ok(corners) = canvas_anchor_frame(c, anchor, state)
             && let Some(ss) = state.sketch(anchor.sketch)
         {
             let owner = self.feature(anchor.sketch).map_or(c.component, |f| f.component);
@@ -398,7 +436,7 @@ impl crate::Document {
     /// The world corners `anchor` gives `c` (as [`Document::canvas_corners`] orders them), or why
     /// it gives none.
     pub fn canvas_anchor_corners(&self, c: &Canvas, anchor: &CanvasAnchor, state: &crate::ModelState) -> crate::Result<[Vec3; 4]> {
-        let corners = self.canvas_anchor_frame(c, anchor, state)?;
+        let corners = canvas_anchor_frame(c, anchor, state)?;
         let ss = state.sketch(anchor.sketch).ok_or_else(|| crate::DocError::Invalid(format!("sketch {} is not there", anchor.sketch)))?;
         // The sketch's points are in its component's frame; the world is where that component's
         // occurrence puts it, as for the canvas's own plane.
@@ -409,24 +447,23 @@ impl crate::Document {
         };
         Ok(corners.map(placed))
     }
+}
 
-    /// The corners `anchor` gives `c` (as [`Document::canvas_corners`] orders them) in the
-    /// coordinates of the anchor's sketch, or why it gives none.
-    pub fn canvas_anchor_frame(&self, c: &Canvas, anchor: &CanvasAnchor, state: &crate::ModelState) -> crate::Result<[Vec2; 4]> {
-        let invalid = |m: String| crate::DocError::Invalid(m);
-        let ss = state.sketch(anchor.sketch).ok_or_else(|| invalid(format!("{} follows sketch {}, which is not there", c.name, anchor.sketch)))?;
-        let point = |id: &str| {
-            ss.sketch.points.iter().find(|p| p.id == id).map(|p| p.pos).ok_or_else(|| invalid(format!("sketch `{}` has no point `{id}`", ss.name)))
-        };
-        let (bl, br) = (point(&anchor.bottom_left)?, point(&anchor.bottom_right)?);
-        let tl = anchor.top_left.as_deref().map(point).transpose()?;
-        c.frame_corners(bl, br, tl).ok_or_else(|| {
-            invalid(format!(
-                "the corners {} follows in sketch `{}` make a frame with no area: its points coincide or lie on one line",
-                c.name, ss.name
-            ))
-        })
-    }
+/// The corners `anchor` gives `c` (as [`Canvas::corners`] orders them) in the coordinates of the
+/// anchor's sketch, or why it gives none. A free function, not a [`Document`] method: it reads only
+/// the canvas, the anchor and the solved sketch, and the cut's picture ([`Canvas::shown_stretch`])
+/// and the fingerprint read it where no document is at hand.
+pub fn canvas_anchor_frame(c: &Canvas, anchor: &CanvasAnchor, state: &crate::ModelState) -> crate::Result<[Vec2; 4]> {
+    let invalid = |m: String| crate::DocError::Invalid(m);
+    let ss = state.sketch(anchor.sketch).ok_or_else(|| invalid(format!("{} follows sketch {}, which is not there", c.name, anchor.sketch)))?;
+    let point = |id: &str| {
+        ss.sketch.points.iter().find(|p| p.id == id).map(|p| p.pos).ok_or_else(|| invalid(format!("sketch `{}` has no point `{id}`", ss.name)))
+    };
+    let (bl, br) = (point(&anchor.bottom_left)?, point(&anchor.bottom_right)?);
+    let tl = anchor.top_left.as_deref().map(point).transpose()?;
+    c.frame_corners(bl, br, tl).ok_or_else(|| {
+        invalid(format!("the corners {} follows in sketch `{}` make a frame with no area: its points coincide or lie on one line", c.name, ss.name))
+    })
 }
 
 /// Image kind and pixel size from the file header (PNG or JPEG), as the file stores them: before its

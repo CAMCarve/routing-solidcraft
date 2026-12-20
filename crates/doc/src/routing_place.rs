@@ -117,8 +117,11 @@ fn source_box(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &Toolp
             let c = canvases.iter().find(|c| c.id == id).ok_or_else(|| format!("canvas {canvas} is gone (it was deleted)"))?;
             let Some(at) = tp.kind.image() else { return Ok(Aabb2::EMPTY) };
             let corner = Vec2::new(at.x, at.y);
-            let size = Vec2::new(c.width, c.height()) * (at.width / c.width);
-            Ok([corner, corner + size].into_iter().collect())
+            // As the cut takes them: the shown shape where the canvas is stretched, its frame's too,
+            // else the picture's own.
+            let [pw, ph] = c.shown_pixels().map(f64::from);
+            let tall = c.shown_stretch(model).unwrap_or(ph / pw.max(1.0));
+            Ok([corner, corner + Vec2::new(at.width, at.width * tall)].into_iter().collect())
         }
         SourceRef::Profiles { sketch: id, loops } => {
             // Beside a model, they say where the tool may go, not what is cut.
