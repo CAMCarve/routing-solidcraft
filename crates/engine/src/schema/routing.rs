@@ -1285,9 +1285,23 @@ pub enum RoutingSourceRef {
     },
     /// A canvas, by its id in the design: the picture an image toolpath cuts.
     Canvas {
-        /// The canvas's id.
-        canvas: u64,
+        /// The canvas's id: the number an older design saved, or the 26 characters a random id
+        /// writes as (#1017's stage 4 makes canvas ids random).
+        canvas: RoutingCanvasId,
     },
+}
+
+/// A canvas's id, as the commands take it: the number an older design saved, or the 26 characters
+/// a random id writes as (#1017's stage 4 makes canvas ids random). The model's `CanvasId`
+/// repeated here the way this module repeats the model's other types: untagged, so a number reads
+/// as the number the field has always held and the characters as the characters.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(untagged)]
+pub enum RoutingCanvasId {
+    /// The number an older design saved.
+    Numbered(u64),
+    /// A random id's 26 characters.
+    Text(String),
 }
 
 /// Parameters for `routing.toolpath.profile`: a profile toolpath, created or updated. Every

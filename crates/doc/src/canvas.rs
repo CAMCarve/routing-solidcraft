@@ -5,6 +5,7 @@
 use cad_geom::det::DetMath;
 use cad_values::{Plane, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
+use solidcraft_feature_routing::CanvasId;
 use solidcraft_geom::prelude::*;
 use solidcraft_image_orientation as image_orientation;
 
@@ -97,6 +98,27 @@ fn read_numbered_canvas_id<'de, D: serde::Deserializer<'de>>(d: D) -> std::resul
 pub(crate) fn read_numbered_canvas_pairs<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Vec<(ObjectId, ObjectId)>>, D::Error> {
     let pairs = Option::<Vec<(u64, u64)>>::deserialize(d)?;
     Ok(pairs.map(|pairs| pairs.into_iter().map(|(there, here)| (ObjectId::numbered(there), ObjectId::numbered(here))).collect()))
+}
+
+/// The [`ObjectId`] a routing source's canvas id names: a numbered id reads as the design saved
+/// it, a random id's 26 characters as [`ObjectId::decode`] reads them. The error says what is
+/// wrong with the id, for a source's status and for a refusal to compute or to fingerprint
+/// (the source's `solidcraft_feature_routing`'s `CanvasId`).
+pub fn canvas_object_id(id: &CanvasId) -> Result<ObjectId, String> {
+    match id {
+        CanvasId::Numbered(number) => Ok(ObjectId::numbered(*number)),
+        CanvasId::Text(text) => ObjectId::decode(text).ok_or_else(|| format!("canvas `{text}` is not an id this design writes")),
+    }
+}
+
+/// A canvas's [`ObjectId`] as a routing source holds it: a numbered id as [`CanvasId::Numbered`],
+/// any other as its 26 characters ([`CanvasId::Text`]). The canvas listings use it, so a picture
+/// with a random id shows like a numbered one (#1017's stage 4 makes them random).
+pub fn object_canvas_id(object_id: ObjectId) -> CanvasId {
+    match object_id.number() {
+        Some(number) => CanvasId::Numbered(number),
+        None => CanvasId::Text(object_id.encode()),
+    }
 }
 
 fn is_root(c: &u64) -> bool {

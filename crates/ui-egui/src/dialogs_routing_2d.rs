@@ -25,7 +25,7 @@
 
 use serde_json::{Map, Value, json};
 use solidcraft_engine::Sel;
-use solidcraft_engine::feature_routing::{JobType, Kind, LaserParams, SourceRef, ToolKind};
+use solidcraft_engine::feature_routing::{CanvasId, JobType, Kind, LaserParams, SourceRef, ToolKind};
 use solidcraft_ui_text::tr;
 
 use crate::SolveApp;
@@ -828,10 +828,10 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
     // still has the canvas, and "none" when the toolpath cuts a body.
     if matches!(def.source, Source::Body | Source::Canvas) {
         let held_canvas = tp.sources.iter().find_map(|s| match s {
-            SourceRef::Canvas { canvas } => Some(*canvas),
+            SourceRef::Canvas { canvas } => Some(canvas.clone()),
             _ => None,
         });
-        s.canvas = canvas_options(app).iter().position(|(id, _)| held_canvas.is_some_and(|h| h == *id)).map_or(0, |i| i + 1);
+        s.canvas = canvas_options(app).iter().position(|(id, _)| held_canvas.as_ref().is_some_and(|h| h == id)).map_or(0, |i| i + 1);
     }
     // The pick box opens on the toolpath's own sources, so the form shows what it cuts.
     s.held_picks = held_picks(app, &tp.sources);
@@ -1043,7 +1043,13 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
     if matches!(def.source, Source::Body | Source::Canvas) {
         let mut out = Vec::new();
         if let Some((id, _)) = crate::dialogs_routing_3d::canvas_options(app).get(s.canvas.wrapping_sub(1)) {
-            out.push(json!({"type": "canvas", "canvas": id}));
+            // The id as the command takes it: a number a plain number, a random id's characters
+            // a string — the two spellings `SourceRef`'s canvas source holds.
+            let canvas = match id {
+                CanvasId::Numbered(number) => json!(number),
+                CanvasId::Text(text) => json!(text),
+            };
+            out.push(json!({"type": "canvas", "canvas": canvas}));
         } else if def.source == Source::Body {
             for sel in picks {
                 if let Sel::Body { name } = sel {

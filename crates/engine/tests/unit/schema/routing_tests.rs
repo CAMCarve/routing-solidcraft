@@ -5,8 +5,8 @@ use serde_json::json;
 
 use super::{
     JobSetupParams, JobSetupResult, LibraryImportParams, LibraryListParams, LibraryListed, LibraryNewParams, LibraryOpenParams, LibraryOpened,
-    LibrarySaveParams, LibrarySaved, ListParams, ListResult, MachineSetupParams, MachineSetupResult, ToolAddParams, ToolCopyParams, ToolDeleteParams,
-    ToolEditParams, ToolResult,
+    LibrarySaveParams, LibrarySaved, ListParams, ListResult, MachineSetupParams, MachineSetupResult, RoutingCanvasId, RoutingSourceRef,
+    ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams, ToolResult, ToolpathProfileParams,
 };
 use crate::schema::tests::{assert_keys, conforms};
 use crate::schema::{ParamCheck, input_schema_for, output_schema_for};
@@ -222,4 +222,28 @@ fn strict_refuses_unknown_keys_and_invalid_values() {
     ] {
         assert!(s.execute(id, &ok).is_ok(), "{id} {ok} should pass");
     }
+}
+
+/// The canvas source's id takes both spellings the model holds: the number an older design
+/// saved and the 26 characters a random id writes as (#1017's stage 4 makes canvas ids random).
+/// The contract's schema says the same — the id's definition allows a number or characters, and
+/// nothing else — and the contract type saves each spelling as it read it.
+#[test]
+fn a_canvas_source_takes_a_number_or_characters() {
+    let schema = input_schema_for::<ToolpathProfileParams>();
+    let root = schema.as_value();
+    let id = root["$defs"].get("RoutingCanvasId").unwrap_or_else(|| panic!("the canvas id has a definition of its own: {root}"));
+    let branches = id["anyOf"].as_array().unwrap_or_else(|| panic!("the canvas id is a union: {id}"));
+    assert_eq!(branches.len(), 2, "two spellings, no more: {branches:?}");
+    assert_eq!(branches[0]["type"], json!("integer"), "the number an older design saved");
+    assert_eq!(branches[1]["type"], json!("string"), "the characters a random id writes as");
+    for (value, fits) in
+        [(json!(7), true), (json!("4f7a2c9e01b3d5687901234567"), true), (json!(true), false), (json!(-1), false), (json!(1.5), false)]
+    {
+        assert_eq!(conforms(root, id, &value), fits, "{value}");
+    }
+    let numbered = RoutingSourceRef::Canvas { canvas: RoutingCanvasId::Numbered(7) };
+    assert_eq!(serde_json::to_value(&numbered).unwrap(), json!({"type": "canvas", "canvas": 7}));
+    let chars = RoutingSourceRef::Canvas { canvas: RoutingCanvasId::Text("4f7a2c9e01b3d5687901234567".into()) };
+    assert_eq!(serde_json::to_value(&chars).unwrap(), json!({"type": "canvas", "canvas": "4f7a2c9e01b3d5687901234567"}));
 }
