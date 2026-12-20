@@ -208,7 +208,7 @@ pub struct ProfileParams {
     pub ramp_distance: f64,
     /// Go down on the lead instead of on the cut.
     pub ramp_on_lead: bool,
-    /// Tabs placed by hand, as well as the counted ones.
+    /// Tabs placed by hand: with any, they take the place of the counted ones.
     pub tab_points: Vec<CurvePoint>,
     /// The side open lines are cut on.
     pub open_side: OpenSide,

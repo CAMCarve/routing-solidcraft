@@ -1829,6 +1829,36 @@ fn a_scaled_models_box_is_what_is_cut() {
     }
 }
 
+/// A 3D cut over the whole material is cut again when the part's own box grows, as that is the
+/// material; one round its model is not.
+#[test]
+fn a_cut_over_the_whole_material_follows_the_parts_box() {
+    for (boundary, state) in [("around", "up_to_date"), ("material", "stale")] {
+        let mut s = pocketed([0.0, 0.0], [60.0, 20.0]);
+        run(&mut s, "routing.job_setup", json!({"thickness": 18.0}));
+        run(&mut s, "solid.box", json!({"length": 40.0, "width": 20.0, "height": 6.0, "corner": [10.0, 0.0, -6.0]}));
+        run(
+            &mut s,
+            "routing.tool.add",
+            json!({"name": "Ball", "kind": "ball_nose", "diameter": 6.0, "rpm": 18000, "feed": 1000, "plunge_feed": 300}),
+        );
+        let cut = json!({"name": "F", "tool": "Ball", "sources": [{"type": "body", "name": "Body1"}], "resolution": 1.0, "boundary": boundary});
+        run(&mut s, "routing.toolpath.finishing_3d", cut);
+        run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+        let of = |s: &mut Session| {
+            let listed = run(s, "routing.list", json!({}));
+            listed["toolpaths"].as_array().unwrap().iter().find(|t| t["name"] == "F").unwrap()["state"].clone()
+        };
+        assert_eq!(of(&mut s), json!("up_to_date"), "{boundary}: computed");
+        let sketch = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Far"}));
+        run(&mut s, "sketch.rectangle.two_point", json!({"p0": [100.0, 40.0], "p1": [140.0, 60.0]}));
+        run(&mut s, "sketch.finish", json!({}));
+        let id = sketch["sketch"].as_u64().or(sketch["id"].as_u64()).or(sketch["feature"].as_u64()).unwrap();
+        run(&mut s, "routing.toolpath.pocket", json!({"name": "Q", "tool": "Bit", "sources": all_profiles(id), "depth": 3.0, "ramp_angle_deg": 0.0}));
+        assert_eq!(of(&mut s), json!(state), "{boundary}: after the box grew");
+    }
+}
+
 /// Files exported apart share the zero, side 2 is turned over about the same middle, and a second
 /// toolpath leaves the first up to date.
 #[test]

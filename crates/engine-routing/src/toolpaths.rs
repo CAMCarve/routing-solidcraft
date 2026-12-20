@@ -1345,7 +1345,8 @@ pub(crate) fn run_places(s: &mut Session, p: &Value) -> Result<Value> {
     reject_unknown_fields(p, PLACES, PLACES_KEYS)?;
     let given: Vec<RoutingSourceRef> =
         serde_json::from_value(p.get("sources").cloned().unwrap_or_default()).map_err(|e| bad(PLACES, format!("`sources`: {e}")))?;
-    let sources: Vec<SourceRef> = given.iter().map(source_model).collect();
+    let sources: Vec<SourceRef> =
+        given.iter().map(|r| source_model(r).map_err(|why| bad(PLACES, format!("`sources`: {why}")))).collect::<std::result::Result<_, _>>()?;
     for source in &sources {
         source.validate().map_err(|e| bad(PLACES, e.0))?;
     }
@@ -1399,7 +1400,7 @@ pub(crate) fn run_places(s: &mut Session, p: &Value) -> Result<Value> {
         }
         (None, Some(crossing), None, None) => {
             let line: RoutingSourceRef = serde_json::from_value(crossing.clone()).map_err(|e| bad(PLACES, format!("`crossing`: {e}")))?;
-            let line = source_model(&line);
+            let line = source_model(&line).map_err(|why| bad(PLACES, format!("`crossing`: {why}")))?;
             line.validate().map_err(|e| bad(PLACES, e.0))?;
             check_found(s, std::slice::from_ref(&line), PLACES)?;
             let (SourceRef::Profiles { sketch, .. } | SourceRef::Curves { sketch, .. }) = &line else {
