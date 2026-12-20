@@ -130,9 +130,21 @@ impl OnTop {
     }
 }
 
-/// Whether two boxes share any area: one that only touches the other's edge does not.
+/// A box no wider than this, mm, has no width: a straight line along an axis, rounding included.
+const NO_WIDTH: f64 = 1e-6;
+
+/// Whether two boxes share any area: one that only touches the other's edge does not. A box with
+/// no width (a straight line's) has no area to share: across itself it overlaps what it touches,
+/// so a line along the other's edge does.
 pub fn boxes_overlap(a: &Aabb2, b: &Aabb2) -> bool {
-    a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y
+    let meet = |(a0, a1): (f64, f64), (b0, b1): (f64, f64)| {
+        if a1 - a0 <= NO_WIDTH || b1 - b0 <= NO_WIDTH {
+            a0 <= b1 + NO_WIDTH && b0 <= a1 + NO_WIDTH
+        } else {
+            a0 < b1 && b0 < a1
+        }
+    };
+    meet((a.min.x, a.max.x), (b.min.x, b.max.x)) && meet((a.min.y, a.max.y), (b.min.y, b.max.y))
 }
 
 #[cfg(test)]
@@ -251,6 +263,37 @@ mod tests {
         assert!(!boxes_overlap(&b(0.0, 10.0), &b(10.0, 20.0)));
         assert!(boxes_overlap(&b(0.0, 10.0), &b(9.0, 20.0)));
         assert!(boxes_overlap(&b(0.0, 10.0), &b(2.0, 3.0)));
+    }
+
+    /// A straight line has no width: along the other box's edge it overlaps, rounding included;
+    /// beside it, past the edge's end or only ending on it, it does not.
+    #[test]
+    fn a_line_along_a_boxs_edge_overlaps_it() {
+        let b = |x: [f64; 2], y: [f64; 2]| Aabb2 {
+            min: Vec2::new(x[0], y[0]),
+            max: Vec2::new(x[1], y[1]),
+        };
+        let plate = b([0.0, 200.0], [0.0, 100.0]);
+        for on in [
+            b([0.0, 0.0], [20.0, 60.0]),
+            b([-1e-12, -1e-12], [20.0, 60.0]),
+            b([200.0, 200.0], [20.0, 60.0]),
+            b([20.0, 60.0], [0.0, 0.0]),
+            b([20.0, 60.0], [100.0, 100.0]),
+            b([50.0, 50.0], [20.0, 60.0]),
+        ] {
+            assert!(boxes_overlap(&on, &plate), "{on:?}");
+            assert!(boxes_overlap(&plate, &on), "{on:?}");
+        }
+        for off in [
+            b([-0.01, -0.01], [20.0, 60.0]),
+            b([0.0, 0.0], [120.0, 160.0]),
+            b([0.0, 0.0], [100.0, 160.0]),
+            b([-50.0, 0.0], [50.0, 50.0]),
+        ] {
+            assert!(!boxes_overlap(&off, &plate), "{off:?}");
+            assert!(!boxes_overlap(&plate, &off), "{off:?}");
+        }
     }
 
     /// A plane on a side, or one leaning, or one with no numbers, has no view from above.
