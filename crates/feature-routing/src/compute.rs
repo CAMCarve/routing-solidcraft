@@ -839,6 +839,7 @@ fn spec_pocket(p: &PocketParams) -> PocketSpec {
             PocketStyle::Offset => solidcore_toolpath::PocketStyle::Offset,
             PocketStyle::Raster => solidcore_toolpath::PocketStyle::Raster,
         },
+        direction: direction_spec(p.direction),
         raster_angle_deg: p.raster_angle_deg,
         allowance: p.allowance,
         ramp_angle_deg: p.ramp_angle_deg,

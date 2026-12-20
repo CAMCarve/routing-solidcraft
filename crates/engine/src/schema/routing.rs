@@ -1471,6 +1471,10 @@ pub struct ToolpathPocketParams {
     /// How the floor is cleared.
     #[serde(default)]
     pub style: Option<RoutingPocketStyle>,
+    /// Which way round its loops and walls the tool travels; a raster's lines run both ways.
+    /// Absent on create: climb.
+    #[serde(default)]
+    pub direction: Option<RoutingDirection>,
     /// The raster's angle, degrees.
     #[serde(default)]
     #[schemars(schema_with = "optional_finite_degrees_schema")]

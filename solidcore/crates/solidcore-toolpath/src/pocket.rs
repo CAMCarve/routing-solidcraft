@@ -128,6 +128,9 @@ pub struct PocketSpec {
     pub depth: f64,
     /// Concentric loops or raster.
     pub style: PocketStyle,
+    /// Which way round its loops, its walls and its final pass the tool travels. A raster's lines
+    /// run both ways; its lap of the edge follows this. Upstream's pockets were always climb.
+    pub direction: Direction,
     /// The raster's angle, degrees.
     pub raster_angle_deg: f64,
     /// Material left on the walls, mm.
@@ -148,6 +151,7 @@ impl Default for PocketSpec {
             tool: ToolSpec::default(),
             depth: 3.0,
             style: PocketStyle::Offset,
+            direction: Direction::Climb,
             raster_angle_deg: 0.0,
             allowance: 0.0,
             ramp_angle_deg: 3.0,
@@ -215,7 +219,7 @@ pub fn pocket(regions: &[Region], p: &PocketSpec) -> Result<Toolpath, PocketErro
         let mut pieces: Vec<Piece> = Vec::new();
         let lap = |ring: Ring<Vec2>| {
             let island = signed_area(&ring) < 0.0;
-            Piece::Closed(orient(ring.to_vec(), island, Direction::Climb))
+            Piece::Closed(orient(ring.to_vec(), island, p.direction))
         };
         match p.style {
             PocketStyle::Offset => {
@@ -545,7 +549,8 @@ mod tests {
 
     use super::{
         link_stays_in, pocket, raster_paths, region_loops_contain, simplify, start_nearest,
-        stay_down, Pass, Piece, PocketError, PocketSpec, PocketStyle, ToolSpec, Toolpath,
+        stay_down, Direction, Pass, Piece, PocketError, PocketSpec, PocketStyle, ToolSpec,
+        Toolpath,
     };
     use crate::region::{distance_to_loops, Region};
 
@@ -1227,6 +1232,54 @@ mod tests {
             negative.to_string(),
             "pocket: the final pass can't be negative"
         );
+    }
+
+    /// Every lap, the final pass and the one round an island included, turns the other way for a
+    /// conventional cut: climb runs counter-clockwise in a pocket and clockwise round an island.
+    #[test]
+    fn a_conventional_pocket_runs_every_lap_the_other_way() {
+        let region = vec![Region {
+            outer: rect(0.0, 0.0, 60.0, 60.0),
+            holes: vec![rect(25.0, 25.0, 35.0, 35.0)],
+        }];
+        // The turn of each wall's final lap, which is a pass of its own or the end of one: the
+        // area its moves at full depth sweep about the pocket's middle.
+        let sweep = |style, direction| {
+            let p = PocketSpec {
+                tool: end_mill(6.0),
+                style,
+                direction,
+                ramp_angle_deg: 0.0,
+                ..PocketSpec::default()
+            };
+            let t = pocket(&region, &p).unwrap();
+            // Along the outer wall (the tool centre 3 mm in) and along the island (3 mm out).
+            let along = |near: &dyn Fn(Vec2) -> bool| -> f64 {
+                t.passes
+                    .iter()
+                    .flat_map(|ps| ps.moves.windows(2))
+                    .map(|w| {
+                        (
+                            Vec2::new(w[0].to.x, w[0].to.y),
+                            Vec2::new(w[1].to.x, w[1].to.y),
+                        )
+                    })
+                    .filter(|(a, b)| near(*a) && near(*b))
+                    .map(|(a, b)| (a.x - 30.0) * (b.y - 30.0) - (b.x - 30.0) * (a.y - 30.0))
+                    .sum()
+            };
+            let off = |q: Vec2| (q.x - 30.0).abs().max((q.y - 30.0).abs());
+            (
+                along(&|q| (off(q) - 27.0).abs() < 1e-3),
+                along(&|q| (off(q) - 8.0).abs() < 1e-3),
+            )
+        };
+        for style in [PocketStyle::Offset, PocketStyle::Raster] {
+            let (wall, island) = sweep(style, Direction::Climb);
+            assert!(wall > 0.0 && island < 0.0, "{style:?}: {wall} {island}");
+            let (wall, island) = sweep(style, Direction::Conventional);
+            assert!(wall < 0.0 && island > 0.0, "{style:?}: {wall} {island}");
+        }
     }
 
     #[test]

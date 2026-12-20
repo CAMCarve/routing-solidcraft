@@ -135,6 +135,9 @@ pub struct PocketParams {
     pub tool: Tool,
     pub depth: f64,
     pub style: PocketStyle,
+    /// Which way round its loops and walls the tool travels (a raster's lines run both ways).
+    /// A design from before pockets had the choice was cut climb.
+    pub direction: Direction,
     pub raster_angle_deg: f64,
     /// Material left on the walls, mm.
     pub allowance: f64,
@@ -151,6 +154,7 @@ impl Default for PocketParams {
             tool: Tool::default(),
             depth: 3.0,
             style: PocketStyle::Offset,
+            direction: Direction::Climb,
             raster_angle_deg: 0.0,
             allowance: 0.0,
             ramp_angle_deg: 3.0,

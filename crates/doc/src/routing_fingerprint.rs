@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use solidcraft_feature_routing::setup::Side;
-use solidcraft_feature_routing::{Fingerprint, JobSetup, Setup, SourceRef, ToolpathDef};
+use solidcraft_feature_routing::{Direction, Fingerprint, JobSetup, Kind, Setup, SourceRef, ToolpathDef};
 
 use crate::canvas::Canvas;
 use crate::routing_follow::{SourceStatus, source_statuses};
@@ -74,7 +74,15 @@ pub fn fingerprint(state: &ModelState, canvases: &[Canvas], setup: &Setup, toolp
     for source in &toolpath.sources {
         sources.push(source_input(state, canvases, source, &mut seen)?);
     }
-    let kind = serde_json::to_value(&toolpath.kind).map_err(|e| format!("a toolpath's parameters did not serialize: {e}"))?;
+    let mut kind = serde_json::to_value(&toolpath.kind).map_err(|e| format!("a toolpath's parameters did not serialize: {e}"))?;
+    // Pockets were always cut climb before they had the choice: a climb one adds nothing, so a
+    // pocket fingerprinted then is still up to date.
+    if let Kind::Pocket(p) = &toolpath.kind
+        && p.direction == Direction::Climb
+        && let Some(fields) = kind.as_object_mut()
+    {
+        fields.remove("direction");
+    }
     // The material's box moves a toolpath only when it is turned over about the material's middle
     // (side 2). The part's own box grows with every other toolpath, and those on side 1 stay up to
     // date; how the box came about is no input. A design from before reads the same.
