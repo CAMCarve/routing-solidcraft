@@ -46,11 +46,13 @@ pub fn shown_setup(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: 
     placed_setup(model, canvases, setup, job).unwrap_or_else(|_| setup.clone())
 }
 
-/// Whether a size and position are set and what the toolpaths cut reaches outside them: X0 Y0 is
-/// then a point of a box the part is not in. `false` when that cannot be told.
+/// Whether a size and position are set and what the toolpaths that are on cut reaches outside
+/// them: X0 Y0 is then a point of a box that does not hold the part. `false` when that cannot be
+/// told.
 pub fn part_outside_material(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) -> bool {
     let Some(j) = setup.job.as_ref().filter(|j| !j.fitted()) else { return false };
-    let Ok(cut) = cut_box(model, canvases, setup, job) else { return false };
+    let on = Job { toolpaths: job.toolpaths.iter().filter(|tp| tp.enabled).cloned().collect() };
+    let Ok(cut) = cut_box(model, canvases, setup, &on) else { return false };
     let tol = 1e-3;
     !cut.is_empty() && (cut.min.x < j.x - tol || cut.min.y < j.y - tol || cut.max.x > j.x + j.width + tol || cut.max.y > j.y + j.height + tol)
 }

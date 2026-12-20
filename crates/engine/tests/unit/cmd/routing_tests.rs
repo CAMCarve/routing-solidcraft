@@ -2892,6 +2892,8 @@ fn an_export_after_a_rename_says_the_new_name() {
     run(&mut s, "routing.job_setup", json!({"width": 60.0, "height": 20.0, "x": 0.0, "y": 0.0}));
     run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
     run(&mut s, "routing.toolpath.rename", json!({"toolpath": "P", "name": "Pocket 33"}));
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": "Pocket 33"}));
+    assert_eq!((&paths["name"], &paths["ops"][0]["name"]), (&json!("Pocket 33"), &json!("Pocket 33")), "the paths say it too");
     let r = run(&mut s, "routing.export_gcode", json!({}));
     assert!(r["warnings"][0].as_str().unwrap().starts_with("Pocket 33 goes outside"), "{}", r["warnings"]);
     assert!(r["files"][0]["gcode"].as_str().unwrap().contains("( -- Pocket 33 -- )"));
