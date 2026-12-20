@@ -11,7 +11,7 @@ use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
 use solidcraft_doc::routing_fingerprint::fingerprint;
 use solidcraft_engine_app::routing_libraries as libraries;
 use solidcraft_engine_app::routing_materials as materials;
-use solidcraft_feature_routing::{Kind, LibTool, Library, Number, ProfileParams, Setup, SourceRef, ToolpathDef, ToolpathId, starter};
+use solidcraft_feature_routing::{CanvasId, Kind, LibTool, Library, Number, ProfileParams, Setup, SourceRef, ToolpathDef, ToolpathId, starter};
 
 use crate::Session;
 
@@ -3558,6 +3558,22 @@ fn a_random_id_canvas_is_picked_and_cut() {
     let points = cut_points(&op);
     let lowest = points.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
     assert!((lowest + 1.5).abs() < 1e-6, "the random-id picture carves the full depth: {lowest}");
+}
+
+/// The two spellings of one id are one source: a numbered id's 26 characters name the same canvas
+/// the number names, and the toolpath holds the number the picture listings hold it as, so an edit
+/// of the toolpath opens on the picture (#19's review).
+#[test]
+fn a_numbered_id_in_characters_is_the_number_the_listings_hold() {
+    let (mut s, id) = picture_session();
+    let chars = solidcraft_doc::ids::ObjectId::numbered(id).encode();
+    computed_op(
+        &mut s,
+        "routing.toolpath.photo_vcarve",
+        json!({"tool": "V", "sources": [{"type": "canvas", "canvas": chars}], "width": 40, "line_spacing": 1.0, "max_depth": 1.5}),
+    );
+    let held = s.doc.routing.as_ref().unwrap().job.toolpaths[0].sources.clone();
+    assert!(matches!(&held[..], [SourceRef::Canvas { canvas: c }] if *c == CanvasId::Numbered(id)), "the characters hold as the number: {held:?}");
 }
 
 /// An image toolpath cuts one canvas, and only an image toolpath cuts one; a placement is for a
