@@ -12,8 +12,8 @@ use solidcraft_feature_routing::compute::{Needs, model_footprint, needs};
 use solidcraft_feature_routing::{Job, OnTop, Setup, SourceRef, ToolpathDef, boxes_overlap};
 use solidcraft_sketch::{CurveKind, profile_by_curves};
 
-use crate::canvas::Canvas;
-use crate::{ModelState, SolvedSketch, ids::ObjectId};
+use crate::canvas::{Canvas, canvas_object_id};
+use crate::{ModelState, SolvedSketch};
 
 /// The least width or height of a material that is the part's own size, mm.
 const LEAST_SIZE: f64 = 1e-3;
@@ -113,8 +113,8 @@ fn source_box(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &Toolp
         }
         // The picture lies where the toolpath puts it, in the proportions it is shown.
         SourceRef::Canvas { canvas } => {
-            let c =
-                canvases.iter().find(|c| c.id == ObjectId::numbered(*canvas)).ok_or_else(|| format!("canvas {canvas} is gone (it was deleted)"))?;
+            let id = canvas_object_id(canvas)?;
+            let c = canvases.iter().find(|c| c.id == id).ok_or_else(|| format!("canvas {canvas} is gone (it was deleted)"))?;
             let Some(at) = tp.kind.image() else { return Ok(Aabb2::EMPTY) };
             let corner = Vec2::new(at.x, at.y);
             let size = Vec2::new(c.width, c.height()) * (at.width / c.width);

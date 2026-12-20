@@ -61,7 +61,7 @@ pub use setup::{
     Comment, Datum, Dialect, Flip, JobSetup, JobType, JobUnits, MachineSetup, ModelPosition, Pause, Post, Resolution, Setup, SpindleStart, Syntax,
     ToolChange, Units, ZZero,
 };
-pub use source::{CurvePoint, MAX_CURVES_PER_LOOP, MAX_LOOPS, MAX_POINTS, SourceRef};
+pub use source::{CanvasId, CurvePoint, MAX_CURVES_PER_LOOP, MAX_LOOPS, MAX_POINTS, SourceRef};
 pub use tool::{MAX_STEPOVER, MIN_STEPOVER, Tool, ToolKind};
 // The toolpath types the writer's API is made of (Op carries a Toolpath, Syntax a DwellWord,
 // estimate_ops an Estimate) and the duration's wording, for a caller that shows an estimate's time

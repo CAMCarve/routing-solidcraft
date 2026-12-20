@@ -16,7 +16,8 @@ use std::collections::BTreeMap;
 use solidcraft_feature_routing::{SourceRef, ToolpathDef};
 use solidcraft_sketch::{CurvePick, profile_by_curves};
 
-use crate::{Document, Feature, ModelState, SolvedSketch, ids::ObjectId};
+use crate::canvas::canvas_object_id;
+use crate::{Document, Feature, ModelState, SolvedSketch};
 
 /// Where a source stands with the design after it changed.
 #[derive(Debug, Clone, PartialEq)]
@@ -126,15 +127,13 @@ pub fn source_status(doc: &Document, state: &ModelState, source: &SourceRef) -> 
         }
         // A canvas is the design's own (its picture is kept with it): found while the design
         // holds it, lost for good once it is deleted, never retargeted onto another canvas.
-        SourceRef::Canvas { canvas } => {
-            // The source carries the canvas's number: canvas ids are numbered today, the way
-            // `Document::new_object_id` keeps them (#1017's stage 4 makes them random).
-            if doc.canvases.iter().any(|c| c.id == ObjectId::numbered(*canvas)) {
-                SourceStatus::Found
-            } else {
-                SourceStatus::Lost(format!("canvas {canvas} is gone (it was deleted): pick it again"))
-            }
-        }
+        SourceRef::Canvas { canvas } => match canvas_object_id(canvas) {
+            // The source carries the canvas's id: a number in an older design, the 26 characters
+            // a random id writes as (#1017's stage 4 makes canvas ids random).
+            Ok(object_id) if doc.canvases.iter().any(|c| c.id == object_id) => SourceStatus::Found,
+            Ok(_) => SourceStatus::Lost(format!("canvas {canvas} is gone (it was deleted): pick it again")),
+            Err(why) => SourceStatus::Lost(format!("{why}: pick it again")),
+        },
     }
 }
 

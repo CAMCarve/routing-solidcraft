@@ -11,7 +11,8 @@
 //! canvas's picture only, its placement and depth rows standing at the top level (the engine's
 //! `PhotoParams`), where the two 3D kinds nest them under `image`.
 
-use solidcraft_engine::feature_routing::Kind;
+use solidcraft_engine::doc::canvas::object_canvas_id;
+use solidcraft_engine::feature_routing::{CanvasId, Kind};
 
 use crate::SolveApp;
 use crate::dialogs_routing_2d::{
@@ -22,12 +23,12 @@ pub const ROUGHING_3D: &str = "routing.toolpath.roughing_3d";
 pub const FINISHING_3D: &str = "routing.toolpath.finishing_3d";
 pub const PHOTO_VCARVE: &str = "routing.toolpath.photo_vcarve";
 
-/// One picture of the design, as the drop-down shows it: its id and its name. The id is the
-/// canvas's number — canvas ids are numbered today, the way `Document::new_object_id` keeps them
-/// (#1017's stage 4 makes them random) — and a routing source carries the number; a random one
-/// would have nothing for a source to hold, so it drops out of the list.
-pub fn canvas_options(app: &SolveApp) -> Vec<(u64, String)> {
-    app.session.doc.canvases.iter().filter_map(|c| c.id.number().map(|n| (n, c.name.clone()))).collect()
+/// One picture of the design, as the drop-down shows it: its id and its name. The id is what a
+/// routing source holds — the number an older design saved, or the 26 characters a random id
+/// writes as (#1017's stage 4 makes canvas ids random) — so a picture with a random id shows in
+/// the list like a numbered one.
+pub fn canvas_options(app: &SolveApp) -> Vec<(CanvasId, String)> {
+    app.session.doc.canvases.iter().map(|c| (object_canvas_id(c.id), c.name.clone())).collect()
 }
 
 /// Which way finishing's raster lines run, the engine's `RasterDir`.
@@ -319,7 +320,7 @@ mod tests {
         let tp = &list["toolpaths"][0];
         let held = h.app.session.doc.routing.as_ref().unwrap().job.toolpaths[0].sources.clone();
         assert!(
-            matches!(&held[..], [solidcraft_engine::feature_routing::SourceRef::Canvas { canvas: c }] if *c == canvas),
+            matches!(&held[..], [solidcraft_engine::feature_routing::SourceRef::Canvas { canvas: c }] if *c == solidcraft_engine::feature_routing::CanvasId::Numbered(canvas)),
             "the picture is the source: {held:?}"
         );
         assert_eq!(tp["kind"]["image"]["width"].as_f64(), Some(40.0), "the picture's width the form set");
@@ -378,11 +379,70 @@ mod tests {
         let tp = &list["toolpaths"][0];
         let held = h.app.session.doc.routing.as_ref().unwrap().job.toolpaths[0].sources.clone();
         assert!(
-            matches!(&held[..], [solidcraft_engine::feature_routing::SourceRef::Canvas { canvas: c }] if *c == canvas),
+            matches!(&held[..], [solidcraft_engine::feature_routing::SourceRef::Canvas { canvas: c }] if *c == solidcraft_engine::feature_routing::CanvasId::Numbered(canvas)),
             "the picture is the source: {held:?}"
         );
         assert_eq!(tp["kind"]["line_spacing"].as_f64(), Some(0.5));
         assert!(tp["kind"].get("image").is_none(), "Photo V-Carve's rows stand at the top level");
+    }
+
+    /// A picture with a random id is listed in the drop-down like a numbered one, and picking it
+    /// writes the source in the characters its id writes as; an edit of that toolpath opens on it
+    /// again (#19: the list filtered to numbered ids, so a random-id picture vanished from it and
+    /// could never be picked from the form).
+    #[test]
+    fn a_random_id_picture_is_listed_picked_and_reopened() {
+        let (mut h, _canvas) = routed();
+        let id = solidcraft_engine::doc::ids::ObjectId::from_random_bits(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef);
+        let chars = id.encode();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([120, 120, 120, 255])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        h.app.session.doc_mut().canvases.push(solidcraft_engine::doc::canvas::Canvas {
+            id,
+            name: "Random Picture".into(),
+            format: "png".into(),
+            data: png.into_inner().into(),
+            pixels: [8, 8],
+            orientation: 1,
+            plane: solidcraft_engine::doc::PlaneRef::Origin { name: "XY".into() },
+            center: cad_values::Vec2::new(0.0, 0.0),
+            width: 8.0,
+            height: None,
+            angle: 0.0,
+            opacity: 1.0,
+            flip: false,
+            visible: true,
+            locked: false,
+            component: 0,
+            anchor: None,
+        });
+        // The drop-down lists it, after the numbered picture.
+        let at = canvas_options(&h.app)
+            .iter()
+            .position(|(cid, name)| *cid == CanvasId::Text(chars.clone()) && name == "Random Picture")
+            .expect("the random-id picture is listed");
+        h.app.start(PHOTO_VCARVE);
+        h.frames(3);
+        if let Some(DialogKind::RoutingToolpath(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            s.canvas = at + 1;
+        }
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let held = h.app.session.doc.routing.as_ref().unwrap().job.toolpaths[0].sources.clone();
+        assert!(
+            matches!(&held[..], [solidcraft_engine::feature_routing::SourceRef::Canvas { canvas: c }] if *c == CanvasId::Text(chars.clone())),
+            "the picture is the source: {held:?}"
+        );
+        // An edit of that toolpath opens on it: the picker is on the random picture.
+        let toolpath = h.app.session.execute("routing.list", &json!({})).unwrap()["toolpaths"][0]["id"].as_u64().unwrap();
+        let Some((kind, _)) = crate::dialogs_routing_2d::edit(&h.app, toolpath) else { panic!("the toolpath opens") };
+        let s = match &kind {
+            DialogKind::RoutingToolpath(s) => s.clone(),
+            _ => panic!("the toolpath opens on its own kind"),
+        };
+        assert_eq!(s.canvas, at + 1, "the edit opens on the picture it cuts");
     }
 
     /// The 3D dialogs open without previewing — opening and editing values runs no preview — and

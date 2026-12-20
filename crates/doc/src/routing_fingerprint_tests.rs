@@ -8,7 +8,7 @@
 use cad_values::Vec2;
 use serde_json::json;
 use solidcraft_feature_routing::{
-    Fingerprint, JobSetup, Kind, MachineSetup, ProfileParams, RoughParams, Setup, SourceRef, Tool, ToolpathDef, ToolpathId,
+    CanvasId, Fingerprint, JobSetup, Kind, MachineSetup, ProfileParams, RoughParams, Setup, SourceRef, Tool, ToolpathDef, ToolpathId,
 };
 use solidcraft_sketch::{CurveKind, Sketch};
 
@@ -489,7 +489,7 @@ fn a_canvas_source_rides_the_fingerprint_by_its_picture() {
         component: 0,
         anchor: None,
     };
-    let def = ToolpathDef { sources: vec![SourceRef::Canvas { canvas: 9 }], ..rough_toolpath() };
+    let def = ToolpathDef { sources: vec![SourceRef::Canvas { canvas: CanvasId::Numbered(9) }], ..rough_toolpath() };
     let at = |c: &crate::canvas::Canvas| fingerprint(&model.state(), std::slice::from_ref(c), &setup(), &def).unwrap();
     let before = at(&picture);
     let shown_elsewhere = crate::canvas::Canvas { center: Vec2::new(50.0, 20.0), width: 30.0, height: Some(5.0), opacity: 0.2, ..picture.clone() };

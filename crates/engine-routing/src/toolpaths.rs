@@ -26,25 +26,25 @@ use solidcore_toolpath::{
     nearest_place, place_at, polyline,
 };
 use solidcraft_doc::ModelState;
-use solidcraft_doc::canvas::Canvas;
-use solidcraft_doc::ids::ObjectId;
+use solidcraft_doc::canvas::{Canvas, canvas_object_id, object_canvas_id};
 use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
 use solidcraft_doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_state};
 use solidcraft_doc::routing_follow::{SourceStatus, source_status};
 use solidcraft_doc::routing_place::shown_setup;
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{
-    ComputedMove, ComputedOp, ComputedPass, PlacesResult, RoutingBoundary, RoutingCurvePoint, RoutingCutOrder, RoutingCuttingData, RoutingDepthOrder,
-    RoutingDirection, RoutingEdgePass, RoutingFill, RoutingFinishPattern, RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart, RoutingLead,
-    RoutingLineDir, RoutingOpenSide, RoutingPassOrder, RoutingPlace, RoutingPocketStyle, RoutingRampStyle, RoutingRasterDir, RoutingRoughPattern,
-    RoutingSide, RoutingSourceRef, RoutingStartAt, RoutingTabShape, RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
+    ComputedMove, ComputedOp, ComputedPass, PlacesResult, RoutingBoundary, RoutingCanvasId, RoutingCurvePoint, RoutingCutOrder, RoutingCuttingData,
+    RoutingDepthOrder, RoutingDirection, RoutingEdgePass, RoutingFill, RoutingFinishPattern, RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart,
+    RoutingLead, RoutingLineDir, RoutingOpenSide, RoutingPassOrder, RoutingPlace, RoutingPocketStyle, RoutingRampStyle, RoutingRasterDir,
+    RoutingRoughPattern, RoutingSide, RoutingSourceRef, RoutingStartAt, RoutingTabShape, RoutingToolpathState, ToolpathEntry, ToolpathPaths,
+    ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{Geometry, MAX_MORE_TOOLS, ModelSamples, Needs, check, compute, model_grid, needs, turned_picture};
 use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
-    Boundary, CurvePoint, CutOrder, CuttingFit, DepthOrder, Direction, EdgePass, Fill, FinishParams, FinishPattern, FluteRamp, ImageRelief,
+    Boundary, CanvasId, CurvePoint, CutOrder, CuttingFit, DepthOrder, Direction, EdgePass, Fill, FinishParams, FinishPattern, FluteRamp, ImageRelief,
     InlayPart, Job, Kind, Lead, LineDir, MAX_POINTS, Op, OpenSide, PassOrder, PhotoParams, PocketStyle, ProfileParams, RampStyle, RasterDir,
     ReliefSource, RoughParams, RoughPattern, Side, SourceRef, StartAt, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
 };
@@ -886,8 +886,8 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
             let parsed: Vec<SourceRef> = serde_json::from_value::<Vec<RoutingSourceRef>>(v.clone())
                 .map_err(|e| bad(cmd, format!("`sources`: {e}")))?
                 .iter()
-                .map(source_model)
-                .collect();
+                .map(|r| source_model(r).map_err(|why| bad(cmd, format!("`sources`: {why}"))))
+                .collect::<std::result::Result<Vec<_>, _>>()?;
             if parsed.is_empty() {
                 return Err(bad(cmd, "`sources` must name at least one source"));
             }
@@ -1436,10 +1436,9 @@ fn image_of(canvases: &[Canvas], tp: &ToolpathDef, cmd: &str) -> Result<Gray> {
     let Some(canvas) = tp.sources.iter().find_map(|s| if let SourceRef::Canvas { canvas } = s { Some(canvas) } else { None }) else {
         return Err(bad(cmd, format!("a {} made from a picture cuts one canvas: its source is the canvas, by id", tp.kind.label())));
     };
-    let c = canvases
-        .iter()
-        .find(|c| c.id == ObjectId::numbered(*canvas))
-        .ok_or_else(|| bad(cmd, format!("canvas {canvas} is gone (it was deleted): pick it again")))?;
+    let object_id = canvas_object_id(canvas).map_err(|why| bad(cmd, why))?;
+    let c =
+        canvases.iter().find(|c| c.id == object_id).ok_or_else(|| bad(cmd, format!("canvas {canvas} is gone (it was deleted): pick it again")))?;
     let (w, h, px) = solidcraft_engine::cmd::canvas_gray(c).map_err(|e| bad(cmd, format!("canvas `{}`: {e}", c.name)))?;
     Ok(Gray { w, h, px })
 }
@@ -1835,11 +1834,25 @@ fn flute_ramp(v: RoutingFluteRamp) -> FluteRamp {
 
 /// The contract's source as the design holds it: the same reference, so the command refuses a
 /// field the model does not have rather than dropping it and cutting something else.
-fn source_model(r: &RoutingSourceRef) -> SourceRef {
+fn source_model(r: &RoutingSourceRef) -> std::result::Result<SourceRef, String> {
     match r {
-        RoutingSourceRef::Profiles { sketch, loops } => SourceRef::Profiles { sketch: *sketch, loops: loops.clone() },
-        RoutingSourceRef::Curves { sketch, curves } => SourceRef::Curves { sketch: *sketch, curves: curves.clone() },
-        RoutingSourceRef::Body { name, seen_pieces } => SourceRef::Body { name: name.clone(), seen_pieces: seen_pieces.clone() },
-        RoutingSourceRef::Canvas { canvas } => SourceRef::Canvas { canvas: *canvas },
+        RoutingSourceRef::Profiles { sketch, loops } => Ok(SourceRef::Profiles { sketch: *sketch, loops: loops.clone() }),
+        RoutingSourceRef::Curves { sketch, curves } => Ok(SourceRef::Curves { sketch: *sketch, curves: curves.clone() }),
+        RoutingSourceRef::Body { name, seen_pieces } => Ok(SourceRef::Body { name: name.clone(), seen_pieces: seen_pieces.clone() }),
+        RoutingSourceRef::Canvas { canvas } => Ok(SourceRef::Canvas { canvas: canvas_model(canvas)? }),
     }
+}
+
+/// The contract's canvas id as the model holds it: the number and the characters each read as
+/// the model's own spelling, so the command refuses a shape the model does not have rather than
+/// dropping it and cutting something else. One id's two spellings become one: a numbered id's
+/// characters decode to the canvas the number names, and the picture listings hold that canvas as
+/// the number, so a source saved in the characters spelling still opens on its picture in an edit.
+fn canvas_model(c: &RoutingCanvasId) -> std::result::Result<CanvasId, String> {
+    let id = match c {
+        RoutingCanvasId::Numbered(number) => CanvasId::Numbered(*number),
+        RoutingCanvasId::Text(text) => CanvasId::Text(text.clone()),
+    };
+    let object_id = canvas_object_id(&id)?;
+    Ok(object_canvas_id(object_id))
 }
