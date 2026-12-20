@@ -1797,6 +1797,38 @@ fn a_pocket_in_a_plates_corner_is_measured_from_the_plates_middle() {
     assert!(near(middle, [20.0 - 100.0, 20.0 - 50.0]), "{middle:?}");
 }
 
+/// A 3D toolpath at another scale cuts another size, grown from a corner: the box is what is cut,
+/// smaller or larger than the body, and on side 2 it grows from the corner that side does.
+#[test]
+fn a_scaled_models_box_is_what_is_cut() {
+    for (scale, side, want) in [
+        (1.0, 1, [40.0, 20.0, 10.0, 30.0]),
+        (2.0, 1, [80.0, 40.0, 10.0, 30.0]),
+        (0.5, 1, [20.0, 10.0, 10.0, 30.0]),
+        (2.0, 2, [80.0, 40.0, 10.0, 10.0]),
+    ] {
+        let mut s = pocketed([0.0, 0.0], [60.0, 20.0]);
+        run(&mut s, "routing.toolpath.delete", json!({"toolpath": "P"}));
+        run(&mut s, "solid.box", json!({"length": 40.0, "width": 20.0, "height": 6.0, "corner": [10.0, 30.0, -6.0]}));
+        run(
+            &mut s,
+            "routing.tool.add",
+            json!({"name": "Ball", "kind": "ball_nose", "diameter": 6.0, "rpm": 18000, "feed": 1000, "plunge_feed": 300}),
+        );
+        let body = json!([{"type": "body", "name": "Body1"}]);
+        let job = json!({"datum": "center", "thickness": 18.0, "job_type": "double_sided"});
+        run(&mut s, "routing.job_setup", job);
+        let cut = json!({"name": "F", "tool": "Ball", "sources": body, "scale": scale, "resolution": 1.0, "material_side": side});
+        run(&mut s, "routing.toolpath.finishing_3d", cut);
+        let r = run(&mut s, "routing.job_setup", json!({}));
+        let got = ["width", "height", "x", "y"].map(|k| r["job"][k].as_f64().unwrap());
+        assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6), "{scale} {side}: {got:?}");
+        // Cut round the model by the same on every side, to within a pass.
+        let (middle, _) = cut_middle(&mut s, json!({}));
+        assert!(middle.iter().all(|v| v.abs() < 1.5), "{scale} {side}: the zero is the cut's middle, not {middle:?} off it");
+    }
+}
+
 /// Files exported apart share the zero, side 2 is turned over about the same middle, and a second
 /// toolpath leaves the first up to date.
 #[test]

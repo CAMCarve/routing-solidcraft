@@ -7,8 +7,8 @@
 //! the corner of a plate is measured from the plate.
 
 use cad_geom::Aabb2;
-use cad_values::{Seg2, Vec2};
-use solidcraft_feature_routing::compute::{Needs, needs};
+use cad_values::{Seg2, Vec2, Vec3};
+use solidcraft_feature_routing::compute::{Needs, model_footprint, needs};
 use solidcraft_feature_routing::{Job, OnTop, Setup, SourceRef, ToolpathDef, boxes_overlap};
 use solidcraft_sketch::{CurveKind, profile_by_curves};
 
@@ -28,7 +28,7 @@ const LEAST_SIZE: f64 = 1e-3;
 pub fn placed_setup(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) -> Result<Setup, String> {
     let mut placed = setup.clone();
     if let Some(j) = placed.job.as_mut().filter(|j| j.fitted())
-        && let Some(part) = part_box(model, canvases, job)?
+        && let Some(part) = part_box(model, canvases, setup, job)?
     {
         // A part that is a single straight line has no width: the material still has some.
         let size = part.size();
@@ -50,17 +50,17 @@ pub fn shown_setup(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: 
 /// then a point of a box the part is not in. `false` when that cannot be told.
 pub fn part_outside_material(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) -> bool {
     let Some(j) = setup.job.as_ref().filter(|j| !j.fitted()) else { return false };
-    let Ok(cut) = cut_box(model, canvases, job) else { return false };
+    let Ok(cut) = cut_box(model, canvases, setup, job) else { return false };
     let tol = 1e-3;
     !cut.is_empty() && (cut.min.x < j.x - tol || cut.min.y < j.y - tol || cut.max.x > j.x + j.width + tol || cut.max.y > j.y + j.height + tol)
 }
 
 /// What the job's toolpaths cut, seen from above; empty with no toolpaths.
-fn cut_box(model: &ModelState, canvases: &[Canvas], job: &Job) -> Result<Aabb2, String> {
+fn cut_box(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) -> Result<Aabb2, String> {
     let mut cut = Aabb2::EMPTY;
     for tp in &job.toolpaths {
         for source in &tp.sources {
-            let b = source_box(model, canvases, tp, source).map_err(|why| {
+            let b = source_box(model, canvases, setup, tp, source).map_err(|why| {
                 format!(
                     "the part's box cannot be worked out: {}: {why}. Pick it again, or set the material's size and position in Job Setup",
                     tp.name
@@ -73,13 +73,18 @@ fn cut_box(model: &ModelState, canvases: &[Canvas], job: &Job) -> Result<Aabb2, 
 }
 
 /// The part seen from above; `None` with no toolpaths.
-fn part_box(model: &ModelState, canvases: &[Canvas], job: &Job) -> Result<Option<Aabb2>, String> {
-    let cut = cut_box(model, canvases, job)?;
+fn part_box(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) -> Result<Option<Aabb2>, String> {
+    let cut = cut_box(model, canvases, setup, job)?;
     if cut.is_empty() {
         return Ok(None);
     }
     let mut part = cut;
-    for body in &model.bodies {
+    // A body cut at another scale is not the part at its own size.
+    let scaled = |name: &str| {
+        let cuts = |tp: &ToolpathDef| tp.sources.iter().any(|s| matches!(s, SourceRef::Body { name: n, .. } if n == name));
+        job.toolpaths.iter().any(|tp| tp.kind.relief().is_some_and(|(r, _)| (r.scale - 1.0).abs() > f64::EPSILON) && cuts(tp))
+    };
+    for body in model.bodies.iter().filter(|b| !scaled(&b.name)) {
         let b = body.body.exact_bounds().map_err(|e| format!("the part's box cannot be worked out: body `{}`: {e}", body.name))?;
         let b = seen_from_above(&b);
         if boxes_overlap(&b, &cut) {
@@ -94,12 +99,17 @@ fn seen_from_above(b: &cad_geom::Aabb3) -> Aabb2 {
 }
 
 /// What one source gives its toolpath to cut, seen from above.
-fn source_box(model: &ModelState, canvases: &[Canvas], tp: &ToolpathDef, source: &SourceRef) -> Result<Aabb2, String> {
+fn source_box(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &ToolpathDef, source: &SourceRef) -> Result<Aabb2, String> {
     let sketch = |id: u64| model.sketch(id).ok_or_else(|| format!("sketch feature {id} is gone (it was deleted)"));
     match source {
         SourceRef::Body { name, .. } => {
             let body = model.body(name).ok_or_else(|| format!("body `{name}` is gone (it was renamed or deleted)"))?;
-            Ok(seen_from_above(&body.body.exact_bounds().map_err(|e| format!("body `{name}` could not be measured: {e}"))?))
+            let b = body.body.exact_bounds().map_err(|e| format!("body `{name}` could not be measured: {e}"))?;
+            // A 3D toolpath cuts it at its scale, grown from a corner.
+            let Some((relief, _)) = tp.kind.relief() else { return Ok(seen_from_above(&b)) };
+            let turn = setup.job.and_then(|j| j.turn_for(tp.side));
+            let (lo, hi) = model_footprint(relief, [b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z], turn);
+            Ok(seen_from_above(&cad_geom::Aabb3 { min: Vec3::new(lo[0], lo[1], lo[2]), max: Vec3::new(hi[0], hi[1], hi[2]) }))
         }
         // The picture lies where the toolpath puts it, in the proportions it is shown.
         SourceRef::Canvas { canvas } => {
