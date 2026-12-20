@@ -122,8 +122,21 @@ const LASER_KEYS: &[&str] = &[
     "step",
 ];
 /// Every key `routing.toolpath.pocket` knows.
-const POCKET_KEYS: &[&str] =
-    &["id", "name", "tool", "sources", "material_side", "depth", "style", "raster_angle_deg", "allowance", "ramp_angle_deg", "final_pass", "step"];
+const POCKET_KEYS: &[&str] = &[
+    "id",
+    "name",
+    "tool",
+    "sources",
+    "material_side",
+    "depth",
+    "style",
+    "direction",
+    "raster_angle_deg",
+    "allowance",
+    "ramp_angle_deg",
+    "final_pass",
+    "step",
+];
 /// Every key `routing.toolpath.paths` knows.
 const PATHS_KEYS: &[&str] = &["toolpath"];
 /// The keys every create-or-update command knows, before its kind's own.
@@ -578,6 +591,9 @@ fn pocket_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     }
     if let Some(v) = opt_enum::<RoutingPocketStyle>(p, "style", cmd)? {
         params.style = pocket_style(v);
+    }
+    if let Some(v) = opt_enum::<RoutingDirection>(p, "direction", cmd)? {
+        params.direction = direction(v);
     }
     if let Some(v) = opt_num(p, "raster_angle_deg", cmd)? {
         params.raster_angle_deg = v;

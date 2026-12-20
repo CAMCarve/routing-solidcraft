@@ -178,8 +178,8 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<ToolpathSaved>)
         .params(
             "a pocket toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); the same create/update \
-             shape, the pocket's kind fields: depth? (mm > 0), style? (offset|raster), raster_angle_deg? (degrees), \
-             allowance? (mm), ramp_angle_deg? (degrees; 0: plunge), final_pass? (mm >= 0), step? (mm > 0)",
+             shape, the pocket's kind fields: depth? (mm > 0), style? (offset|raster), direction? (climb|conventional; a \
+             raster's lines run both ways, its lap of the edge this way), raster_angle_deg? (degrees), allowance? (mm), ramp_angle_deg? (degrees; 0: plunge), final_pass? (mm >= 0), step? (mm > 0)",
         ),
     CommandSpec::new(toolpaths::DRILL, "Drilling", solidcraft_engine::checked!("routing.toolpath.drill", toolpaths::run_drill))
         .icon("routing_drill")

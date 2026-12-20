@@ -2857,6 +2857,26 @@ fn export_gcode_splits_names_and_writes_files() {
     assert_eq!(in_zip, expected);
 }
 
+/// A pocket cuts climb unless asked: the choice changes its program and leaves it stale, and a
+/// climb one is the toolpath it was before pockets had the choice.
+#[test]
+fn a_pocket_is_cut_the_way_it_is_asked() {
+    let mut s = pocketed([0.0, 0.0], [60.0, 20.0]);
+    run(&mut s, "routing.job_setup", json!({"thickness": 18.0}));
+    let program = |s: &mut Session| run(s, "routing.export_gcode", json!({}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    let listed = run(&mut s, "routing.list", json!({}));
+    let id = listed["toolpaths"][0]["id"].as_u64().unwrap();
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    let climb = program(&mut s);
+    let r = run(&mut s, "routing.toolpath.pocket", json!({"id": id, "direction": "climb"}));
+    assert_eq!(r["toolpath"]["kind"]["direction"], "climb");
+    assert_eq!(state_of(&mut s, id), "up_to_date");
+    run(&mut s, "routing.toolpath.pocket", json!({"id": id, "direction": "conventional"}));
+    assert_ne!(state_of(&mut s, id), "up_to_date");
+    assert_ne!(program(&mut s), climb);
+    refuse(&mut s, "routing.toolpath.pocket", json!({"id": id, "direction": "sideways"}));
+}
+
 /// An export never replaces a file: with any of its names taken, all of it is the next copy.
 #[test]
 fn an_export_never_replaces_a_file() {
