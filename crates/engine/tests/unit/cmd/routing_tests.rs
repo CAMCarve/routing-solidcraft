@@ -3718,6 +3718,30 @@ fn a_3d_toolpath_cuts_a_body_with_a_round_top() {
     assert!(!cut_points(&op).is_empty());
 }
 
+/// With a regeneration under way nothing new is computed, but a toolpath whose moves are kept
+/// already is written as computed: a form's OK, whose preview kept them, is not left waiting
+/// (CAMCarve/routing#66). One with nothing kept stays never computed, for the next call.
+#[test]
+fn a_regeneration_under_way_still_writes_what_is_kept() {
+    let mut s = block_session();
+    let kept = run(&mut s, "routing.toolpath.finishing_3d", json!({"tool": "Ball", "sources": block(), "resolution": 0.5}))["toolpath"]["id"].clone();
+    let other = run(&mut s, "routing.toolpath.roughing_3d", json!({"tool": "Flat", "sources": block(), "resolution": 0.5}))["toolpath"]["id"].clone();
+    run(&mut s, "routing.toolpath.paths", json!({"toolpath": kept}));
+    // A regeneration that never finishes: it holds the session's one place for a running one.
+    let busy = Arc::new(solidcraft_feature_routing::Regeneration::from_queue::<()>(&[]));
+    s.routing_paths.start(Arc::clone(&busy));
+    let counted = s.routing_paths.computations();
+    let reply = run(&mut s, "routing.toolpath.regenerate", json!({}));
+    assert_eq!(reply["running"], true, "{reply}");
+    assert!(reply["queued"].as_array().unwrap().is_empty(), "nothing is queued behind it: {reply}");
+    assert_eq!(reply["adopted"][0]["id"], kept, "{reply}");
+    assert_eq!(s.routing_paths.computations(), counted, "nothing was computed");
+    let listed = run(&mut s, "routing.list", json!({}));
+    let state = |id: &Value| listed["toolpaths"].as_array().unwrap().iter().find(|t| t["id"] == *id).unwrap()["state"].clone();
+    assert_eq!((state(&kept), state(&other)), (json!("up_to_date"), json!("never_computed")));
+    assert!(Arc::ptr_eq(&s.routing_paths.running().unwrap(), &busy), "the one under way is left alone");
+}
+
 /// The Job Setup places the model in the material: a 10 mm block in 25 mm material 5 mm off
 /// the bed sits 10 mm down, and the whole cut goes with it. The toolpath is out of date once the
 /// setup changes, and computes again from the new one.
