@@ -2135,6 +2135,8 @@ impl Snapshot {
         // Library places change through their commands, not the dialog: Cancel keeps them too.
         let library_places = std::mem::take(&mut app.preferences.library_places);
         let my_library_folder = std::mem::take(&mut app.preferences.my_library_folder);
+        // The remembered tool library changes through `routing.library.*`, not the dialog.
+        let routing_library_last = std::mem::take(&mut app.preferences.routing_library_last);
         app.preferences = self.prefs;
         app.policy.chosen = self.policy_chosen;
         app.policy.untouched = self.policy_untouched;
@@ -2143,6 +2145,7 @@ impl Snapshot {
         app.preferences.view_window_setups = view_window_setups;
         app.preferences.library_places = library_places;
         app.preferences.my_library_folder = my_library_folder;
+        app.preferences.routing_library_last = routing_library_last;
         app.plugin_themes.signature = None;
         crate::plugins::sync_policy(app);
         self.panel_visibility.restore(app);
@@ -2222,6 +2225,7 @@ impl Snapshot {
             held.view_window_setups.clone_from(&app.preferences.view_window_setups);
             held.library_places.clone_from(&app.preferences.library_places);
             held.my_library_folder.clone_from(&app.preferences.my_library_folder);
+            held.routing_library_last.clone_from(&app.preferences.routing_library_last);
             held == app.preferences
         };
         same_prefs
@@ -2265,6 +2269,7 @@ pub(crate) fn held_overlay(app: &SolveApp) -> Option<serde_json::Map<String, ser
     prefs.view_window_setups.clone_from(&app.preferences.view_window_setups);
     prefs.library_places.clone_from(&app.preferences.library_places);
     prefs.my_library_folder.clone_from(&app.preferences.my_library_folder);
+    prefs.routing_library_last.clone_from(&app.preferences.routing_library_last);
     let mut shortcut_box = app.sbox.prefs();
     if let Some(o) = shortcut_box.as_object_mut() {
         o.insert("pinned".into(), serde_json::json!(s.favourites));
@@ -2729,17 +2734,21 @@ pub fn apply_network(p: &Prefs) {
     });
 }
 
-/// A new, empty design takes the preferred units (not an undo step, not a change to save).
-/// Callers: a launch with no file, New on a design that is already empty, `file.new`, and the
-/// blank design left when the last tab closes. A design that already has features is unchanged.
+/// A new, empty design takes the preferred units (not an undo step, not a change to save) and the
+/// remembered tool library. Callers: a launch with no file, New on a design that is already empty,
+/// `file.new`, and the blank design left when the last tab closes. A design that already has
+/// features is unchanged.
 pub fn apply_new_design(app: &mut SolveApp) {
     app.seed_personal_materials();
+    SolveApp::seed_routing_library_on(&mut app.session, &app.preferences.routing_library_last);
     apply_new_design_units(app, &app.preferences.default_units.clone());
 }
 
-/// Apply new-design defaults (personal materials and preferred units) directly to `session`.
+/// Apply new-design defaults (personal materials, the remembered tool library and preferred units)
+/// directly to `session`.
 pub(crate) fn apply_new_design_to_session(session: &mut solidcraft_engine::Session, materials: &[solidcraft_engine::doc::UserMaterial], p: &Prefs) {
     SolveApp::seed_personal_materials_on(materials, session);
+    SolveApp::seed_routing_library_on(session, &p.routing_library_last);
     apply_new_design_units_on(session, &p.default_units);
 }
 

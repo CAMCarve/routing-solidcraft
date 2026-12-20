@@ -1811,3 +1811,123 @@ fn personal_materials_full_library_reports_design_only_and_allows_replacement() 
     assert!(restarted.app.session.doc.user_material("Design only").is_none());
     assert_eq!(restarted.app.session.doc.user_material("sAVED 0").unwrap().density, 1.2);
 }
+
+/// The tool library folder is one per user, so the tests that write a library into it take turns,
+/// as the materials database's tests do (`routing_materials_panel_tests`). Each makes a library
+/// of a name of its own and removes its file afterwards: no command deletes a library.
+static TOOL_LIBRARIES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static TOOL_LIBRARY_NO: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A tool library name this test run has not used, and the file it is kept in under the folder.
+fn tool_library_name(folder: &std::path::Path) -> (String, std::path::PathBuf) {
+    let no = TOOL_LIBRARY_NO.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let name = format!("Remembered test {}-{no}", std::process::id());
+    (name.clone(), folder.join("tool-libraries").join(format!("{name}.json")))
+}
+
+/// The library opened last is remembered across restarts, and every new design is seeded with it,
+/// as the personal materials are: its tools copied in, the design naming it, a clean design left
+/// clean and its history untouched (#64).
+#[test]
+fn the_tool_library_opened_last_is_remembered_and_seeds_new_designs() {
+    let Some(folder) = solidcraft_engine::recovery::data_dir() else { return };
+    let _turn = TOOL_LIBRARIES.lock().unwrap_or_else(|e| e.into_inner());
+    let (name, file) = tool_library_name(&folder);
+    let _ = std::fs::remove_file(&file);
+    let mut h = Harness::new();
+    h.app.session.execute("routing.tool.add", &json!({"name": "Remembered flat", "kind": "end_mill", "diameter": 6.35})).unwrap();
+    // Saving a library does not remember it: only opening one does.
+    h.app.run("routing.library.save", json!({"name": name})).unwrap();
+    assert!(h.app.preferences.routing_library_last.is_empty());
+    h.app.run("routing.library.open", json!({"name": name})).unwrap();
+    assert_eq!(h.app.preferences.routing_library_last, name);
+    // A new design takes the remembered library, as it was opened by hand, and stays clean.
+    h.app.run("file.new", json!({})).unwrap();
+    let routing = h.app.session.doc.routing.as_ref().unwrap();
+    assert_eq!(routing.tools.tools.len(), 1);
+    assert_eq!(routing.tools.tools[0].name, "Remembered flat");
+    assert_eq!(routing.setup.library.as_deref(), Some(name.as_str()));
+    assert!(!h.app.session.is_dirty());
+    // A new tab's design takes it too: the old tab's own tool is not in it.
+    h.app.session.execute("routing.tool.add", &json!({"name": "Old tab tool", "kind": "end_mill", "diameter": 4.0})).unwrap();
+    h.app.run("file.new", json!({"new_tab": true})).unwrap();
+    let routing = h.app.session.doc.routing.as_ref().unwrap();
+    assert_eq!(routing.tools.tools.len(), 1);
+    assert_eq!(routing.tools.tools[0].name, "Remembered flat");
+    assert_eq!(routing.setup.library.as_deref(), Some(name.as_str()));
+    // A restart: the memory survives the settings, and seeds the new design without an undo step.
+    let mut restarted = Harness::new();
+    restarted.app.load_prefs(&h.app.prefs());
+    crate::prefs::apply_new_design(&mut restarted.app);
+    assert!(restarted.app.session.undo.is_empty());
+    assert!(!restarted.app.session.is_dirty());
+    let routing = restarted.app.session.doc.routing.as_ref().unwrap();
+    assert_eq!(routing.tools.tools.len(), 1);
+    assert_eq!(routing.tools.tools[0].name, "Remembered flat");
+    assert_eq!(routing.setup.library.as_deref(), Some(name.as_str()));
+    let _ = std::fs::remove_file(&file);
+}
+
+/// Opening a different tool library updates what is remembered, and it stays until then (#64).
+#[test]
+fn opening_a_different_tool_library_updates_what_is_remembered() {
+    let Some(folder) = solidcraft_engine::recovery::data_dir() else { return };
+    let _turn = TOOL_LIBRARIES.lock().unwrap_or_else(|e| e.into_inner());
+    let (first, first_file) = tool_library_name(&folder);
+    let (second, second_file) = tool_library_name(&folder);
+    let _ = std::fs::remove_file(&first_file);
+    let _ = std::fs::remove_file(&second_file);
+    let mut h = Harness::new();
+    h.app.session.execute("routing.tool.add", &json!({"name": "First flat", "kind": "end_mill", "diameter": 6.35})).unwrap();
+    h.app.run("routing.library.save", json!({"name": first})).unwrap();
+    h.app.run("routing.library.open", json!({"name": first})).unwrap();
+    assert_eq!(h.app.preferences.routing_library_last, first);
+    // A different library, made and opened in the same design: it is the one remembered now.
+    h.app.session.execute("routing.tool.add", &json!({"name": "Second flat", "kind": "end_mill", "diameter": 8.0})).unwrap();
+    h.app.run("routing.library.save", json!({"name": second})).unwrap();
+    h.app.run("routing.library.open", json!({"name": second})).unwrap();
+    assert_eq!(h.app.preferences.routing_library_last, second);
+    let _ = std::fs::remove_file(&first_file);
+    let _ = std::fs::remove_file(&second_file);
+}
+
+/// A remembered library that is gone seeds nothing: the design stays empty and clean, and no
+/// refusal is raised (#64).
+#[test]
+fn a_remembered_tool_library_that_is_gone_seeds_nothing() {
+    // The open may make the folder with the starter set in it, so it takes the turn where there is one.
+    let _turn = TOOL_LIBRARIES.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = Harness::new();
+    h.app.preferences.routing_library_last = "Remembered test that is gone".into();
+    crate::prefs::apply_new_design(&mut h.app);
+    assert!(h.app.session.doc.routing.as_ref().is_none_or(|r| r.tools.tools.is_empty()));
+    assert!(h.app.session.doc.routing.as_ref().is_none_or(|r| r.setup.library.is_none()));
+    assert!(h.app.session.undo.is_empty());
+    assert!(!h.app.session.is_dirty());
+}
+
+/// Seeding never replaces a design's own tools: a design with tools keeps them and names no
+/// library, however a library is remembered (#64).
+#[test]
+fn seeding_never_replaces_a_designs_own_tools() {
+    let Some(folder) = solidcraft_engine::recovery::data_dir() else { return };
+    let _turn = TOOL_LIBRARIES.lock().unwrap_or_else(|e| e.into_inner());
+    let (name, file) = tool_library_name(&folder);
+    let _ = std::fs::remove_file(&file);
+    // A library on disk, remembered by an app of its own.
+    let mut g = Harness::new();
+    g.app.session.execute("routing.tool.add", &json!({"name": "Library flat", "kind": "end_mill", "diameter": 6.35})).unwrap();
+    g.app.run("routing.library.save", json!({"name": name})).unwrap();
+    g.app.run("routing.library.open", json!({"name": name})).unwrap();
+    assert_eq!(g.app.preferences.routing_library_last, name);
+    // A design with a tool of its own: seeding leaves it alone.
+    let mut h = Harness::new();
+    h.app.session.execute("routing.tool.add", &json!({"name": "Own flat", "kind": "end_mill", "diameter": 4.0})).unwrap();
+    h.app.preferences.routing_library_last = name.clone();
+    crate::prefs::apply_new_design(&mut h.app);
+    let routing = h.app.session.doc.routing.as_ref().unwrap();
+    assert_eq!(routing.tools.tools.len(), 1);
+    assert_eq!(routing.tools.tools[0].name, "Own flat");
+    assert!(routing.setup.library.is_none());
+    let _ = std::fs::remove_file(&file);
+}
