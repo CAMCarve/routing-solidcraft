@@ -2857,6 +2857,98 @@ fn export_gcode_splits_names_and_writes_files() {
     assert_eq!(in_zip, expected);
 }
 
+/// A pocket cuts climb unless asked: the choice changes its program and leaves it stale, and a
+/// climb one is the toolpath it was before pockets had the choice.
+#[test]
+fn a_pocket_is_cut_the_way_it_is_asked() {
+    let mut s = pocketed([0.0, 0.0], [60.0, 20.0]);
+    run(&mut s, "routing.job_setup", json!({"thickness": 18.0}));
+    let program = |s: &mut Session| run(s, "routing.export_gcode", json!({}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    let listed = run(&mut s, "routing.list", json!({}));
+    let id = listed["toolpaths"][0]["id"].as_u64().unwrap();
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    let climb = program(&mut s);
+    let r = run(&mut s, "routing.toolpath.pocket", json!({"id": id, "direction": "climb"}));
+    assert_eq!(r["toolpath"]["kind"]["direction"], "climb");
+    assert_eq!(state_of(&mut s, id), "up_to_date");
+    run(&mut s, "routing.toolpath.pocket", json!({"id": id, "direction": "conventional"}));
+    assert_ne!(state_of(&mut s, id), "up_to_date");
+    assert_ne!(program(&mut s), climb);
+    refuse(&mut s, "routing.toolpath.pocket", json!({"id": id, "direction": "sideways"}));
+}
+
+/// An export never replaces a file: with any of its names taken, all of it is the next copy.
+#[test]
+fn an_export_never_replaces_a_file() {
+    let mut s = export_session();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("2 Hole.nc"), "mine").unwrap();
+    let p = json!({"path": dir.path().to_string_lossy()});
+    for n in 1..=2 {
+        let r = run(&mut s, "routing.export_gcode", p.clone());
+        assert_eq!(r["copy"], n);
+        for (f, name) in r["files"].as_array().unwrap().iter().zip([format!("1 Outline copy {n}.nc"), format!("2 Hole copy {n}.nc")]) {
+            assert_eq!(f["name"], name);
+            assert_eq!(std::fs::read(dir.path().join(&name)).unwrap().len(), f["bytes"].as_u64().unwrap() as usize);
+        }
+    }
+    assert!(!dir.path().join("1 Outline.nc").exists(), "the files of one export stay together");
+    assert_eq!(std::fs::read_to_string(dir.path().join("2 Hole.nc")).unwrap(), "mine");
+    let zip = dir.path().join("job.zip");
+    let first = run(&mut s, "routing.export_gcode", json!({"path": zip.to_string_lossy()}));
+    assert!(first.get("copy").is_none());
+    let held = std::fs::read(&zip).unwrap();
+    let r = run(&mut s, "routing.export_gcode", json!({"path": zip.to_string_lossy()}));
+    assert_eq!(r["path"], dir.path().join("job copy 1.zip").to_string_lossy().as_ref());
+    assert!(dir.path().join("job copy 1.zip").is_file());
+    assert_eq!(std::fs::read(&zip).unwrap(), held);
+}
+
+/// A renamed toolpath's program and warnings say its name now, though its kept result was computed
+/// under the old one.
+#[test]
+fn an_export_after_a_rename_says_the_new_name() {
+    let mut s = pocketed([200.0, 70.0], [260.0, 90.0]);
+    run(&mut s, "routing.job_setup", json!({"width": 60.0, "height": 20.0, "x": 0.0, "y": 0.0}));
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    run(&mut s, "routing.toolpath.rename", json!({"toolpath": "P", "name": "Pocket 33"}));
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": "Pocket 33"}));
+    assert_eq!((&paths["name"], &paths["ops"][0]["name"]), (&json!("Pocket 33"), &json!("Pocket 33")), "the paths say it too");
+    let r = run(&mut s, "routing.export_gcode", json!({}));
+    assert!(r["warnings"][0].as_str().unwrap().starts_with("Pocket 33 goes outside"), "{}", r["warnings"]);
+    assert!(r["files"][0]["gcode"].as_str().unwrap().contains("( -- Pocket 33 -- )"));
+}
+
+/// A kept result is exported under the names a fresh one has, renamed or not: an inlay's pocket and
+/// plug stay told apart, and only what clears is called clearing.
+#[test]
+fn an_inlays_export_names_its_parts_after_a_rename() {
+    let (mut s, _, rect, _) = shapes_session();
+    for (name, kind, d) in [("Flat3", "end_mill", 3.0), ("V", "v_bit", 12.0)] {
+        run(
+            &mut s,
+            "routing.tool.add",
+            json!({"name": name, "kind": kind, "diameter": d, "pass_depth": 10.0, "rpm": 18000, "feed": 1000, "plunge_feed": 300}),
+        );
+    }
+    run(&mut s, "routing.job_setup", json!({"thickness": 18.0}));
+    let inlay = json!({"tool": "V", "clear_tool": "Flat3", "sources": all_profiles(rect), "pocket_depth": 2.0, "start_depth": 1.0, "male_depth": 2.0,
+        "margin": 10.0, "part": "both", "name": "Star"});
+    run(&mut s, "routing.toolpath.inlay", inlay);
+    let names = |s: &mut Session| -> Vec<String> {
+        let r = run(s, "routing.export_gcode", json!({"files": "job"}));
+        let files = r["files"].as_array().unwrap().iter().map(|f| f["gcode"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        files.iter().flat_map(|g| g.lines()).filter_map(|l| l.strip_prefix("( -- ")?.strip_suffix(" -- )").map(str::to_string)).collect()
+    };
+    let fresh = names(&mut s);
+    assert!(fresh.len() >= 4 && fresh.iter().any(|n| n.contains("- plug")), "{fresh:?}");
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!(names(&mut s), fresh, "kept");
+    run(&mut s, "routing.toolpath.rename", json!({"toolpath": "Star", "name": "Moon"}));
+    let moon: Vec<String> = fresh.iter().map(|n| n.replace("Star", "Moon")).collect();
+    assert_eq!(names(&mut s), moon, "renamed");
+}
+
 #[test]
 fn export_gcode_refuses_what_it_cannot_write() {
     // No Job Setup: nothing to place the job on.

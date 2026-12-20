@@ -178,8 +178,8 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<ToolpathSaved>)
         .params(
             "a pocket toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); the same create/update \
-             shape, the pocket's kind fields: depth? (mm > 0), style? (offset|raster), raster_angle_deg? (degrees), \
-             allowance? (mm), ramp_angle_deg? (degrees; 0: plunge), final_pass? (mm >= 0), step? (mm > 0)",
+             shape, the pocket's kind fields: depth? (mm > 0), style? (offset|raster), direction? (climb|conventional; a \
+             raster's lines run both ways, its lap of the edge this way), raster_angle_deg? (degrees), allowance? (mm), ramp_angle_deg? (degrees; 0: plunge), final_pass? (mm >= 0), step? (mm > 0)",
         ),
     CommandSpec::new(toolpaths::DRILL, "Drilling", solidcraft_engine::checked!("routing.toolpath.drill", toolpaths::run_drill))
         .icon("routing_drill")
@@ -312,7 +312,8 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params(
             "path? (a folder, or a path ending .zip; absent: the files' text is returned), toolpaths? ([ids or names]; absent: \
              all), files? (toolpath|tool|job; default toolpath), numbered? (default true), name? (the job file's name; default \
-             the design's) -> {path?, files: [{name, holds, bytes, gcode?}], warnings}: each toolpath computed from its sources \
+             the design's) -> {path?, copy?, files: [{name, holds, bytes, gcode?}], warnings}: a file already there is never replaced, the \
+             export is written as \"<name> copy <copy>\" beside it; each toolpath computed from its sources \
              as they are now (a result kept for those very inputs answers without computing), its tools at the job material's feeds (else those of the material it cuts like, with a warning; a \
              tool with neither is refused), placed at the Job Setup's X0 Y0 and Z0, written for the \
              Machine Setup's controller; a double-sided job writes side 1's files, then side 2's (\"side 2 - \"); needs a Job \

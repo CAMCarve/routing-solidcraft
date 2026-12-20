@@ -1485,6 +1485,10 @@ pub struct ToolpathPocketParams {
     /// How the floor is cleared.
     #[serde(default)]
     pub style: Option<RoutingPocketStyle>,
+    /// Which way round its loops and walls the tool travels; a raster's lines run both ways.
+    /// Absent on create: climb.
+    #[serde(default)]
+    pub direction: Option<RoutingDirection>,
     /// The raster's angle, degrees.
     #[serde(default)]
     #[schemars(schema_with = "optional_finite_degrees_schema")]
@@ -1968,7 +1972,8 @@ pub enum RoutingExportSplit {
 #[schemars(deny_unknown_fields)]
 pub struct ExportGcodeParams {
     /// Where to write: a path ending `.zip` writes one zip of the files, any other path is a
-    /// folder (made when missing) the files are written into. Absent: nothing is written and the
+    /// folder (made when missing) the files are written into. A file already there is never
+    /// replaced: the export is written as "<name> copy 1" beside it. Absent: nothing is written and the
     /// reply carries each file's text.
     #[serde(default)]
     pub path: Option<String>,
@@ -2019,6 +2024,9 @@ pub struct GcodeExport {
     /// Where the files were written, when a path was given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// Files of those names were already there and were kept: these are "<name> copy <this>".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copy: Option<u32>,
     /// The files, in cutting order.
     pub files: Vec<GcodeFile>,
     /// What the job does that the tools or the material may not allow (cuts deeper than a tool

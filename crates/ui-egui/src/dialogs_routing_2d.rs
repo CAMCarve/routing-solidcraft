@@ -244,6 +244,7 @@ const POCKET_SECTIONS: &[Section] = &[
     cut(&[
         row("depth", "ui.depth", Input::Length(0.0, 500.0)),
         row("style", "routing.2d.style", Input::Choice(POCKET_STYLES)),
+        row("direction", "ui.direction", Input::Choice(DIRECTIONS)),
         Row { shown: Shown::WhenIs("style", "raster"), ..row("raster_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 360.0)) },
         row("allowance", "routing.2d.allowance", Input::Signed(-100.0, 100.0)),
     ]),
@@ -906,7 +907,7 @@ pub fn title(s: &RoutingToolpath) -> &'static str {
     s.def.title
 }
 
-/// The form's rows: the tool picker, the kind's sections, and the name. Labels, choices and
+/// The form's rows: the name, the tool picker and the kind's sections. Labels, choices and
 /// targets are translated and built once per frame, before the rows borrow the values they
 /// edit, so each slot is borrowed once and the fields hold nothing that dies with the loop.
 pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
@@ -981,9 +982,9 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
             }
         }
     }
-    // The picker leads the form, then the sections, then the name. Its `&mut s.tool` and the
+    // The name leads the form, then the picker, then the sections. The picker's `&mut s.tool` and the
     // name's `&mut s.name` are taken once every read of the form is done, so no borrow overlaps.
-    let mut fields = Vec::new();
+    let mut fields = vec![Field::text("name", tr!("routing.2d.name"), &mut s.name, "").target("dialog:routing_2d:name")];
     let no_tool;
     if labels.is_empty() {
         no_tool = tr!("routing.2d.no_tool", kinds = tool_kind_names(def.accepts()).as_str());
@@ -1008,7 +1009,6 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
             fields.push(Field::section(sec.id, tr(sec.label), true, children));
         }
     }
-    fields.push(Field::text("name", tr!("routing.2d.name"), &mut s.name, "").target("dialog:routing_2d:name"));
     host.show(fields);
 }
 
@@ -1410,6 +1410,31 @@ mod tests {
         h.step(&json!({"key": "Tab"})).unwrap();
         h.frames(2);
         assert_eq!(form(&h).value_of("depth"), Some(json!(6.35)), "typing 1/4 sends 6.35 mm");
+    }
+
+    /// The name is the first field of every toolpath's form, and a pocket's cut direction is
+    /// written as chosen.
+    #[test]
+    fn the_name_comes_first_and_a_pocket_has_a_direction() {
+        for def in KINDS {
+            let (mut h, _) = routed();
+            h.app.start(def.command);
+            h.frames(3);
+            let top = |key: &str| rect_of(&format!("dialog:routing_2d:{key}")).unwrap_or_else(|| panic!("{}: {key}", def.command)).top();
+            assert!(top("name") < top("tool"), "{}", def.command);
+        }
+        let (mut h, sketch) = routed();
+        h.app.start(POCKET);
+        h.frames(3);
+        assert!(handle_at("dialog:routing_2d:direction").is_some(), "the field is drawn");
+        let mut s = form(&h);
+        assert_eq!(s.value_of("direction"), Some(json!("climb")));
+        let at = flat_rows(s.def).position(|r| r.key == "direction").unwrap();
+        s.slots[at] = Slot::Choice(1);
+        let mut p = s.params(&h.app).unwrap();
+        p.insert("sources".into(), json!([{"type": "profiles", "sketch": sketch, "loops": []}]));
+        let made = h.app.session.execute(POCKET, &Value::Object(p)).unwrap();
+        assert_eq!(made["toolpath"]["kind"]["direction"], "conventional");
     }
 
     /// A design with no suitable tool shows the line saying so, and OK's refusal is the engine's.

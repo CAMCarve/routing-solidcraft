@@ -14,6 +14,7 @@ use solidcraft_doc::routing_place::placed_setup;
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{GcodeExport, GcodeFile, RoutingExportSplit};
 use solidcraft_engine::{EngineError, Result, Session};
+use solidcraft_feature_routing::compute::renamed;
 use solidcraft_feature_routing::{CuttingFit, ExportFile, JobSetup, Op, Split, ToolpathDef, export_files, require_job};
 
 use crate::toolpaths::{check_found, computed, find_toolpath, like_note};
@@ -25,6 +26,8 @@ pub(crate) const EXPORT_GCODE: &str = "routing.export_gcode";
 const KEYS: &[&str] = &["path", "toolpaths", "files", "numbered", "name"];
 /// The most toolpaths one call may name.
 const MAX_NAMED: usize = 1_000;
+/// The most copies of one export a folder takes.
+const MAX_COPIES: u32 = 10_000;
 /// The job's name when neither the call nor the design gives one.
 const DEFAULT_JOB_NAME: &str = "Routing job";
 
@@ -68,7 +71,7 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
             ops.push((def.name.clone(), op, def.side));
         }
     }
-    let (files, mut warnings) = export_files(ops, &routing.setup, split, &job_name, numbered).map_err(|e| bad(cmd, e.0))?;
+    let (mut files, mut warnings) = export_files(ops, &routing.setup, split, &job_name, numbered).map_err(|e| bad(cmd, e.0))?;
     if moved && let Some(j) = &routing.setup.job {
         warnings.push(format!(
             "X0 Y0 is now on the part's own box, {:.2} x {:.2} mm: this design had no material size set, and was cut as a {:.0} x {:.0} mm sheet with its lower-left corner at 0, 0. Files written then have another zero. To set a size and position, turn off Size to part in Job Setup",
@@ -78,14 +81,20 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
             JobSetup::default().height
         ));
     }
-    if let Some(path) = &path {
-        write_out(path, &files)?;
-    }
+    let in_reply = path.is_none();
+    let (path, copy) = match path {
+        Some(path) => {
+            let (path, copy) = write_out(&path, &mut files)?;
+            (Some(path), copy)
+        }
+        None => (None, None),
+    };
     let reply = GcodeExport {
-        path: path.clone(),
+        path,
+        copy,
         files: files
             .into_iter()
-            .map(|f| GcodeFile { bytes: f.gcode.len(), gcode: path.is_none().then(|| f.gcode.clone()), name: f.name, holds: f.holds })
+            .map(|f| GcodeFile { bytes: f.gcode.len(), gcode: in_reply.then(|| f.gcode.clone()), name: f.name, holds: f.holds })
             .collect(),
         warnings,
     };
@@ -128,7 +137,8 @@ fn check_cutting_data(routing: &RoutingJob, chosen: &[&ToolpathDef], cmd: &str) 
 fn kept_or_computed(s: &Session, model: &solidcraft_doc::ModelState, routing: &RoutingJob, def: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
     let kept = fingerprint(model, &s.doc.canvases, &routing.setup, def).ok().and_then(|inputs| s.routing_paths.get(def.id, &inputs));
     match kept {
-        Some(kept) => Ok(kept.to_vec()),
+        // Kept under the name the toolpath had when it was computed: a rename computes nothing.
+        Some(kept) => Ok(renamed(&def.kind, &kept, &def.name)),
         None => {
             s.routing_paths.counted();
             computed(s, def, cmd)
@@ -170,22 +180,56 @@ fn chosen<'a>(all: &'a [ToolpathDef], p: &Value, cmd: &str) -> Result<Vec<&'a To
 }
 
 /// Writes the files: into a `.zip` when the path names one, else into the folder it names (made
-/// when missing). Every path is checked before the first file is written.
-fn write_out(path: &str, files: &[ExportFile]) -> Result<()> {
+/// when missing). Every path is checked before the first file is written. A file already there is
+/// never replaced: when any of the names is taken, the whole export goes out as "<name> copy 1"
+/// (the first number free for all of them), so its files stay together. Answers where it wrote and
+/// that number; `files` carry the names written.
+fn write_out(path: &str, files: &mut [ExportFile]) -> Result<(String, Option<u32>)> {
     let failed = |at: &str, e: std::io::Error| EngineError::Other(format!("{at}: {e}"));
     if solidcraft_io::is_zip_path(path) {
+        let (targets, copy) = free_targets(&[path.to_string()])?;
+        let path = targets.first().map_or(path, String::as_str);
         solidcraft_io::vfs::check(path).map_err(|e| failed(path, e))?;
         let entries: Vec<(&str, &[u8])> = files.iter().map(|f| (f.name.as_str(), f.gcode.as_bytes())).collect();
         let zip = solidcraft_io::safe_zip::write(&entries).map_err(|e| failed(path, e))?;
-        return solidcraft_io::vfs::write(path, &zip).map_err(|e| failed(path, e));
+        solidcraft_io::vfs::write(path, &zip).map_err(|e| failed(path, e))?;
+        return Ok((path.to_string(), copy));
     }
-    let targets: Vec<String> = files.iter().map(|f| std::path::Path::new(path).join(&f.name).to_string_lossy().into_owned()).collect();
+    let wanted: Vec<String> = files.iter().map(|f| std::path::Path::new(path).join(&f.name).to_string_lossy().into_owned()).collect();
+    let (targets, copy) = free_targets(&wanted)?;
     for target in &targets {
         solidcraft_io::vfs::check(target).map_err(|e| failed(target, e))?;
     }
     solidcraft_io::vfs::create_dir_all(path).map_err(|e| failed(path, e))?;
     for (target, file) in targets.iter().zip(files) {
         solidcraft_io::vfs::write(target, file.gcode.as_bytes()).map_err(|e| failed(target, e))?;
+        if let Some(n) = copy {
+            file.name = copy_name(&file.name, n);
+        }
     }
-    Ok(())
+    Ok((path.to_string(), copy))
+}
+
+/// `wanted` when none of them is there, else each as the first copy that is free for all.
+fn free_targets(wanted: &[String]) -> Result<(Vec<String>, Option<u32>)> {
+    let free = |targets: &[String]| !targets.iter().any(|t| solidcraft_io::vfs::exists(t));
+    if free(wanted) {
+        return Ok((wanted.to_vec(), None));
+    }
+    for n in 1..=MAX_COPIES {
+        let targets: Vec<String> = wanted.iter().map(|t| copy_name(t, n)).collect();
+        if free(&targets) {
+            return Ok((targets, Some(n)));
+        }
+    }
+    Err(EngineError::Other(format!("there are already {MAX_COPIES} copies of this export there: clear some out, or pick another folder")))
+}
+
+/// "Pocket 1.nc" as its `n`th copy: "Pocket 1 copy 2.nc". The extension is the last one, as the
+/// controller reads it.
+fn copy_name(file: &str, n: u32) -> String {
+    let p = std::path::Path::new(file);
+    let stem = p.file_stem().unwrap_or_default().to_string_lossy();
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    p.with_file_name(format!("{stem} copy {n}{ext}")).to_string_lossy().into_owned()
 }
