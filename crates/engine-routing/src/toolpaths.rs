@@ -409,7 +409,6 @@ fn set_enum<C: serde::de::DeserializeOwned, M>(p: &Value, key: &str, cmd: &str, 
     Ok(())
 }
 
-/// Writes the list of places given over the one held; null empties it.
 /// The most passes a count may ask for; the model's own check bounds them the same.
 const MAX_PASS_COUNT: u32 = 1_000;
 
@@ -427,6 +426,7 @@ fn set_lengths(p: &Value, key: &str, cmd: &str, field: &mut Vec<f64>) -> Result<
     Ok(())
 }
 
+/// Writes the list of places given over the one held; null empties it.
 fn set_places(p: &Value, key: &str, cmd: &str, field: &mut Vec<CurvePoint>) -> Result<()> {
     let given: Vec<RoutingCurvePoint> = match p.get(key) {
         None => return Ok(()),
