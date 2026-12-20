@@ -202,6 +202,143 @@ pub fn ramp_loop(pass: &[Vec3], start_z: f64, angle_deg: f64) -> Option<(Vec3, V
     Some((start, out.collect()))
 }
 
+/// How the tool goes down into each pass of a cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RampShape {
+    /// Down along the cut, which then goes once round at depth.
+    #[default]
+    Along,
+    /// Out along the cut and back while going down, to start the pass where it went in.
+    BackAndForth,
+    /// Down all the way round, pass after pass without lifting, and once round at the bottom.
+    Spiral,
+}
+
+/// The angle that goes down `drop` over `distance` along the cut, degrees; with no distance, the
+/// angle given.
+pub fn ramp_angle(drop: f64, angle_deg: f64, distance: f64) -> f64 {
+    if distance > 0.0 && distance.is_finite() {
+        det::atan(drop / distance).to_degrees()
+    } else {
+        angle_deg
+    }
+}
+
+/// The first `length` of a path: a closed one runs on round, an open one ends where it ends.
+fn first_of(path: &[Vec2], closed: bool, length: f64) -> Vec<Vec2> {
+    let Some(&start) = path.first() else {
+        return Vec::new();
+    };
+    let mut out = vec![start];
+    let (mut at, mut left) = (start, length);
+    let round = if closed { path.len() } else { 0 };
+    for &q in path.iter().skip(1).chain(path.iter().take(round.min(1))) {
+        let l = det::hypot(q.x - at.x, q.y - at.y);
+        if l >= left {
+            let t = if l > 0.0 { left / l } else { 0.0 };
+            out.push(Vec2::new(at.x + (q.x - at.x) * t, at.y + (q.y - at.y) * t));
+            return out;
+        }
+        left -= l;
+        at = q;
+        out.push(q);
+    }
+    out
+}
+
+/// Out along a path and back while going down from `start_z` to `z` at `angle_deg`, ending where
+/// it began: each leg on its own, its points in the order they are cut, the second running back
+/// over the first. No legs when there is nothing to go down, the angle is a plunge, or the path
+/// is shorter than the 0.5 mm [`ramp_open`] ramps along too. `None`
+/// when the ramp would need more than the point cap.
+pub fn back_and_forth(
+    path: &[Vec2],
+    closed: bool,
+    z: f64,
+    start_z: f64,
+    angle_deg: f64,
+) -> Option<Vec<Vec<Vec3>>> {
+    let drop = start_z - z;
+    let long: f64 = path
+        .iter()
+        .zip(path.iter().skip(1))
+        .chain(path.last().zip(path.first()).filter(|_| closed))
+        .map(|(a, b)| det::hypot(b.x - a.x, b.y - a.y))
+        .sum();
+    let ramps = angle_deg > 0.0 && angle_deg < 90.0;
+    let down = drop > 1e-9 && drop.is_finite();
+    let room = long >= 0.5 && long.is_finite();
+    if !ramps || !down || !room {
+        return Some(Vec::new());
+    }
+    let travel = drop / det::tan(angle_deg.to_radians());
+    // Half of a closed cut at most, so a leg never meets its own start.
+    let most = if closed { long / 2.0 } else { long };
+    let trips = (travel / (2.0 * most) - 1e-9).ceil().max(1.0);
+    let leg = travel / (2.0 * trips);
+    let run = first_of(path, closed, leg);
+    let points = trips * run.len() as f64 * 2.0;
+    if points > MAX_RAMP_POINTS as f64 || !points.is_finite() {
+        return None;
+    }
+    let mut far = vec![0.0];
+    for (a, b) in run.iter().zip(run.iter().skip(1)) {
+        far.push(far.last().copied().unwrap_or(0.0) + det::hypot(b.x - a.x, b.y - a.y));
+    }
+    let whole = far.last().copied().unwrap_or(0.0).max(1e-12);
+    let legs = trips as usize * 2;
+    let per = drop / legs as f64;
+    Some(
+        (0..legs)
+            .map(|k| {
+                let top = start_z - per * k as f64;
+                let at = |(q, s): (&Vec2, &f64), back: bool| {
+                    let part = if back { 1.0 - s / whole } else { s / whole };
+                    Vec3::new(q.x, q.y, top - per * part)
+                };
+                let pts = run.iter().zip(&far);
+                if k % 2 == 0 {
+                    pts.map(|p| at(p, false)).collect()
+                } else {
+                    pts.rev().map(|p| at(p, true)).collect()
+                }
+            })
+            .collect(),
+    )
+}
+
+/// Round a closed ring down from the surface to the last of `depths`, a lap for each, and once
+/// more round at the bottom: one pass, the tool never lifting.
+pub fn spiral(ring: &[Vec2], depths: &[f64]) -> Vec<Vec3> {
+    let Some(&start) = ring.first() else {
+        return Vec::new();
+    };
+    let round: Vec<Vec2> = ring
+        .iter()
+        .skip(1)
+        .chain(std::iter::once(&start))
+        .copied()
+        .collect();
+    let mut far = Vec::with_capacity(round.len());
+    let (mut at, mut long) = (start, 0.0);
+    for q in &round {
+        long += det::hypot(q.x - at.x, q.y - at.y);
+        far.push(long);
+        at = *q;
+    }
+    let mut out = vec![Vec3::new(start.x, start.y, 0.0)];
+    let mut top = 0.0;
+    for &d in depths {
+        out.extend(round.iter().zip(&far).map(|(q, s)| {
+            let part = if long > 0.0 { s / long } else { 1.0 };
+            Vec3::new(q.x, q.y, -(top + (d - top) * part))
+        }));
+        top = d;
+    }
+    out.extend(round.iter().map(|q| Vec3::new(q.x, q.y, -top)));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use cad_geom::det;

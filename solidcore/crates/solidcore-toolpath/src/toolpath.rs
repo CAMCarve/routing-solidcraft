@@ -85,6 +85,16 @@ impl Toolpath {
         }
     }
 
+    /// Starts the cut `depth` below the top: every point that much lower, except the moves
+    /// between cuts that run above the material, which stay above it.
+    pub fn start_at(&mut self, depth: f64) {
+        for m in self.passes.iter_mut().flat_map(|p| &mut p.moves) {
+            if !(m.rapid && m.to.z > 0.0) {
+                m.to.z -= depth;
+            }
+        }
+    }
+
     /// The deepest point of any pass, mm below the top (upstream's `Operation::deepest`; it
     /// counts every move, rapids included, as upstream's does).
     pub fn deepest(&self) -> f64 {

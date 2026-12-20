@@ -12905,6 +12905,8 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         {
             if crate::sketch_move_ui::anchor_click(app, &proj, p) {
                 // Setting the anchor must never replace the entity selection.
+            } else if crate::routing_places::click(app, &proj, p) {
+                // A toolpath's start point or tab: placed, taken up, moved or taken away.
             } else if crate::browser_canvas::click(app, &proj, p, add, allow_toggle) {
                 // Calibrate Canvas: the click sets Point A or B on the image (#9108); Trace Region: it picks a
                 // region, Ctrl+click one more (#20798).

@@ -25,15 +25,17 @@
 
 use serde_json::{Map, Value, json};
 use solidcraft_engine::Sel;
-use solidcraft_engine::feature_routing::{CanvasId, JobType, Kind, LaserParams, SourceRef, ToolKind};
+use solidcraft_engine::feature_routing::compute::MAX_MORE_TOOLS;
+use solidcraft_engine::feature_routing::{CanvasId, JobType, Kind, LaserParams, ProfileParams, SourceRef, ToolKind};
 use solidcraft_ui_text::tr;
 
 use crate::SolveApp;
 use crate::dialogs::Kind as DialogKind;
 use crate::dialogs::tool_body::ToolBody;
 use crate::dialogs_routing_3d::canvas_options;
+use crate::routing_places::{Ask, Places, Which};
 use crate::selection::{self, SelInput};
-use crate::tool_form::{Field, Numeric};
+use crate::tool_form::{Control, Field, Numeric};
 
 pub const PROFILE: &str = "routing.toolpath.profile";
 pub const POCKET: &str = "routing.toolpath.pocket";
@@ -83,6 +85,12 @@ pub(crate) enum Shown {
     WhenIsNot(&'static str, &'static str),
     BodySource,
     CanvasSource,
+    /// Only while another row is above zero.
+    WhenAbove(&'static str),
+    /// Only with a V-bit chosen.
+    VBit,
+    /// Only with another tool after the first.
+    MoreTools,
 }
 
 /// One row: the engine's key, its label key, its input, and a help line's locale key (shown under
@@ -161,7 +169,22 @@ pub(crate) struct KindDef {
     /// more on a curved body), so the form opens without previewing and computes nothing until the
     /// toggle is on. The 2D kinds preview as the form opens, with no toggle.
     pub(crate) preview_toggle: bool,
+    /// The tools that run beside the first, when the kind takes any.
+    pub(crate) more: Option<MoreTools>,
+    /// Whether the kind's cuts can start at places picked in the view, with its `start_at` row.
+    pub(crate) starts: bool,
+    /// Whether the kind holds the part with tabs placed in the view.
+    pub(crate) tabs: bool,
     pub(crate) default: fn() -> Kind,
+}
+
+/// A kind's further tools: the engine's key, the pickers' label, and whether they clear a flat
+/// floor (else they are the kind's own).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MoreTools {
+    pub(crate) key: &'static str,
+    pub(crate) label: &'static str,
+    pub(crate) clears: bool,
 }
 
 impl KindDef {
@@ -180,6 +203,12 @@ pub(crate) fn flat_rows(def: &KindDef) -> impl Iterator<Item = &'static Row> {
 const CUT: &str = "routing_2d:cut";
 const ENTRY: &str = "routing_2d:entry";
 const TABS: &str = "routing_2d:tabs";
+const START: &str = "routing_2d:start";
+const LEAD: &str = "routing_2d:lead";
+const CORNERS: &str = "routing_2d:corners";
+/// The sections that open folded, so the form's everyday rows stay in reach, each with the id it
+/// has when it holds a choice of its own: it is then unfolded, whatever was folded before.
+const FOLDED: &[(&str, &str)] = &[(START, "routing_2d:start_in_use"), (LEAD, "routing_2d:lead_in_use"), (CORNERS, "routing_2d:corners_in_use")];
 const HOLES: &str = "routing_2d:holes";
 const SIDE: &str = "routing_2d:side";
 
@@ -195,8 +224,8 @@ pub(crate) const fn side_section() -> Section {
 const SIDES_3: &[(&str, &str)] = &[("outside", "routing.2d.outside"), ("inside", "routing.2d.inside"), ("on", "routing.2d.on")];
 /// Chamfer's: no "on" — a chamfer is always off an edge.
 const SIDES_2: &[(&str, &str)] = &[("outside", "routing.2d.outside"), ("inside", "routing.2d.inside")];
-const DIRECTIONS: &[(&str, &str)] = &[("climb", "routing.2d.climb"), ("conventional", "routing.2d.conventional")];
-const POCKET_STYLES: &[(&str, &str)] = &[("offset", "routing.2d.offset"), ("raster", "routing.2d.raster")];
+pub(crate) const DIRECTIONS: &[(&str, &str)] = &[("climb", "routing.2d.climb"), ("conventional", "routing.2d.conventional")];
+pub(crate) const POCKET_STYLES: &[(&str, &str)] = &[("offset", "routing.2d.offset"), ("raster", "routing.2d.raster")];
 const FILLS: &[(&str, &str)] = &[("none", "routing.2d.no_fill"), ("offset", "routing.2d.offset_fill"), ("raster", "routing.2d.raster_fill")];
 const TAB_SHAPES: &[(&str, &str)] = &[("flat", "routing.2d.flat"), ("ramped", "routing.2d.ramped")];
 /// Fluting's ramp ends, the engine's `FluteRamp`.
@@ -205,6 +234,51 @@ const RAMP_ENDS: &[(&str, &str)] =
 /// The Laser Profile's pass orders, the engine's `PassOrder`: every shape one pass at a time, or
 /// every pass on one shape before the next.
 const LASER_ORDERS: &[(&str, &str)] = &[("each_pass", "routing.laser.each_pass"), ("each_shape", "routing.laser.each_shape")];
+
+/// The order shapes are cut in, the engine's `CutOrder`.
+pub(crate) const ORDERS: &[(&str, &str)] = &[
+    ("as_selected", "routing.2d.order_as_selected"),
+    ("optimized", "routing.2d.order_optimized"),
+    ("left_to_right", "routing.2d.order_left_to_right"),
+    ("bottom_to_top", "routing.2d.order_bottom_to_top"),
+    ("grid", "routing.2d.order_grid"),
+];
+/// Where a cut starts on an outline, the engine's `StartAt`.
+const STARTS: &[(&str, &str)] = &[
+    ("outline", "routing.2d.start_outline"),
+    ("nearest", "routing.2d.start_nearest"),
+    ("bottom_left", "routing.2d.start_bottom_left"),
+    ("bottom", "routing.2d.start_bottom"),
+    ("bottom_right", "routing.2d.start_bottom_right"),
+    ("left", "routing.2d.start_left"),
+    ("right", "routing.2d.start_right"),
+    ("top_left", "routing.2d.start_top_left"),
+    ("top", "routing.2d.start_top"),
+    ("top_right", "routing.2d.start_top_right"),
+    ("picked", "routing.2d.start_picked"),
+];
+const LEADS: &[(&str, &str)] = &[("none", "routing.2d.lead_none"), ("straight", "routing.2d.lead_straight"), ("arc", "routing.2d.lead_arc")];
+const RAMP_STYLES: &[(&str, &str)] =
+    &[("smooth", "routing.2d.ramp_smooth"), ("zigzag", "routing.2d.ramp_zigzag"), ("spiral", "routing.2d.ramp_spiral")];
+const OPEN_SIDES: &[(&str, &str)] = &[("on", "routing.2d.open_on"), ("left", "routing.2d.open_left"), ("right", "routing.2d.open_right")];
+pub(crate) const EDGE_PASSES: &[(&str, &str)] =
+    &[("first", "routing.2d.edge_first"), ("last", "routing.2d.edge_last"), ("none", "routing.2d.edge_none")];
+
+pub(crate) const START_DEPTH_ROW: Row = row("start_depth", "routing.2d.start_depth", Input::Length(0.0, 500.0));
+pub(crate) const ORDER_ROW: Row = row("order", "routing.2d.order", Input::Choice(ORDERS));
+pub(crate) const RAMP_DISTANCE_ROW: Row =
+    Row { help: Some("routing.2d.ramp_distance_help"), ..row("ramp_distance", "routing.2d.ramp_distance", Input::Length(0.0, 1000.0)) };
+
+/// Where the cuts start: the places picked in the view have their buttons under the choice.
+pub(crate) const fn start_section() -> Section {
+    const ROWS: &[Row] = &[row("start_at", "routing.2d.start_at", Input::Choice(STARTS))];
+    section(START, "routing.2d.start", ROWS)
+}
+
+/// The pick boxes the form's controls show under themselves.
+pub(crate) const OPEN_LINES: &str = "routing.2d.open_lines";
+pub(crate) const CROSSING_LINES: &str = "routing.2d.crossing_lines";
+pub(crate) const BOUNDARY_SHAPES: &str = "routing.3d.boundary_shapes";
 
 pub(crate) const fn cut(rows: &'static [Row]) -> Section {
     section(CUT, "routing.2d.cut", rows)
@@ -217,13 +291,14 @@ const fn entry(rows: &'static [Row]) -> Section {
 const PROFILE_SECTIONS: &[Section] = &[
     cut(&[
         row("depth", "ui.depth", Input::Length(0.0, 500.0)),
+        START_DEPTH_ROW,
         row("side", "routing.2d.cut_side", Input::Choice(SIDES_3)),
+        row("open_side", "routing.2d.open_side", Input::Choice(OPEN_SIDES)),
         row("direction", "ui.direction", Input::Choice(DIRECTIONS)),
         row("allowance", "routing.2d.allowance", Input::Signed(-100.0, 100.0)),
-    ]),
-    entry(&[
-        row("ramp_angle_deg", "routing.2d.ramp_angle", Input::Angle(0.0, 89.0)),
         row("final_pass", "routing.2d.final_pass", Input::Length(0.0, 50.0)),
+        Row { shown: Shown::WhenAbove("final_pass"), ..row("final_pass_reversed", "routing.2d.final_pass_reversed", Input::Toggle) },
+        ORDER_ROW,
     ]),
     section(
         TABS,
@@ -231,10 +306,37 @@ const PROFILE_SECTIONS: &[Section] = &[
         &[
             row("tabs", "routing.2d.tabs", Input::Count(0, 10_000)),
             row("tab_spacing", "routing.2d.tab_spacing", Input::Length(0.0, 1000.0)),
-            row("tab_shape", "routing.2d.tab_shape", Input::Choice(TAB_SHAPES)),
-            row("tab_avoid_corners", "routing.2d.tab_avoid_corners", Input::Toggle),
             row("tab_length", "routing.2d.tab_length", Input::Length(0.0, 500.0)),
             row("tab_thickness", "routing.2d.tab_thickness", Input::Length(0.0, 100.0)),
+            row("tab_shape", "routing.2d.tab_shape", Input::Choice(TAB_SHAPES)),
+            row("tab_avoid_corners", "routing.2d.tab_avoid_corners", Input::Toggle),
+        ],
+    ),
+    entry(&[
+        row("ramp", "routing.2d.ramp", Input::Choice(RAMP_STYLES)),
+        row("ramp_angle_deg", "routing.2d.ramp_angle", Input::Angle(0.0, 89.0)),
+        RAMP_DISTANCE_ROW,
+    ]),
+    start_section(),
+    section(
+        LEAD,
+        "routing.2d.lead_section",
+        &[
+            row("lead", "routing.2d.lead", Input::Choice(LEADS)),
+            Row { shown: Shown::WhenIs("lead", "straight"), ..row("lead_length", "routing.2d.lead_length", Input::Length(0.0, 500.0)) },
+            Row { shown: Shown::WhenIs("lead", "straight"), ..row("lead_angle_deg", "routing.2d.lead_angle", Input::Angle(0.0, 90.0)) },
+            Row { shown: Shown::WhenIs("lead", "arc"), ..row("lead_radius", "routing.2d.lead_radius", Input::Length(0.0, 500.0)) },
+            Row { shown: Shown::WhenIsNot("lead", "none"), ..row("lead_out", "routing.2d.lead_out", Input::Toggle) },
+            Row { shown: Shown::WhenIsNot("lead", "none"), ..row("ramp_on_lead", "routing.2d.ramp_on_lead", Input::Toggle) },
+            row("overcut", "routing.2d.overcut", Input::Length(0.0, 500.0)),
+        ],
+    ),
+    section(
+        CORNERS,
+        "routing.2d.corners",
+        &[
+            row("sharp_outside_corners", "routing.2d.sharp_outside", Input::Toggle),
+            Row { shown: Shown::VBit, ..row("sharp_inside_corners", "routing.2d.sharp_inside", Input::Toggle) },
         ],
     ),
     side_section(),
@@ -243,13 +345,17 @@ const PROFILE_SECTIONS: &[Section] = &[
 const POCKET_SECTIONS: &[Section] = &[
     cut(&[
         row("depth", "ui.depth", Input::Length(0.0, 500.0)),
+        START_DEPTH_ROW,
         row("style", "routing.2d.style", Input::Choice(POCKET_STYLES)),
         row("direction", "ui.direction", Input::Choice(DIRECTIONS)),
         Row { shown: Shown::WhenIs("style", "raster"), ..row("raster_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 360.0)) },
+        Row { shown: Shown::WhenIs("style", "raster"), ..row("edge_pass", "routing.2d.edge_pass", Input::Choice(EDGE_PASSES)) },
         row("allowance", "routing.2d.allowance", Input::Signed(-100.0, 100.0)),
+        ORDER_ROW,
     ]),
     entry(&[
         row("ramp_angle_deg", "routing.2d.ramp_angle", Input::Angle(0.0, 89.0)),
+        RAMP_DISTANCE_ROW,
         row("final_pass", "routing.2d.final_pass", Input::Length(0.0, 50.0)),
     ]),
     side_section(),
@@ -258,9 +364,11 @@ const POCKET_SECTIONS: &[Section] = &[
 const DRILL_SECTIONS: &[Section] = &[
     cut(&[
         row("depth", "ui.depth", Input::Length(0.0, 500.0)),
+        START_DEPTH_ROW,
         row("peck", "routing.2d.peck", Input::Length(0.0, 500.0)),
         row("full_retract", "routing.2d.full_retract", Input::Toggle),
         row("dwell_s", "routing.2d.dwell", Input::Seconds),
+        ORDER_ROW,
     ]),
     section(
         HOLES,
@@ -276,8 +384,10 @@ const DRILL_SECTIONS: &[Section] = &[
 const CHAMFER_SECTIONS: &[Section] = &[
     cut(&[
         row("width", "ui.width", Input::Length(0.0, 500.0)),
+        START_DEPTH_ROW,
         row("side", "routing.2d.cut_side", Input::Choice(SIDES_2)),
         row("direction", "ui.direction", Input::Choice(DIRECTIONS)),
+        ORDER_ROW,
     ]),
     side_section(),
 ];
@@ -285,9 +395,11 @@ const CHAMFER_SECTIONS: &[Section] = &[
 const QUICK_ENGRAVE_SECTIONS: &[Section] = &[
     cut(&[
         row("depth", "ui.depth", Input::Length(0.0, 500.0)),
+        START_DEPTH_ROW,
         row("fill", "routing.2d.fill", Input::Choice(FILLS)),
         Row { shown: Shown::WhenIsNot("fill", "none"), ..row("fill_stepover", "routing.2d.fill_stepover", Input::Ratio(0.05, 1.0)) },
         Row { shown: Shown::WhenIs("fill", "raster"), ..row("raster_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 360.0)) },
+        ORDER_ROW,
     ]),
     side_section(),
 ];
@@ -295,9 +407,11 @@ const QUICK_ENGRAVE_SECTIONS: &[Section] = &[
 const FLUTING_SECTIONS: &[Section] = &[
     cut(&[
         row("depth", "ui.depth", Input::Length(0.0, 500.0)),
+        START_DEPTH_ROW,
         row("ramp", "routing.2d.ramp", Input::Choice(RAMP_ENDS)),
         Row { shown: Shown::WhenIsNot("ramp", "full"), ..row("ramp_length", "routing.2d.ramp_length", Input::Length(0.0, 500.0)) },
         row("smooth", "ui.smooth", Input::Toggle),
+        ORDER_ROW,
     ]),
     side_section(),
 ];
@@ -306,11 +420,13 @@ const THREAD_MILL_SECTIONS: &[Section] = &[
     cut(&[
         row("pitch", "ui.pitch", Input::Length(0.0, 100.0)),
         row("length", "routing.2d.thread_length", Input::Length(0.0, 500.0)),
+        START_DEPTH_ROW,
         row("internal", "routing.2d.internal", Input::Toggle),
         row("right_hand", "routing.2d.right_hand", Input::Toggle),
         row("major_diameter", "routing.2d.major_diameter", Input::Length(0.0, 500.0)),
         row("thread_depth", "routing.2d.thread_depth", Input::Length(0.0, 500.0)),
         row("radial_passes", "routing.2d.radial_passes", Input::Count(1, 100)),
+        ORDER_ROW,
     ]),
     section(
         HOLES,
@@ -323,8 +439,15 @@ const THREAD_MILL_SECTIONS: &[Section] = &[
     side_section(),
 ];
 
-const PRISM_SECTIONS: &[Section] =
-    &[cut(&[row("height", "ui.height", Input::Length(0.0, 500.0)), row("direction", "ui.direction", Input::Choice(DIRECTIONS))]), side_section()];
+const PRISM_SECTIONS: &[Section] = &[
+    cut(&[
+        row("height", "ui.height", Input::Length(0.0, 500.0)),
+        START_DEPTH_ROW,
+        row("direction", "ui.direction", Input::Choice(DIRECTIONS)),
+        ORDER_ROW,
+    ]),
+    side_section(),
+];
 
 /// The Laser Profile's bridges: the tabs that hold a cut part in the sheet, as the laser calls
 /// them. Its `step` (the offset's flattening step) has no row, as upstream's form has none: it is
@@ -362,7 +485,10 @@ const KINDS: &[KindDef] = &[
         source: Source::Profiles,
         clear: false,
         preview_toggle: false,
-        default: || Kind::Profile(Default::default()),
+        more: None,
+        starts: true,
+        tabs: true,
+        default: || Kind::Profile(ProfileParams::fresh()),
     },
     KindDef {
         command: POCKET,
@@ -371,6 +497,9 @@ const KINDS: &[KindDef] = &[
         source: Source::Profiles,
         clear: false,
         preview_toggle: false,
+        more: Some(MoreTools { key: "more_tools", label: "routing.2d.more_clearing_tool", clears: true }),
+        starts: false,
+        tabs: false,
         default: || Kind::Pocket(Default::default()),
     },
     KindDef {
@@ -380,6 +509,9 @@ const KINDS: &[KindDef] = &[
         source: Source::Circles,
         clear: false,
         preview_toggle: false,
+        more: None,
+        starts: false,
+        tabs: false,
         default: || Kind::Drill(Default::default()),
     },
     KindDef {
@@ -389,6 +521,9 @@ const KINDS: &[KindDef] = &[
         source: Source::Profiles,
         clear: false,
         preview_toggle: false,
+        more: None,
+        starts: false,
+        tabs: false,
         default: || Kind::Chamfer(Default::default()),
     },
     KindDef {
@@ -398,6 +533,9 @@ const KINDS: &[KindDef] = &[
         source: Source::Curves,
         clear: false,
         preview_toggle: false,
+        more: None,
+        starts: false,
+        tabs: false,
         default: || Kind::QuickEngrave(Default::default()),
     },
     KindDef {
@@ -407,6 +545,9 @@ const KINDS: &[KindDef] = &[
         source: Source::Curves,
         clear: false,
         preview_toggle: false,
+        more: None,
+        starts: false,
+        tabs: false,
         default: || Kind::Fluting(Default::default()),
     },
     KindDef {
@@ -416,6 +557,9 @@ const KINDS: &[KindDef] = &[
         source: Source::Circles,
         clear: false,
         preview_toggle: false,
+        more: None,
+        starts: false,
+        tabs: false,
         default: || Kind::ThreadMill(Default::default()),
     },
     KindDef {
@@ -425,6 +569,9 @@ const KINDS: &[KindDef] = &[
         source: Source::Profiles,
         clear: false,
         preview_toggle: false,
+        more: None,
+        starts: false,
+        tabs: false,
         default: || Kind::Prism(Default::default()),
     },
     KindDef {
@@ -434,6 +581,9 @@ const KINDS: &[KindDef] = &[
         source: Source::Profiles,
         clear: false,
         preview_toggle: false,
+        more: None,
+        starts: false,
+        tabs: false,
         default: || Kind::LaserProfile(LaserParams::default()),
     },
 ];
@@ -509,6 +659,24 @@ pub struct RoutingToolpath {
     /// on: while the picks are still exactly these, OK sends no `sources` and the toolpath keeps
     /// its own (a "whole sketch" source stays one, taking in profiles drawn later).
     held_picks: Vec<Sel>,
+    /// When editing, the picture picker's selection as it opened.
+    held_canvas: usize,
+    /// The further tools' pickers: 0 is "none", else the place among the kept ones, then the
+    /// design's, plus one. The last is "none" while there is room for more: choosing a tool there
+    /// adds another picker ([`more_pickers`]).
+    pub more: Vec<usize>,
+    /// The toolpath's own further tools the design no longer holds, by name.
+    pub kept_more: Vec<String>,
+    /// The further tools' pickers as the form opened: while they are still these, OK sends none
+    /// and the toolpath keeps its own.
+    held_more: Vec<usize>,
+    /// The start points and tabs placed in the view.
+    pub(crate) places: Places,
+    /// The choices a toolpath from before them holds none for: left alone, OK sends none.
+    unset: Vec<&'static str>,
+    /// The folded sections ([`FOLDED`]) that held a choice of their own as the form opened: they
+    /// open unfolded, so an edit never hides one.
+    used: Vec<&'static str>,
     slots: Vec<Slot>,
 }
 
@@ -530,6 +698,13 @@ impl RoutingToolpath {
             kept_tool: None,
             kept_clear: None,
             held_picks: Vec::new(),
+            held_canvas: 0,
+            more: vec![0],
+            kept_more: Vec::new(),
+            held_more: vec![0],
+            places: Places::default(),
+            unset: Vec::new(),
+            used: Vec::new(),
             slots,
         }
     }
@@ -537,7 +712,14 @@ impl RoutingToolpath {
     /// The form an existing toolpath opens on: its definition's keys are the commands' keys.
     fn from_def(def: &'static KindDef, held: &Value, id: u64, name: &str) -> Self {
         let held = flatten_held(held.clone());
-        let slots = flat_rows(def).map(|r| slot(r, held.get(r.key))).collect();
+        let slots: Vec<Slot> = flat_rows(def).map(|r| slot(r, held.get(r.key))).collect();
+        let fresh = Self::fresh(def);
+        let changed = |sec: &Section| {
+            sec.rows.iter().any(|row| flat_rows(def).zip(slots.iter().zip(&fresh.slots)).any(|(r, (held, fresh))| r.key == row.key && held != fresh))
+        };
+        let used = def.sections.iter().filter(|sec| FOLDED.iter().any(|(id, _)| *id == sec.id) && changed(sec)).map(|sec| sec.id).collect();
+        let unset = flat_rows(def).filter(|r| matches!(r.input, Input::Choice(_)) && held.get(r.key).is_some_and(Value::is_null)).map(|r| r.key);
+        let unset = unset.collect();
         Self {
             def,
             id: Some(id),
@@ -549,6 +731,13 @@ impl RoutingToolpath {
             kept_tool: None,
             kept_clear: None,
             held_picks: Vec::new(),
+            held_canvas: 0,
+            more: vec![0],
+            kept_more: Vec::new(),
+            held_more: vec![0],
+            places: Places::held(&held),
+            unset,
+            used,
             slots,
         }
     }
@@ -580,17 +769,54 @@ impl RoutingToolpath {
         }
     }
 
+    /// Whether another row shows: what it holds says nothing while it does not.
+    fn row_shown(&self, app: &SolveApp, key: &str) -> bool {
+        flat_rows(self.def).find(|r| r.key == key).is_none_or(|r| self.shown(app, r))
+    }
+
     fn shown(&self, app: &SolveApp, r: &Row) -> bool {
         match r.shown {
             Shown::Always => true,
             Shown::DoubleSided => double_sided(app),
-            Shown::WhenIs(key, value) => self.value_of(key).as_ref().and_then(Value::as_str) == Some(value),
+            Shown::WhenIs(key, value) => self.row_shown(app, key) && self.value_of(key).as_ref().and_then(Value::as_str) == Some(value),
             Shown::WhenIsNot(key, value) => self.value_of(key).as_ref().and_then(Value::as_str) != Some(value),
             // The 3D kinds' Model and Picture sections: the source is one body or one canvas, so
             // the two sections never show together.
             Shown::BodySource => !self.def.source.is_canvas(self.canvas),
             Shown::CanvasSource => self.def.source.is_canvas(self.canvas),
+            Shown::WhenAbove(key) => self.value_of(key).as_ref().and_then(Value::as_f64).is_some_and(|v| v > 0.0),
+            Shown::VBit => self.tool_kind(app) == Some(ToolKind::VBit),
+            Shown::MoreTools => self.more.iter().any(|m| *m > 0),
         }
+    }
+
+    /// The chosen tool's kind: the design's, or the toolpath's own when the design lost it.
+    fn tool_kind(&self, app: &SolveApp) -> Option<ToolKind> {
+        let routing = app.session.doc.routing.as_ref()?;
+        match self.tool.checked_sub(usize::from(self.kept_tool.is_some())) {
+            Some(i) => {
+                let name = tool_options(app, self.def).into_iter().nth(i)?.name;
+                routing.tools.tools.iter().find(|t| t.name == name).map(|t| t.geometry.kind)
+            }
+            None => routing.job.toolpaths.iter().find(|t| Some(t.id.0) == self.id).map(|t| t.kind.tool().kind),
+        }
+    }
+
+    /// Whether the cuts start at places picked in the view.
+    pub(crate) fn picks_starts(&self) -> bool {
+        self.def.starts && self.value_of("start_at").as_ref().and_then(Value::as_str) == Some("picked")
+    }
+
+    /// Whether a 3D toolpath's boundary is a picked shape.
+    fn follows_shape(&self) -> bool {
+        self.value_of("boundary").as_ref().and_then(Value::as_str) == Some("shape")
+    }
+
+    /// The even tabs the form asks for: so many, or one about every so many mm.
+    pub(crate) fn even_tabs(&self) -> Option<Value> {
+        let spacing = self.value_of("tab_spacing").as_ref().and_then(Value::as_f64).filter(|d| *d > 0.0);
+        let count = self.value_of("tabs").as_ref().and_then(Value::as_u64).filter(|n| *n > 0);
+        spacing.map(|d| json!({"spacing": d})).or_else(|| count.map(|n| json!({"count": n})))
     }
 
     /// The kind's parameters OK sends: every row shown, and the name when it has one. A tool the
@@ -606,6 +832,10 @@ impl RoutingToolpath {
                 && !v.is_finite()
             {
                 return Err(tr!("routing.2d.not_a_number", field = tr(r.label)));
+            }
+            // A choice the toolpath was made without, left at what the form shows for none.
+            if self.unset.contains(&r.key) && *s == Slot::Choice(0) {
+                continue;
             }
             insert_at(&mut p, r.key, slot_value(r, s));
         }
@@ -634,6 +864,30 @@ impl RoutingToolpath {
                 }
             }
         }
+        if let Some(more) = self.def.more
+            && self.more != self.held_more
+        {
+            let options = more_options(app, self.def);
+            let mut names = Vec::new();
+            for m in self.more.iter().filter(|m| **m > 0) {
+                match m.checked_sub(1 + self.kept_more.len()).and_then(|i| options.get(i)) {
+                    Some(t) => names.push(t.name.clone()),
+                    // The command takes the design's tools: one it no longer has cannot go in a
+                    // changed list, and is said, never dropped.
+                    None => {
+                        let gone = self.kept_more.get(m - 1).map(String::as_str).unwrap_or_default();
+                        return Err(tr!("routing.2d.kept_more_gone", name = gone));
+                    }
+                }
+            }
+            p.insert(more.key.into(), json!(names));
+        }
+        if self.picks_starts() {
+            p.insert("start_points".into(), self.places.json(Which::Start));
+        }
+        if self.def.tabs {
+            p.insert("tab_points".into(), self.places.json(Which::Tab));
+        }
         if let Some(id) = self.id {
             p.insert("id".into(), json!(id));
         }
@@ -653,6 +907,7 @@ fn double_sided(app: &SolveApp) -> bool {
 /// already where they belong.
 fn flatten_held(mut held: Value) -> Value {
     let Some(obj) = held.as_object_mut() else { return held };
+    // The inlay's own come last: its plug's start depth has the name a V-carve has for its own.
     for key in ["params", "inlay"] {
         if let Some(Value::Object(nested)) = obj.get(key).cloned() {
             obj.extend(nested);
@@ -724,6 +979,20 @@ pub(crate) fn tool_options(app: &SolveApp, def: &KindDef) -> Vec<ToolOpt> {
 /// engine's own rule for the family's clearing tool (`clear_tool_given`).
 pub(crate) fn clear_tool_options(app: &SolveApp) -> Vec<ToolOpt> {
     tools_where(app, &[ToolKind::EndMill, ToolKind::BullNose])
+}
+
+/// The further tools' pickers: the tools chosen, then one on "none" while there is room for more.
+fn more_pickers(chosen: &[usize]) -> Vec<usize> {
+    chosen.iter().copied().filter(|m| *m > 0).chain([0]).take(MAX_MORE_TOOLS).collect()
+}
+
+/// The design's tools a kind's further pickers offer.
+fn more_options(app: &SolveApp, def: &KindDef) -> Vec<ToolOpt> {
+    match def.more {
+        Some(m) if m.clears => clear_tool_options(app),
+        Some(_) => tool_options(app, def),
+        None => Vec::new(),
+    }
 }
 
 /// The design's tools of the given kinds, in the job's order: the name, the diameter in the
@@ -834,11 +1103,46 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
         });
         s.canvas = canvas_options(app).iter().position(|(id, _)| held_canvas.as_ref().is_some_and(|h| h == id)).map_or(0, |i| i + 1);
     }
-    // The pick box opens on the toolpath's own sources, so the form shows what it cuts.
-    s.held_picks = held_picks(app, &tp.sources);
+    s.held_canvas = s.canvas;
+    // The further tools open the same way, each kept when the design no longer has it.
+    if let Some(m) = def.more {
+        let list = held.get(m.key).or_else(|| held.get("params").and_then(|p| p.get(m.key))).and_then(Value::as_array).cloned().unwrap_or_default();
+        let names: Vec<String> = list
+            .iter()
+            .filter_map(|t| t.get("library_name").and_then(Value::as_str).or_else(|| t.get("name").and_then(Value::as_str)))
+            .map(str::to_string)
+            .collect();
+        let options = more_options(app, def);
+        let place = |n: &String| options.iter().position(|t| t.name.eq_ignore_ascii_case(n));
+        s.kept_more = names.iter().filter(|n| place(n).is_none()).cloned().collect();
+        let kept = s.kept_more.len();
+        let mut gone = 0;
+        s.more = names
+            .iter()
+            .map(|n| match place(n) {
+                Some(i) => 1 + kept + i,
+                None => {
+                    gone += 1;
+                    gone
+                }
+            })
+            .collect();
+        s.more = more_pickers(&s.more);
+        s.held_more = s.more.clone();
+    }
+    // The pick boxes open on the toolpath's own sources, so the form shows what it cuts: the
+    // first on what the kind cuts, a second on its open lines or its boundary's shapes.
+    let picks = held_picks(app, &tp.sources);
     let mut inputs = inputs_for(def);
-    if let Some(input) = inputs.first_mut() {
-        input.items = s.held_picks.clone();
+    let second = |sel: &Sel| match def.source {
+        Source::Profiles => def.tabs && matches!(sel, Sel::SketchCurve { .. }),
+        Source::Body => matches!(sel, Sel::Profile { .. }),
+        _ => false,
+    };
+    let (beside, first): (Vec<Sel>, Vec<Sel>) = picks.into_iter().partition(second);
+    s.held_picks = first.iter().chain(&beside).cloned().collect();
+    for (input, items) in inputs.iter_mut().zip([first, beside]) {
+        input.items = items;
     }
     Some((DialogKind::RoutingToolpath(s), inputs))
 }
@@ -892,11 +1196,21 @@ fn inputs_for(def: &KindDef) -> Vec<SelInput> {
         Source::Curves => ("ui.curves", selection::CURVES),
         Source::Circles => ("ui.profiles", selection::PROFILES | selection::CURVES),
         // One body — a 3D kind cuts one model.
-        Source::Body => return vec![SelInput::new("ui.bodies", selection::BODIES, false)],
+        Source::Body => {
+            return vec![
+                SelInput::new("ui.bodies", selection::BODIES, false),
+                SelInput::new(BOUNDARY_SHAPES, selection::PROFILES, true).follows_control(),
+            ];
+        }
         // A canvas has no view pick: the picture's drop-down is the source.
         Source::Canvas => return Vec::new(),
     };
-    vec![SelInput::new(label, accept, true)]
+    let mut inputs = vec![SelInput::new(label, accept, true)];
+    if def.tabs {
+        inputs.push(SelInput::new(OPEN_LINES, selection::CURVES, true).follows_control());
+        inputs.push(SelInput::new(CROSSING_LINES, selection::CURVES, true).follows_control());
+    }
+    inputs
 }
 
 pub fn command_id(s: &RoutingToolpath) -> &'static str {
@@ -943,6 +1257,25 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     // Which rows show, and each row's choice labels and target, worked out before the loop:
     // `shown` reads the slots the loop borrows, and a field's labels and target must outlive it.
     let shown: Vec<bool> = flat_rows(def).map(|r| s.shown(app, r)).collect();
+    // The further tools' pickers, each on the kept ones and the design's; the last, on "none",
+    // is where another is added.
+    let more_opts = more_options(app, def);
+    let kept_more: Vec<String> = s.kept_more.iter().map(|name| tr!("routing.2d.kept_tool", name = name.as_str())).collect();
+    let more_labels: Vec<&str> = std::iter::once(tr!("routing.vcarve.none"))
+        .chain(kept_more.iter().map(String::as_str))
+        .chain(more_opts.iter().map(|o| o.label.as_str()))
+        .collect();
+    // A V-carve's further tools clear after its first.
+    let shows_more = def.more.is_some() && (!def.clear || s.clear > 0) && more_labels.len() > 1;
+    let more_ids: Vec<(String, String)> = (0..s.more.len()).map(|i| (format!("more_tool_{i}"), format!("dialog:routing_2d:more_tool_{i}"))).collect();
+    let picks_starts = s.picks_starts();
+    let even = s.even_tabs().is_some();
+    let follows_shape = s.follows_shape();
+    let placing = s.places.mode;
+    let counted = |which: Which| tr!("routing.2d.places_count", count = s.places.of(which).len().to_string().as_str());
+    let (starts_count, tabs_count) = (counted(Which::Start), counted(Which::Tab));
+    let (any_starts, any_tabs) = (!s.places.starts.is_empty(), !s.places.tabs.is_empty());
+    let mut pressed = [false; 6];
     let row_choices: Vec<Vec<&str>> = flat_rows(def)
         .map(|r| match r.input {
             Input::Choice(o) => o.iter().map(|(_, key)| tr(*key)).collect(),
@@ -975,12 +1308,58 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
             _ => continue,
         };
         if let Some(bucket) = sec_of.get(i).and_then(|si| buckets.get_mut(*si)) {
+            // The pick boxes a control shows stand right under it.
+            let field = match r.key {
+                "open_side" => field.reveals(&[OPEN_LINES]),
+                "boundary" if follows_shape => field.reveals(&[BOUNDARY_SHAPES]),
+                _ => field,
+            };
             bucket.push(field.target(target));
             // A row's help line stands under its field, in the same section.
             if let (Some(help), Some((id, target))) = (r.help, helps.get(i).and_then(|h| h.as_ref())) {
                 bucket.push(Field::hint(id, tr(help)).target(target));
             }
         }
+    }
+    let [place_starts, clear_starts, place_tabs, even_tabs, cross_tabs, clear_tabs] = &mut pressed;
+    let in_view = |on: bool| if on { tr!("routing.2d.places_done") } else { tr!("routing.2d.places_pick") };
+    if let Some(at) = def.sections.iter().position(|sec| sec.id == START).filter(|_| picks_starts)
+        && let Some(bucket) = buckets.get_mut(at)
+    {
+        bucket.push(Field::hint("routing_2d_starts_count", &starts_count).target("dialog:routing_2d:starts_count"));
+        let buttons = vec![
+            ("dialog:routing_2d:place_starts", in_view(placing == Some(Which::Start)), true, place_starts),
+            ("dialog:routing_2d:clear_starts", tr!("routing.2d.places_clear"), any_starts, clear_starts),
+        ];
+        bucket.push(Field::control("routing_2d_start_buttons", Control::Actions { buttons }));
+        if placing == Some(Which::Start) {
+            bucket.push(Field::hint("routing_2d_starts_help", tr!("routing.2d.places_help")).target("dialog:routing_2d:starts_help"));
+        }
+    }
+    if let Some(at) = def.sections.iter().position(|sec| sec.id == TABS).filter(|_| def.tabs)
+        && let Some(bucket) = buckets.get_mut(at)
+    {
+        if any_tabs {
+            bucket.push(Field::hint("routing_2d_tabs_count", &tabs_count).target("dialog:routing_2d:tabs_count"));
+            if even {
+                bucket.push(Field::hint("routing_2d_tabs_placed_win", tr!("routing.2d.tabs_placed_win")).target("dialog:routing_2d:tabs_placed_win"));
+            }
+        }
+        let buttons = vec![
+            ("dialog:routing_2d:place_tabs", in_view(placing == Some(Which::Tab)), true, place_tabs),
+            ("dialog:routing_2d:clear_tabs", tr!("routing.2d.places_clear"), any_tabs, clear_tabs),
+        ];
+        bucket.push(Field::control("routing_2d_tab_buttons", Control::Actions { buttons }));
+        if placing == Some(Which::Tab) {
+            bucket.push(Field::hint("routing_2d_tabs_help", tr!("routing.2d.places_help")).target("dialog:routing_2d:tabs_help"));
+        }
+        // Three buttons in one row are wider than the card, which would grow off the window.
+        if even {
+            let buttons = vec![("dialog:routing_2d:even_tabs", tr!("routing.2d.tabs_from_even"), true, even_tabs)];
+            bucket.push(Field::control("routing_2d_even_buttons", Control::Actions { buttons }));
+        }
+        let buttons = vec![("dialog:routing_2d:cross_tabs", tr!("routing.2d.tabs_at_crossings"), true, cross_tabs)];
+        bucket.push(Field::control("routing_2d_cross_buttons", Control::Actions { buttons }).reveals(&[CROSSING_LINES]));
     }
     // The name leads the form, then the picker, then the sections. The picker's `&mut s.tool` and the
     // name's `&mut s.name` are taken once every read of the form is done, so no borrow overlaps.
@@ -996,6 +1375,11 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
         fields
             .push(Field::choice("clear_tool", tr!("routing.vcarve.clear_tool"), &mut s.clear, &clear_labels).target("dialog:routing_2d:clear_tool"));
     }
+    if let Some(more) = def.more.filter(|_| shows_more) {
+        for (m, (id, target)) in s.more.iter_mut().zip(&more_ids) {
+            fields.push(Field::choice(id, tr(more.label), m, &more_labels).target(target));
+        }
+    }
     if canvas_opts.is_some() {
         fields.push(Field::choice("canvas", tr!("routing.3d.picture"), &mut s.canvas, &canvas_labels).target("dialog:routing_2d:canvas"));
     }
@@ -1006,10 +1390,45 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     }
     for (sec, children) in def.sections.iter().zip(buckets) {
         if !children.is_empty() {
-            fields.push(Field::section(sec.id, tr(sec.label), true, children));
+            let (id, open) = match FOLDED.iter().find(|(id, _)| *id == sec.id) {
+                Some((_, in_use)) if s.used.contains(&sec.id) => (*in_use, true),
+                Some((id, _)) => (*id, false),
+                None => (sec.id, true),
+            };
+            fields.push(Field::section(id, tr(sec.label), open, children));
         }
     }
     host.show(fields);
+    // One "none" is kept at the end: a tool chosen there adds the next picker, and one set back
+    // to "none" goes.
+    let pickers = more_pickers(&s.more);
+    if shows_more && pickers != s.more {
+        s.more = pickers;
+        host.request_repaint();
+    }
+    let [place_starts, clear_starts, place_tabs, even_tabs, cross_tabs, clear_tabs] = pressed;
+    if place_starts {
+        s.places.toggle(Which::Start);
+    }
+    if place_tabs {
+        s.places.toggle(Which::Tab);
+    }
+    if clear_starts {
+        s.places.clear(Which::Start);
+    }
+    if clear_tabs {
+        s.places.clear(Which::Tab);
+    }
+    if even_tabs {
+        s.places.ask = Some(Ask::Even);
+    }
+    if cross_tabs {
+        s.places.ask = Some(Ask::Crossing);
+    }
+    // Leaving the picked starts leaves placing them.
+    if s.places.mode == Some(Which::Start) && !s.picks_starts() {
+        s.places.mode = None;
+    }
 }
 
 /// The commands OK runs, and the live preview runs on a scratch copy: the kind's command, and
@@ -1018,11 +1437,13 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
 /// in the session's shared cache, which [`crate::routing_overlay`] reads back to draw the
 /// preview. Missing tool or sources are left out, not made up: the engine refuses the create
 /// with its own reason, and OK stays enabled (plan §5.4, 3.6).
-pub fn commands(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Result<Vec<(String, Value)>, String> {
+pub fn commands(app: &SolveApp, s: &RoutingToolpath, inputs: &[SelInput]) -> Result<Vec<(String, Value)>, String> {
     let mut p = s.params(app)?;
+    let picks = &cut_picks(s, inputs);
     // An edit whose picks are still the toolpath's own sends none: the toolpath keeps them as
     // they are held (a whole-sketch source stays one).
-    let sources = if s.id.is_some() && picks == s.held_picks.as_slice() { Vec::new() } else { sources_json(app, s, picks) };
+    let kept = s.id.is_some() && *picks == s.held_picks && s.canvas == s.held_canvas;
+    let sources = if kept { Vec::new() } else { sources_json(app, s, picks) };
     if !sources.is_empty() {
         p.insert("sources".into(), Value::Array(sources));
     }
@@ -1030,6 +1451,18 @@ pub fn commands(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Result<Ve
     // after the kind command, so the id is already its toolpath's.
     let key = s.id.unwrap_or(app.session.doc.next_id);
     Ok(vec![(s.def.command.to_string(), Value::Object(p)), (PATHS.to_string(), json!({"toolpath": key}))])
+}
+
+/// What the toolpath's sources are made of: the first pick box, then the second's open lines, or
+/// its shapes while the boundary is one.
+fn cut_picks(s: &RoutingToolpath, inputs: &[SelInput]) -> Vec<Sel> {
+    let beside = s.def.tabs || (s.def.source == Source::Body && s.follows_shape());
+    selection::items(inputs, 0).iter().chain(if beside { selection::items(inputs, 1) } else { &[] }).cloned().collect()
+}
+
+/// The sources the form's picks make now.
+pub(crate) fn sources_now(app: &SolveApp, s: &RoutingToolpath, inputs: &[SelInput]) -> Vec<Value> {
+    sources_json(app, s, &cut_picks(s, inputs))
 }
 
 /// The picks as the command's `sources`: profile picks become the curve ids bounding each one's
@@ -1040,8 +1473,8 @@ pub fn commands(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Result<Ve
 /// pick becomes `{"type": "body", "name": …}`.
 fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value> {
     let def = s.def;
+    let mut out = Vec::new();
     if matches!(def.source, Source::Body | Source::Canvas) {
-        let mut out = Vec::new();
         if let Some((id, _)) = crate::dialogs_routing_3d::canvas_options(app).get(s.canvas.wrapping_sub(1)) {
             // The id as the command takes it: a number a plain number, a random id's characters
             // a string — the two spellings `SourceRef`'s canvas source holds.
@@ -1057,7 +1490,10 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
                 }
             }
         }
-        return out;
+        // With no model picked the shapes alone are no source: the engine asks for the model.
+        if out.is_empty() {
+            return out;
+        }
     }
     let mut loops: Vec<(u64, Vec<Vec<String>>)> = Vec::new();
     let mut curves: Vec<(u64, Vec<String>)> = Vec::new();
@@ -1072,7 +1508,7 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
     };
     for sel in picks {
         match sel {
-            Sel::Profile { sketch, index } if matches!(def.source, Source::Profiles | Source::Circles) => {
+            Sel::Profile { sketch, index } if matches!(def.source, Source::Profiles | Source::Circles | Source::Body) => {
                 let ids = app.session.model.state().sketch(*sketch).and_then(|ss| ss.profiles.get(*index)).map(|pr| pr.outer_curves.clone());
                 if let Some(ids) = ids
                     && !ids.is_empty()
@@ -1080,14 +1516,13 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
                     add_loop(&mut loops, *sketch, ids);
                 }
             }
-            Sel::SketchCurve { id, sketch } if matches!(def.source, Source::Curves | Source::Circles) => {
+            Sel::SketchCurve { id, sketch } if def.tabs || matches!(def.source, Source::Curves | Source::Circles) => {
                 let Some(sketch) = sketch.or(app.session.active_sketch) else { continue };
                 add_curve(&mut curves, sketch, id.clone());
             }
             _ => {}
         }
     }
-    let mut out = Vec::new();
     for (sketch, loops) in loops {
         out.push(json!({"type": "profiles", "sketch": sketch, "loops": loops}));
     }
@@ -1348,7 +1783,7 @@ mod tests {
         let tp = &list["toolpaths"][0];
         assert_eq!((tp["kind"]["depth"].as_f64(), tp["kind"]["tool"]["diameter"].as_f64()), (Some(5.0), Some(6.35)), "{tp}");
         let Some((DialogKind::RoutingToolpath(mut s), _)) = edit(&h.app, id) else { panic!("the toolpath opens") };
-        s.tool = 1;
+        s.tool = 2;
         assert_eq!(s.params(&h.app).unwrap().get("tool"), Some(&json!("Wide")), "the design's tool, when picked");
     }
 
@@ -1364,7 +1799,7 @@ mod tests {
         let Some((DialogKind::RoutingToolpath(s), inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
         let held = inputs[0].items.clone();
         assert_eq!(held, [Sel::Profile { sketch, index: 0 }]);
-        let cmds = commands(&h.app, &s, &held).unwrap();
+        let cmds = commands(&h.app, &s, &inputs).unwrap();
         assert!(cmds[0].1.get("sources").is_none(), "untouched: the held sources are kept: {:?}", cmds[0].1);
         let cmds = commands(&h.app, &s, &[]).unwrap();
         assert!(cmds[0].1.get("sources").is_none(), "nothing picked sends nothing either: {:?}", cmds[0].1);
@@ -1372,7 +1807,9 @@ mod tests {
         let second = made["sketch"].as_u64().unwrap();
         h.app.session.execute("sketch.rectangle.two_point", &json!({"p0": [60, 10], "p1": [80, 20]})).unwrap();
         h.app.session.execute("sketch.finish", &json!({})).unwrap();
-        let cmds = commands(&h.app, &s, &[Sel::Profile { sketch: second, index: 0 }]).unwrap();
+        let mut inputs = inputs;
+        inputs[0].items = vec![Sel::Profile { sketch: second, index: 0 }];
+        let cmds = commands(&h.app, &s, &inputs).unwrap();
         assert_eq!(cmds[0].1["sources"][0]["sketch"], json!(second), "a changed pick sends the picks");
     }
 
@@ -1483,7 +1920,11 @@ mod tests {
     fn the_picker_lists_only_suitable_tools() {
         let (h, _sketch) = routed();
         let profile = tool_options(&h.app, def_of_command(PROFILE).unwrap());
-        assert_eq!(profile.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Bit"], "only the end mill");
+        assert_eq!(
+            profile.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            ["Bit", "V"],
+            "the end mill, and the V-bit, which cuts beside the line"
+        );
         let chamfer = tool_options(&h.app, def_of_command(CHAMFER).unwrap());
         assert_eq!(chamfer.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["V"], "only the V-bit");
         let thread = tool_options(&h.app, def_of_command(THREAD_MILL).unwrap());
@@ -1511,5 +1952,165 @@ mod tests {
             // The engine takes what the form sends and never panics on it.
             let _ = h.app.session.execute(PROFILE, &json!({"tool": "Bit", "sources": [{"type": "profiles", "sketch": sketch, "loops": []}], "depth": if bad.is_finite() { bad } else { 1.0 } }));
         }
+    }
+
+    /// The choice of a row, by the engine's word for it.
+    fn choose(h: &mut Harness, key: &str, word: &str) {
+        let Some(DialogKind::RoutingToolpath(s)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("a toolpath form is open") };
+        let Some(Input::Choice(options)) = flat_rows(s.def).find(|r| r.key == key).map(|r| r.input) else { panic!("{key} is a choice") };
+        let at = options.iter().position(|(w, _)| *w == word).unwrap();
+        set(h, key, Slot::Choice(at));
+    }
+
+    fn open_form(h: &mut Harness) -> &mut RoutingToolpath {
+        match h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            Some(DialogKind::RoutingToolpath(s)) => s,
+            _ => panic!("a toolpath form is open"),
+        }
+    }
+
+    /// CAMCarve/routing#55: a tool picked in the last "none" adds another picker; what is sent
+    /// lists them in order, an edit opens on them, and left alone it sends none.
+    #[test]
+    fn a_pocket_s_further_tools_are_picked_kept_and_taken_out() {
+        let (mut h, sketch) = routed();
+        h.app.session.execute("routing.tool.add", &json!({"name": "Fine", "kind": "end_mill", "diameter": 1.5})).unwrap();
+        h.app.start(POCKET);
+        h.frames(3);
+        let def = open_form(&mut h).def;
+        let options = tool_options(&h.app, def).len();
+        assert_eq!(options, 2, "the two end mills");
+        assert_eq!(open_form(&mut h).more, [0]);
+        open_form(&mut h).more[0] = 2;
+        h.frames(3);
+        assert_eq!(open_form(&mut h).more, [2, 0], "one more \"none\" to pick from");
+        assert!(handle_at("dialog:routing_2d:more_tool_1").is_some());
+        let Some(dialog) = h.app.dialog.as_mut() else { panic!("open") };
+        dialog.inputs[0].items = vec![Sel::Profile { sketch, index: 0 }];
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let list = h.app.session.execute("routing.list", &json!({})).unwrap();
+        assert_eq!(list["toolpaths"][0]["kind"]["more_tools"][0]["diameter"], 1.5);
+        let id = list["toolpaths"][0]["id"].as_u64().unwrap();
+        let Some((DialogKind::RoutingToolpath(mut s), _)) = edit(&h.app, id) else { panic!("the toolpath opens") };
+        assert_eq!(s.more, [2, 0]);
+        assert!(s.params(&h.app).unwrap().get("more_tools").is_none(), "left alone: the toolpath keeps its own");
+        s.more = vec![0];
+        assert_eq!(s.params(&h.app).unwrap()["more_tools"], json!([]));
+    }
+
+    /// One picker stands on "none" while there is room for another tool, and the pickers then rest:
+    /// made again they are the same, so the form asks for no more frames.
+    #[test]
+    fn the_further_tools_pickers_rest() {
+        for (chosen, want) in [(vec![0], vec![0]), (vec![2], vec![2, 0]), (vec![2, 0, 1, 0], vec![2, 1, 0]), (vec![0, 0], vec![0])] {
+            assert_eq!(more_pickers(&chosen), want);
+            assert_eq!(more_pickers(&want), want);
+        }
+        let full = vec![1; MAX_MORE_TOOLS];
+        assert_eq!(more_pickers(&full), full, "no room for one more");
+    }
+
+    /// CAMCarve/routing#57: the second pick box's open lines are cut beside the shapes, on the
+    /// side chosen.
+    #[test]
+    fn a_profile_s_open_lines_are_sent_with_their_side() {
+        let (mut h, _) = routed();
+        let line = h.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Line"})).unwrap()["sketch"].as_u64().unwrap();
+        h.app.session.execute("sketch.line", &json!({"points": [[10, 30], [50, 30]]})).unwrap();
+        h.app.session.execute("sketch.finish", &json!({})).unwrap();
+        let curve = h.app.session.execute("sketch.inspect", &json!({"sketch": line})).unwrap()["curves"][0]["id"].as_str().unwrap().to_string();
+        h.app.start(PROFILE);
+        h.frames(3);
+        choose(&mut h, "open_side", "left");
+        let input = h.app.dialog.as_mut().unwrap().inputs.iter_mut().find(|i| i.label == OPEN_LINES).unwrap();
+        input.items = vec![Sel::SketchCurve { id: curve.clone(), sketch: Some(line) }];
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let list = h.app.session.execute("routing.list", &json!({})).unwrap();
+        let tp = &list["toolpaths"][0];
+        assert_eq!(tp["kind"]["open_side"], "left");
+        let id = tp["id"].as_u64().unwrap();
+        let Some((DialogKind::RoutingToolpath(s), inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
+        assert!(inputs.iter().any(|i| i.label == OPEN_LINES && i.items.len() == 1), "an edit opens on its line");
+        assert!(commands(&h.app, &s, &inputs).unwrap()[0].1.get("sources").is_none());
+    }
+
+    /// CAMCarve/routing#57: the even tabs become placed ones, one for each.
+    #[test]
+    fn even_tabs_become_placed_ones() {
+        let (mut h, sketch) = routed();
+        h.app.start(PROFILE);
+        h.frames(3);
+        h.app.dialog.as_mut().unwrap().inputs[0].items = vec![Sel::Profile { sketch, index: 0 }];
+        set(&mut h, "tabs", Slot::Count(3));
+        open_form(&mut h).places.ask = Some(Ask::Even);
+        h.frames(3);
+        assert_eq!(open_form(&mut h).places.tabs.len(), 3, "{:?}", h.app.status);
+        assert_eq!(open_form(&mut h).places.ask, None);
+        let p = match h.app.dialog.as_ref().map(|d| &d.kind) {
+            Some(DialogKind::RoutingToolpath(s)) => s.params(&h.app).unwrap(),
+            _ => panic!("open"),
+        };
+        assert_eq!(p["tab_points"].as_array().unwrap().len(), 3);
+    }
+
+    /// Every kind's form keeps inside the window with every section open: a row wider than the
+    /// card makes the card grow off the edge, its OK with it.
+    #[test]
+    fn every_form_keeps_inside_the_window() {
+        for def in KINDS {
+            let (mut h, sketch) = routed();
+            h.app.start(def.command);
+            h.frames(3);
+            if def.command == PROFILE {
+                h.app.dialog.as_mut().unwrap().inputs[0].items = vec![Sel::Profile { sketch, index: 0 }];
+                set(&mut h, "tabs", Slot::Count(3));
+                h.frames(2);
+            }
+            let window = h.ctx.content_rect();
+            let card = solidcraft_ui_registry::rect_of("dialog:card").unwrap();
+            assert!(card.left() >= window.left() && card.right() <= window.right(), "{}: {card:?} in {window:?}", def.command);
+            for (id, _) in FOLDED {
+                let Some(sec) = def.sections.iter().find(|sec| sec.id == *id) else { continue };
+                h.step(&json!({"click": {"handle": format!("dialog:section:{}", tr(sec.label))}})).unwrap();
+                h.frames(3);
+                let card = solidcraft_ui_registry::rect_of("dialog:card").unwrap();
+                assert!(card.right() <= window.right(), "{} with {id} open: {card:?} in {window:?}", def.command);
+            }
+        }
+    }
+
+    /// A toolpath from before the cutting order holds none, and an edit that leaves it alone
+    /// sends none: its shapes are cut in the order they were.
+    #[test]
+    fn an_older_profile_keeps_its_own_order() {
+        let (mut h, sketch) = routed();
+        let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
+        let made = h.app.session.execute(PROFILE, &json!({"tool": "Bit", "sources": sources, "depth": 4.0})).unwrap();
+        let id = made["toolpath"]["id"].as_u64().unwrap();
+        let mut doc: Value = serde_json::from_str(&h.app.session.doc.to_json()).unwrap();
+        doc["routing"]["job"]["toolpaths"][0].as_object_mut().unwrap().remove("order");
+        h.app.session.doc = std::sync::Arc::new(solidcraft_engine::doc::Document::from_json(&doc.to_string()).unwrap());
+        let Some((DialogKind::RoutingToolpath(s), _)) = edit(&h.app, id) else { panic!("the toolpath opens") };
+        assert!(s.params(&h.app).unwrap().get("order").is_none());
+    }
+
+    /// Start, Lead and Corners open folded, and unfolded on a toolpath that uses them.
+    #[test]
+    fn a_folded_section_in_use_opens_unfolded() {
+        let (mut h, sketch) = routed();
+        h.app.start(PROFILE);
+        h.frames(3);
+        assert!(handle_at("dialog:routing_2d:lead").is_none() && handle_at("dialog:routing_2d:start_at").is_none());
+        h.step(&json!({"key": "Escape"})).unwrap();
+        let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
+        let made = h.app.session.execute(PROFILE, &json!({"tool": "Bit", "sources": sources, "lead": "arc"})).unwrap();
+        let Some((DialogKind::RoutingToolpath(s), _)) = edit(&h.app, made["toolpath"]["id"].as_u64().unwrap()) else { panic!("the toolpath opens") };
+        assert_eq!(s.used, [LEAD]);
     }
 }

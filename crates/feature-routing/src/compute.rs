@@ -12,14 +12,15 @@
 
 use cad_values::{Vec2, Vec3};
 use solidcore_toolpath::{
-    ChamferSpec, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, LaserSpec, Pass, Path, PocketSpec, PrismSpec, ProfileSpec, Region, ThreadSpec,
-    ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec, chamfer, chamfer_depth, drill, flute, inlay, inlay_plug_shift, laser_profile, layer_step,
-    pocket, prism, profile, quick_engrave, ramp_loop, thread_mill, vcarve_regions,
+    Bounds, ChamferSpec, Clearing, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, LaserSpec, LeadSpec, Pass, Path, PocketSpec, PrismSpec, ProfileSpec,
+    Region, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec, chamfer, chamfer_depth, drill, flute, inlay, inlay_plug_shift,
+    laser_profile, layer_step, order_circles, order_paths, order_regions, outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop,
+    thread_mill, vcarve_regions,
 };
 
 use solidcore_toolpath::{
     Cutter, CutterShape, FinishSpec, Gray, GridSpec, Heightmap, ImageError, ImagePlace as SpecPlace, ImageRelief as SpecRelief,
-    LineDir as SpecLineDir, PhotoSpec, RasterDir as SpecRasterDir, ReliefOpError, ReliefSource as SpecSource, RoughSpec, TurnOver, finishing,
+    LineDir as SpecLineDir, PhotoSpec, RasterDir as SpecRasterDir, ReliefOpError, ReliefSource as SpecSource, RoughSpec, TurnOver, finishing_tools,
     photo_vcarve, roughing,
 };
 
@@ -27,11 +28,12 @@ use crate::image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
 use crate::job::InlayPart;
 use crate::laser::{LaserParams, PassOrder};
 use crate::ops::{
-    ChamferParams, Direction, DrillParams, EngraveParams, Fill, FluteParams, FluteRamp, InlayParams, PocketParams, PocketStyle, PrismParams,
-    ProfileParams, Side, TabShape, ThreadParams, VCarveParams,
+    ChamferParams, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, InlayParams, Lead, OpenSide,
+    PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, TabShape, ThreadParams, VCarveParams,
 };
-use crate::relief::{FinishParams, RasterDir, ReliefSource, RoughParams};
+use crate::relief::{Boundary, DepthOrder, FinishParams, FinishPattern, RasterDir, ReliefSource, RoughParams, RoughPattern};
 use crate::setup::Setup;
+use crate::source::CurvePoint;
 use crate::tool::ToolKind;
 use crate::{Kind, Op, RoutingError, Tool, err};
 
@@ -39,8 +41,20 @@ use crate::{Kind, Op, RoutingError, Tool, err};
 /// geometry it reads, and the caller resolves its sources to that.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Geometry<'a> {
-    /// Closed regions in the sketch plane: what a profile, pocket, chamfer or prism cuts.
+    /// Closed regions in the sketch plane: what a pocket, chamfer or prism cuts.
     Regions(&'a [Region]),
+    /// What a profile or a V-carve cuts, and the places picked on it: where the toolpath keeps
+    /// one, where it is now, or `None` when the curve it is on is gone.
+    Outlines {
+        /// The closed shapes.
+        regions: &'a [Region],
+        /// The open lines.
+        lines: &'a [Vec<Vec2>],
+        /// Where the cuts start.
+        starts: &'a [Option<Vec2>],
+        /// Where tabs stand.
+        tabs: &'a [Option<Vec2>],
+    },
     /// Circles as (centre, radius): what drilling and thread milling cut.
     Circles(&'a [(Vec2, f64)]),
     /// Chained sketch lines, and the closed regions among them: fluting follows the open lines,
@@ -55,7 +69,21 @@ pub enum Geometry<'a> {
     Model(&'a ModelSamples),
     /// A canvas's picture in gray, as the canvas shows it: what an image relief and Photo
     /// V-carve cut. The setup's Job Setup sets the relief's sampling, as it does a body's.
-    Image { gray: &'a Gray, setup: &'a Setup },
+    Image {
+        gray: &'a Gray,
+        setup: &'a Setup,
+        /// The shapes the boundary follows, when it follows any.
+        shape: &'a [Region],
+    },
+}
+
+/// A profile's or a V-carve's geometry, as [`Geometry::Outlines`] gives it.
+#[derive(Clone, Copy)]
+struct Outlines<'a> {
+    regions: &'a [Region],
+    lines: &'a [Vec<Vec2>],
+    starts: &'a [Option<Vec2>],
+    tabs: &'a [Option<Vec2>],
 }
 
 /// A body's top surface as the caller read it on the grid [`model_grid`] gave, and the setup
@@ -74,6 +102,8 @@ pub struct ModelSamples {
     pub samples: Vec<Option<f64>>,
     /// The job's setups: the model's position and gap in the material (P2.1's rule).
     pub setup: Setup,
+    /// The shapes the boundary follows, when it follows any.
+    pub shape: Vec<Region>,
 }
 
 /// What each kind reads, for the caller to resolve its sources to ([`Kind`]'s geometry).
@@ -81,6 +111,9 @@ pub struct ModelSamples {
 pub enum Needs {
     /// Closed regions.
     Regions,
+    /// Closed regions, open lines (a profile) and the places picked on them
+    /// ([`Geometry::Outlines`]).
+    Outlines,
     /// Circles.
     Circles,
     /// Chained lines and the regions they bound.
@@ -94,9 +127,8 @@ pub enum Needs {
 /// The geometry a kind cuts.
 pub fn needs(kind: &Kind) -> Needs {
     match kind {
-        Kind::Profile(_) | Kind::Pocket(_) | Kind::Chamfer(_) | Kind::Prism(_) | Kind::Vcarve { .. } | Kind::Inlay { .. } | Kind::LaserProfile(_) => {
-            Needs::Regions
-        }
+        Kind::Profile(_) | Kind::Vcarve { .. } => Needs::Outlines,
+        Kind::Pocket(_) | Kind::Chamfer(_) | Kind::Prism(_) | Kind::Inlay { .. } | Kind::LaserProfile(_) => Needs::Regions,
         Kind::Drill(_) | Kind::ThreadMill(_) => Needs::Circles,
         Kind::QuickEngrave(_) | Kind::Fluting(_) => Needs::Lines,
         // A 3D toolpath made from an image reads the image, not a body.
@@ -106,9 +138,9 @@ pub fn needs(kind: &Kind) -> Needs {
 }
 
 impl Geometry<'_> {
-    fn image(&self, what: &str) -> Result<(&Gray, &Setup), RoutingError> {
+    fn image(&self, what: &str) -> Result<(&Gray, &Setup, &[Region]), RoutingError> {
         match self {
-            Geometry::Image { gray, setup } => Ok((gray, setup)),
+            Geometry::Image { gray, setup, shape } => Ok((gray, setup, shape)),
             _ => err(format!("{what} cuts a canvas's picture")),
         }
     }
@@ -121,7 +153,14 @@ impl Geometry<'_> {
     fn regions(&self, what: &str) -> Result<&[Region], RoutingError> {
         match self {
             Geometry::Regions(r) => Ok(r),
+            Geometry::Outlines { regions, .. } => Ok(regions),
             _ => err(format!("{what} cuts closed sketch profiles")),
+        }
+    }
+    fn outlines(&self, what: &str) -> Result<Outlines<'_>, RoutingError> {
+        match *self {
+            Geometry::Outlines { regions, lines, starts, tabs } => Ok(Outlines { regions, lines, starts, tabs }),
+            _ => Ok(Outlines { regions: self.regions(what)?, lines: &[], starts: &[], tabs: &[] }),
         }
     }
     fn circles(&self, what: &str) -> Result<&[(Vec2, f64)], RoutingError> {
@@ -151,6 +190,11 @@ const MAX_RAMP_ANGLE_DEG: f64 = 90.0;
 /// An allowance no larger in size than something physical: the ring's length grows with it, and
 /// the spec checks bound only what the maths needs.
 const MAX_ALLOWANCE_MM: f64 = 1_000.0;
+/// The deepest a cut may start below the top, and the longest lead, overcut, ramp distance or
+/// boundary offset, mm: past it the number is a mistake, and the work grows with it.
+const MAX_DISTANCE_MM: f64 = 10_000.0;
+/// The most tools one toolpath may run after its first.
+pub const MAX_MORE_TOOLS: usize = 8;
 /// The finest flattening and sampling step a kind may ask for, mm. A step is how finely curves
 /// are followed: fluting samples each line at it, and the offsets flatten their arcs at it, so the
 /// work grows as one over the step. Carvepath's step is 0.15 mm; a hundredth of a millimetre is
@@ -216,18 +260,38 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
     match kind {
         Kind::Profile(p) => {
             p.tool.validate("profile")?;
-            spec_profile(p).validate().map_err(|e| RoutingError(e.to_string()))?;
+            spec_profile(p, &[], &[]).validate().map_err(|e| RoutingError(e.to_string()))?;
             bounded(p.depth, p.tool.pass_depth, p.ramp_angle_deg, p.allowance)?;
+            distances(&[
+                ("start_depth", p.start_depth),
+                ("lead_length", p.lead_length),
+                ("lead_radius", p.lead_radius),
+                ("overcut", p.overcut),
+                ("ramp_distance", p.ramp_distance),
+            ])?;
+            if !(0.0..=90.0).contains(&p.lead_angle_deg) {
+                return err(format!("the lead angle is {} degrees: it is between 0 and 90", p.lead_angle_deg));
+            }
+            CurvePoint::check_all(&p.start_points)?;
+            CurvePoint::check_all(&p.tab_points)?;
         }
         Kind::Pocket(p) => {
             p.tool.validate("pocket")?;
             spec_pocket(p).validate().map_err(|e| RoutingError(e.to_string()))?;
             bounded(p.depth, p.tool.pass_depth, p.ramp_angle_deg, p.allowance)?;
+            distances(&[("start_depth", p.start_depth), ("ramp_distance", p.ramp_distance)])?;
+            more_tools_within(&p.more_tools)?;
+            for t in &p.more_tools {
+                t.validate("pocket")?;
+                PocketSpec { tool: tool_spec(t), ..spec_pocket(p) }.validate().map_err(|e| RoutingError(e.to_string()))?;
+                bounded(p.depth, t.pass_depth, p.ramp_angle_deg, p.allowance)?;
+            }
         }
         Kind::Drill(p) => {
             p.tool.validate("drilling")?;
             spec_drill(p).validate().map_err(|e| RoutingError(e.to_string()))?;
             not_negative(&[("min_diameter", p.min_diameter), ("max_diameter", p.max_diameter)])?;
+            distances(&[("start_depth", p.start_depth)])?;
             // Each hole is drilled in pecks: the depth over the peck (0: one go).
             if p.peck > 0.0 {
                 passes_within(pass_count(p.depth, p.peck), "pecks", "drill deeper pecks or shallower")?;
@@ -235,6 +299,7 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
         }
         Kind::Chamfer(p) => {
             p.tool.validate("chamfer")?;
+            distances(&[("start_depth", p.start_depth)])?;
             let spec = spec_chamfer(p);
             spec.validate().map_err(|e| RoutingError(e.to_string()))?;
             step_within(p.step)?;
@@ -242,6 +307,7 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
         }
         Kind::QuickEngrave(p) => {
             p.tool.validate("quick engrave")?;
+            distances(&[("start_depth", p.start_depth)])?;
             let spec = spec_engrave(p);
             spec.validate().map_err(|e| RoutingError(e.to_string()))?;
             if p.fill != Fill::None {
@@ -256,11 +322,13 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
         }
         Kind::Fluting(p) => {
             p.tool.validate("fluting")?;
+            distances(&[("start_depth", p.start_depth)])?;
             spec_flute(p).validate().map_err(|e| RoutingError(e.to_string()))?;
             step_within(p.step)?;
         }
         Kind::Prism(p) => {
             p.tool.validate("prism")?;
+            distances(&[("start_depth", p.start_depth)])?;
             spec_prism(p).validate().map_err(|e| RoutingError(e.to_string()))?;
             step_within(p.step)?;
             if p.height > 0.0 {
@@ -269,6 +337,7 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
         }
         Kind::ThreadMill(p) => {
             p.tool.validate("thread milling")?;
+            distances(&[("start_depth", p.start_depth)])?;
             spec_thread(p).validate().map_err(|e| RoutingError(e.to_string()))?;
             not_negative(&[
                 ("major_diameter", p.major_diameter),
@@ -288,7 +357,8 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
         Kind::Vcarve { params, v_tool, clear_tool } => check_vcarve(params, v_tool, clear_tool.as_ref(), params.max_depth)?,
         Kind::Inlay { inlay: ip, params, v_tool, clear_tool, part } => {
             // The inlay's own parameter check, before any shape (no shapes: nothing is carved).
-            inlay(&[], &spec_inlay(ip), &spec_vcarve(params, v_tool, clear_tool.as_ref())).map_err(|e| RoutingError(e.to_string()))?;
+            distances(&[("pocket_start_depth", ip.pocket_start_depth)])?;
+            inlay(&[], &spec_inlay(ip), &spec_vcarve(params, v_tool, clear_tool.as_ref(), &[])).map_err(|e| RoutingError(e.to_string()))?;
             // The plug's background must be cleared flat around it: an uncut background keeps the
             // plug from seating in the pocket (upstream's rule and wording).
             if *part != InlayPart::Female && clear_tool.is_none() {
@@ -307,6 +377,8 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
             if !(p.tool.pass_depth > 0.0) {
                 return Err(RoutingError(ReliefOpError::StepdownNotPositive.to_string()));
             }
+            spec_rough(p, None).validate().map_err(|e| RoutingError(e.to_string()))?;
+            boundary_within(p.boundary_offset)?;
             // The pass count is the model's depth over the step-down, known once it is read
             // ([`compute`]); the ramp and the allowance are bounded here, as the 2D kinds' are.
             bounded(p.tool.pass_depth, p.tool.pass_depth, p.ramp_angle_deg, p.allowance)?;
@@ -325,6 +397,15 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
             if !(p.tolerance >= 0.0) {
                 return err(format!("the tolerance is {} mm: it must be 0 or more", p.tolerance));
             }
+            spec_finish(p, None).validate().map_err(|e| RoutingError(e.to_string()))?;
+            boundary_within(p.boundary_offset)?;
+            distances(&[("least_detail", p.least_detail), ("rest_offset", p.rest_offset)])?;
+            more_tools_within(&p.more_tools)?;
+            for t in &p.more_tools {
+                t.validate("3D finishing")?;
+                cutter(t).validate("3D finishing").map_err(|e| RoutingError(e.to_string()))?;
+                relief_numbers(t.stepover, p.allowance, &[])?;
+            }
             bounded(1.0, 1.0, 0.0, p.allowance)?;
             if let Some(img) = &p.image {
                 check_relief(img, p.source.top_offset)?;
@@ -332,6 +413,7 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
         }
         Kind::PhotoVcarve(p) => {
             p.tool.validate("Photo V-carve")?;
+            distances(&[("start_depth", p.start_depth)])?;
             check_photo(p)?;
         }
         Kind::LaserProfile(p) => {
@@ -505,13 +587,12 @@ pub fn model_footprint(source: &ReliefSource, min: [f64; 3], max: [f64; 3], turn
 
 /// The model as the cut sees it: the samples as heights below the material top, lowered by the
 /// setup's model position and gap (upstream's `gap_for_map`: the gap above a model as thick as
-/// its depth below its own top), then grown past the body's box so the tool comes down beside it
-/// (v0.1.5's border).
-fn relief_map(source: &ReliefSource, m: &ModelSamples, cutter: &Cutter, allowance: f64) -> Result<Heightmap, RoutingError> {
+/// its depth below its own top).
+fn relief_map(source: &ReliefSource, m: &ModelSamples) -> Result<Heightmap, RoutingError> {
     let mut map = spec_source(source, &m.setup).heightmap(&m.grid, m.min, m.max, &m.samples).map_err(|e| RoutingError(e.to_string()))?;
     let gap = m.setup.model_gap_above(map.model_depth() - source.top_offset)?.unwrap_or(0.0);
     map.lower(gap);
-    map.bordered_for(cutter, allowance).ok_or_else(|| RoutingError("the model's height map is too large to grow past its box".into()))
+    Ok(map)
 }
 
 /// The source as the maths reads it, with the Job Setup's modelling resolution as its detail
@@ -534,23 +615,70 @@ fn cutter(t: &Tool) -> Cutter {
     Cutter { diameter: t.diameter, shape }
 }
 
-fn spec_rough(p: &RoughParams) -> RoughSpec {
+fn spec_rough(p: &RoughParams, bounds: Option<Bounds>) -> RoughSpec {
     RoughSpec {
         tool: cutter(&p.tool),
         stepover: p.tool.stepover,
         stepdown: p.tool.pass_depth,
         allowance: p.allowance,
         ramp_angle_deg: p.ramp_angle_deg,
+        pattern: match p.pattern {
+            RoughPattern::Offset => solidcore_toolpath::RoughPattern::Offset,
+            RoughPattern::Raster => solidcore_toolpath::RoughPattern::Raster,
+            RoughPattern::Surface => solidcore_toolpath::RoughPattern::Surface,
+        },
+        raster_angle_deg: p.raster_angle_deg,
+        edge_pass: edge_spec(p.edge_pass),
+        each_area: p.depth_order == DepthOrder::EachArea,
+        bounds,
     }
 }
 
-fn spec_finish(p: &FinishParams) -> FinishSpec {
+fn spec_finish(p: &FinishParams, bounds: Option<Bounds>) -> FinishSpec {
     let direction = match p.direction {
         RasterDir::X => SpecRasterDir::X,
         RasterDir::Y => SpecRasterDir::Y,
         RasterDir::Xy => SpecRasterDir::Xy,
+        RasterDir::Angle => SpecRasterDir::Angle(p.raster_angle_deg),
     };
-    FinishSpec { tool: cutter(&p.tool), stepover: p.tool.stepover, direction, allowance: p.allowance, tolerance: p.tolerance }
+    FinishSpec {
+        tool: cutter(&p.tool),
+        stepover: p.tool.stepover,
+        direction,
+        allowance: p.allowance,
+        tolerance: p.tolerance,
+        pattern: match p.pattern {
+            FinishPattern::Raster => solidcore_toolpath::FinishPattern::Raster,
+            FinishPattern::Offset => solidcore_toolpath::FinishPattern::Offset,
+        },
+        cut: direction_spec(p.cut_direction),
+        retract: p.retract,
+        bounds,
+        least_detail: p.least_detail,
+        rest_margin: p.rest_offset,
+    }
+}
+
+/// Distances and depths that are 0 or more, and no larger than something physical.
+fn distances(all: &[(&str, f64)]) -> Result<(), RoutingError> {
+    match all.iter().find(|(_, v)| !(0.0..=MAX_DISTANCE_MM).contains(v)) {
+        Some((name, v)) => err(format!("`{name}` is {v} mm: it must be 0 or more, and at most {MAX_DISTANCE_MM}")),
+        None => Ok(()),
+    }
+}
+
+fn boundary_within(offset: f64) -> Result<(), RoutingError> {
+    if !(offset.abs() <= MAX_DISTANCE_MM) {
+        return err(format!("the boundary offset is {offset} mm: it is at most {MAX_DISTANCE_MM} mm in size"));
+    }
+    Ok(())
+}
+
+fn more_tools_within(tools: &[Tool]) -> Result<(), RoutingError> {
+    if tools.len() > MAX_MORE_TOOLS {
+        return err(format!("a toolpath runs at most {MAX_MORE_TOOLS} tools after its first; this one has {}", tools.len()));
+    }
+    Ok(())
 }
 
 /// A V-carve's (or an inlay's) tools and parameters, and the passes its clearing may ask for
@@ -560,7 +688,19 @@ fn check_vcarve(params: &VCarveParams, v_tool: &Tool, clear_tool: Option<&Tool>,
     if let Some(clear) = clear_tool {
         clear.validate("V-carve clearing")?;
     }
-    let spec = spec_vcarve(params, v_tool, clear_tool);
+    if clear_tool.is_none() && !params.more_clear_tools.is_empty() {
+        return err("the V-carve has more clearing tools and no first one: give `clear_tool`");
+    }
+    more_tools_within(&params.more_clear_tools)?;
+    for t in &params.more_clear_tools {
+        t.validate("V-carve clearing")?;
+    }
+    distances(&[("start_depth", params.start_depth), ("ramp_distance", params.ramp_distance)])?;
+    if !params.clear_angle_deg.is_finite() {
+        return err("the clearing's raster angle must be a finite number");
+    }
+    CurvePoint::check_all(&params.start_points)?;
+    let spec = spec_vcarve(params, v_tool, clear_tool, &[]);
     spec.validate().map_err(|e| RoutingError(e.to_string()))?;
     step_within(params.step)?;
     if !(params.floor_ridge >= 0.0 && params.floor_ridge.is_finite()) {
@@ -641,91 +781,112 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
     check(kind)?;
     match kind {
         Kind::Profile(p) => {
-            let regions = geometry.regions(kind.label())?;
+            let Outlines { regions, lines, starts, tabs } = geometry.outlines(kind.label())?;
+            let spec = spec_profile(p, starts, tabs);
+            let cut = |spec: &ProfileSpec| profile_lines(regions, lines, spec).map_err(|e| RoutingError(e.to_string()));
             let passes = pass_count(p.depth, p.tool.pass_depth);
             // The work budget ([`MAX_MOVES`]): one pass answers for the whole, so the probe — the
             // same cut at a single pass, the tool's pass depth lifted to the full depth — is
             // computed first and its count read against the bound before the rest is. With a
             // single pass asked, the probe is the computation itself and its result is the answer.
-            let mut probe = spec_profile(p);
+            let mut probe = spec.clone();
             probe.tool.pass_depth = p.depth;
-            let toolpath = match profile(regions, &probe) {
+            let toolpath = match cut(&probe) {
                 Ok(one) => {
                     within_budget(&one, passes)?;
-                    if passes == 1 { one } else { profile(regions, &spec_profile(p)).map_err(|e| RoutingError(e.to_string()))? }
+                    if passes == 1 { one } else { cut(&spec)? }
                 }
                 // The probe cuts the whole depth in one pass, which a ramp sized for one pass of
                 // the real cut may not reach: its refusal is the probe's, not the cut's, so the
                 // real cut is computed and its result read against the budget instead.
                 Err(_) if passes > 1 => {
-                    let all = profile(regions, &spec_profile(p)).map_err(|e| RoutingError(e.to_string()))?;
+                    let all = cut(&spec)?;
                     result_within(&all)?;
                     all
                 }
-                Err(e) => return Err(RoutingError(e.to_string())),
+                Err(e) => return Err(e),
             };
-            Ok(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }])
+            from_depth(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }], p.start_depth)
         }
         Kind::Pocket(p) => {
             let regions = geometry.regions(kind.label())?;
-            let passes = pass_count(p.depth, p.tool.pass_depth);
+            let spec = spec_pocket(p);
+            let more: Vec<ToolSpec> = p.more_tools.iter().map(tool_spec).collect();
+            let cut = |spec: &PocketSpec, more: &[ToolSpec]| pocket_tools(regions, more, spec).map_err(|e| RoutingError(e.to_string()));
+            let passes: Vec<usize> = kind.tools().iter().map(|t| pass_count(p.depth, t.pass_depth)).collect();
+            let most = passes.iter().copied().max().unwrap_or(1);
             // The work budget ([`MAX_MOVES`]), as for a profile: the probe first, the bound read
             // against it before the rest is computed.
-            let mut probe = spec_pocket(p);
-            probe.tool.pass_depth = p.depth;
-            let toolpath = match pocket(regions, &probe) {
+            let whole = |t: &ToolSpec| ToolSpec { pass_depth: p.depth, ..*t };
+            let probe = PocketSpec { tool: whole(&spec.tool), ..spec.clone() };
+            let cuts = match cut(&probe, &more.iter().map(whole).collect::<Vec<_>>()) {
                 Ok(one) => {
-                    within_budget(&one, passes)?;
-                    if passes == 1 { one } else { pocket(regions, &spec_pocket(p)).map_err(|e| RoutingError(e.to_string()))? }
+                    for (t, n) in one.iter().zip(&passes) {
+                        within_budget(t, *n)?;
+                    }
+                    if most == 1 { one } else { cut(&spec, &more)? }
                 }
                 // The probe cuts the whole depth in one pass, which a ramp sized for one pass of
                 // the real cut may not reach: its refusal is the probe's, not the cut's, so the
                 // real cut is computed and its result read against the budget instead.
-                Err(_) if passes > 1 => {
-                    let all = pocket(regions, &spec_pocket(p)).map_err(|e| RoutingError(e.to_string()))?;
-                    result_within(&all)?;
-                    all
-                }
-                Err(e) => return Err(RoutingError(e.to_string())),
+                Err(_) if most > 1 => cut(&spec, &more)?,
+                Err(e) => return Err(e),
             };
-            Ok(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }])
+            from_depth(within(tool_ops(cuts, &kind.tools(), name))?, p.start_depth)
         }
         Kind::Drill(p) => {
             let circles = geometry.circles(kind.label())?;
-            single(name, &p.tool, drill(circles, &spec_drill(p)).map_err(|e| RoutingError(e.to_string()))?)
+            let ops = single(name, &p.tool, drill(circles, &spec_drill(p)).map_err(|e| RoutingError(e.to_string()))?)?;
+            from_depth(ops, p.start_depth)
         }
         Kind::ThreadMill(p) => {
-            let circles = geometry.circles(kind.label())?;
-            single(name, &p.tool, thread_mill(circles, &spec_thread(p)).map_err(|e| RoutingError(e.to_string()))?)
+            let circles = in_order(geometry.circles(kind.label())?, p.order, order_circles);
+            let ops = single(name, &p.tool, thread_mill(&circles, &spec_thread(p)).map_err(|e| RoutingError(e.to_string()))?)?;
+            from_depth(ops, p.start_depth)
         }
         Kind::Chamfer(p) => {
-            let regions = geometry.regions(kind.label())?;
-            single(name, &p.tool, chamfer(regions, &spec_chamfer(p)).map_err(|e| RoutingError(e.to_string()))?)
+            let regions = in_order(geometry.regions(kind.label())?, p.order, order_regions);
+            let ops = single(name, &p.tool, chamfer(&regions, &spec_chamfer(p)).map_err(|e| RoutingError(e.to_string()))?)?;
+            from_depth(ops, p.start_depth)
         }
         Kind::Prism(p) => {
-            let regions = geometry.regions(kind.label())?;
-            single(name, &p.tool, prism(regions, &spec_prism(p)).map_err(|e| RoutingError(e.to_string()))?)
+            let regions = in_order(geometry.regions(kind.label())?, p.order, order_regions);
+            let ops = single(name, &p.tool, prism(&regions, &spec_prism(p)).map_err(|e| RoutingError(e.to_string()))?)?;
+            from_depth(ops, p.start_depth)
         }
         Kind::QuickEngrave(p) => {
             let (paths, regions) = geometry.lines(kind.label())?;
             // The fill reads the regions only when one is asked for, as upstream's `compute` did.
             let regions: &[Region] = if p.fill == Fill::None { &[] } else { regions };
-            single(name, &p.tool, quick_engrave(paths, regions, &spec_engrave(p)).map_err(|e| RoutingError(e.to_string()))?)
+            let (paths, regions) = (in_order(paths, p.order, order_paths), in_order(regions, p.order, order_regions));
+            let ops = single(name, &p.tool, quick_engrave(&paths, &regions, &spec_engrave(p)).map_err(|e| RoutingError(e.to_string()))?)?;
+            from_depth(ops, p.start_depth)
         }
         Kind::Fluting(p) => {
             let (paths, _) = geometry.lines(kind.label())?;
-            single(name, &p.tool, flute(paths, &spec_flute(p)).map_err(|e| RoutingError(e.to_string()))?)
+            let paths = in_order(paths, p.order, order_paths);
+            let ops = single(name, &p.tool, flute(&paths, &spec_flute(p)).map_err(|e| RoutingError(e.to_string()))?)?;
+            from_depth(ops, p.start_depth)
         }
         Kind::Vcarve { params, v_tool, clear_tool } => {
-            let regions = geometry.regions(kind.label())?;
-            let result = vcarve_regions(regions, &spec_vcarve(params, v_tool, clear_tool.as_ref())).map_err(|e| RoutingError(e.to_string()))?;
-            within(vcarve_ops(&result, params, params.max_depth, v_tool, clear_tool.as_ref(), name)?)
+            let Outlines { regions, starts, .. } = geometry.outlines(kind.label())?;
+            let spec = spec_vcarve(params, v_tool, clear_tool.as_ref(), starts);
+            let result = vcarve_regions(regions, &spec).map_err(|e| RoutingError(e.to_string()))?;
+            let mut ops = within(vcarve_ops(&result, params, params.max_depth, v_tool, clear_tool.as_ref(), name)?)?;
+            let lost = starts.iter().filter(|s| s.is_none()).count();
+            if let (true, Some(last)) = (params.start_at == StartAt::Picked && lost > 0, ops.last_mut()) {
+                last.toolpath.warnings.push(format!("{lost} of the picked start points are gone with their curves: pick them again"));
+            }
+            from_depth(ops, params.start_depth)
         }
         Kind::Inlay { inlay: ip, params, v_tool, clear_tool, part } => {
             let regions = geometry.regions(kind.label())?;
             let (female, male) =
-                inlay(regions, &spec_inlay(ip), &spec_vcarve(params, v_tool, clear_tool.as_ref())).map_err(|e| RoutingError(e.to_string()))?;
-            let pocket = || vcarve_ops(&female, params, ip.pocket_depth, v_tool, clear_tool.as_ref(), &format!("{name} - pocket"));
+                inlay(regions, &spec_inlay(ip), &spec_vcarve(params, v_tool, clear_tool.as_ref(), &[])).map_err(|e| RoutingError(e.to_string()))?;
+            let pocket = || {
+                let ops = vcarve_ops(&female, params, ip.pocket_depth, v_tool, clear_tool.as_ref(), &format!("{name} - pocket"))?;
+                from_depth(ops, ip.pocket_start_depth)
+            };
             let plug = || -> Result<Vec<Op>, RoutingError> {
                 let mut ops = vcarve_ops(&male, params, ip.male_depth, v_tool, clear_tool.as_ref(), &format!("{name} - plug"))?;
                 if *part == InlayPart::Both {
@@ -748,39 +909,25 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
             })
         }
         Kind::Roughing3d(p) => {
-            let spec = spec_rough(p);
-            let map = match &p.image {
-                None => relief_map(&p.source, geometry.model(kind.label())?, &spec.tool, p.allowance)?,
-                Some(img) => {
-                    let (gray, setup) = geometry.image(kind.label())?;
-                    image_map(img, &p.source, gray, setup, p.tool.diameter)?
-                }
-            };
+            let (map, bounds) = relief_of(kind, geometry)?;
             // The levels are the model's depth over the step-down: bounded as the 2D kinds' passes
             // are, now that the depth is known.
             passes_within(pass_count(map.model_depth(), p.tool.pass_depth), "levels", "give the tool a deeper pass")?;
-            let toolpath = roughing(&map, &spec).map_err(|e| RoutingError(e.to_string()))?;
+            let toolpath = roughing(&map, &spec_rough(p, bounds)).map_err(|e| RoutingError(e.to_string()))?;
             result_within(&toolpath)?;
             Ok(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }])
         }
         Kind::Finishing3d(p) => {
-            let spec = spec_finish(p);
-            let map = match &p.image {
-                None => relief_map(&p.source, geometry.model(kind.label())?, &spec.tool, p.allowance)?,
-                Some(img) => {
-                    let (gray, setup) = geometry.image(kind.label())?;
-                    image_map(img, &p.source, gray, setup, p.tool.diameter)?
-                }
-            };
-            let toolpath = finishing(&map, &spec).map_err(|e| RoutingError(e.to_string()))?;
-            result_within(&toolpath)?;
-            Ok(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }])
+            let (map, bounds) = relief_of(kind, geometry)?;
+            let more: Vec<(Cutter, f64)> = p.more_tools.iter().map(|t| (cutter(t), t.stepover)).collect();
+            let cuts = finishing_tools(&map, &more, &spec_finish(p, bounds)).map_err(|e| RoutingError(e.to_string()))?;
+            within(tool_ops(cuts, &kind.tools(), name))
         }
         Kind::PhotoVcarve(p) => {
-            let (gray, _) = geometry.image(kind.label())?;
+            let (gray, _, _) = geometry.image(kind.label())?;
             let toolpath = photo_vcarve(gray, &spec_photo(p)).map_err(|e| RoutingError(e.to_string()))?;
             result_within(&toolpath)?;
-            Ok(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }])
+            from_depth(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }], p.start_depth)
         }
         Kind::LaserProfile(p) => {
             let regions = geometry.regions(kind.label())?;
@@ -793,6 +940,114 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
     }
 }
 
+/// The operations started `depth` below the material's top.
+fn from_depth(mut ops: Vec<Op>, depth: f64) -> Result<Vec<Op>, RoutingError> {
+    if depth > 0.0 {
+        for op in &mut ops {
+            op.toolpath.start_at(depth);
+        }
+    }
+    Ok(ops)
+}
+
+/// What a toolpath cuts, in its order: as it was picked, the very same list.
+fn in_order<'a, T: Clone>(all: &'a [T], order: CutOrder, put: impl Fn(&[T], solidcore_toolpath::CutOrder) -> Vec<T>) -> std::borrow::Cow<'a, [T]> {
+    match order {
+        CutOrder::AsSelected => std::borrow::Cow::Borrowed(all),
+        other => std::borrow::Cow::Owned(put(all, order_spec(other))),
+    }
+}
+
+/// Several tools' cuts as operations, each with its tool, in running order: the last is the
+/// toolpath's own name, those before it clear for it. A tool that cuts nothing makes none, and
+/// says so on the last.
+fn tool_ops(cuts: Vec<Toolpath>, tools: &[&Tool], name: &str) -> Vec<Op> {
+    let mut idle: Vec<String> = Vec::new();
+    let mut ops: Vec<Op> = Vec::new();
+    for (toolpath, tool) in cuts.into_iter().zip(tools) {
+        if toolpath.passes.is_empty() {
+            idle.extend(toolpath.warnings);
+        } else {
+            ops.push(Op { name: name.to_string(), tool: (*tool).clone(), toolpath });
+        }
+    }
+    let before = ops.len().saturating_sub(1);
+    for (k, op) in ops.iter_mut().enumerate().take(before) {
+        op.name = clearing_name(name, k, before);
+    }
+    if let Some(last) = ops.last_mut() {
+        last.toolpath.warnings.extend(idle);
+    }
+    ops
+}
+
+/// "<name> (clearing)", or with a number where several clear.
+fn clearing_name(name: &str, k: usize, all: usize) -> String {
+    if all == 1 { format!("{name} (clearing)") } else { format!("{name} (clearing {})", k + 1) }
+}
+
+/// A 3D toolpath's height map and where its tool may go over it.
+fn relief_of(kind: &Kind, geometry: &Geometry) -> Result<(Heightmap, Option<Bounds>), RoutingError> {
+    let (source, image, boundary, offset, allowance) = match kind {
+        Kind::Roughing3d(p) => (&p.source, &p.image, p.boundary, p.boundary_offset, p.allowance),
+        Kind::Finishing3d(p) => (&p.source, &p.image, p.boundary, p.boundary_offset, p.allowance),
+        _ => return err(format!("a {} is not cut from a model", kind.label())),
+    };
+    let tools = kind.tools();
+    let widest = tools.iter().map(|t| t.diameter).fold(0.0, f64::max);
+    let finest = tools.iter().map(|t| t.diameter).fold(f64::INFINITY, f64::min);
+    // The map as it was read, and where on it the model is.
+    let (map, shape, setup, outline) = match image {
+        None => {
+            let m = geometry.model(kind.label())?;
+            let map = relief_map(source, m)?;
+            let there = |i: usize, j: usize| m.samples.get(j * m.grid.nx + i).is_some_and(Option::is_some);
+            let outline = if boundary == Boundary::Model { outline_of(&map, there) } else { Vec::new() };
+            (map, m.shape.as_slice(), &m.setup, outline)
+        }
+        Some(img) => {
+            let (gray, setup, shape) = geometry.image(kind.label())?;
+            let map = image_map(img, source, gray, setup, finest)?;
+            let outline = if boundary == Boundary::Model { vec![map_box(&map)] } else { Vec::new() };
+            (map, shape, setup, outline)
+        }
+    };
+    let room = widest + allowance.max(0.0) + 2.0 * map.d;
+    let too_large = || RoutingError("the model's height map is too large to grow past its box".into());
+    let regions = match boundary {
+        // A picture's cut stays on the picture; a body's goes down beside it.
+        Boundary::Around if image.is_some() => return Ok((map, None)),
+        Boundary::Around => return Ok((map.with_border(room).ok_or_else(too_large)?, None)),
+        Boundary::Model => outline,
+        Boundary::Material => vec![setup.job.map_or_else(|| map_box(&map), |j| rectangle(j.x, j.y, j.x + j.width, j.y + j.height))],
+        Boundary::Shape if shape.is_empty() => return err("the boundary follows a selected shape, and none is picked"),
+        Boundary::Shape => shape.to_vec(),
+    };
+    // Grown until the tool can go wherever the boundary lets it.
+    let past =
+        |r: &Region| r.outer.iter().map(|q| (map.x0 - q.x).max(q.x - map.x_max()).max(map.y0 - q.y).max(q.y - map.y_max())).fold(0.0, f64::max);
+    let grow = room.max(regions.iter().map(past).fold(0.0, f64::max) + offset.max(0.0) + room);
+    let cells = |n: usize| n as f64 + 2.0 * (grow / map.d).ceil();
+    if cells(map.nx) * cells(map.ny) > MAX_GROWN_SAMPLES {
+        return err(
+            "the boundary reaches too far past the model for how finely it is read: give a coarser resolution or a boundary nearer the model",
+        );
+    }
+    let map = map.with_border(grow).ok_or_else(too_large)?;
+    Ok((map, Some(Bounds { regions, offset })))
+}
+
+/// The most samples a map grown to its boundary may hold.
+const MAX_GROWN_SAMPLES: f64 = 16_000_000.0;
+
+fn rectangle(x0: f64, y0: f64, x1: f64, y1: f64) -> Region {
+    Region { outer: vec![Vec2::new(x0, y0), Vec2::new(x1, y0), Vec2::new(x1, y1), Vec2::new(x0, y1)].into_iter().collect(), holes: Vec::new() }
+}
+
+fn map_box(m: &Heightmap) -> Region {
+    rectangle(m.x0, m.y0, m.x_max(), m.y_max())
+}
+
 /// The five quantities the maths reads (P2.1's split): the tool's cutting diameter, its deepest
 /// cut per pass, its step-over as a width, and its two feeds. The tool kind's checks are the
 /// feature crate's ([`Tool::validate`]); the toolpath holds the tool, so no library is read here.
@@ -802,8 +1057,41 @@ fn tool_spec(t: &Tool) -> ToolSpec {
 
 /// The profile parameters as the operation's spec: the same fields, the tool reduced to what the
 /// maths reads.
-fn spec_profile(p: &ProfileParams) -> ProfileSpec {
+fn spec_profile(p: &ProfileParams, starts: &[Option<Vec2>], tabs: &[Option<Vec2>]) -> ProfileSpec {
     ProfileSpec {
+        v: (p.tool.kind == ToolKind::VBit).then(|| vbit_spec(&p.tool)),
+        order: p.order.map(order_spec),
+        start: start_spec(p.start_at),
+        start_points: starts.to_vec(),
+        lead: LeadSpec {
+            shape: match p.lead {
+                Lead::None => solidcore_toolpath::LeadShape::None,
+                Lead::Straight => solidcore_toolpath::LeadShape::Straight,
+                Lead::Arc => solidcore_toolpath::LeadShape::Arc,
+            },
+            length: p.lead_length,
+            angle_deg: p.lead_angle_deg,
+            radius: p.lead_radius,
+            out: p.lead_out,
+        },
+        overcut: p.overcut,
+        final_pass_reversed: p.final_pass_reversed,
+        sharp_outside: p.sharp_outside_corners,
+        // An end mill has no point to climb into a corner with; the form hides the setting.
+        sharp_inside: p.sharp_inside_corners && p.tool.kind == ToolKind::VBit,
+        ramp: match p.ramp {
+            RampStyle::Smooth => solidcore_toolpath::RampShape::Along,
+            RampStyle::Zigzag => solidcore_toolpath::RampShape::BackAndForth,
+            RampStyle::Spiral => solidcore_toolpath::RampShape::Spiral,
+        },
+        ramp_distance: p.ramp_distance,
+        ramp_on_lead: p.ramp_on_lead,
+        placed_tabs: tabs.to_vec(),
+        open_side: match p.open_side {
+            OpenSide::On => solidcore_toolpath::OpenSide::On,
+            OpenSide::Left => solidcore_toolpath::OpenSide::Left,
+            OpenSide::Right => solidcore_toolpath::OpenSide::Right,
+        },
         tool: tool_spec(&p.tool),
         depth: p.depth,
         side: match p.side {
@@ -817,8 +1105,9 @@ fn spec_profile(p: &ProfileParams) -> ProfileSpec {
         },
         allowance: p.allowance,
         ramp_angle_deg: p.ramp_angle_deg,
-        tabs: p.tabs,
-        tab_spacing: p.tab_spacing,
+        // Tabs placed by hand take the place of the even ones.
+        tabs: if tabs.is_empty() { p.tabs } else { 0 },
+        tab_spacing: if tabs.is_empty() { p.tab_spacing } else { 0.0 },
         tab_shape: match p.tab_shape {
             TabShape::Flat => solidcore_toolpath::TabShape::Flat,
             TabShape::Ramped => solidcore_toolpath::TabShape::Ramped,
@@ -856,16 +1145,58 @@ fn spec_pocket(p: &PocketParams) -> PocketSpec {
     PocketSpec {
         tool: tool_spec(&p.tool),
         depth: p.depth,
-        style: match p.style {
-            PocketStyle::Offset => solidcore_toolpath::PocketStyle::Offset,
-            PocketStyle::Raster => solidcore_toolpath::PocketStyle::Raster,
-        },
+        style: style_spec(p.style),
         direction: direction_spec(p.direction),
         raster_angle_deg: p.raster_angle_deg,
         allowance: p.allowance,
         ramp_angle_deg: p.ramp_angle_deg,
         final_pass: p.final_pass,
         step: p.step,
+        edge_pass: edge_spec(p.edge_pass),
+        ramp_distance: p.ramp_distance,
+        order: order_spec(p.order),
+    }
+}
+
+fn style_spec(style: PocketStyle) -> solidcore_toolpath::PocketStyle {
+    match style {
+        PocketStyle::Offset => solidcore_toolpath::PocketStyle::Offset,
+        PocketStyle::Raster => solidcore_toolpath::PocketStyle::Raster,
+    }
+}
+
+fn edge_spec(edge: EdgePass) -> solidcore_toolpath::EdgePass {
+    match edge {
+        EdgePass::First => solidcore_toolpath::EdgePass::First,
+        EdgePass::Last => solidcore_toolpath::EdgePass::Last,
+        EdgePass::None => solidcore_toolpath::EdgePass::None,
+    }
+}
+
+fn order_spec(order: CutOrder) -> solidcore_toolpath::CutOrder {
+    match order {
+        CutOrder::AsSelected => solidcore_toolpath::CutOrder::AsSelected,
+        CutOrder::Optimized => solidcore_toolpath::CutOrder::Optimized,
+        CutOrder::LeftToRight => solidcore_toolpath::CutOrder::LeftToRight,
+        CutOrder::BottomToTop => solidcore_toolpath::CutOrder::BottomToTop,
+        CutOrder::Grid => solidcore_toolpath::CutOrder::Grid,
+    }
+}
+
+fn start_spec(start: StartAt) -> solidcore_toolpath::StartAt {
+    use solidcore_toolpath::StartAt as Spec;
+    match start {
+        StartAt::Outline => Spec::Outline,
+        StartAt::Nearest => Spec::Nearest,
+        StartAt::BottomLeft => Spec::BottomLeft,
+        StartAt::Bottom => Spec::Bottom,
+        StartAt::BottomRight => Spec::BottomRight,
+        StartAt::Left => Spec::Left,
+        StartAt::Right => Spec::Right,
+        StartAt::TopLeft => Spec::TopLeft,
+        StartAt::Top => Spec::Top,
+        StartAt::TopRight => Spec::TopRight,
+        StartAt::Picked => Spec::Picked,
     }
 }
 
@@ -889,6 +1220,19 @@ fn vcarve_ops(
     name: &str,
 ) -> Result<Vec<Op>, RoutingError> {
     let mut ops = Vec::new();
+    let mut idle: Vec<String> = Vec::new();
+    let tools: Vec<&Tool> = clear_tool.into_iter().chain(&params.more_clear_tools).collect();
+    for (toolpath, tool) in result.cleared.iter().zip(tools) {
+        if toolpath.passes.is_empty() {
+            idle.extend(toolpath.warnings.iter().cloned());
+        } else {
+            ops.push(Op { name: String::new(), tool: tool.clone(), toolpath: toolpath.clone() });
+        }
+    }
+    let clearing = ops.len();
+    for (k, op) in ops.iter_mut().enumerate() {
+        op.name = clearing_name(name, k, clearing);
+    }
     if let (Some(clear), false) = (clear_tool, result.clearing.is_empty()) {
         let step = layer_step(depth, params.stepdown);
         let mut passes = Vec::with_capacity(result.clearing.len());
@@ -902,21 +1246,53 @@ fn vcarve_ops(
         ops.push(Op { name: format!("{name} (clearing)"), tool: clear.clone(), toolpath: Toolpath { passes, ..Toolpath::default() } });
     }
     let passes = result.passes.iter().map(|q| Pass::cut(q.iter().copied())).collect();
-    ops.push(Op { name: name.to_string(), tool: v_tool.clone(), toolpath: Toolpath { passes, ..Toolpath::default() } });
+    ops.push(Op { name: name.to_string(), tool: v_tool.clone(), toolpath: Toolpath { passes, warnings: idle, ..Toolpath::default() } });
     Ok(ops)
 }
 
 /// The V-carve parameters as the operation's spec: the clearing tool's diameter is the flat
 /// tool's (none: 0, the V-bit alone), and the bit angle the V-bit's own (upstream kept a copy in
 /// the parameters, which a tool change could leave behind).
-fn spec_vcarve(p: &VCarveParams, v_tool: &Tool, clear_tool: Option<&Tool>) -> VCarveSpec {
+///
+/// One clearing tool going round in climb loops at the ramp's angle is cut as it always was;
+/// anything else is cleared as a pocket.
+fn spec_vcarve(p: &VCarveParams, v_tool: &Tool, clear_tool: Option<&Tool>, starts: &[Option<Vec2>]) -> VCarveSpec {
+    let as_before = p.more_clear_tools.is_empty()
+        && p.clear_style == PocketStyle::Offset
+        && p.clear_direction == Direction::Climb
+        && p.ramp_distance == 0.0
+        && matches!(p.order, CutOrder::Optimized | CutOrder::AsSelected);
+    let as_tool = |t: &Tool| ToolSpec {
+        stepover_width: p.stepover * t.diameter,
+        pass_depth: if p.stepdown > 0.0 { p.stepdown } else { f64::MAX },
+        ..tool_spec(t)
+    };
+    let clearing = clear_tool.filter(|_| !as_before).map(|t| Clearing {
+        pocket: PocketSpec {
+            tool: as_tool(t),
+            style: style_spec(p.clear_style),
+            direction: direction_spec(p.clear_direction),
+            raster_angle_deg: p.clear_angle_deg,
+            ramp_angle_deg: p.ramp_angle_deg,
+            ramp_distance: p.ramp_distance,
+            step: p.step,
+            ..PocketSpec::default()
+        },
+        more: p.more_clear_tools.iter().map(as_tool).collect(),
+    });
+    // The V-bit goes over the floor the smallest of them could not reach.
+    let smallest = clear_tool.into_iter().chain(&p.more_clear_tools).map(|t| t.diameter).reduce(f64::min);
     VCarveSpec {
+        order: order_spec(p.order),
+        start: start_spec(p.start_at),
+        start_points: starts.iter().flatten().copied().collect(),
+        clearing,
         bit_angle_deg: v_tool.angle_deg,
         max_depth: p.max_depth,
         step: p.step,
         spur_len: p.spur_len,
         simplify_tol: p.simplify_tol,
-        flat_tool_diameter: clear_tool.map_or(0.0, |t| t.diameter),
+        flat_tool_diameter: smallest.unwrap_or(0.0),
         stepover: p.stepover,
         stepdown: p.stepdown,
         floor_ridge: p.floor_ridge,
@@ -966,6 +1342,7 @@ fn spec_drill(p: &DrillParams) -> DrillSpec {
         dwell_s: p.dwell_s,
         min_diameter: p.min_diameter,
         max_diameter: p.max_diameter,
+        order: order_spec(p.order),
     }
 }
 
@@ -1039,7 +1416,7 @@ mod relief_tests {
     /// A dome 10 mm high on a 40 × 40 mm slab (a spherical cap of radius 25 over a 20 mm base
     /// radius, its foot at Z 0): the samples a caller reads from such a body, on the grid
     /// [`model_grid`] gives for `kind`.
-    fn dome(kind: &Kind, setup: &Setup) -> ModelSamples {
+    pub(super) fn dome(kind: &Kind, setup: &Setup) -> ModelSamples {
         let (min, max) = ([0.0, 0.0, 0.0], [40.0, 40.0, 10.0]);
         let grid = model_grid(kind, min, max, setup).unwrap();
         let samples = (0..grid.count())
@@ -1050,7 +1427,7 @@ mod relief_tests {
                 Some(((625.0 - r2).max(0.0).sqrt() - 15.0).max(0.0))
             })
             .collect();
-        ModelSamples { grid, min, max, samples, setup: setup.clone() }
+        ModelSamples { grid, min, max, samples, setup: setup.clone(), shape: Vec::new() }
     }
 
     fn rough() -> Kind {
@@ -1209,7 +1586,7 @@ mod image_tests {
             p.source.top_offset = top_offset;
             let kind = Kind::Finishing3d(p);
             check(&kind).unwrap();
-            zs(&compute(&kind, "F", &Geometry::Image { gray: &gray, setup: &setup }).unwrap())
+            zs(&compute(&kind, "F", &Geometry::Image { gray: &gray, setup: &setup, shape: &[] }).unwrap())
         };
         let at = |pts: &[[f64; 3]], x0: f64, x1: f64| -> Vec<f64> {
             pts.iter().filter(|p| (x0..x1).contains(&p[0]) && (4.0..16.0).contains(&p[1])).map(|p| p[2]).collect()
@@ -1235,7 +1612,7 @@ mod image_tests {
         p.tool.angle_deg = 60.0;
         let kind = Kind::PhotoVcarve(p);
         check(&kind).unwrap();
-        let pts = zs(&compute(&kind, "P", &Geometry::Image { gray: &gray, setup: &setup }).unwrap());
+        let pts = zs(&compute(&kind, "P", &Geometry::Image { gray: &gray, setup: &setup, shape: &[] }).unwrap());
         // tan 30° = 1 / √3, so the grooves meet √3 / 2 mm down.
         let meet = 3.0_f64.sqrt() / 2.0;
         let lowest = pts.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
@@ -1246,7 +1623,7 @@ mod image_tests {
         assert_eq!(ys.len(), 20);
         // White throughout: nothing to carve, said.
         let white = Gray { w: 4, h: 4, px: vec![u16::MAX; 16] };
-        assert!(compute(&kind, "P", &Geometry::Image { gray: &white, setup: &setup }).is_err());
+        assert!(compute(&kind, "P", &Geometry::Image { gray: &white, setup: &setup, shape: &[] }).is_err());
     }
 
     /// The numbers are checked before the picture is read, with the operations' messages; a
@@ -1287,11 +1664,124 @@ mod image_tests {
             max: [1.0; 3],
             samples: vec![],
             setup: Setup::default(),
+            shape: Vec::new(),
         };
         assert!(compute(&imaged, "F", &Geometry::Model(&samples)).unwrap_err().0.contains("canvas's picture"));
         let gray = half_black();
         let setup = Setup::default();
         let bodied = Kind::Finishing3d(FinishParams::default());
-        assert!(compute(&bodied, "F", &Geometry::Image { gray: &gray, setup: &setup }).unwrap_err().0.contains("cuts a body"));
+        assert!(compute(&bodied, "F", &Geometry::Image { gray: &gray, setup: &setup, shape: &[] }).unwrap_err().0.contains("cuts a body"));
+    }
+
+    fn plate() -> Vec<Region> {
+        vec![rectangle(0.0, 0.0, 60.0, 40.0)]
+    }
+
+    fn deepest(ops: &[Op]) -> f64 {
+        ops.iter().map(|o| o.toolpath.deepest()).fold(0.0, f64::max)
+    }
+
+    /// Every 2D kind starts as far down as it is told, and goes as much deeper at its bottom.
+    #[test]
+    fn a_start_depth_lowers_the_whole_cut() {
+        let regions = plate();
+        let circles = [(Vec2::new(10.0, 10.0), 5.0)];
+        let lines = [Path { points: vec![Vec2::new(0.0, 0.0), Vec2::new(30.0, 5.0)], closed: false }];
+        let v = Tool { kind: ToolKind::VBit, angle_deg: 60.0, ..Tool::default() };
+        let outlines = Geometry::Outlines { regions: &regions, lines: &[], starts: &[], tabs: &[] };
+        let areas = Geometry::Regions(&regions);
+        let holes = Geometry::Circles(&circles);
+        let drawn = Geometry::Lines { paths: &lines, regions: &[] };
+        let d = 1.5;
+        let pairs: Vec<(Kind, Kind, &Geometry)> = vec![
+            (Kind::Profile(ProfileParams::default()), Kind::Profile(ProfileParams { start_depth: d, ..ProfileParams::default() }), &outlines),
+            (Kind::Pocket(PocketParams::default()), Kind::Pocket(PocketParams { start_depth: d, ..PocketParams::default() }), &areas),
+            (Kind::Drill(DrillParams::default()), Kind::Drill(DrillParams { start_depth: d, ..DrillParams::default() }), &holes),
+            (
+                Kind::Chamfer(ChamferParams { tool: v.clone(), ..ChamferParams::default() }),
+                Kind::Chamfer(ChamferParams { tool: v.clone(), start_depth: d, ..ChamferParams::default() }),
+                &areas,
+            ),
+            (Kind::Fluting(FluteParams::default()), Kind::Fluting(FluteParams { start_depth: d, ..FluteParams::default() }), &drawn),
+            (
+                Kind::Vcarve { params: VCarveParams::default(), v_tool: v.clone(), clear_tool: None },
+                Kind::Vcarve { params: VCarveParams { start_depth: d, ..VCarveParams::default() }, v_tool: v.clone(), clear_tool: None },
+                &outlines,
+            ),
+        ];
+        for (at_top, lower, geometry) in pairs {
+            let was = deepest(&compute(&at_top, "T", geometry).unwrap());
+            let now = deepest(&compute(&lower, "T", geometry).unwrap());
+            assert!((now - was - d).abs() < 1e-9, "{}: {was} to {now}", at_top.label());
+        }
+        for bad in [-1.0, f64::NAN, f64::INFINITY] {
+            assert!(check(&Kind::Pocket(PocketParams { start_depth: bad, ..PocketParams::default() })).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn each_tool_s_cut_is_its_own_operation() {
+        let mut region = plate();
+        // A 4 mm channel off the plate, which only the smaller tools enter.
+        region[0].outer = [[0.0, 0.0], [60.0, 0.0], [60.0, 18.0], [80.0, 18.0], [80.0, 22.0], [60.0, 22.0], [60.0, 40.0], [0.0, 40.0]]
+            .iter()
+            .map(|&[x, y]| Vec2::new(x, y))
+            .collect();
+        let tool = |d: f64| Tool { diameter: d, pass_depth: 2.0, ..Tool::default() };
+        let p = PocketParams { tool: tool(8.0), more_tools: vec![tool(3.0)], ..PocketParams::default() };
+        let ops = compute(&Kind::Pocket(p.clone()), "Tray", &Geometry::Regions(&region)).unwrap();
+        let names: Vec<(&str, f64)> = ops.iter().map(|o| (o.name.as_str(), o.tool.diameter)).collect();
+        assert_eq!(names, [("Tray (clearing)", 8.0), ("Tray", 3.0)]);
+        // A tool with nothing left to do makes no operation, and the toolpath says so.
+        let ops = compute(&Kind::Pocket(PocketParams { more_tools: vec![tool(8.0)], ..p.clone() }), "Tray", &Geometry::Regions(&plate())).unwrap();
+        assert_eq!(ops.len(), 1);
+        assert_eq!(ops[0].name, "Tray");
+        assert!(!ops[0].toolpath.warnings.is_empty());
+        // A V-carve with two clearing tools: both, then the V-bit.
+        let v = Tool { kind: ToolKind::VBit, angle_deg: 60.0, diameter: 12.0, ..Tool::default() };
+        let params = VCarveParams { max_depth: 1.0, more_clear_tools: vec![tool(2.0)], ..VCarveParams::default() };
+        let kind = Kind::Vcarve { params: params.clone(), v_tool: v.clone(), clear_tool: Some(tool(8.0)) };
+        let ops = compute(&kind, "Sign", &Geometry::Regions(&region)).unwrap();
+        let names: Vec<&str> = ops.iter().map(|o| o.name.as_str()).collect();
+        assert_eq!(names, ["Sign (clearing 1)", "Sign (clearing 2)", "Sign"]);
+        assert!(check(&Kind::Vcarve { params, v_tool: v, clear_tool: None }).is_err(), "a second clearing tool with no first");
+        assert!(check(&Kind::Pocket(PocketParams { more_tools: vec![tool(1.0); MAX_MORE_TOOLS + 1], ..p })).is_err());
+    }
+
+    /// The tool's centre stays where the boundary lets it, for each boundary.
+    #[test]
+    fn a_boundary_keeps_the_tool_where_it_says() {
+        let job = crate::JobSetup { width: 100.0, height: 80.0, x: -20.0, y: -10.0, fit_to_part: Some(false), ..Default::default() };
+        let setup = Setup { job: Some(job), ..Default::default() };
+        let reach = |kind: &Kind, shape: &[Region]| {
+            let mut m = super::relief_tests::dome(kind, &setup);
+            m.shape = shape.to_vec();
+            let ops = compute(kind, "F", &Geometry::Model(&m)).unwrap_or_else(|e| panic!("{kind:?}: {e}"));
+            let all = ops.iter().flat_map(|o| o.toolpath.passes.iter().flat_map(|p| p.points()));
+            all.fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, q| [b[0].min(q.x), b[1].min(q.y), b[2].max(q.x), b[3].max(q.y)])
+        };
+        let near = |a: [f64; 4], b: [f64; 4], tol: f64| a.iter().zip(b).all(|(a, b)| (a - b).abs() < tol);
+        let shape = [rectangle(10.0, 12.0, 30.0, 28.0)];
+        let tool = Tool { diameter: 4.0, pass_depth: 1.0, stepover: 0.4, ..Tool::default() };
+        for (boundary, offset, want) in [
+            (Boundary::Material, 0.0, [-20.0, -10.0, 80.0, 70.0]),
+            (Boundary::Shape, 0.0, [10.0, 12.0, 30.0, 28.0]),
+            (Boundary::Shape, 1.5, [8.5, 10.5, 31.5, 29.5]),
+            (Boundary::Shape, -2.0, [12.0, 14.0, 28.0, 26.0]),
+            (Boundary::Model, 0.0, [0.0, 0.0, 40.0, 40.0]),
+        ] {
+            let finish = Kind::Finishing3d(FinishParams { tool: tool.clone(), boundary, boundary_offset: offset, ..FinishParams::default() });
+            let got = reach(&finish, &shape);
+            assert!(near(got, want, 0.8), "finishing {boundary:?} {offset}: {got:?}");
+            // Over the smallest area the dome lies too near the top for a 1 mm step.
+            let fine = Tool { pass_depth: if offset < 0.0 { 0.3 } else { 1.0 }, ..tool.clone() };
+            let rough = Kind::Roughing3d(RoughParams { tool: fine, boundary, boundary_offset: offset, ..RoughParams::default() });
+            let got = reach(&rough, &shape);
+            let inside = got[0] > want[0] - 0.8 && got[1] > want[1] - 0.8 && got[2] < want[2] + 0.8 && got[3] < want[3] + 0.8;
+            assert!(inside, "roughing {boundary:?} {offset}: {got:?}");
+        }
+        let finish = Kind::Finishing3d(FinishParams { tool, boundary: Boundary::Shape, ..FinishParams::default() });
+        let m = super::relief_tests::dome(&finish, &setup);
+        assert!(compute(&finish, "F", &Geometry::Model(&m)).unwrap_err().0.contains("none is picked"));
     }
 }

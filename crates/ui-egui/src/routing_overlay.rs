@@ -281,6 +281,7 @@ pub(crate) fn draw(app: &SolveApp, painter: &Painter, proj: &Proj) {
         _ => None,
     };
     let preview = app.preview.routing.as_ref();
+    crate::routing_places::draw(app, painter, proj);
     if drawn.is_empty() && preview.is_none() {
         return;
     }

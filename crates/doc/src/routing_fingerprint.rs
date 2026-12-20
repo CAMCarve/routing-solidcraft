@@ -24,7 +24,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use solidcraft_feature_routing::setup::Side;
-use solidcraft_feature_routing::{Direction, Fingerprint, JobSetup, Kind, Setup, SourceRef, ToolpathDef};
+use solidcraft_feature_routing::{Boundary, Fingerprint, JobSetup, Setup, SourceRef, ToolpathDef};
 
 use crate::canvas::{Canvas, canvas_object_id};
 use crate::routing_follow::{SourceStatus, source_statuses};
@@ -74,21 +74,16 @@ pub fn fingerprint(state: &ModelState, canvases: &[Canvas], setup: &Setup, toolp
     for source in &toolpath.sources {
         sources.push(source_input(state, canvases, source, &mut seen)?);
     }
-    let mut kind = serde_json::to_value(&toolpath.kind).map_err(|e| format!("a toolpath's parameters did not serialize: {e}"))?;
-    // Pockets were always cut climb before they had the choice: a climb one adds nothing, so a
-    // pocket fingerprinted then is still up to date.
-    if let Kind::Pocket(p) = &toolpath.kind
-        && p.direction == Direction::Climb
-        && let Some(fields) = kind.as_object_mut()
-    {
-        fields.remove("direction");
-    }
+    // A setting that came later, left as the cut always was, adds nothing: a toolpath fingerprinted
+    // before it is still up to date.
+    let kind = toolpath.kind.inputs().map_err(|e| format!("a toolpath's parameters did not serialize: {e}"))?;
     // The material's box moves a toolpath only when it is turned over about the material's middle
-    // (side 2). The part's own box grows with every other toolpath, and those on side 1 stay up to
-    // date; how the box came about is no input. A design from before reads the same.
+    // (side 2), or when it is cut over the whole material. The part's own box grows with every
+    // other toolpath, and the rest of side 1 stays up to date; how the box came about is no input.
+    // A design from before reads the same.
     let mut job = setup.job;
     if let Some(j) = job.as_mut() {
-        if j.fitted() && j.turn_for(toolpath.side).is_none() {
+        if j.fitted() && j.turn_for(toolpath.side).is_none() && toolpath.kind.boundary() != Some(Boundary::Material) {
             let new = JobSetup::default();
             (j.width, j.height, j.x, j.y) = (new.width, new.height, new.x, new.y);
         }
@@ -110,6 +105,17 @@ pub fn fingerprint(state: &ModelState, canvases: &[Canvas], setup: &Setup, toolp
     // toolpath fingerprinted before sides existed is still up to date.
     if toolpath.side == Side::Two {
         value["side"] = json!(2);
+    }
+    // A place picked on a curve moves with it: the sketch it is on is an input too, when no source
+    // brings it already. One that is gone reads as none, which the cut says.
+    let mut places: Vec<Value> = Vec::new();
+    for point in toolpath.kind.places() {
+        if !seen.contains_key(&point.sketch) {
+            places.push(sketch_input(state, point.sketch, &mut seen).unwrap_or(Value::Null));
+        }
+    }
+    if !places.is_empty() {
+        value["places"] = json!(places);
     }
     let text = settled(&value, &FLAGS).to_string();
     let digest = Sha256::digest(text.as_bytes());

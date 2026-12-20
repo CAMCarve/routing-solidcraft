@@ -51,9 +51,11 @@ use cad_values::{Vec2, Vec3};
 use super::curve::simplify;
 use super::depth::pass_depths;
 use super::offset::{concentric_loops, inset, ToolError, ToolSpec};
+use super::order::{region_order, CutOrder};
 use super::profile::{orient, Direction};
-use super::ramp::{ramp_closed, ramp_open};
+use super::ramp::{ramp_angle, ramp_closed, ramp_open};
 use super::region::{seg_dist, signed_area, Region};
+use super::rest::{left_over, Cleared};
 use super::{Pass, Toolpath};
 
 /// How a pocket's floor is cleared.
@@ -63,6 +65,18 @@ pub enum PocketStyle {
     Offset,
     /// Back-and-forth lines at `raster_angle_deg`, then a pass around the edge.
     Raster,
+}
+
+/// When a raster clearing goes round the edge, to clean off what its lines leave there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EdgePass {
+    /// Before the lines.
+    First,
+    /// After them.
+    #[default]
+    Last,
+    /// Not at all: the lines' ends stay on the wall.
+    None,
 }
 
 /// Why [`pocket`] refused its parameters, or found nothing to cut. Each variant's message is
@@ -83,6 +97,8 @@ pub enum PocketError {
     AllowanceNotFinite,
     /// The offset's flattening step is not positive and finite.
     StepNotPositive,
+    /// The ramp's distance is negative or not finite.
+    RampDistanceInvalid,
     /// The tool does not fit in any of the selected areas.
     ToolTooLarge,
     /// The tool failed [`ToolSpec::validate`]; the message is the tool's own, already prefixed
@@ -106,6 +122,9 @@ impl std::fmt::Display for PocketError {
             PocketError::AllowanceNotFinite => f.write_str("pocket: the allowance must be finite"),
             PocketError::StepNotPositive => {
                 f.write_str("pocket: the step must be positive and finite")
+            }
+            PocketError::RampDistanceInvalid => {
+                f.write_str("pocket: the ramp distance can't be negative")
             }
             PocketError::ToolTooLarge => {
                 f.write_str("pocket: the tool is too large for every selected area")
@@ -142,6 +161,12 @@ pub struct PocketSpec {
     pub final_pass: f64,
     /// The offset's flattening step, mm.
     pub step: f64,
+    /// A raster's lap of the edge: after its lines, before them or left out.
+    pub edge_pass: EdgePass,
+    /// How far along the cut the tool goes down in each pass, mm (0: at `ramp_angle_deg`).
+    pub ramp_distance: f64,
+    /// The order the areas are cleared in.
+    pub order: CutOrder,
 }
 
 impl Default for PocketSpec {
@@ -157,6 +182,9 @@ impl Default for PocketSpec {
             ramp_angle_deg: 3.0,
             final_pass: 0.0,
             step: 0.15,
+            edge_pass: EdgePass::Last,
+            ramp_distance: 0.0,
+            order: CutOrder::AsSelected,
         }
     }
 }
@@ -192,6 +220,9 @@ impl PocketSpec {
         if !(self.step > 0.0 && self.step.is_finite()) {
             return Err(PocketError::StepNotPositive);
         }
+        if !(self.ramp_distance >= 0.0 && self.ramp_distance.is_finite()) {
+            return Err(PocketError::RampDistanceInvalid);
+        }
         Ok(())
     }
 }
@@ -201,89 +232,186 @@ impl PocketSpec {
 /// when a final pass was asked for. The result is the passes' points; a pocket never warns
 /// (upstream's `Operation.warnings` was empty for it).
 pub fn pocket(regions: &[Region], p: &PocketSpec) -> Result<Toolpath, PocketError> {
+    let mut all = pocket_tools(regions, &[], p)?;
+    Ok(all.swap_remove(0))
+}
+
+/// [`pocket`] with more tools after its first, in the order they run: each clears what those
+/// before it could not reach, and the last that does goes round the walls when a final pass was
+/// asked for. One result for each tool, the first first; a tool with nothing left to cut has no
+/// passes and says so.
+pub fn pocket_tools(
+    regions: &[Region],
+    more: &[ToolSpec],
+    p: &PocketSpec,
+) -> Result<Vec<Toolpath>, PocketError> {
     p.validate()?;
-    let r = p.tool.radius();
-    // With a final pass the clearing stops that much short of the walls.
-    let clear = p.allowance + p.final_pass;
-    let spacing = p.tool.stepover_width;
-    let depths = pass_depths(p.depth, p.tool.pass_depth);
-    // Each pocket is cleared to full depth before the next; within one, depth by depth.
-    let mut passes: Vec<Pass> = Vec::new();
-    for region in regions {
-        let edge = inset(&region.outer, &region.holes, r + clear, p.step);
-        if edge.is_empty() {
-            continue; // the tool does not fit
+    for t in more {
+        PocketSpec {
+            tool: t.clone(),
+            ..p.clone()
         }
-        // What one depth cuts, in order: loops (innermost first, out to the edge) or raster runs
-        // then a lap of the edge to clean the scallops off. The material is on the right for a climb
-        // cut and on the left for a conventional one.
-        let mut pieces: Vec<Piece> = Vec::new();
-        let lap = |ring: Ring<Vec2>| {
-            let island = signed_area(&ring) < 0.0;
-            Piece::Closed(orient(ring.to_vec(), island, p.direction))
-        };
-        match p.style {
-            PocketStyle::Offset => {
-                pieces.extend(
-                    concentric_loops(&region.outer, &region.holes, clear, r, spacing, p.step)
-                        .into_iter()
-                        .map(lap),
-                );
-            }
-            PocketStyle::Raster => {
-                pieces.extend(
-                    raster_paths(&edge, p.raster_angle_deg, spacing)
-                        .into_iter()
-                        .map(Piece::Open),
-                );
-                pieces.extend(edge.iter().cloned().map(lap));
-            }
-        }
-        let mut prev = 0.0;
-        for &depth in &depths {
-            // A piece whose ramp refuses (an angle too shallow for the point cap) is an error:
-            // skipping it would cut the next depths and the final pass beside a slot that was
-            // never ramped.
-            let cut = stay_down(
-                &pieces,
-                -depth,
-                -prev,
-                p.ramp_angle_deg,
-                &edge,
-                1.5 * spacing,
-            )
-            .ok_or(PocketError::RampTooShallow)?;
-            passes.extend(cut);
-            prev = depth;
-        }
-        if p.final_pass > 0.0 {
-            // Each wall once at full depth, in the cleared pocket beside it, starting where the
-            // clearing ended: the tool goes straight there when it can, else down the cleared
-            // part beside the wall.
-            let walls = inset(&region.outer, &region.holes, r + p.allowance, p.step);
-            let from = passes
-                .last()
-                .and_then(|ps| ps.moves.last())
-                .map(|m| Vec2::new(m.to.x, m.to.y));
-            let mut laps: Vec<Piece> = walls.iter().cloned().map(lap).collect();
-            if let (Some(from), Some(Piece::Closed(first))) = (from, laps.first_mut()) {
-                *first = start_nearest(first, from);
-            }
-            // The laps' ramps are plunges (angle 0), which cannot refuse; the error is for
-            // uniformity.
-            let cut = stay_down(&laps, -p.depth, -p.depth, 0.0, &walls, 1.5 * spacing)
-                .ok_or(PocketError::RampTooShallow)?;
-            passes.extend(cut);
-        }
+        .validate()?;
     }
-    if passes.is_empty() {
+    let order = match p.order {
+        CutOrder::AsSelected => (0..regions.len()).collect(),
+        other => region_order(regions, other),
+    };
+    let tools: Vec<&ToolSpec> = std::iter::once(&p.tool).chain(more).collect();
+    // A tool as wide as one before it reaches nothing that one did not.
+    let reaches: Vec<bool> = tools
+        .iter()
+        .enumerate()
+        .map(|(k, t)| tools.iter().take(k).all(|b| t.diameter < b.diameter - 1e-6))
+        .collect();
+    let mut out: Vec<Toolpath> = Vec::new();
+    for (k, t) in tools.iter().enumerate() {
+        if !reaches.get(k).copied().unwrap_or(false) {
+            out.push(Toolpath {
+                warnings: vec![format!(
+                    "the {} mm tool is not smaller than one that runs before it, so it has nothing to cut",
+                    t.diameter
+                )],
+                ..Toolpath::default()
+            });
+            continue;
+        }
+        let before: Vec<&ToolSpec> = tools
+            .iter()
+            .zip(&reaches)
+            .take(k)
+            .filter(|(_, r)| **r)
+            .map(|(t, _)| *t)
+            .collect();
+        let last = !reaches.iter().skip(k + 1).any(|r| *r);
+        let mut passes = Vec::new();
+        for region in order.iter().filter_map(|&i| regions.get(i)) {
+            clear_region(region, t, &before, last, p, &mut passes)?;
+        }
+        let warnings = if passes.is_empty() && !before.is_empty() {
+            vec![format!(
+                "the {} mm tool has nothing to cut: the tools before it reach everywhere it does",
+                t.diameter
+            )]
+        } else {
+            Vec::new()
+        };
+        out.push(Toolpath {
+            passes,
+            dwell_s: 0.0,
+            warnings,
+        });
+    }
+    if out.iter().all(|t| t.passes.is_empty()) {
         return Err(PocketError::ToolTooLarge);
     }
-    Ok(Toolpath {
-        passes,
-        dwell_s: 0.0,
-        warnings: Vec::new(),
-    })
+    Ok(out)
+}
+
+/// Clears one region with `tool` after the tools `before` it, going round the walls with
+/// `last`, and adds the passes.
+fn clear_region(
+    region: &Region,
+    tool: &ToolSpec,
+    before: &[&ToolSpec],
+    last: bool,
+    p: &PocketSpec,
+    passes: &mut Vec<Pass>,
+) -> Result<(), PocketError> {
+    let r = tool.radius();
+    // With a final pass the clearing stops that much short of the walls.
+    let clear = p.allowance + p.final_pass;
+    let spacing = tool.stepover_width;
+    let edge = inset(&region.outer, &region.holes, r + clear, p.step);
+    if edge.is_empty() {
+        return Ok(()); // the tool does not fit
+    }
+    // What one depth cuts, in order: loops (innermost first, out to the edge) or raster runs
+    // with a lap of the edge to clean the scallops off. The material is on the right for a climb
+    // cut and on the left for a conventional one.
+    let mut pieces: Vec<Piece> = Vec::new();
+    let lap = |ring: Ring<Vec2>| {
+        let island = signed_area(&ring) < 0.0;
+        Piece::Closed(orient(ring.to_vec(), island, p.direction))
+    };
+    match p.style {
+        PocketStyle::Offset => {
+            pieces.extend(
+                concentric_loops(&region.outer, &region.holes, clear, r, spacing, p.step)
+                    .into_iter()
+                    .map(lap),
+            );
+        }
+        PocketStyle::Raster => {
+            let round = || edge.iter().cloned().map(lap);
+            if p.edge_pass == EdgePass::First {
+                pieces.extend(round());
+            }
+            pieces.extend(
+                raster_paths(&edge, p.raster_angle_deg, spacing)
+                    .into_iter()
+                    .map(Piece::Open),
+            );
+            if p.edge_pass == EdgePass::Last {
+                pieces.extend(round());
+            }
+        }
+    }
+    if !before.is_empty() {
+        let outlines: Vec<Ring<Vec2>> = region.loops().cloned().collect();
+        let cleared: Vec<Cleared> = before
+            .iter()
+            .filter_map(|b| {
+                let way = inset(&region.outer, &region.holes, b.radius() + clear, p.step);
+                if way.is_empty() {
+                    return None;
+                }
+                if p.style == PocketStyle::Raster && p.edge_pass == EdgePass::None {
+                    let lines = raster_paths(&way, p.raster_angle_deg, b.stepover_width);
+                    return Some(Cleared::by_lines(&lines, b.radius(), r));
+                }
+                Some(Cleared::by(&outlines, &way, b.radius(), clear, r))
+            })
+            .collect();
+        pieces = left_over(pieces, &cleared);
+    }
+    let mut prev = 0.0;
+    for depth in pass_depths(p.depth, tool.pass_depth) {
+        // A piece whose ramp refuses (an angle too shallow for the point cap) is an error:
+        // skipping it would cut the next depths and the final pass beside a slot that was
+        // never ramped.
+        let cut = stay_down(
+            &pieces,
+            -depth,
+            -prev,
+            ramp_angle(depth - prev, p.ramp_angle_deg, p.ramp_distance),
+            &edge,
+            1.5 * spacing,
+        )
+        .ok_or(PocketError::RampTooShallow)?;
+        passes.extend(cut);
+        prev = depth;
+    }
+    if p.final_pass > 0.0 && last {
+        // Each wall once at full depth, in the cleared pocket beside it, starting where the
+        // clearing ended: the tool goes straight there when it can, else down the cleared
+        // part beside the wall.
+        let walls = inset(&region.outer, &region.holes, r + p.allowance, p.step);
+        let from = passes
+            .last()
+            .and_then(|ps| ps.moves.last())
+            .map(|m| Vec2::new(m.to.x, m.to.y));
+        let mut laps: Vec<Piece> = walls.iter().cloned().map(lap).collect();
+        if let (Some(from), Some(Piece::Closed(first))) = (from, laps.first_mut()) {
+            *first = start_nearest(first, from);
+        }
+        // The laps' ramps are plunges (angle 0), which cannot refuse; the error is for
+        // uniformity.
+        let cut = stay_down(&laps, -p.depth, -p.depth, 0.0, &walls, 1.5 * spacing)
+            .ok_or(PocketError::RampTooShallow)?;
+        passes.extend(cut);
+    }
+    Ok(())
 }
 
 /// One piece of a pocket's cut at one depth: an open run or a closed loop.
@@ -372,12 +500,9 @@ pub fn raster_paths(loops: &[Ring<Vec2>], angle_deg: f64, spacing: f64) -> Vec<V
     // Greedy zig-zag: start a path at the first unused segment of the lowest row; extend to an
     // overlapping segment on the next row if the link is inside.
     let mut used: Vec<Vec<bool>> = rows.iter().map(|r| vec![false; r.len()]).collect();
-    let inside = |a: Vec2, b: Vec2| {
-        (1..8).all(|k| {
-            let t = f64::from(k) / 8.0;
-            region_loops_contain(&rl, Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t))
-        })
-    };
+    // Looked at all along, not at a few places as upstream did: a long link passes an island's
+    // corner between two of them.
+    let inside = |a: Vec2, b: Vec2| link_stays_in(&rl, a, b);
     let mut paths = Vec::new();
     for r0 in 0..rows.len() {
         for s0 in 0..rows.get(r0).map_or(0, Vec::len) {
@@ -549,9 +674,9 @@ mod tests {
     use cad_values::{Vec2, Vec3};
 
     use super::{
-        link_stays_in, pocket, raster_paths, region_loops_contain, simplify, start_nearest,
-        stay_down, Direction, Pass, Piece, PocketError, PocketSpec, PocketStyle, ToolSpec,
-        Toolpath,
+        link_stays_in, pocket, pocket_tools, raster_paths, region_loops_contain, simplify,
+        start_nearest, stay_down, CutOrder, Direction, EdgePass, Pass, Piece, PocketError,
+        PocketSpec, PocketStyle, ToolSpec, Toolpath,
     };
     use crate::region::{distance_to_loops, Region};
 
@@ -1644,5 +1769,134 @@ mod tests {
             }
             assert_eq!(i, pts.len(), "every point is bracketed by a kept chord");
         }
+    }
+
+    /// A wide area with an island, a 4 mm channel off it, and a separate small area.
+    fn channelled() -> Vec<Region> {
+        vec![
+            Region {
+                outer: ring(&[
+                    [0.0, 0.0],
+                    [50.0, 0.0],
+                    [50.0, 13.0],
+                    [75.0, 13.0],
+                    [75.0, 17.0],
+                    [50.0, 17.0],
+                    [50.0, 30.0],
+                    [0.0, 30.0],
+                ]),
+                holes: vec![rect(18.0, 12.0, 28.0, 19.0)],
+            },
+            Region {
+                outer: rect(80.0, 5.0, 92.0, 12.0),
+                holes: vec![],
+            },
+        ]
+    }
+
+    #[test]
+    fn several_tools_clear_a_pocket_between_them_and_never_its_walls() {
+        let regions = channelled();
+        let more = [end_mill(3.0), end_mill(1.5)];
+        let radii = [4.0, 1.5, 0.75];
+        for style in [PocketStyle::Offset, PocketStyle::Raster] {
+            for edge_pass in [EdgePass::First, EdgePass::Last, EdgePass::None] {
+                for direction in [Direction::Climb, Direction::Conventional] {
+                    for (ramp_distance, order, final_pass) in [
+                        (0.0, CutOrder::AsSelected, 0.0),
+                        (12.0, CutOrder::Optimized, 0.0),
+                        (0.0, CutOrder::Grid, 0.3),
+                    ] {
+                        let p = PocketSpec {
+                            tool: end_mill(8.0),
+                            depth: 3.0,
+                            style,
+                            edge_pass,
+                            direction,
+                            raster_angle_deg: 30.0,
+                            ramp_distance,
+                            order,
+                            final_pass,
+                            ..PocketSpec::default()
+                        };
+                        let what = format!("{style:?} {edge_pass:?} {direction:?} {ramp_distance} {order:?} {final_pass}");
+                        let ops = pocket_tools(&regions, &more, &p).unwrap();
+                        assert_eq!(ops.len(), 3);
+                        for (op, r) in ops.iter().zip(radii) {
+                            for w in op.passes.iter().flat_map(|q| q.moves.windows(2)) {
+                                let (a, b) = (w[0].to, w[1].to);
+                                let n = (det::hypot(b.x - a.x, b.y - a.y) / 0.25).ceil().max(1.0)
+                                    as usize;
+                                for k in 0..=n {
+                                    let q = a + (b - a) * (k as f64 / n as f64);
+                                    if q.z >= 0.0 {
+                                        continue;
+                                    }
+                                    let at = v2(q.x, q.y);
+                                    let ok = regions
+                                        .iter()
+                                        .any(|g| g.contains(at) && g.edge_distance(at) > r - 0.03);
+                                    assert!(ok && q.z >= -3.0 - 1e-9, "{what}: tool {r} at {q:?}");
+                                }
+                            }
+                        }
+                        // Every place the last tool fits is cleared by one of them. A raster with no
+                        // lap of the edge leaves its lines' scallops there.
+                        let short = if style == PocketStyle::Raster && edge_pass == EdgePass::None {
+                            0.25
+                        } else {
+                            0.05
+                        };
+                        for i in 0..190 {
+                            for j in 0..62 {
+                                let q = v2(f64::from(i) * 0.49 + 0.1, f64::from(j) * 0.49 + 0.1);
+                                if !regions
+                                    .iter()
+                                    .any(|g| g.contains(q) && g.edge_distance(q) > 0.75 + short)
+                                {
+                                    continue;
+                                }
+                                let ok = ops
+                                    .iter()
+                                    .zip(radii)
+                                    .any(|(op, r)| covered(op, q, r + 0.02, -3.0));
+                                assert!(ok, "{what}: {q:?} is left");
+                            }
+                        }
+                        // The small ones go only where the big one could not.
+                        let length = |op: &Toolpath| op.cut_length();
+                        let alone = pocket(
+                            &regions,
+                            &PocketSpec {
+                                tool: end_mill(1.5),
+                                ..p.clone()
+                            },
+                        )
+                        .unwrap();
+                        assert!(
+                            length(&ops[2]) < 0.6 * length(&alone),
+                            "{what}: {} of {}",
+                            length(&ops[2]),
+                            length(&alone)
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_tool_with_nothing_left_to_clear_has_no_passes_and_says_so() {
+        let p = PocketSpec {
+            tool: end_mill(3.0),
+            ..PocketSpec::default()
+        };
+        let ops = pocket_tools(&rect_region(), &[end_mill(6.0)], &p).unwrap();
+        assert!(!ops[0].passes.is_empty());
+        assert!(
+            ops[1].passes.is_empty() && !ops[1].warnings.is_empty(),
+            "{:?}",
+            ops[1].warnings
+        );
     }
 }

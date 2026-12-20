@@ -1,0 +1,17 @@
+profile: allowance depth direction final_pass ramp_angle_deg side step tab_avoid_corners tab_length tab_shape tab_spacing tab_thickness tabs tool type
+pocket: allowance depth final_pass ramp_angle_deg raster_angle_deg step style tool type
+drill: depth dwell_s full_retract max_diameter min_diameter peck tool type
+chamfer: direction side step tool type width
+quick_engrave: depth fill fill_stepover raster_angle_deg step tool type
+fluting: depth ramp ramp_length smooth step tool type
+prism: direction height step tool type
+thread_mill: internal length major_diameter max_diameter min_diameter pitch radial_passes right_hand thread_depth tool type
+vcarve: clear_tool params type v_tool
+  params: bit_angle_deg feed flat_tool_diameter floor_ridge max_depth plunge_feed ramp_angle_deg rpm safe_z simplify_tol spur_len step stepdown stepover
+inlay: clear_tool inlay params part type v_tool
+  params: bit_angle_deg feed flat_tool_diameter floor_ridge max_depth plunge_feed ramp_angle_deg rpm safe_z simplify_tol spur_len step stepdown stepover
+  inlay: male_depth margin pocket_depth start_depth
+roughing3d: allowance detail image ramp_angle_deg resolution scale tool top_offset type z_scale
+finishing3d: allowance detail direction image resolution scale tolerance tool top_offset type z_scale
+photo_vcarve: direction invert lift_length line_spacing max_depth min_depth tool type width x y
+laser_profile: allowance bridge_avoid_corners bridge_length bridge_spacing bridges order side step tool type

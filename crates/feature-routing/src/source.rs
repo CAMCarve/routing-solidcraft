@@ -84,6 +84,35 @@ pub enum SourceRef {
     Canvas { canvas: CanvasId },
 }
 
+/// A place on a sketch's curve: where a cut starts or a tab stands. It is the curve's, not the
+/// plane's, so it stays on its stretch when the sketch changes, and a curve that is deleted takes
+/// it along: it is then said to be gone, never moved onto another.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CurvePoint {
+    /// The sketch feature's id.
+    pub sketch: u64,
+    /// The curve's id in it.
+    pub curve: String,
+    /// How far along the curve, as a share of its length: 0 its start, 1 its end.
+    pub at: f64,
+}
+
+/// The most places a toolpath may keep in one list.
+pub const MAX_POINTS: usize = 2_000;
+
+impl CurvePoint {
+    /// A list of places within the bounds a loaded file must stay inside.
+    pub fn check_all(points: &[CurvePoint]) -> Result<(), RoutingError> {
+        if points.len() > MAX_POINTS {
+            return err(format!("a toolpath keeps {} places; the most is {MAX_POINTS}", points.len()));
+        }
+        match points.iter().find(|p| !(0.0..=1.0).contains(&p.at)) {
+            Some(p) => err(format!("a place on curve `{}` is at {}: it is a share of the curve's length, from 0 to 1", p.curve, p.at)),
+            None => Ok(()),
+        }
+    }
+}
+
 impl SourceRef {
     /// Whether this reference is within the bounds a loaded file must stay inside: the pick lists
     /// are bounded as the design's other lists are, so a hostile file cannot make the resolver

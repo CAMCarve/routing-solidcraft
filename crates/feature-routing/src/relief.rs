@@ -20,6 +20,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::image::ImageRelief;
+use crate::ops::{Direction, EdgePass};
 use crate::tool::Tool;
 
 /// Where to sample the model: its scale, how far down it sits, and how finely.
@@ -57,6 +58,58 @@ pub enum RasterDir {
     Y,
     /// Along X, then again along Y.
     Xy,
+    /// At `raster_angle_deg` from X.
+    Angle,
+}
+
+/// Where a 3D toolpath's tool may go: its centre stays within this, or `boundary_offset` past it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Boundary {
+    /// The model's box, with room for the tool to come down beside it.
+    #[default]
+    Around,
+    /// The model's own outline seen from above.
+    Model,
+    /// The whole material.
+    Material,
+    /// The closed shapes picked beside the body.
+    Shape,
+}
+
+/// How 3D finishing covers the surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FinishPattern {
+    /// Lines side by side.
+    #[default]
+    Raster,
+    /// Loops following the boundary, from the middle out.
+    Offset,
+}
+
+/// How 3D roughing clears.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoughPattern {
+    /// Level by level, in loops following each area's edge.
+    #[default]
+    Offset,
+    /// Level by level, in lines side by side with a pass round the edge.
+    Raster,
+    /// In lines side by side that follow the surface down.
+    Surface,
+}
+
+/// How 3D roughing goes down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DepthOrder {
+    /// Every area at one level before the next level.
+    #[default]
+    EachLevel,
+    /// Each area down to its full depth before the next area.
+    EachArea,
 }
 
 /// 3D finishing: rasters over the compensated surface, leaving its allowance.
@@ -76,6 +129,22 @@ pub struct FinishParams {
     pub source: ReliefSource,
     /// A grayscale image as the model, instead of a body.
     pub image: Option<ImageRelief>,
+    pub boundary: Boundary,
+    /// How far past the boundary the tool's centre may go, mm (negative: how far short of it).
+    pub boundary_offset: f64,
+    pub pattern: FinishPattern,
+    /// [`RasterDir::Angle`]'s lines' angle from X, degrees.
+    pub raster_angle_deg: f64,
+    /// Which way round an offset pattern's loops the tool travels.
+    pub cut_direction: Direction,
+    /// Lift between an offset pattern's loops.
+    pub retract: bool,
+    /// The tools that run after `tool`, in order: each cuts what those before it left.
+    pub more_tools: Vec<Tool>,
+    /// The least height a later tool takes off, mm.
+    pub least_detail: f64,
+    /// How far a later tool goes on round the places it cuts, mm.
+    pub rest_offset: f64,
 }
 
 impl Default for FinishParams {
@@ -87,6 +156,15 @@ impl Default for FinishParams {
             tolerance: 0.005,
             source: ReliefSource::default(),
             image: None,
+            boundary: Boundary::Around,
+            boundary_offset: 0.0,
+            pattern: FinishPattern::Raster,
+            raster_angle_deg: 0.0,
+            cut_direction: Direction::Climb,
+            retract: false,
+            more_tools: Vec::new(),
+            least_detail: 0.05,
+            rest_offset: 0.5,
         }
     }
 }
@@ -105,6 +183,15 @@ pub struct RoughParams {
     pub source: ReliefSource,
     /// A grayscale image as the model, instead of a body.
     pub image: Option<ImageRelief>,
+    pub boundary: Boundary,
+    /// How far past the boundary the tool's centre may go, mm (negative: how far short of it).
+    pub boundary_offset: f64,
+    pub pattern: RoughPattern,
+    /// The lines' angle from X, degrees.
+    pub raster_angle_deg: f64,
+    /// When [`RoughPattern::Raster`] goes round each area's edge.
+    pub edge_pass: EdgePass,
+    pub depth_order: DepthOrder,
 }
 
 impl Default for RoughParams {
@@ -115,6 +202,12 @@ impl Default for RoughParams {
             ramp_angle_deg: 3.0,
             source: ReliefSource::default(),
             image: None,
+            boundary: Boundary::Around,
+            boundary_offset: 0.0,
+            pattern: RoughPattern::Offset,
+            raster_angle_deg: 0.0,
+            edge_pass: EdgePass::Last,
+            depth_order: DepthOrder::EachLevel,
         }
     }
 }

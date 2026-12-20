@@ -7864,6 +7864,8 @@ pub(crate) fn takes_full_height(kind: &Kind) -> bool {
 /// view, sized to its content. The right edge is its place, except while a sketch is open: the
 /// Sketch Palette keeps the right there, and the dialog takes the left so both stay on screen.
 pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
+    // Before the form is drawn, so what its buttons asked for shows in it and in the view alike.
+    crate::routing_places::answer(app);
     // The Custom Opacity card is drawn after this dialog and owns the keyboard while it is open.
     let opacity_card = crate::opacity_menu::asking(app);
     let escape_routed_here =
@@ -12543,7 +12545,7 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
         Kind::InsertAirfoil(a) => return crate::dialogs_insert_airfoil::commands(a),
         Kind::Gear(g) => return crate::dialogs_gear::commands(g),
         Kind::RoutingSetup(s) => return crate::dialogs_routing_setup::commands(s),
-        Kind::RoutingToolpath(s) => return crate::dialogs_routing_2d::commands(app, s, sels(d, 0)),
+        Kind::RoutingToolpath(s) => return crate::dialogs_routing_2d::commands(app, s, &d.inputs),
         Kind::RoutingToolEdit(s) => return crate::dialogs_routing_tool::commands(s),
         Kind::RoutingToolLibrary(s) => return crate::dialogs_routing_tool::commands_lib(s),
         Kind::RoutingMaterial(s) => return crate::dialogs_routing_material::commands(s),

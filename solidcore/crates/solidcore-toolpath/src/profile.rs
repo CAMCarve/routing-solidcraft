@@ -29,16 +29,24 @@
 //! final pass cutting full depth beside a slot that was never cut. The rest — the validation
 //! order, the tab fit counts, the final-pass geometry, the warning strings — is upstream's.
 
+use cad_geom::ring::Ring;
+use cad_geom::vec_geom::Vec2Geom;
 use cad_values::{Vec2, Vec3};
 
+use super::chamfer::{VBitError, VBitSpec};
+use super::corners::{climbs, right_of, sharp_outside, with_climbs, Climb};
 use super::curve::simplify;
 use super::depth::pass_depths;
-use super::offset::{side_loops, Side, ToolError, ToolSpec};
-use super::ramp::ramp_closed;
-use super::region::{signed_area, Region};
+use super::lead::{fitted, Fitted, Keep, LeadShape, LeadSpec};
+use super::offset::{open_offset, side_loops, Side, ToolError, ToolSpec};
+use super::order::{cutting_order, cutting_order_by, CutOrder, Stop};
+use super::pocket::start_nearest;
+use super::ramp::{back_and_forth, ramp_angle, ramp_closed, spiral, RampShape};
+use super::region::{distance_to_loops, seg_dist, signed_area, Region};
 use super::tabs::{
     apply_ramped_tabs, apply_tabs, ring_length, tab_centres, tab_intervals, tab_slope, TabShape,
 };
+use super::tabs::{open_tab_centres, open_tab_intervals};
 use super::{Pass, Toolpath};
 
 /// Which way round the cut the tool travels.
@@ -90,9 +98,19 @@ pub enum ProfileError {
     AllowanceNotFinite,
     /// The offset's flattening step is not positive and finite.
     StepNotPositive,
+    /// The run onto the cut has a length, an angle or a radius that makes none.
+    LeadInvalid,
+    /// The stretch the cut goes on past its start is negative or not finite.
+    OvercutInvalid,
+    /// The ramp's distance is negative or not finite.
+    RampDistanceInvalid,
+    /// Inside corners were asked for sharp with a tool that has no point.
+    SharpInsideNeedsVBit,
     /// The tool failed [`ToolSpec::validate`]; the message is the tool's own, already prefixed
     /// with the operation's name.
     Tool(ToolError),
+    /// The V-bit failed [`VBitSpec::validate`].
+    VBit(VBitError),
 }
 
 impl std::fmt::Display for ProfileError {
@@ -121,7 +139,18 @@ impl std::fmt::Display for ProfileError {
             ProfileError::StepNotPositive => {
                 f.write_str("profile: the step must be positive and finite")
             }
+            ProfileError::LeadInvalid => f.write_str(
+                "profile: the lead needs a length above 0, and an angle above 0 and at most 90 degrees or a radius above 0",
+            ),
+            ProfileError::OvercutInvalid => f.write_str("profile: the overcut can't be negative"),
+            ProfileError::RampDistanceInvalid => {
+                f.write_str("profile: the ramp distance can't be negative")
+            }
+            ProfileError::SharpInsideNeedsVBit => {
+                f.write_str("profile: sharp inside corners need a V-bit")
+            }
             ProfileError::Tool(e) => write!(f, "{e}"),
+            ProfileError::VBit(e) => write!(f, "{e}"),
         }
     }
 }
@@ -131,6 +160,8 @@ impl std::error::Error for ProfileError {}
 /// The profile operation's parameters: upstream's `ProfileParams` with the tool's own type for
 /// the [`ToolSpec`] the maths reads (the feature crate's tool computes those five, P2.1). The
 /// defaults are upstream's.
+// Each is a setting of its own, as the toolpath saves it.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProfileSpec {
     /// The tool the cut reads off.
@@ -163,6 +194,95 @@ pub struct ProfileSpec {
     pub final_pass: f64,
     /// The offset's flattening step, mm.
     pub step: f64,
+    /// The V-bit the cut is made with, if it is one: it cuts as wide as its cone is at the depth.
+    pub v: Option<VBitSpec>,
+    /// The order the shapes are cut in, an inner one always before the one round it. `None`: the
+    /// regions as they come, each one's outer loop before its holes (upstream's way).
+    pub order: Option<CutOrder>,
+    /// Where each outline's cut starts.
+    pub start: StartAt,
+    /// [`StartAt::Picked`]'s places, each for the cut nearest it.
+    /// `None`: what it was picked on is gone.
+    pub start_points: Vec<Option<Vec2>>,
+    /// How the tool comes onto the cut and leaves it.
+    pub lead: LeadSpec,
+    /// How far each pass goes on past where it started, mm.
+    pub overcut: f64,
+    /// The final pass goes the other way round.
+    pub final_pass_reversed: bool,
+    /// Round outside corners the tool runs past and back, so they stay sharp.
+    pub sharp_outside: bool,
+    /// The V-bit climbs into inside corners, so they come out sharp.
+    pub sharp_inside: bool,
+    /// How the tool goes down.
+    pub ramp: RampShape,
+    /// How far along the cut the tool goes down in each pass, mm (0: at `ramp_angle_deg`).
+    pub ramp_distance: f64,
+    /// Go down on the lead, not on the cut.
+    pub ramp_on_lead: bool,
+    /// Holding tabs at these places too, each on the cut nearest it. `None`: what it was placed
+    /// on is gone.
+    pub placed_tabs: Vec<Option<Vec2>>,
+    /// An open line's cut: on it, or on which side of it as it was drawn.
+    pub open_side: OpenSide,
+}
+
+/// Which side of an open line the cut is on, seen along the line from where it starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OpenSide {
+    /// Tool centre on the line.
+    #[default]
+    On,
+    /// To its left.
+    Left,
+    /// To its right.
+    Right,
+}
+
+/// Where the cut round an outline starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum StartAt {
+    /// Where the outline does.
+    #[default]
+    Outline,
+    /// Nearest to where the tool comes from.
+    Nearest,
+    /// Nearest a place on the outline's box: its corners and the middles of its sides.
+    BottomLeft,
+    /// The middle of the box's bottom.
+    Bottom,
+    /// The box's bottom right corner.
+    BottomRight,
+    /// The middle of the box's left side.
+    Left,
+    /// The middle of the box's right side.
+    Right,
+    /// The box's top left corner.
+    TopLeft,
+    /// The middle of the box's top.
+    Top,
+    /// The box's top right corner.
+    TopRight,
+    /// At the places picked, the outlines none was picked on as [`StartAt::Outline`].
+    Picked,
+}
+
+impl StartAt {
+    /// The place on the box from `lo` to `hi` this names, for those that name one.
+    pub fn on_box(self, lo: Vec2, hi: Vec2) -> Option<Vec2> {
+        let mid = Vec2::new((lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0);
+        Some(match self {
+            StartAt::Outline | StartAt::Nearest | StartAt::Picked => return None,
+            StartAt::BottomLeft => lo,
+            StartAt::Bottom => Vec2::new(mid.x, lo.y),
+            StartAt::BottomRight => Vec2::new(hi.x, lo.y),
+            StartAt::Left => Vec2::new(lo.x, mid.y),
+            StartAt::Right => Vec2::new(hi.x, mid.y),
+            StartAt::TopLeft => Vec2::new(lo.x, hi.y),
+            StartAt::Top => Vec2::new(mid.x, hi.y),
+            StartAt::TopRight => hi,
+        })
+    }
 }
 
 impl Default for ProfileSpec {
@@ -183,11 +303,33 @@ impl Default for ProfileSpec {
             tab_thickness: 1.5,
             final_pass: 0.0,
             step: 0.15,
+            v: None,
+            order: None,
+            start: StartAt::Outline,
+            start_points: Vec::new(),
+            lead: LeadSpec::default(),
+            overcut: 0.0,
+            final_pass_reversed: false,
+            sharp_outside: false,
+            sharp_inside: false,
+            ramp: RampShape::Along,
+            ramp_distance: 0.0,
+            ramp_on_lead: false,
+            placed_tabs: Vec::new(),
+            open_side: OpenSide::On,
         }
     }
 }
 
 impl ProfileSpec {
+    /// How wide the tool cuts at the surface, mm: its diameter, or a V-bit's cone at the depth.
+    pub fn cut_diameter(&self) -> f64 {
+        match &self.v {
+            Some(v) => (v.tip_diameter + 2.0 * self.depth * v.tan_half()).min(self.tool.diameter),
+            None => self.tool.diameter,
+        }
+    }
+
     /// The spec's checks, apart from the operation (P4.3): a command validates before it saves,
     /// the operation validates again on every call. Upstream's checks, in upstream's order; the
     /// negated comparisons are upstream's, because `!(x > tol)` refuses NaN too (`x <= tol` would
@@ -203,7 +345,7 @@ impl ProfileSpec {
         if !(self.tab_spacing >= 0.0) {
             return Err(ProfileError::TabSpacingNegative);
         }
-        let tabs_on = self.tabs > 0 || self.tab_spacing > 0.0;
+        let tabs_on = self.tabs > 0 || self.tab_spacing > 0.0 || !self.placed_tabs.is_empty();
         if tabs_on
             && !(self.tab_thickness > 0.0
                 && self.tab_thickness < self.depth
@@ -222,7 +364,7 @@ impl ProfileSpec {
         if self.side == Side::On && self.final_pass > 0.0 {
             return Err(ProfileError::FinalPassOnTheLine);
         }
-        if last > 0.0 && last >= self.tool.radius() {
+        if last > 0.0 && last >= self.cut_diameter() / 2.0 {
             return Err(ProfileError::FinalPassTooWide);
         }
         // The two checks upstream had none of: the allowance and the step feed the offset. A
@@ -237,157 +379,1018 @@ impl ProfileSpec {
         if !(self.step > 0.0 && self.step.is_finite()) {
             return Err(ProfileError::StepNotPositive);
         }
+        if let Some(v) = &self.v {
+            v.validate("profile").map_err(ProfileError::VBit)?;
+        } else if self.sharp_inside {
+            return Err(ProfileError::SharpInsideNeedsVBit);
+        }
+        if !self.lead.sound() {
+            return Err(ProfileError::LeadInvalid);
+        }
+        if !(self.overcut >= 0.0 && self.overcut.is_finite()) {
+            return Err(ProfileError::OvercutInvalid);
+        }
+        if !(self.ramp_distance >= 0.0 && self.ramp_distance.is_finite()) {
+            return Err(ProfileError::RampDistanceInvalid);
+        }
         Ok(())
+    }
+}
+
+/// One line the tool's centre follows: a closed outline, or an open line.
+#[derive(Debug, Clone)]
+struct Track {
+    pts: Vec<Vec2>,
+    closed: bool,
+    /// Closed: whether the part is inside the loop. Open: whether it is on the line's left.
+    material: bool,
+}
+
+impl Track {
+    /// The track run the way `dir` cuts: the material on the tool's right for a climb cut.
+    fn run(&self, dir: Direction) -> Vec<Vec2> {
+        if self.closed {
+            return orient(self.pts.clone(), self.material, dir);
+        }
+        let mut pts = self.pts.clone();
+        if self.material == (dir == Direction::Climb) {
+            pts.reverse();
+        }
+        pts
+    }
+
+    /// How far `q` is from the track.
+    fn distance(&self, q: Vec2) -> f64 {
+        let close = self
+            .pts
+            .last()
+            .zip(self.pts.first())
+            .filter(|_| self.closed);
+        self.pts
+            .iter()
+            .zip(self.pts.iter().skip(1))
+            .chain(close)
+            .map(|(a, b)| seg_dist(q, *a, *b))
+            .fold(f64::MAX, f64::min)
+    }
+}
+
+/// What is cut to full depth before the next: an outline (or all of a region's, as upstream cut
+/// them), the passes down and, with a final pass, the last lap of each.
+#[derive(Debug, Clone, Default)]
+struct Shape {
+    down: Vec<Track>,
+    last: Vec<Track>,
+    /// The region it bounds, for its inside corners and the area a cut inside it stays in.
+    region: Option<usize>,
+    /// The start places and the tabs picked on it.
+    starts: Vec<Vec2>,
+    tabs: Vec<Vec2>,
+}
+
+impl Shape {
+    /// The lines the part is left at: the final pass's, or the only ones.
+    fn edges(&self) -> &[Track] {
+        if self.last.is_empty() {
+            &self.down
+        } else {
+            &self.last
+        }
+    }
+
+    /// The lines it is cut along first: the passes down, or the final pass's alone where only
+    /// that fits.
+    fn first_cut(&self) -> &[Track] {
+        if self.down.is_empty() {
+            &self.last
+        } else {
+            &self.down
+        }
+    }
+
+    fn stop(&self) -> Option<Stop> {
+        Stop::around(self.first_cut().iter().flat_map(|t| t.pts.iter()))
+    }
+
+    /// Whether this one lies inside `other`.
+    fn inside(&self, other: &Shape) -> bool {
+        let (Some(a), Some(b)) = (self.first_cut().first(), other.first_cut().first()) else {
+            return false;
+        };
+        let (Some(sa), Some(sb)) = (self.stop(), other.stop()) else {
+            return false;
+        };
+        b.closed
+            && sa.within(&sb)
+            && a.pts
+                .first()
+                .is_some_and(|&q| Ring::new(b.pts.clone()).contains(q))
+    }
+}
+
+/// What the parameters could not give, counted over the shapes.
+#[derive(Default)]
+struct Missed {
+    /// Shapes with fewer tabs than asked, the fewest any got, and shapes with none.
+    fewer: usize,
+    fewest: usize,
+    bare: usize,
+    /// Leads made shorter, and left out.
+    shorter: usize,
+    no_lead: usize,
+    /// Open cuts on their line, which have no side to come from.
+    lead_on_line: usize,
+    /// Tabs and start places picked where nothing is cut.
+    lost_tabs: usize,
+    lost_starts: usize,
+    /// Inside corners deeper than the V-bit's cone.
+    too_deep: bool,
+}
+
+impl Missed {
+    fn warnings(&self, span: f64) -> Vec<String> {
+        // No brackets: G-code comments can't hold them.
+        let shapes = |n: usize| {
+            if n == 1 {
+                "1 shape is".to_string()
+            } else {
+                format!("{n} shapes are")
+            }
+        };
+        let on = |n: usize| {
+            if n == 1 {
+                "1 shape".to_string()
+            } else {
+                format!("{n} shapes")
+            }
+        };
+        let mut out = Vec::new();
+        if self.bare > 0 {
+            out.push(format!(
+                "{} too short for a tab and will cut free: each tab takes {span:.1} mm of the cut",
+                shapes(self.bare)
+            ));
+        }
+        if self.fewer > 0 {
+            let had = if self.fewer == 1 {
+                "1 shape has".to_string()
+            } else {
+                format!("{} shapes have", self.fewer)
+            };
+            out.push(format!(
+                "{had} room for fewer tabs than asked, as few as {}",
+                self.fewest
+            ));
+        }
+        if self.lost_tabs > 0 {
+            out.push(format!(
+                "{} placed where nothing is cut any more, so nothing is held there: place {} again",
+                if self.lost_tabs == 1 {
+                    "1 tab is".to_string()
+                } else {
+                    format!("{} tabs are", self.lost_tabs)
+                },
+                if self.lost_tabs == 1 { "it" } else { "them" }
+            ));
+        }
+        if self.lost_starts > 0 {
+            out.push(format!(
+                "{} picked where nothing is cut any more: the cut starts where its outline does",
+                if self.lost_starts == 1 {
+                    "1 start point is".to_string()
+                } else {
+                    format!("{} start points are", self.lost_starts)
+                }
+            ));
+        }
+        if self.shorter > 0 {
+            out.push(format!(
+                "the lead is shorter than asked on {}, to stay clear of the parts",
+                on(self.shorter)
+            ));
+        }
+        if self.no_lead > 0 {
+            out.push(format!(
+                "there is no room for a lead on {}: the tool goes in on the cut there",
+                on(self.no_lead)
+            ));
+        }
+        if self.lead_on_line > 0 {
+            out.push(format!(
+                "{} cut on the line, which has no waste side for a lead: the tool goes in on the cut there",
+                shapes(self.lead_on_line)
+            ));
+        }
+        if self.too_deep {
+            out.push(
+                "the cut is deeper than the V-bit's cone, so its inside corners are left round"
+                    .to_string(),
+            );
+        }
+        out
     }
 }
 
 /// Profile the regions: each outline cut to full depth before the next, depth by depth, with
 /// tabs holding the part where asked and an optional final pass taking off the last skin. The
-/// result is the passes' points and the warnings about tabs that did not fit.
+/// result is the passes' points and the warnings about what did not fit.
 pub fn profile(regions: &[Region], p: &ProfileSpec) -> Result<Toolpath, ProfileError> {
+    profile_lines(regions, &[], p)
+}
+
+/// [`profile`], with open lines cut beside (or on) as well: each from one end to the other, on
+/// [`ProfileSpec::open_side`].
+pub fn profile_lines(
+    regions: &[Region],
+    lines: &[Vec<Vec2>],
+    p: &ProfileSpec,
+) -> Result<Toolpath, ProfileError> {
     p.validate()?;
-    let r = p.tool.radius();
-    let d = if p.side == Side::On {
-        0.0
-    } else {
-        r + p.allowance
-    };
-    let last = if p.side == Side::On {
-        0.0
-    } else {
-        p.final_pass
-    };
-    let depths = pass_depths(p.depth, p.tool.pass_depth);
-    let tab_top = -(p.depth - p.tab_thickness);
-    // Tabs evenly spaced; the lifted stretch is the tab plus the tool's width, and a ramped
-    // tab's ramps either side.
-    let lift = p.tab_length + p.tool.diameter;
-    let slope = tab_slope(p.tool.plunge_feed, p.tool.feed);
-    let span = lift
-        + if p.tab_shape == TabShape::Ramped {
+    let mut job = Job::new(regions, lines, p);
+    let mut shapes = job.shapes();
+    job.place_picks(&mut shapes);
+    let order = job.order(&shapes);
+    let mut at = Vec2::ZERO;
+    let mut passes = Vec::new();
+    for shape in order.iter().filter_map(|&i| shapes.get(i)) {
+        job.cut(shape, &mut at, &mut passes)?;
+    }
+    Ok(Toolpath {
+        passes: passes
+            .iter()
+            .map(|pts| Pass::cut(simplify(pts, 0.002)))
+            .collect(),
+        dwell_s: 0.0,
+        warnings: job.missed.warnings(job.span),
+    })
+}
+
+/// One profile operation's numbers, and what it could not do so far.
+struct Job<'a> {
+    p: &'a ProfileSpec,
+    regions: &'a [Region],
+    lines: &'a [Vec<Vec2>],
+    /// The tool's centre from an outline: the final pass, and what the passes down leave more.
+    d: f64,
+    open_d: f64,
+    skin: f64,
+    depths: Vec<f64>,
+    tab_top: f64,
+    /// The stretch lifted for a tab, a ramped one's slope, and all a tab takes of the cut.
+    lift: f64,
+    slope: f64,
+    span: f64,
+    missed: Missed,
+}
+
+impl<'a> Job<'a> {
+    fn new(regions: &'a [Region], lines: &'a [Vec<Vec2>], p: &'a ProfileSpec) -> Self {
+        let cut = p.cut_diameter();
+        let off = |on: bool| if on { 0.0 } else { cut / 2.0 + p.allowance };
+        let lift = p.tab_length + cut;
+        let slope = tab_slope(p.tool.plunge_feed, p.tool.feed);
+        let ramps = if p.tab_shape == TabShape::Ramped {
             2.0 * p.tab_thickness / slope
         } else {
             0.0
         };
-    let wanted = |perimeter: f64| -> usize {
-        if p.tab_spacing > 0.0 {
-            ((perimeter / p.tab_spacing).round() as usize).max(1)
-        } else {
-            p.tabs
+        Job {
+            p,
+            regions,
+            lines,
+            d: off(p.side == Side::On),
+            open_d: off(p.open_side == OpenSide::On),
+            skin: p.final_pass,
+            depths: pass_depths(p.depth, p.tool.pass_depth),
+            tab_top: -(p.depth - p.tab_thickness),
+            lift,
+            slope,
+            span: lift + ramps,
+            missed: Missed {
+                fewest: usize::MAX,
+                ..Missed::default()
+            },
         }
-    };
-    // As many as fit with some cut between them: a loop too short for all of them gets fewer.
-    let fit = |perimeter: f64| -> usize {
-        wanted(perimeter).min(((perimeter / span).ceil() as usize).saturating_sub(1))
-    };
-    let even_tabs = |ring: &[Vec2]| -> Vec<Vec2> {
-        tab_centres(ring, fit(ring_length(ring)), span, p.tab_avoid_corners)
-    };
-    let with_tabs = |pts: Vec<Vec3>, perimeter: f64, intervals: &[(f64, f64)]| match p.tab_shape {
-        TabShape::Flat => apply_tabs(&pts, perimeter, intervals, tab_top),
-        TabShape::Ramped => apply_ramped_tabs(&pts, perimeter, intervals, tab_top, slope),
-    };
-    // Loops with fewer tabs than asked (and the fewest any got), and loops with none.
-    let (mut fewer, mut fewest, mut bare) = (0, usize::MAX, 0);
-    // Each outline is cut to full depth before the next. With a final pass, the passes down
-    // follow an outline `last` further from the part, and the final pass the outline itself,
-    // once at full depth. Tabs are placed on the final outline, and the passes down lift
-    // beside them.
-    let mut passes = Vec::new();
-    for region in regions {
-        let finals = side_loops(region, p.side, d, p.step);
-        let tabs: Vec<Vec2> = finals
+    }
+
+    /// What a cut at `distance` from the outlines keeps clear of. The open lines count only
+    /// where the cut runs beside them.
+    fn keep(&self, region: Option<usize>, distance: f64) -> Keep<'a> {
+        let inside = region.is_some() && self.p.side == Side::Inside;
+        Keep {
+            parts: if inside || self.p.side == Side::Inside {
+                &[]
+            } else {
+                self.regions
+            },
+            lines: if self.p.open_side == OpenSide::On {
+                &[]
+            } else {
+                self.lines
+            },
+            within: region.filter(|_| inside).and_then(|i| self.regions.get(i)),
+            distance,
+        }
+    }
+
+    /// A region's loops at `d` from it, its outside corners sharp where asked.
+    fn loops(&self, i: usize, region: &Region, d: f64) -> Vec<Track> {
+        let keep = self.keep(Some(i), d);
+        side_loops(region, self.p.side, d, self.p.step)
+            .into_iter()
+            .map(|(ring, material)| {
+                let ring = if self.p.sharp_outside {
+                    sharp_outside(&ring, region, self.p.side, d, |run| keep.runs_clear(run))
+                } else {
+                    ring
+                };
+                Track {
+                    pts: ring.to_vec(),
+                    closed: true,
+                    material,
+                }
+            })
+            .collect()
+    }
+
+    /// An open line's cuts at `d` beside it.
+    fn beside(&self, line: &[Vec2], d: f64) -> Vec<Track> {
+        let (signed, material) = match self.p.open_side {
+            OpenSide::On => (0.0, false),
+            OpenSide::Left => (d, false),
+            OpenSide::Right => (-d, true),
+        };
+        open_offset(line, signed, self.p.step)
+            .into_iter()
+            .map(|pts| Track {
+                pts,
+                closed: false,
+                material,
+            })
+            .collect()
+    }
+
+    /// What is cut to full depth before the next, in the order it was picked.
+    fn shapes(&self) -> Vec<Shape> {
+        let mut out = Vec::new();
+        for (i, region) in self.regions.iter().enumerate() {
+            let skin = if self.p.side == Side::On {
+                0.0
+            } else {
+                self.skin
+            };
+            let edge = self.loops(i, region, self.d);
+            let whole = if skin > 0.0 {
+                Shape {
+                    down: self.loops(i, region, self.d + skin),
+                    last: edge,
+                    region: Some(i),
+                    ..Shape::default()
+                }
+            } else {
+                Shape {
+                    down: edge,
+                    region: Some(i),
+                    ..Shape::default()
+                }
+            };
+            match self.p.order {
+                None => out.push(whole),
+                Some(_) => out.extend(apart(whole)),
+            }
+        }
+        for line in self.lines {
+            let skin = if self.p.open_side == OpenSide::On {
+                0.0
+            } else {
+                self.skin
+            };
+            let edge = self.beside(line, self.open_d);
+            let down = if skin > 0.0 {
+                self.beside(line, self.open_d + skin)
+            } else {
+                Vec::new()
+            };
+            let whole = if down.is_empty() {
+                Shape {
+                    down: edge,
+                    ..Shape::default()
+                }
+            } else {
+                Shape {
+                    down,
+                    last: edge,
+                    ..Shape::default()
+                }
+            };
+            out.extend(apart(whole));
+        }
+        out.retain(|s| !s.down.is_empty() || !s.last.is_empty());
+        out
+    }
+
+    /// Gives each picked tab and start place to the cut nearest it; one with no cut in reach is
+    /// counted lost. A tab goes to every cut as near as the nearest: a line two parts share holds
+    /// both.
+    fn place_picks(&mut self, shapes: &mut [Shape]) {
+        let reach = 2.0 * self.d.max(self.open_d).max(0.0) + self.skin + 0.5;
+        let near = |shapes: &[Shape], q: Vec2| -> Vec<(usize, f64)> {
+            shapes
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    let d = s
+                        .edges()
+                        .iter()
+                        .map(|t| t.distance(q))
+                        .fold(f64::MAX, f64::min);
+                    (i, d)
+                })
+                .filter(|(_, d)| *d <= reach)
+                .collect()
+        };
+        for &q in &self.p.placed_tabs {
+            let all = q.map(|q| near(shapes, q)).unwrap_or_default();
+            let nearest = all.iter().map(|(_, d)| *d).fold(f64::MAX, f64::min);
+            if all.is_empty() {
+                self.missed.lost_tabs += 1;
+            }
+            for (i, _) in all.iter().filter(|(_, d)| *d <= nearest + 0.1) {
+                if let Some(s) = shapes.get_mut(*i) {
+                    s.tabs.extend(q);
+                }
+            }
+        }
+        if self.p.start != StartAt::Picked {
+            return;
+        }
+        for &q in &self.p.start_points {
+            let all = q.map(|q| near(shapes, q)).unwrap_or_default();
+            match all.into_iter().min_by(|a, b| a.1.total_cmp(&b.1)) {
+                Some((i, _)) => {
+                    if let Some(s) = shapes.get_mut(i) {
+                        s.starts.extend(q);
+                    }
+                }
+                None => self.missed.lost_starts += 1,
+            }
+        }
+    }
+
+    fn order(&self, shapes: &[Shape]) -> Vec<usize> {
+        let Some(order) = self.p.order else {
+            return (0..shapes.len()).collect();
+        };
+        // Each with its place among the shapes: one with no stop has nothing to cut.
+        let (known, stops): (Vec<usize>, Vec<Stop>) = shapes
             .iter()
-            .flat_map(|(ring, _)| even_tabs(ring))
-            .collect();
-        for (ring, _) in &finals {
-            let perimeter = ring_length(ring);
-            match (wanted(perimeter), fit(perimeter)) {
-                (w, 0) if w > 0 => bare += 1,
-                (w, n) if n < w => (fewer, fewest) = (fewer + 1, fewest.min(n)),
+            .enumerate()
+            .filter_map(|(i, s)| {
+                let stop = s.stop()?;
+                let first = s.first_cut().first()?;
+                let pts = self.begun(first.run(self.p.direction), first.closed, s, None);
+                let start = pts.first().copied()?;
+                let end = if first.closed {
+                    start
+                } else {
+                    pts.last().copied()?
+                };
+                Some((i, stop.through(start, end)))
+            })
+            .unzip();
+        let shape = |k: usize| known.get(k).and_then(|&i| shapes.get(i));
+        let back = |order: Vec<usize>| -> Vec<usize> {
+            order
+                .into_iter()
+                .filter_map(|k| known.get(k).copied())
+                .collect()
+        };
+        let first = |a: usize, b: usize| match (shape(a), shape(b)) {
+            (Some(a), Some(b)) => a.inside(b),
+            _ => false,
+        };
+        if self.p.start != StartAt::Nearest {
+            return back(cutting_order(&stops, order, first));
+        }
+        // The tool comes to each outline's nearest point, and leaves from there.
+        back(cutting_order_by(&stops, order, first, |i, at| {
+            let t = shape(i).and_then(|s| s.first_cut().first());
+            let pts = t
+                .zip(shape(i))
+                .map(|(t, shape)| self.begun(t.run(self.p.direction), t.closed, shape, Some(at)));
+            let closed = t.is_some_and(|t| t.closed);
+            let start = pts.as_ref().and_then(|p| p.first().copied()).unwrap_or(at);
+            let end = if closed {
+                start
+            } else {
+                pts.as_ref().and_then(|p| p.last().copied()).unwrap_or(at)
+            };
+            (start, end)
+        }))
+    }
+
+    /// An outline turned to start where the parameters say; `from` is where the tool comes from.
+    fn begun(&self, pts: Vec<Vec2>, closed: bool, shape: &Shape, from: Option<Vec2>) -> Vec<Vec2> {
+        if !closed {
+            return pts;
+        }
+        let place = match self.p.start {
+            StartAt::Outline => None,
+            StartAt::Nearest => from,
+            StartAt::Picked => shape
+                .starts
+                .iter()
+                .min_by(|a, b| {
+                    let d = |q: &Vec2| distance_to_loops(*q, &[Ring::new(pts.clone())]);
+                    d(a).total_cmp(&d(b))
+                })
+                .copied(),
+            on_box => Stop::around(&pts).and_then(|s| on_box.on_box(s.lo, s.hi)),
+        };
+        match place {
+            Some(q) => start_nearest(&pts, q),
+            None => pts,
+        }
+    }
+
+    /// Cuts one shape to full depth, adding its passes.
+    fn cut(
+        &mut self,
+        shape: &Shape,
+        at: &mut Vec2,
+        passes: &mut Vec<Vec<Vec3>>,
+    ) -> Result<(), ProfileError> {
+        let p = self.p;
+        let two = !shape.last.is_empty();
+        let base = if shape.region.is_some() {
+            self.d
+        } else {
+            self.open_d
+        };
+        // Tabs are placed on the final outline, and the passes down lift beside them.
+        let mut tabs: Vec<Vec2> = Vec::new();
+        for t in shape.edges() {
+            if two {
+                tabs.extend(self.even_tabs(&t.pts, t.closed));
+            }
+            let length = length(&t.pts, t.closed);
+            match (self.wanted(length), self.fit(length)) {
+                (w, 0) if w > 0 => self.missed.bare += 1,
+                (w, n) if n < w => {
+                    self.missed.fewer += 1;
+                    self.missed.fewest = self.missed.fewest.min(n);
+                }
                 _ => {}
             }
         }
-        let rough = if last > 0.0 {
-            side_loops(region, p.side, d + last, p.step)
-        } else {
-            finals.clone()
-        };
-        let near = last + p.step + 1e-3;
-        for (ring, material_inside) in rough {
-            let ring = orient(ring.to_vec(), material_inside, p.direction);
-            let perimeter = ring_length(&ring);
-            let intervals = if last > 0.0 {
-                tab_intervals(&ring, &tabs, near, lift)
+        let near = self.skin + p.step + 1e-3;
+        for track in &shape.down {
+            let pts = self.begun(track.run(p.direction), track.closed, shape, Some(*at));
+            let mut held = if two {
+                intervals(&pts, track.closed, &tabs, near, self.lift)
             } else {
-                tab_intervals(&ring, &even_tabs(&ring), 1e-6, lift)
+                let even = self.even_tabs(&pts, track.closed);
+                intervals(&pts, track.closed, &even, 1e-6, self.lift)
             };
-            let mut prev = 0.0;
-            for &depth in &depths {
-                // A ring whose ramp refuses (an angle too shallow for the point cap) is an
-                // error, where upstream's ramps could not refuse: skipping the pass would
-                // leave the final pass cutting full depth beside a slot that was never cut.
-                let Some(pts) = ramp_closed(&ring, -depth, -prev, p.ramp_angle_deg) else {
-                    return Err(ProfileError::RampTooShallow);
-                };
-                let pts = if !intervals.is_empty() && -depth < tab_top {
-                    with_tabs(pts, perimeter, &intervals)
-                } else {
-                    pts
-                };
-                passes.push(Pass::cut(simplify(&pts, 0.002)));
-                prev = depth;
-            }
+            held.extend(self.placed(&pts, track.closed, shape));
+            let off = if two { base + self.skin } else { base };
+            let line = Line {
+                pts: &pts,
+                closed: track.closed,
+                held: &held,
+                climbs: self.climbs(shape, off),
+                dir: p.direction,
+                keep: self.keep(shape.region, off),
+                centred: self.on_line(shape),
+                counted: std::cell::Cell::new(false),
+            };
+            self.down(&line, passes)?;
         }
-        if last > 0.0 {
-            for (ring, material_inside) in finals {
-                let ring = orient(ring.to_vec(), material_inside, p.direction);
-                let perimeter = ring_length(&ring);
-                let intervals = tab_intervals(&ring, &tabs, 1e-3, lift);
-                // Down the cleared slot beside the wall, then once round at full depth. The
-                // angle is 0 (a plunge), which cannot refuse; the error is for uniformity.
-                let Some(pts) = ramp_closed(&ring, -p.depth, -p.depth, 0.0) else {
-                    return Err(ProfileError::RampTooShallow);
-                };
-                let pts = if intervals.is_empty() {
-                    pts
-                } else {
-                    with_tabs(pts, perimeter, &intervals)
-                };
-                passes.push(Pass::cut(simplify(&pts, 0.002)));
+        for track in &shape.last {
+            let dir = match (p.direction, p.final_pass_reversed) {
+                (d, false) => d,
+                (Direction::Climb, true) => Direction::Conventional,
+                (Direction::Conventional, true) => Direction::Climb,
+            };
+            let pts = self.begun(track.run(dir), track.closed, shape, Some(*at));
+            let mut held = intervals(&pts, track.closed, &tabs, 1e-3, self.lift);
+            held.extend(self.placed(&pts, track.closed, shape));
+            let line = Line {
+                pts: &pts,
+                closed: track.closed,
+                held: &held,
+                climbs: self.climbs(shape, base),
+                dir,
+                keep: self.keep(shape.region, base),
+                centred: self.on_line(shape),
+                counted: std::cell::Cell::new(false),
+            };
+            // Down the cleared slot beside the wall, then once round at full depth.
+            let cut = self.pass(&line, -p.depth, -p.depth, true)?;
+            // A spiral comes in along its lead above the material, and cuts none of it.
+            let uncut = match p.ramp {
+                RampShape::Along => self.ramps(),
+                RampShape::Spiral => track.closed,
+                RampShape::BackAndForth => false,
+            };
+            if p.final_pass_reversed || uncut {
+                self.clear_leads(&cut, passes);
             }
+            passes.push(cut.pts);
+        }
+        if let Some(q) = passes.last().and_then(|pts| pts.last()) {
+            *at = Vec2::new(q.x, q.y);
+        }
+        Ok(())
+    }
+
+    fn on_line(&self, shape: &Shape) -> bool {
+        match shape.region {
+            Some(_) => self.p.side == Side::On,
+            None => self.p.open_side == OpenSide::On,
         }
     }
-    let mut warnings = Vec::new();
-    // No brackets: G-code comments can't hold them.
-    let shapes = |n: usize| {
-        if n == 1 {
-            "1 shape is".to_string()
-        } else {
-            format!("{n} shapes are")
-        }
-    };
-    if bare > 0 {
-        warnings.push(format!(
-            "{} too short for a tab and will cut free: each tab takes {span:.1} mm of the cut",
-            shapes(bare)
-        ));
+
+    fn ramps(&self) -> bool {
+        self.p.ramp_angle_deg > 0.0 || self.p.ramp_distance > 0.0
     }
-    if fewer > 0 {
-        let had = if fewer == 1 {
-            "1 shape has".to_string()
+
+    /// The passes down one line.
+    fn down(&mut self, line: &Line, passes: &mut Vec<Vec<Vec3>>) -> Result<(), ProfileError> {
+        let depths = self.depths.clone();
+        if self.p.ramp == RampShape::Spiral && line.closed {
+            let full = -self.p.depth;
+            let base = spiral(line.pts, &depths);
+            let cut = self.finish(line, base, Vec::new(), full, false);
+            self.clear_out(&cut, passes);
+            passes.push(cut.pts);
+            return Ok(());
+        }
+        let mut prev = 0.0;
+        for depth in depths {
+            let cut = self.pass(line, -depth, -prev, false)?;
+            passes.push(cut.pts);
+            prev = depth;
+        }
+        Ok(())
+    }
+
+    /// One pass along `line` at `z`, the material cut down to `start_z` before.
+    fn pass(&mut self, line: &Line, z: f64, start_z: f64, last: bool) -> Result<Cut, ProfileError> {
+        let p = self.p;
+        let angle = if last {
+            0.0
         } else {
-            format!("{fewer} shapes have")
+            ramp_angle(start_z - z, p.ramp_angle_deg, p.ramp_distance)
         };
-        warnings.push(format!(
-            "{had} room for fewer tabs than asked, as few as {fewest}"
-        ));
+        let shallow = ProfileError::RampTooShallow;
+        let lead = self.lead(line, line.pts, true);
+        let level = |pts: &[Vec2]| -> Vec<Vec3> {
+            let close = pts.first().filter(|_| line.closed);
+            pts.iter()
+                .chain(close)
+                .map(|q| Vec3::new(q.x, q.y, z))
+                .collect()
+        };
+        // Down on the lead, out along the cut and back, or along the cut itself.
+        if let (true, Some(l)) = (p.ramp_on_lead, &lead) {
+            let legs = back_and_forth(&l.path, false, z, start_z, angle).ok_or(shallow)?;
+            return Ok(self.finish(line, level(line.pts), legs, z, true));
+        }
+        if !line.closed || p.ramp == RampShape::BackAndForth {
+            let legs = back_and_forth(line.pts, line.closed, z, start_z, angle).ok_or(shallow)?;
+            return Ok(self.finish(line, level(line.pts), legs, z, false));
+        }
+        let pts = ramp_closed(line.pts, z, start_z, angle).ok_or(shallow)?;
+        Ok(self.finish(line, pts, Vec::new(), z, false))
     }
-    Ok(Toolpath {
-        passes,
-        dwell_s: 0.0,
-        warnings,
-    })
+
+    /// A pass made whole: `base` along the line, `legs` the way down to it (on the lead with
+    /// `on_lead`), then its overcut, its tabs, its corners and its leads.
+    fn finish(
+        &mut self,
+        line: &Line,
+        mut base: Vec<Vec3>,
+        legs: Vec<Vec<Vec3>>,
+        z: f64,
+        on_lead: bool,
+    ) -> Cut {
+        let p = self.p;
+        if line.closed && p.overcut > 0.0 {
+            let on = length_xy(&base);
+            base.extend(
+                stretch(line.pts, on, p.overcut)
+                    .into_iter()
+                    .map(|q| Vec3::new(q.x, q.y, z)),
+            );
+        }
+        let round = length(line.pts, line.closed) * if line.closed { 1.0 } else { 2.0 };
+        let hold = |pts: Vec<Vec3>| {
+            let deepest = pts.iter().map(|q| q.z).fold(0.0, f64::min);
+            if line.held.is_empty() || deepest >= self.tab_top {
+                return pts;
+            }
+            match p.tab_shape {
+                TabShape::Flat => apply_tabs(&pts, round, line.held, self.tab_top),
+                TabShape::Ramped => {
+                    apply_ramped_tabs(&pts, round, line.held, self.tab_top, self.slope)
+                }
+            }
+        };
+        let mut base = hold(base);
+        // The tabs are measured along the line: a leg back over it is held running out.
+        let legs: Vec<Vec3> = legs
+            .into_iter()
+            .enumerate()
+            .flat_map(|(k, mut leg)| {
+                if on_lead {
+                    return leg;
+                }
+                if k % 2 == 1 {
+                    leg.reverse();
+                    leg = hold(leg);
+                    leg.reverse();
+                    leg
+                } else {
+                    hold(leg)
+                }
+            })
+            .collect();
+        if !line.climbs.is_empty() {
+            base = with_climbs(&base, &line.climbs, p.depth);
+        }
+        let lead_in = self.lead(line, line.pts, true);
+        let ended: Vec<Vec2> = base.iter().map(|q| Vec2::new(q.x, q.y)).collect();
+        let lead_out = if p.lead.out {
+            self.lead(line, &ended, false)
+        } else {
+            None
+        };
+        self.count_leads(line, lead_in.as_ref(), lead_out.as_ref());
+        let first_z = legs.first().or_else(|| base.first()).map_or(z, |q| q.z);
+        let last_z = base.last().map_or(z, |q| q.z);
+        let path = |l: &Option<Fitted>| l.as_ref().map(|l| l.path.clone()).unwrap_or_default();
+        let (way_in, way_out) = (path(&lead_in), path(&lead_out));
+        let flat = |pts: &[Vec2], z: f64| -> Vec<Vec3> {
+            pts.iter().map(|q| Vec3::new(q.x, q.y, z)).collect()
+        };
+        let mut pts = Vec::new();
+        if on_lead {
+            pts.extend(legs);
+            pts.extend(flat(&way_in, base.first().map_or(z, |q| q.z)));
+        } else {
+            pts.extend(flat(&way_in, first_z));
+            pts.extend(legs);
+        }
+        pts.extend(base);
+        pts.extend(way_out.iter().rev().map(|q| Vec3::new(q.x, q.y, last_z)));
+        pts.dedup_by(|b, a| {
+            (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9 && (a.z - b.z).abs() < 1e-9
+        });
+        Cut {
+            pts,
+            way_in,
+            way_out,
+        }
+    }
+
+    /// The run onto the start of `along`, or off its end: from its outer end to the cut.
+    fn lead(&self, line: &Line, along: &[Vec2], onto: bool) -> Option<Fitted> {
+        if self.p.lead.shape == LeadShape::None || line.centred {
+            return None;
+        }
+        let first = *(if onto { along.first() } else { along.last() })?;
+        let far = |q: &&Vec2| q.dist(first) > 1e-6;
+        let next = *(if onto {
+            along.iter().find(far)
+        } else {
+            along.iter().rev().find(far)
+        })?;
+        let l = first.dist(next);
+        let away = Vec2::new((next.x - first.x) / l, (next.y - first.y) / l);
+        // `away` is the way the tool goes onto the cut, and the way it came off it: the waste is
+        // on the left of a climb cut going on, on its right looking back.
+        let left = (line.dir == Direction::Climb) == onto;
+        let side = right_of(away);
+        let waste = if left {
+            Vec2::new(-side.x, -side.y)
+        } else {
+            side
+        };
+        fitted(first, away, waste, &self.p.lead, &line.keep)
+    }
+
+    /// Counts a line's leads that are short or missing, once for the line.
+    fn count_leads(&mut self, line: &Line, way_in: Option<&Fitted>, way_out: Option<&Fitted>) {
+        if self.p.lead.shape == LeadShape::None || line.counted.replace(true) {
+            return;
+        }
+        if line.centred {
+            self.missed.lead_on_line += 1;
+        } else if way_in.is_none() || (self.p.lead.out && way_out.is_none()) {
+            self.missed.no_lead += 1;
+        } else if way_in.into_iter().chain(way_out).any(|l| !l.whole) {
+            self.missed.shorter += 1;
+        }
+    }
+
+    /// The final pass's leads cut down pass by pass first, where the passes down left them
+    /// uncut: at full depth in one go they would be a slot as deep as the part.
+    fn clear_leads(&self, cut: &Cut, passes: &mut Vec<Vec<Vec3>>) {
+        self.clear_in_steps(&cut.way_in, passes);
+        self.clear_out(cut, passes);
+    }
+
+    fn clear_out(&self, cut: &Cut, passes: &mut Vec<Vec<Vec3>>) {
+        self.clear_in_steps(&cut.way_out, passes);
+    }
+
+    fn clear_in_steps(&self, way: &[Vec2], passes: &mut Vec<Vec<Vec3>>) {
+        if way.len() < 2 {
+            return;
+        }
+        for depth in &self.depths {
+            passes.push(way.iter().map(|q| Vec3::new(q.x, q.y, -depth)).collect());
+        }
+    }
+
+    fn climbs(&mut self, shape: &Shape, d: f64) -> Vec<Climb> {
+        let (true, Some(v)) = (self.p.sharp_inside, &self.p.v) else {
+            return Vec::new();
+        };
+        let Some(region) = shape.region.and_then(|i| self.regions.get(i)) else {
+            return Vec::new();
+        };
+        let found = climbs(
+            region,
+            self.p.side,
+            d,
+            v.tip_diameter / 2.0 + d - self.p.cut_diameter() / 2.0,
+        );
+        let cone = (self.p.tool.diameter - v.tip_diameter) / 2.0 / v.tan_half();
+        if !found.is_empty() && self.p.depth > cone + 1e-6 {
+            self.missed.too_deep = true;
+            return Vec::new();
+        }
+        found
+    }
+
+    fn wanted(&self, length: f64) -> usize {
+        if self.p.tab_spacing > 0.0 {
+            ((length / self.p.tab_spacing).round() as usize).max(1)
+        } else {
+            self.p.tabs
+        }
+    }
+
+    /// As many tabs as fit with some cut between them: a line too short for all of them gets
+    /// fewer.
+    fn fit(&self, length: f64) -> usize {
+        self.wanted(length)
+            .min(((length / self.span).ceil() as usize).saturating_sub(1))
+    }
+
+    fn even_tabs(&self, pts: &[Vec2], closed: bool) -> Vec<Vec2> {
+        let n = self.fit(length(pts, closed));
+        if closed {
+            return tab_centres(pts, n, self.span, self.p.tab_avoid_corners);
+        }
+        open_tab_centres(pts, n, self.span, self.p.tab_avoid_corners)
+    }
+
+    /// The stretches held for the tabs placed on this line, where it is long enough for one.
+    fn placed(&mut self, pts: &[Vec2], closed: bool, shape: &Shape) -> Vec<(f64, f64)> {
+        if shape.tabs.is_empty() {
+            return Vec::new();
+        }
+        let reach = 2.0 * self.d.max(self.open_d).max(0.0) + 2.0 * self.skin + 0.5;
+        let found = intervals(pts, closed, &shape.tabs, reach, self.lift);
+        if !found.is_empty() && length(pts, closed) <= self.lift {
+            self.missed.bare += 1;
+            return Vec::new();
+        }
+        found
+    }
+}
+
+/// One line as it is cut: run the way the tool goes, from where it starts.
+struct Line<'a> {
+    pts: &'a [Vec2],
+    closed: bool,
+    /// The stretches held up for tabs, along the line from its start.
+    held: &'a [(f64, f64)],
+    climbs: Vec<Climb>,
+    dir: Direction,
+    keep: Keep<'a>,
+    /// Cut on the line itself.
+    centred: bool,
+    /// Whether its leads were counted.
+    counted: std::cell::Cell<bool>,
+}
+
+/// One pass, and the leads it has, each from its outer end to the cut.
+struct Cut {
+    pts: Vec<Vec3>,
+    way_in: Vec<Vec2>,
+    way_out: Vec<Vec2>,
+}
+
+/// A region's outlines each on its own, an outline's final pass with its passes down. Where the
+/// two do not pair up (one closed up between them) the region stays whole.
+fn apart(shape: Shape) -> Vec<Shape> {
+    let one = |down: Track, last: Option<Track>| Shape {
+        down: vec![down],
+        last: last.into_iter().collect(),
+        region: shape.region,
+        ..Shape::default()
+    };
+    if shape.last.is_empty() {
+        return shape.down.iter().map(|t| one(t.clone(), None)).collect();
+    }
+    let turns = |t: &Track| signed_area(&t.pts) > 0.0;
+    let pairs = shape.down.len() == shape.last.len()
+        && shape.down.iter().zip(&shape.last).all(|(a, b)| {
+            let boxes = Stop::around(&a.pts).zip(Stop::around(&b.pts));
+            (!a.closed || turns(a) == turns(b))
+                && boxes.is_some_and(|(a, b)| a.start.dist(b.start) <= a.lo.dist(a.hi))
+        });
+    if pairs {
+        return shape
+            .down
+            .iter()
+            .zip(&shape.last)
+            .map(|(a, b)| one(a.clone(), Some(b.clone())))
+            .collect();
+    }
+    vec![shape]
+}
+
+/// A line's length, a closed one's with the side back to its start.
+fn length(pts: &[Vec2], closed: bool) -> f64 {
+    if closed {
+        return ring_length(pts);
+    }
+    pts.iter()
+        .zip(pts.iter().skip(1))
+        .map(|(a, b)| a.dist(*b))
+        .sum()
+}
+
+fn length_xy(pts: &[Vec3]) -> f64 {
+    pts.iter()
+        .zip(pts.iter().skip(1))
+        .map(|(a, b)| Vec2::new(a.x, a.y).dist(Vec2::new(b.x, b.y)))
+        .sum()
+}
+
+/// The stretches of a line held for the tabs at `centres`, those within `within` of it.
+fn intervals(
+    pts: &[Vec2],
+    closed: bool,
+    centres: &[Vec2],
+    within: f64,
+    lift: f64,
+) -> Vec<(f64, f64)> {
+    if closed {
+        return tab_intervals(pts, centres, within, lift);
+    }
+    open_tab_intervals(pts, centres, within, lift)
+}
+
+/// The points `length` on round a closed ring from `from` along it.
+fn stretch(ring: &[Vec2], from: f64, length: f64) -> Vec<Vec2> {
+    let round = ring_length(ring);
+    if round <= 1e-9 || !round.is_finite() {
+        return Vec::new();
+    }
+    let mut skip = from.rem_euclid(round);
+    if round - skip < 1e-6 {
+        skip = 0.0;
+    }
+    let mut left = length.min(round);
+    let mut out = Vec::new();
+    for (a, b) in ring
+        .iter()
+        .cycle()
+        .zip(ring.iter().cycle().skip(1))
+        .take(2 * ring.len() + 1)
+    {
+        let l = a.dist(*b);
+        if skip >= l {
+            skip -= l;
+            continue;
+        }
+        let here = l - skip;
+        let end = skip + here.min(left);
+        let t = end / l;
+        out.push(Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t));
+        left -= here.min(left);
+        skip = 0.0;
+        if left <= 1e-12 {
+            break;
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -397,9 +1400,12 @@ mod tests {
     use cad_values::{Vec2, Vec3};
 
     use super::{
-        orient, profile, Direction, Pass, ProfileError, ProfileSpec, Side, TabShape, ToolSpec,
-        Toolpath,
+        orient, profile, profile_lines, Direction, OpenSide, Pass, ProfileError, ProfileSpec, Side,
+        StartAt, TabShape, ToolSpec, Toolpath,
     };
+    use crate::lead::{LeadShape, LeadSpec};
+    use crate::order::CutOrder;
+    use crate::ramp::RampShape;
     use crate::region::{distance_to_loops, Region};
 
     fn v2(x: f64, y: f64) -> Vec2 {
@@ -1411,5 +2417,358 @@ mod tests {
         let op = profile(&two_squares(), &p).unwrap();
         assert_eq!(op.passes.len(), 6, "two shapes, three depths");
         assert_shape_by_shape(&op, &[2.0, 4.0, 6.0]);
+    }
+
+    /// An L-shaped part with a hole, and a small square close beside it.
+    fn close_parts() -> Vec<Region> {
+        let l = [
+            [0.0, 0.0],
+            [60.0, 0.0],
+            [60.0, 20.0],
+            [25.0, 20.0],
+            [25.0, 50.0],
+            [0.0, 50.0],
+        ];
+        vec![
+            Region {
+                outer: Ring::new(l.iter().map(|&[x, y]| v2(x, y)).collect()),
+                holes: vec![rect(6.0, 6.0, 18.0, 18.0)],
+            },
+            Region {
+                outer: rect(34.0, 29.0, 50.0, 45.0),
+                holes: vec![],
+            },
+        ]
+    }
+
+    /// Points every 0.2 mm along a toolpath's feed moves below the surface.
+    fn walked(op: &Toolpath) -> Vec<Vec3> {
+        let mut out = Vec::new();
+        for pass in &op.passes {
+            for w in pass.moves.windows(2) {
+                let (a, b) = (w[0].to, w[1].to);
+                if w[1].rapid {
+                    assert!(
+                        a.z.min(b.z) > 0.0 || a.x == b.x && a.y == b.y,
+                        "a rapid across {a:?} {b:?}"
+                    );
+                    continue;
+                }
+                let n = (det::hypot(b.x - a.x, b.y - a.y) / 0.2).ceil().max(1.0) as usize;
+                out.extend(
+                    (0..=n)
+                        .map(|k| a + (b - a) * (k as f64 / n as f64))
+                        .filter(|q| q.z < -1e-9),
+                );
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn no_way_of_cutting_enters_a_part_or_misses_its_outline() {
+        let parts = close_parts();
+        let r = 3.0;
+        let leads = [LeadShape::None, LeadShape::Straight, LeadShape::Arc];
+        let ramps = [RampShape::Along, RampShape::BackAndForth, RampShape::Spiral];
+        let starts = [
+            StartAt::Outline,
+            StartAt::Nearest,
+            StartAt::TopRight,
+            StartAt::Picked,
+        ];
+        let mut tried = 0;
+        for direction in [Direction::Climb, Direction::Conventional] {
+            for shape in leads {
+                for ramp in ramps {
+                    for start in starts {
+                        for extra in 0..4 {
+                            let p = ProfileSpec {
+                                tool: end_mill(2.0 * r),
+                                depth: 5.0,
+                                direction,
+                                order: Some(CutOrder::Optimized),
+                                start,
+                                start_points: vec![Some(v2(60.0, 10.0)), Some(v2(12.0, 6.0))],
+                                lead: LeadSpec {
+                                    shape,
+                                    length: 5.0,
+                                    angle_deg: 45.0,
+                                    radius: 3.0,
+                                    out: extra % 2 == 0,
+                                },
+                                overcut: if extra == 1 { 4.0 } else { 0.0 },
+                                final_pass: if extra >= 2 { 0.5 } else { 0.0 },
+                                final_pass_reversed: extra == 3,
+                                sharp_outside: extra == 3,
+                                ramp,
+                                ramp_distance: if extra == 2 { 15.0 } else { 0.0 },
+                                ramp_on_lead: extra == 1,
+                                ramp_angle_deg: 10.0,
+                                ..ProfileSpec::default()
+                            };
+                            let op = profile(&parts, &p).unwrap();
+                            let what =
+                                format!("{direction:?} {shape:?} {ramp:?} {start:?} {extra}");
+                            let all = walked(&op);
+                            for q in &all {
+                                assert!(q.z >= -5.0 - 1e-9, "{what}: {q:?} is too deep");
+                                for part in &parts {
+                                    let at = v2(q.x, q.y);
+                                    let d = part.edge_distance(at);
+                                    assert!(
+                                        !part.contains(at) && d > r - 0.03,
+                                        "{what}: {q:?} is {d} from a part"
+                                    );
+                                }
+                            }
+                            // The bottom is reached all the way round every outline.
+                            let bottom: Vec<Vec3> =
+                                all.iter().filter(|q| q.z < -5.0 + 1e-6).copied().collect();
+                            for l in parts.iter().flat_map(Region::loops) {
+                                for (a, b) in l.edges() {
+                                    for k in 0..=10 {
+                                        let q = *a + (*b - *a) * (f64::from(k) / 10.0);
+                                        let d = bottom
+                                            .iter()
+                                            .map(|m| det::hypot(m.x - q.x, m.y - q.y))
+                                            .fold(f64::MAX, f64::min);
+                                        // An inside corner is as near as a round tool comes.
+                                        assert!(
+                                            d < r * std::f64::consts::SQRT_2 + 0.1,
+                                            "{what}: {q:?} is left uncut by {d}"
+                                        );
+                                    }
+                                }
+                            }
+                            tried += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(tried, 2 * 3 * 3 * 4 * 4);
+    }
+
+    #[test]
+    fn a_lead_with_no_room_is_shortened_or_left_out_and_says_so() {
+        // A 14 mm hole round a 6 mm tool: an 11 mm lead cannot fit inside.
+        let part = vec![Region {
+            outer: rect(0.0, 0.0, 60.0, 60.0),
+            holes: vec![rect(23.0, 23.0, 37.0, 37.0)],
+        }];
+        let p = ProfileSpec {
+            tool: end_mill(6.0),
+            order: Some(CutOrder::AsSelected),
+            lead: LeadSpec {
+                shape: LeadShape::Straight,
+                length: 40.0,
+                angle_deg: 60.0,
+                radius: 3.0,
+                out: true,
+            },
+            ramp_angle_deg: 0.0,
+            ..ProfileSpec::default()
+        };
+        let op = profile(&part, &p).unwrap();
+        assert!(
+            op.warnings.iter().any(|w| w.contains("lead")),
+            "{:?}",
+            op.warnings
+        );
+        for q in walked(&op) {
+            let at = v2(q.x, q.y);
+            assert!(
+                !part[0].contains(at) && part[0].edge_distance(at) > 3.0 - 0.03,
+                "{q:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn open_lines_are_cut_on_them_or_beside_them() {
+        let line = vec![v2(0.0, 0.0), v2(40.0, 0.0), v2(40.0, 30.0)];
+        for (open_side, at) in [
+            (OpenSide::On, 0.0),
+            (OpenSide::Left, 3.0),
+            (OpenSide::Right, -3.0),
+        ] {
+            for direction in [Direction::Climb, Direction::Conventional] {
+                let p = ProfileSpec {
+                    tool: end_mill(6.0),
+                    depth: 3.0,
+                    direction,
+                    open_side,
+                    order: Some(CutOrder::AsSelected),
+                    ..ProfileSpec::default()
+                };
+                let op = profile_lines(&[], std::slice::from_ref(&line), &p).unwrap();
+                let ys: Vec<f64> = walked(&op)
+                    .iter()
+                    .filter(|q| q.z < -3.0 + 1e-6 && q.x > 5.0 && q.x < 30.0)
+                    .map(|q| q.y)
+                    .collect();
+                assert!(
+                    !ys.is_empty() && ys.iter().all(|y| (y - at).abs() < 1e-6),
+                    "{open_side:?} {direction:?}: {ys:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn placed_tabs_hold_where_they_are_and_lost_ones_are_counted() {
+        let p = ProfileSpec {
+            tool: end_mill(6.0),
+            depth: 4.0,
+            order: Some(CutOrder::AsSelected),
+            placed_tabs: vec![
+                Some(v2(10.0, 0.0)),
+                Some(v2(40.0, 12.0)),
+                None,
+                Some(v2(500.0, 0.0)),
+            ],
+            ..ProfileSpec::default()
+        };
+        let op = profile(&rect_region(), &p).unwrap();
+        assert!(
+            op.warnings
+                .iter()
+                .any(|w| w.contains('2') && w.contains("tab")),
+            "{:?}",
+            op.warnings
+        );
+        let last = op.passes.last().unwrap();
+        let runs = tab_runs(last, -4.0);
+        let held = |x: f64, y: f64| {
+            let at = v2(x, y);
+            let flat =
+                |a: &Vec3, b: &Vec3| crate::region::seg_dist(at, v2(a.x, a.y), v2(b.x, b.y)) < 1e-6;
+            runs.iter().any(|run| {
+                run.windows(2)
+                    .any(|w| (w[0].z + 2.5).abs() < 1e-9 && flat(&w[0], &w[1]))
+            })
+        };
+        assert!(held(10.0, -3.0) && held(43.0, 12.0), "{runs:?}");
+    }
+
+    #[test]
+    fn a_v_bit_cuts_beside_the_line_as_wide_as_its_cone() {
+        let v = crate::chamfer::VBitSpec {
+            angle_deg: 90.0,
+            tip_diameter: 0.0,
+            ..Default::default()
+        };
+        let p = ProfileSpec {
+            tool: end_mill(12.0),
+            v: Some(v),
+            depth: 2.0,
+            order: Some(CutOrder::AsSelected),
+            ..ProfileSpec::default()
+        };
+        // At 2 mm a 90 degree cone is 4 mm wide: its side runs 2 mm from the outline.
+        let op = profile(&rect_region(), &p).unwrap();
+        let bottom: Vec<Vec3> = walked(&op)
+            .into_iter()
+            .filter(|q| q.z < -2.0 + 1e-6 && q.x > 5.0 && q.x < 35.0)
+            .collect();
+        assert!(
+            !bottom.is_empty()
+                && bottom
+                    .iter()
+                    .all(|q| (q.y + 2.0).abs() < 1e-6 || (q.y - 22.0).abs() < 1e-6),
+            "{bottom:?}"
+        );
+    }
+
+    /// A slot only the final pass fits in is cut, and so is every shape beside it, whatever the
+    /// order.
+    #[test]
+    fn a_shape_only_the_final_pass_fits_in_keeps_its_place_in_the_order() {
+        let shapes = [
+            rect(0.0, 0.0, 6.5, 40.0),
+            rect(100.0, 0.0, 160.0, 40.0),
+            rect(200.0, 0.0, 206.5, 40.0),
+        ];
+        let regions: Vec<Region> = shapes
+            .iter()
+            .map(|r| Region {
+                outer: r.clone(),
+                holes: Vec::new(),
+            })
+            .collect();
+        for count in 1..=regions.len() {
+            for start in [StartAt::Outline, StartAt::Nearest] {
+                for order in [
+                    None,
+                    Some(CutOrder::AsSelected),
+                    Some(CutOrder::Optimized),
+                    Some(CutOrder::LeftToRight),
+                ] {
+                    let p = ProfileSpec {
+                        tool: end_mill(6.0),
+                        side: Side::Inside,
+                        final_pass: 0.5,
+                        start,
+                        order,
+                        ..ProfileSpec::default()
+                    };
+                    let op = profile(&regions[..count], &p).unwrap();
+                    let cut: Vec<f64> = [3.0, 103.0, 203.0]
+                        .into_iter()
+                        .filter(|x| {
+                            op.passes.iter().any(|ps| {
+                                ps.points()
+                                    .any(|q| (q.x - x).abs() < 0.01 && q.z < -p.depth + 1e-6)
+                            })
+                        })
+                        .collect();
+                    assert_eq!(cut.len(), count, "{order:?} {start:?}: {cut:?}");
+                }
+            }
+        }
+    }
+
+    /// The final pass's lead goes down no further than a pass at a time, whatever the ramp.
+    #[test]
+    fn the_final_pass_s_lead_is_cut_level_by_level() {
+        for ramp in [RampShape::Along, RampShape::BackAndForth, RampShape::Spiral] {
+            for out in [false, true] {
+                let p = ProfileSpec {
+                    tool: end_mill(6.0),
+                    depth: 18.0,
+                    final_pass: 0.5,
+                    ramp,
+                    lead: LeadSpec {
+                        shape: LeadShape::Straight,
+                        length: 12.0,
+                        out,
+                        ..LeadSpec::default()
+                    },
+                    ..ProfileSpec::default()
+                };
+                let op = profile(&rect_region(), &p).unwrap();
+                let (last, before) = op.passes.split_last().unwrap();
+                for at in [last.points().next(), last.points().last()] {
+                    let at = at.unwrap();
+                    let here = Vec2::new(at.x, at.y);
+                    let cut = before
+                        .iter()
+                        .flat_map(|ps| ps.moves.windows(2))
+                        .map(|w| (w[0].to, w[1].to))
+                        .filter(|(a, b)| {
+                            crate::region::seg_dist(here, Vec2::new(a.x, a.y), Vec2::new(b.x, b.y))
+                                < 1.0
+                        })
+                        .map(|(a, b)| a.z.max(b.z))
+                        .fold(0.0, f64::min);
+                    assert!(
+                        cut - at.z <= p.tool.pass_depth + 1e-6,
+                        "{ramp:?} {out}: {} over {cut}",
+                        at.z
+                    );
+                }
+            }
+        }
     }
 }

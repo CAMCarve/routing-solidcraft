@@ -219,6 +219,33 @@ fn flatten_pline<P: PlineSource<Num = f64>>(p: &P, step: f64) -> Vec<Vec2> {
     out
 }
 
+/// An open line offset by `d`, to its left (negative: to its right): the lines that are left of
+/// it, flattened, each running the way the line does. A `d` of 0 is the line itself.
+pub(crate) fn open_offset(line: &[Vec2], d: f64, step: f64) -> Vec<Vec<Vec2>> {
+    if line.len() < 2 || !d.is_finite() {
+        return Vec::new();
+    }
+    if d.abs() < 1e-12 {
+        return vec![line.to_vec()];
+    }
+    let mut p = Polyline::new();
+    for q in line {
+        p.add(q.x, q.y, 0.0);
+    }
+    let p = p.remove_redundant(1e-7).unwrap_or(p);
+    p.parallel_offset(d)
+        .iter()
+        .map(|o| {
+            let mut pts = flatten_pline(o, step);
+            // Flattened as a closed line, it runs on from its last point back to its first along
+            // a straight side, which adds no point of its own.
+            pts.dedup_by(|a, b| (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9);
+            pts
+        })
+        .filter(|l| l.len() >= 2)
+        .collect()
+}
+
 /// A region as filled loops (outer + holes), offset inward by `d` (negative: outward). Returns
 /// the offset loops (outer boundaries and holes alike), flattened: the shape's anticlockwise
 /// loops first, then its clockwise ones, each at least three points. A non-finite `d` gives no

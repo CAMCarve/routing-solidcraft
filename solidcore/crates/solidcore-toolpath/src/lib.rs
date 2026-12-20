@@ -46,6 +46,7 @@ pub mod ob;
 
 mod arcs;
 mod chamfer;
+mod corners;
 mod curve;
 mod cutter;
 mod depth;
@@ -58,9 +59,12 @@ mod heightmap;
 mod image;
 mod inlay;
 mod laser;
+mod lead;
 mod medial;
 mod offset;
+mod on_curve;
 mod on_top;
+mod order;
 mod passes;
 mod pocket;
 mod prism;
@@ -68,6 +72,7 @@ mod profile;
 mod ramp;
 mod region;
 mod relief;
+mod rest;
 mod tabs;
 mod thread;
 mod toolpath;
@@ -94,23 +99,31 @@ pub use inlay::{
     inlay, inlay_male_regions, inlay_plug_shift, InlayError, InlaySpec, INLAY_PLUG_GAP,
 };
 pub use laser::{laser_profile, LaserError, LaserSpec, PassOrder};
+pub use lead::{LeadShape, LeadSpec};
 pub use medial::{max_inscribed_radius, TriangulationError};
 pub use offset::{concentric_loops, inset, side_loops, Side, ToolSpec};
+pub use on_curve::{crossings, evenly_placed, nearest_place, place_at, polyline, Place};
 pub use on_top::{boxes_overlap, OnTop};
+pub use order::{cutting_order, order_circles, order_paths, order_regions, CutOrder, Stop};
 pub use passes::{joined_by_travel, ticks_along, with_direction_ticks, Tick};
 pub use pocket::{
-    link_stays_in, pocket, raster_paths, region_loops_contain, start_nearest, stay_down, Piece,
-    PocketError, PocketSpec, PocketStyle,
+    link_stays_in, pocket, pocket_tools, raster_paths, region_loops_contain, start_nearest,
+    stay_down, EdgePass, Piece, PocketError, PocketSpec, PocketStyle,
 };
 pub use prism::{prism, PrismError, PrismSpec};
-pub use profile::{orient, profile, Direction, ProfileError, ProfileSpec};
-pub use ramp::{layer_step, ramp_closed, ramp_loop, ramp_open};
+pub use profile::{
+    orient, profile, profile_lines, Direction, OpenSide, ProfileError, ProfileSpec, StartAt,
+};
+pub use ramp::{
+    back_and_forth, layer_step, ramp_angle, ramp_closed, ramp_loop, ramp_open, spiral, RampShape,
+};
 pub use region::{
     distance_to_loops, inked_profiles, inked_regions, signed_area, sketch_circles, Region,
     SketchProfile,
 };
 pub use relief::{
-    contours, finishing, level_regions, roughing, FinishSpec, RasterDir, ReliefOpError, RoughSpec,
+    contours, finishing, finishing_tools, level_regions, outline_of, roughing, Bounds,
+    FinishPattern, FinishSpec, RasterDir, ReliefOpError, RoughPattern, RoughSpec,
 };
 pub use tabs::{
     apply_ramped_tabs, apply_tabs, ring_length, tab_centres, tab_intervals, tab_slope, TabShape,
@@ -118,4 +131,4 @@ pub use tabs::{
 pub use thread::{thread_mill, ThreadError, ThreadSpec};
 pub use toolpath::{straight_down, Move, Pass, Toolpath};
 pub use turn::TurnOver;
-pub use vcarve::{vcarve_regions, VCarveError, VCarveResult, VCarveSpec, VCarveStats};
+pub use vcarve::{vcarve_regions, Clearing, VCarveError, VCarveResult, VCarveSpec, VCarveStats};

@@ -50,13 +50,16 @@ use super::curve::simplify;
 use super::cutter::{Cutter, CutterError};
 use super::depth::pass_depths;
 use super::heightmap::{Heightmap, MapError};
-use super::offset::concentric_loops;
-use super::ramp::ramp_closed;
+use super::offset::{concentric_loops, inset};
+use super::pocket::{link_stays_in, raster_paths, start_nearest, EdgePass, Piece};
+use super::profile::{orient, Direction};
+use super::ramp::{back_and_forth, ramp_closed, ramp_open};
 use super::region::{signed_area, Region};
+use super::rest::Near;
 use super::{Move, Pass, Toolpath};
 
 /// Which way finishing's raster lines run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum RasterDir {
     /// Lines along X.
     #[default]
@@ -65,6 +68,39 @@ pub enum RasterDir {
     Y,
     /// Along X, then again along Y.
     Xy,
+    /// At an angle from X, degrees.
+    Angle(f64),
+}
+
+/// How finishing covers the surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FinishPattern {
+    /// Lines side by side.
+    #[default]
+    Raster,
+    /// Loops following the edge of the area, from its middle out.
+    Offset,
+}
+
+/// How roughing clears.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RoughPattern {
+    /// Each level's areas in loops following their edges.
+    #[default]
+    Offset,
+    /// Each level's areas in lines side by side, with a lap of their edges.
+    Raster,
+    /// Lines side by side that follow the surface, no deeper in each pass than its level.
+    Surface,
+}
+
+/// Where the tool's centre may go: within these outlines, or so far beyond them.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Bounds {
+    /// The outlines.
+    pub regions: Vec<Region>,
+    /// How far past them, mm (negative: how far short of them).
+    pub offset: f64,
 }
 
 /// The 3D finishing operation's parameters: upstream's `FinishParams` without the model's
@@ -82,6 +118,18 @@ pub struct FinishSpec {
     pub allowance: f64,
     /// How far the path may stray from the sampled surface when points are merged, mm.
     pub tolerance: f64,
+    /// Lines, or loops following the area's edge.
+    pub pattern: FinishPattern,
+    /// Which way round the loops the tool travels.
+    pub cut: Direction,
+    /// Lift between one loop and the next, where it would follow the surface across.
+    pub retract: bool,
+    /// Where the tool may go. `None`: over the whole map.
+    pub bounds: Option<Bounds>,
+    /// What a later tool ([`finishing_tools`]) leaves alone: material less high than this, mm.
+    pub least_detail: f64,
+    /// How far round the places it cuts a later tool goes on, mm.
+    pub rest_margin: f64,
 }
 
 impl Default for FinishSpec {
@@ -95,6 +143,12 @@ impl Default for FinishSpec {
             direction: RasterDir::X,
             allowance: 0.0,
             tolerance: 0.005,
+            pattern: FinishPattern::Raster,
+            cut: Direction::Climb,
+            retract: false,
+            bounds: None,
+            least_detail: 0.05,
+            rest_margin: 0.5,
         }
     }
 }
@@ -113,6 +167,17 @@ pub struct RoughSpec {
     pub allowance: f64,
     /// The ramp's angle into each level, degrees from horizontal (0: plunge).
     pub ramp_angle_deg: f64,
+    /// Loops, lines, or lines that follow the surface.
+    pub pattern: RoughPattern,
+    /// The lines' angle from X, degrees.
+    pub raster_angle_deg: f64,
+    /// [`RoughPattern::Raster`]'s lap of each area's edge: before the lines, after them or left
+    /// out.
+    pub edge_pass: EdgePass,
+    /// Cut each area down to its full depth before the next, not level by level.
+    pub each_area: bool,
+    /// Where the tool may go. `None`: over the whole map.
+    pub bounds: Option<Bounds>,
 }
 
 impl Default for RoughSpec {
@@ -126,6 +191,11 @@ impl Default for RoughSpec {
             stepdown: 1.0,
             allowance: 0.3,
             ramp_angle_deg: 3.0,
+            pattern: RoughPattern::Offset,
+            raster_angle_deg: 0.0,
+            edge_pass: EdgePass::Last,
+            each_area: false,
+            bounds: None,
         }
     }
 }
@@ -152,6 +222,10 @@ pub enum ReliefOpError {
     NothingFits,
     /// A ring's ramp refused: the angle is too shallow to reach depth.
     RampTooShallow,
+    /// No part of the map is inside the boundary.
+    NothingInside,
+    /// The least detail or the margin round what is left is negative.
+    RestNegative,
 }
 
 impl std::fmt::Display for ReliefOpError {
@@ -175,6 +249,12 @@ impl std::fmt::Display for ReliefOpError {
             ReliefOpError::NothingFits => {
                 f.write_str("nothing to rough: the tool fits nowhere below the stock top")
             }
+            ReliefOpError::NothingInside => {
+                f.write_str("3D: nothing of the model is inside the boundary")
+            }
+            ReliefOpError::RestNegative => f.write_str(
+                "3D finishing: the least detail and the margin round what is left can't be negative",
+            ),
             ReliefOpError::RampTooShallow => {
                 f.write_str("3D roughing: the ramp angle is too shallow to reach depth")
             }
@@ -232,31 +312,71 @@ fn raster(zc: &Heightmap, s: f64, along_y: bool) -> Vec<Vec3> {
     out
 }
 
-/// 3D finishing: raster lines over the map, the tool's tip on the compensated surface.
-// The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
-// would not), as in solidcore-kernel's sheet.rs.
-#[allow(clippy::neg_cmp_op_on_partial_ord)]
-pub fn finishing(hm: &Heightmap, p: &FinishSpec) -> Result<Toolpath, ReliefOpError> {
-    p.tool
-        .validate("3D finishing")
-        .map_err(ReliefOpError::Tool)?;
-    if !(p.stepover > 0.0 && p.stepover <= 1.0) {
-        return Err(ReliefOpError::StepoverOutOfRange);
+/// How far each grid point is outside the bounds, mm, less than 0 inside: exact near the edge,
+/// and no more than a few samples' width away from it.
+fn outside_of(g: &Heightmap, bounds: &Bounds) -> Heightmap {
+    let band = 2.0 * g.d;
+    let far = bounds.offset.abs() + band;
+    let mut z = vec![band; g.z.len()];
+    for region in &bounds.regions {
+        let near = Near::new(region.loops(), far);
+        for (j, row) in z.chunks_mut(g.nx.max(1)).enumerate() {
+            let y = g.y(j);
+            // Where this row crosses the outlines: inside between the first and second, and on.
+            let mut xs: Vec<f64> = region
+                .loops()
+                .flat_map(cad_geom::ring::Chain::edges)
+                .filter(|(a, b)| (a.y > y) != (b.y > y))
+                .map(|(a, b)| a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x))
+                .collect();
+            xs.sort_by(f64::total_cmp);
+            let mut passed = 0;
+            for (i, slot) in row.iter_mut().enumerate() {
+                let x = g.x(i);
+                while xs.get(passed).is_some_and(|c| *c <= x) {
+                    passed += 1;
+                }
+                let away = near.distance(Vec2::new(x, y)).unwrap_or(far);
+                let signed = if passed % 2 == 1 { -away } else { away };
+                *slot = slot.min((signed - bounds.offset).clamp(-band, band));
+            }
+        }
     }
-    if p.allowance < 0.0 {
-        return Err(ReliefOpError::AllowanceNegative);
+    Heightmap {
+        floor: band,
+        z,
+        ..g.clone()
     }
-    if !(p.allowance.is_finite() && p.tolerance.is_finite()) {
-        return Err(ReliefOpError::NotFinite);
+}
+
+/// The whole map as an area the tool may go over.
+fn whole(g: &Heightmap) -> Region {
+    Region {
+        outer: Ring::new(vec![
+            Vec2::new(g.x0, g.y0),
+            Vec2::new(g.x_max(), g.y0),
+            Vec2::new(g.x_max(), g.y_max()),
+            Vec2::new(g.x0, g.y_max()),
+        ]),
+        holes: Vec::new(),
     }
-    hm.check().map_err(ReliefOpError::Map)?;
-    // Safe between samples: crests kept (crest_safe), and on slopes steeper than 45 degrees,
-    // kept within one sample's height of the neighbourhood's highest point (a wall's top edge
-    // can fall anywhere between samples).
-    let raw = hm.compensate(&p.tool, p.allowance);
+}
+
+/// The outlines of where a body is on the grid `g`: round the points where `there` says so.
+pub fn outline_of(g: &Heightmap, there: impl Fn(usize, usize) -> bool) -> Vec<Region> {
+    let loops = contours(g, |i, j| if there(i, j) { -1.0 } else { 1.0 });
+    regions_from(loops, g.d * 0.75)
+}
+
+/// Where the tool's tip goes over the surface, safe between samples.
+fn finish_surface(hm: &Heightmap, tool: &Cutter, allowance: f64) -> Heightmap {
+    // Crests kept (crest_safe), and on slopes steeper than 45 degrees, kept within one sample's
+    // height of the neighbourhood's highest point (a wall's top edge can fall anywhere between
+    // samples).
+    let raw = hm.compensate(tool, allowance);
     let crest = raw.crest_safe();
     let dil = raw.dilated();
-    let zc = Heightmap {
+    Heightmap {
         z: crest
             .z
             .iter()
@@ -264,23 +384,243 @@ pub fn finishing(hm: &Heightmap, p: &FinishSpec) -> Result<Toolpath, ReliefOpErr
             .map(|(c, m)| c.max(m - raw.d))
             .collect(),
         ..raw
+    }
+}
+
+/// The surface a tool leaves when its tip goes everywhere over `tips`.
+fn left_by(tips: &Heightmap, tool: &Cutter) -> Heightmap {
+    let turned = Heightmap {
+        z: tips.z.iter().map(|z| -z).collect(),
+        // Off the map the tool never goes.
+        floor: -1e6,
+        ..tips.clone()
     };
-    let s = p.stepover * p.tool.stepover_base();
-    let tol = p.tolerance.max(1e-4);
-    let dirs: &[bool] = match p.direction {
-        RasterDir::X => &[false],
-        RasterDir::Y => &[true],
-        RasterDir::Xy => &[false, true],
-    };
-    let passes = dirs
+    let cut = turned.compensate(tool, 0.0);
+    Heightmap {
+        z: cut.z.iter().map(|z| -z).collect(),
+        floor: tips.floor,
+        ..tips.clone()
+    }
+}
+
+impl FinishSpec {
+    /// The spec's checks, apart from the operation: a command validates before it saves, the
+    /// operation validates again on every call. Upstream's negated comparisons: `!(x > tol)`
+    /// refuses NaN too (`x <= tol` would not), as in solidcore-kernel's sheet.rs.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    pub fn validate(&self) -> Result<(), ReliefOpError> {
+        self.tool
+            .validate("3D finishing")
+            .map_err(ReliefOpError::Tool)?;
+        if !(self.stepover > 0.0 && self.stepover <= 1.0) {
+            return Err(ReliefOpError::StepoverOutOfRange);
+        }
+        if self.allowance < 0.0 {
+            return Err(ReliefOpError::AllowanceNegative);
+        }
+        let angle = match self.direction {
+            RasterDir::Angle(a) => a,
+            _ => 0.0,
+        };
+        let offset = self.bounds.as_ref().map_or(0.0, |b| b.offset);
+        if ![
+            self.allowance,
+            self.tolerance,
+            angle,
+            offset,
+            self.least_detail,
+            self.rest_margin,
+        ]
         .iter()
-        .map(|&along_y| Pass::cut(simplify(&raster(&zc, s, along_y), tol)))
-        .collect();
-    Ok(Toolpath {
-        passes,
-        dwell_s: 0.0,
-        warnings: Vec::new(),
-    })
+        .all(|v| v.is_finite())
+        {
+            return Err(ReliefOpError::NotFinite);
+        }
+        if self.least_detail < 0.0 || self.rest_margin < 0.0 {
+            return Err(ReliefOpError::RestNegative);
+        }
+        Ok(())
+    }
+}
+
+/// 3D finishing: raster lines (or loops) over the map, the tool's tip on the compensated surface.
+pub fn finishing(hm: &Heightmap, p: &FinishSpec) -> Result<Toolpath, ReliefOpError> {
+    let mut all = finishing_tools(hm, &[], p)?;
+    Ok(all.swap_remove(0))
+}
+
+/// [`finishing`] with more tools after its first, in the order they run, each with its step-over:
+/// each goes only where the tools before it left more than [`FinishSpec::least_detail`] that it
+/// can take off. One result for each tool, the first first; a tool with nothing left to cut has
+/// no passes and says so.
+pub fn finishing_tools(
+    hm: &Heightmap,
+    more: &[(Cutter, f64)],
+    p: &FinishSpec,
+) -> Result<Vec<Toolpath>, ReliefOpError> {
+    p.validate()?;
+    for &(tool, stepover) in more {
+        FinishSpec {
+            tool,
+            stepover,
+            ..p.clone()
+        }
+        .validate()?;
+    }
+    hm.check().map_err(ReliefOpError::Map)?;
+    let mask = p.bounds.as_ref().map(|b| outside_of(hm, b));
+    let zc = finish_surface(hm, &p.tool, p.allowance);
+    let first = cover(&zc, mask.as_ref(), &p.tool, p.stepover, p);
+    if first.is_empty() {
+        return Err(ReliefOpError::NothingInside);
+    }
+    let mut out = vec![Toolpath {
+        passes: first,
+        ..Toolpath::default()
+    }];
+    if more.is_empty() {
+        return Ok(out);
+    }
+    let mut left = left_by(&hm.compensate(&p.tool, p.allowance), &p.tool);
+    for &(tool, stepover) in more {
+        let next = left_by(&hm.compensate(&tool, p.allowance), &tool);
+        let takes = |i: usize, j: usize| {
+            let (i, j) = (i as i64, j as i64);
+            p.least_detail - (left.at(i, j) - next.at(i, j)) + 1e-6
+        };
+        // Places smaller than a sample are the grid's, not the model's.
+        let places: Vec<Region> = regions_from(contours(hm, takes), 0.25 * hm.d)
+            .into_iter()
+            .filter(|r| signed_area(&r.outer) > hm.d * hm.d)
+            .collect();
+        // The tool cuts a place from as far as its own radius away.
+        let rest = outside_of(
+            hm,
+            &Bounds {
+                regions: places.clone(),
+                offset: tool.radius() + p.rest_margin,
+            },
+        );
+        let area = match &mask {
+            None => rest,
+            Some(m) => Heightmap {
+                z: m.z.iter().zip(&rest.z).map(|(a, b)| a.max(*b)).collect(),
+                ..rest
+            },
+        };
+        let passes = if places.is_empty() {
+            Vec::new()
+        } else {
+            let zc = finish_surface(hm, &tool, p.allowance);
+            cover(&zc, Some(&area), &tool, stepover, p)
+        };
+        let warnings = if passes.is_empty() {
+            vec![format!(
+                "the {} mm tool has nothing to cut: the tools before it leave no more than the least detail",
+                tool.diameter
+            )]
+        } else {
+            Vec::new()
+        };
+        out.push(Toolpath {
+            passes,
+            dwell_s: 0.0,
+            warnings,
+        });
+        for (a, b) in left.z.iter_mut().zip(&next.z) {
+            *a = a.min(*b);
+        }
+    }
+    Ok(out)
+}
+
+/// A tool's passes over the surface its tip follows, within `mask` (at most 0 where it may go).
+fn cover(
+    zc: &Heightmap,
+    mask: Option<&Heightmap>,
+    tool: &Cutter,
+    stepover: f64,
+    p: &FinishSpec,
+) -> Vec<Pass> {
+    let s = stepover * tool.stepover_base();
+    let tol = p.tolerance.max(1e-4);
+    let flat = |pts: &[Vec2]| Pass::cut(simplify(&drape(zc, pts), tol));
+    if let (None, FinishPattern::Raster, RasterDir::X | RasterDir::Y | RasterDir::Xy) =
+        (mask, p.pattern, p.direction)
+    {
+        let dirs: &[bool] = match p.direction {
+            RasterDir::Y => &[true],
+            RasterDir::Xy => &[false, true],
+            _ => &[false],
+        };
+        return dirs
+            .iter()
+            .map(|&along_y| Pass::cut(simplify(&raster(zc, s, along_y), tol)))
+            .collect();
+    }
+    let areas = match mask {
+        None => vec![whole(zc)],
+        Some(m) => level_regions(m, 0.0, 0.005),
+    };
+    let mut passes = Vec::new();
+    if p.pattern == FinishPattern::Raster {
+        let angles: &[f64] = match p.direction {
+            RasterDir::X => &[0.0],
+            RasterDir::Y => &[90.0],
+            RasterDir::Xy => &[0.0, 90.0],
+            RasterDir::Angle(a) => &[a],
+        };
+        for &angle in angles {
+            for area in &areas {
+                let loops: Vec<Ring<Vec2>> = area.loops().cloned().collect();
+                passes.extend(raster_paths(&loops, angle, s).iter().map(|l| flat(l)));
+            }
+        }
+        return passes;
+    }
+    for area in &areas {
+        let loops: Vec<Ring<Vec2>> = area.loops().cloned().collect();
+        let r = tool.radius();
+        let mut current: Vec<Vec2> = Vec::new();
+        for ring in concentric_loops(&area.outer, &area.holes, -r, r, s, 0.1) {
+            let island = signed_area(&ring) < 0.0;
+            let mut ring = orient(ring.to_vec(), island, p.cut);
+            if let Some(&at) = current.last() {
+                ring = start_nearest(&ring, at);
+                let near = ring.first().is_some_and(|q| {
+                    det::hypot(q.x - at.x, q.y - at.y) <= 3.0 * s && link_stays_in(&loops, at, *q)
+                });
+                if p.retract || !near {
+                    passes.push(flat(&current));
+                    current.clear();
+                }
+            }
+            let first = ring.first().copied();
+            current.extend(ring);
+            current.extend(first);
+        }
+        if !current.is_empty() {
+            passes.push(flat(&current));
+        }
+    }
+    passes
+}
+
+/// A path laid on a surface: its points with more between them, a sample apart, at the
+/// surface's height.
+fn drape(zc: &Heightmap, path: &[Vec2]) -> Vec<Vec3> {
+    let on = |x: f64, y: f64| Vec3::new(x, y, zc.sample(x, y));
+    let mut out: Vec<Vec3> = path.first().map(|q| on(q.x, q.y)).into_iter().collect();
+    for (a, b) in path.iter().zip(path.iter().skip(1)) {
+        let n = (det::hypot(b.x - a.x, b.y - a.y) / zc.d)
+            .ceil()
+            .clamp(1.0, 1e6) as usize;
+        out.extend((1..=n).map(|k| {
+            let t = k as f64 / n as f64;
+            on(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+        }));
+    }
+    out
 }
 
 /// Closed loops (first point not repeated) around where `f <= 0` on the grid, inside on the
@@ -425,7 +765,25 @@ fn simplify_loop(l: &[Vec2], tol: f64) -> Vec<Vec2> {
 
 /// Regions (outer, holes) where the compensated map is at or below `level`.
 pub fn level_regions(zc: &Heightmap, level: f64, tol: f64) -> Vec<Region> {
-    let loops: Vec<Ring<Vec2>> = contours(zc, |i, j| zc.at(i as i64, j as i64) - level)
+    regions_from(contours(zc, |i, j| zc.at(i as i64, j as i64) - level), tol)
+}
+
+/// [`level_regions`] within `mask` (at most 0 where the tool may go).
+fn level_within(zc: &Heightmap, mask: Option<&Heightmap>, level: f64, tol: f64) -> Vec<Region> {
+    let Some(m) = mask else {
+        return level_regions(zc, level, tol);
+    };
+    let f = |i: usize, j: usize| {
+        let (i, j) = (i as i64, j as i64);
+        (zc.at(i, j) - level).max(m.at(i, j))
+    };
+    regions_from(contours(zc, f), tol)
+}
+
+/// Contours as regions, each loop within `tol` of the contour and each hole in the smallest
+/// outline round it.
+fn regions_from(loops: Vec<Ring<Vec2>>, tol: f64) -> Vec<Region> {
+    let loops: Vec<Ring<Vec2>> = loops
         .into_iter()
         .map(|l| Ring::new(simplify_loop(&l, tol)))
         .filter(|l| l.len() >= 3 && signed_area(l).abs() > 1e-9)
@@ -488,81 +846,78 @@ fn start_near(ring: &[Vec2], p: Vec2) -> Vec<Vec2> {
         .collect()
 }
 
+impl RoughSpec {
+    /// The spec's checks, apart from the operation, as [`FinishSpec::validate`].
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    pub fn validate(&self) -> Result<(), ReliefOpError> {
+        self.tool
+            .validate("3D roughing")
+            .map_err(ReliefOpError::Tool)?;
+        if !(self.stepover > 0.0 && self.stepover <= 1.0) {
+            return Err(ReliefOpError::StepoverOutOfRange);
+        }
+        if !(self.stepdown > 0.0) {
+            return Err(ReliefOpError::StepdownNotPositive);
+        }
+        if self.allowance < 0.0 {
+            return Err(ReliefOpError::AllowanceNegative);
+        }
+        let offset = self.bounds.as_ref().map_or(0.0, |b| b.offset);
+        if ![
+            self.allowance,
+            self.stepdown,
+            self.ramp_angle_deg,
+            self.raster_angle_deg,
+            offset,
+        ]
+        .iter()
+        .all(|v| v.is_finite())
+        {
+            return Err(ReliefOpError::NotFinite);
+        }
+        Ok(())
+    }
+}
+
 /// 3D roughing: at each level from the stock top down to the model's lowest point, the regions
-/// the tool fits in are cleared with concentric rings, linked at depth where the link stays
-/// clear of the compensated surface and ramped into otherwise.
-// The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
-// would not), as in solidcore-kernel's sheet.rs.
-#[allow(clippy::neg_cmp_op_on_partial_ord)]
+/// the tool fits in are cleared (with concentric rings, or in lines), linked at depth where the
+/// link stays clear of the compensated surface and ramped into otherwise.
 pub fn roughing(hm: &Heightmap, p: &RoughSpec) -> Result<Toolpath, ReliefOpError> {
-    p.tool
-        .validate("3D roughing")
-        .map_err(ReliefOpError::Tool)?;
-    if !(p.stepover > 0.0 && p.stepover <= 1.0) {
-        return Err(ReliefOpError::StepoverOutOfRange);
-    }
-    if !(p.stepdown > 0.0) {
-        return Err(ReliefOpError::StepdownNotPositive);
-    }
-    if p.allowance < 0.0 {
-        return Err(ReliefOpError::AllowanceNegative);
-    }
-    if !(p.allowance.is_finite() && p.stepdown.is_finite() && p.ramp_angle_deg.is_finite()) {
-        return Err(ReliefOpError::NotFinite);
-    }
+    p.validate()?;
     hm.check().map_err(ReliefOpError::Map)?;
     let zc = hm.compensate(&p.tool, p.allowance).dilated();
     let lowest = zc.lowest();
     if lowest > -1e-6 {
         return Err(ReliefOpError::NothingBelowTop);
     }
-    let r = p.tool.radius();
-    let so = p.stepover * p.tool.stepover_base();
+    let mask = p.bounds.as_ref().map(|b| outside_of(hm, b));
     let tol = 0.005;
-    let mut passes: Vec<Pass> = Vec::new();
-    let mut prev = 0.0;
+    let mut levels: Vec<Level> = Vec::new();
+    let mut above = 0.0;
     for depth in pass_depths(-lowest, p.stepdown) {
-        let level = -depth;
-        for region in level_regions(&zc, level, tol) {
-            let rings = concentric_loops(&region.outer, &region.holes, -r, r, so, 0.1);
-            let mut current: Option<Pass> = None;
-            for ring in rings {
-                let at: Option<Vec2> = current
-                    .as_ref()
-                    .and_then(|c| c.moves.last())
-                    .map(|m| Vec2::new(m.to.x, m.to.y));
-                let ring = match at {
-                    Some(q) => start_near(&ring, q),
-                    None => ring.to_vec(),
-                };
-                let Some(&r0) = ring.first() else {
-                    continue;
-                };
-                match (&mut current, at) {
-                    (Some(c), Some(q)) if link_clear(&zc, q, r0, level) => {
-                        for &pt in ring.iter().chain(std::iter::once(&r0)) {
-                            c.moves.push(Move {
-                                to: Vec3::new(pt.x, pt.y, level),
-                                rapid: false,
-                            });
-                        }
-                    }
-                    _ => {
-                        if let Some(c) = current.take() {
-                            passes.push(c);
-                        }
-                        let Some(pts) = ramp_closed(&ring, level, prev, p.ramp_angle_deg) else {
-                            return Err(ReliefOpError::RampTooShallow);
-                        };
-                        current = Some(Pass::cut(pts));
-                    }
-                }
-            }
-            if let Some(c) = current.take() {
-                passes.push(c);
-            }
+        // Lines that follow the surface cover all that is still standing below the level above.
+        let edge = match p.pattern {
+            RoughPattern::Surface => above,
+            _ => -depth,
+        };
+        levels.push(Level {
+            z: -depth,
+            above,
+            regions: level_within(&zc, mask.as_ref(), edge, tol),
+        });
+        above = -depth;
+    }
+    let mut passes: Vec<Pass> = Vec::new();
+    for (k, i) in cutting_levels(&levels, p.each_area) {
+        let Some(level) = levels.get(k) else { continue };
+        let Some(region) = level.regions.get(i) else {
+            continue;
+        };
+        if p.pattern == RoughPattern::Surface {
+            passes.extend(surface_lines(&zc, region, level, p)?);
+        } else {
+            passes.extend(level_area(&zc, mask.as_ref(), region, level, p)?);
         }
-        prev = level;
     }
     if passes.is_empty() {
         return Err(ReliefOpError::NothingFits);
@@ -574,17 +929,194 @@ pub fn roughing(hm: &Heightmap, p: &RoughSpec) -> Result<Toolpath, ReliefOpError
     })
 }
 
+/// One level of a roughing: its height, the one above's, and the areas cut at it.
+struct Level {
+    z: f64,
+    above: f64,
+    regions: Vec<Region>,
+}
+
+/// The order the levels' areas are cut in, as (level, area): level by level, or each area with
+/// what lies below it, down to its bottom, before the next.
+fn cutting_levels(levels: &[Level], each_area: bool) -> Vec<(usize, usize)> {
+    let all: Vec<(usize, usize)> = levels
+        .iter()
+        .enumerate()
+        .flat_map(|(k, l)| (0..l.regions.len()).map(move |i| (k, i)))
+        .collect();
+    if !each_area {
+        return all;
+    }
+    // The area of the level above that a place lies in: the areas of a level are each inside one
+    // of the level above's.
+    let over = |k: usize, i: usize| -> Option<(usize, usize)> {
+        let up = k.checked_sub(1)?;
+        let probe = *levels.get(k)?.regions.get(i)?.outer.first()?;
+        let j = levels
+            .get(up)?
+            .regions
+            .iter()
+            .position(|r| r.contains(probe) || r.edge_distance(probe) < 0.02)?;
+        Some((up, j))
+    };
+    let mut below: HashMap<(usize, usize), Vec<(usize, usize)>> = HashMap::new();
+    let mut left: Vec<(usize, usize)> = Vec::new();
+    for &(k, i) in &all {
+        match over(k, i) {
+            Some(up) => below.entry(up).or_default().push((k, i)),
+            None => left.push((k, i)),
+        }
+    }
+    left.reverse();
+    let mut out = Vec::with_capacity(all.len());
+    while let Some(at) = left.pop() {
+        out.push(at);
+        if let Some(next) = below.remove(&at) {
+            left.extend(next.into_iter().rev());
+        }
+    }
+    out
+}
+
+/// One area of a level cleared at its height: loops or lines, joined at depth where the way
+/// between them is clear.
+fn level_area(
+    zc: &Heightmap,
+    mask: Option<&Heightmap>,
+    region: &Region,
+    level: &Level,
+    p: &RoughSpec,
+) -> Result<Vec<Pass>, ReliefOpError> {
+    let r = p.tool.radius();
+    let so = p.stepover * p.tool.stepover_base();
+    let mut pieces: Vec<Piece> = Vec::new();
+    if p.pattern == RoughPattern::Raster {
+        let loops = inset(&region.outer, &region.holes, 0.0, 0.1);
+        let round = || loops.iter().map(|l| Piece::Closed(l.to_vec()));
+        if p.edge_pass == EdgePass::First {
+            pieces.extend(round());
+        }
+        pieces.extend(
+            raster_paths(&loops, p.raster_angle_deg, so)
+                .into_iter()
+                .map(Piece::Open),
+        );
+        if p.edge_pass == EdgePass::Last {
+            pieces.extend(round());
+        }
+    } else {
+        pieces.extend(
+            concentric_loops(&region.outer, &region.holes, -r, r, so, 0.1)
+                .into_iter()
+                .map(|l| Piece::Closed(l.to_vec())),
+        );
+    }
+    let may = |q: Vec2, r0: Vec2| {
+        link_clear(zc, q, r0, level.z) && mask.is_none_or(|m| link_clear(m, q, r0, 2.0 * m.d))
+    };
+    let mut passes = Vec::new();
+    let mut current: Option<Pass> = None;
+    for piece in pieces {
+        let at: Option<Vec2> = current
+            .as_ref()
+            .and_then(|c| c.moves.last())
+            .map(|m| Vec2::new(m.to.x, m.to.y));
+        // A loop is entered at its point nearest the tool, a line from its nearer end.
+        let (run, closed) = match (piece, at) {
+            (Piece::Closed(ring), Some(q)) => (start_near(&ring, q), true),
+            (Piece::Closed(ring), None) => (ring, true),
+            (Piece::Open(mut line), Some(q)) => {
+                let d = |e: Option<&Vec2>| e.map_or(f64::MAX, |e| det::hypot(e.x - q.x, e.y - q.y));
+                if d(line.last()) < d(line.first()) {
+                    line.reverse();
+                }
+                (line, false)
+            }
+            (Piece::Open(line), None) => (line, false),
+        };
+        let Some(&r0) = run.first() else {
+            continue;
+        };
+        match (&mut current, at) {
+            (Some(c), Some(q)) if may(q, r0) => {
+                for &pt in run.iter().chain(closed.then_some(&r0)) {
+                    c.moves.push(Move {
+                        to: Vec3::new(pt.x, pt.y, level.z),
+                        rapid: false,
+                    });
+                }
+            }
+            _ => {
+                if let Some(c) = current.take() {
+                    passes.push(c);
+                }
+                let down = if closed {
+                    ramp_closed(&run, level.z, level.above, p.ramp_angle_deg)
+                } else {
+                    ramp_open(&run, level.z, level.above, p.ramp_angle_deg)
+                };
+                let Some(pts) = down else {
+                    return Err(ReliefOpError::RampTooShallow);
+                };
+                current = Some(Pass::cut(pts));
+            }
+        }
+    }
+    passes.extend(current);
+    Ok(passes)
+}
+
+/// Lines over one area that follow the surface, no deeper than the level: where the surface is
+/// above the level before, that one's lines left it as it should be.
+fn surface_lines(
+    zc: &Heightmap,
+    region: &Region,
+    level: &Level,
+    p: &RoughSpec,
+) -> Result<Vec<Pass>, ReliefOpError> {
+    let so = p.stepover * p.tool.stepover_base();
+    let loops = inset(&region.outer, &region.holes, 0.0, 0.1);
+    let mut passes = Vec::new();
+    for line in raster_paths(&loops, p.raster_angle_deg, so) {
+        let deep: Vec<Vec3> = drape(zc, &line)
+            .into_iter()
+            .map(|q| Vec3::new(q.x, q.y, q.z.max(level.z)))
+            .collect();
+        let pts = simplify(&deep, 0.01);
+        let Some(first) = pts.first() else { continue };
+        // Down along the line and back, never below what the line leaves.
+        let flat: Vec<Vec2> = deep.iter().map(|q| Vec2::new(q.x, q.y)).collect();
+        let Some(legs) = back_and_forth(&flat, false, first.z, level.above, p.ramp_angle_deg)
+        else {
+            return Err(ReliefOpError::RampTooShallow);
+        };
+        let floor = |x: f64, y: f64| zc.sample(x, y).max(level.z);
+        let down = legs
+            .into_iter()
+            .flatten()
+            .map(|q| Vec3::new(q.x, q.y, q.z.max(floor(q.x, q.y))));
+        let mut all: Vec<Vec3> = down.chain(pts.iter().copied()).collect();
+        all.dedup();
+        passes.push(Pass::cut(all));
+    }
+    Ok(passes)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
     use cad_geom::det;
 
-    use super::{contours, finishing, roughing, FinishSpec, RasterDir, ReliefOpError, RoughSpec};
+    use super::{
+        contours, finishing, finishing_tools, roughing, Bounds, FinishPattern, FinishSpec,
+        RasterDir, ReliefOpError, RoughPattern, RoughSpec,
+    };
     use crate::cutter::{Cutter, CutterShape};
     use crate::heightmap::Heightmap;
-    use crate::region::signed_area;
+    use crate::region::{signed_area, Region};
     use crate::Toolpath;
+    use crate::{Direction, EdgePass};
 
     fn flat(d: f64) -> Cutter {
         Cutter {
@@ -1148,5 +1680,220 @@ mod tests {
             roughing(&level, &RoughSpec::default()),
             Err(ReliefOpError::NothingBelowTop)
         );
+    }
+
+    /// Every pass's feed moves, as points 0.15 mm apart.
+    fn walked(op: &Toolpath) -> Vec<cad_values::Vec3> {
+        let mut out = Vec::new();
+        for w in op.passes.iter().flat_map(|p| p.moves.windows(2)) {
+            let (a, b) = (w[0].to, w[1].to);
+            let n = (det::hypot(b.x - a.x, b.y - a.y) / 0.15).ceil().max(1.0) as usize;
+            out.extend(
+                (0..=n)
+                    .map(|k| a + (b - a) * (k as f64 / n as f64))
+                    .filter(|q| q.z < 0.0),
+            );
+        }
+        out
+    }
+
+    fn square(lo: f64, hi: f64) -> Region {
+        let v = cad_values::Vec2::new;
+        Region {
+            outer: [v(lo, lo), v(hi, lo), v(hi, hi), v(lo, hi)]
+                .into_iter()
+                .collect(),
+            holes: vec![],
+        }
+    }
+
+    /// How far above the surface the tools leave (x, y), at the most.
+    fn left(ops: &[(Vec<cad_values::Vec3>, Cutter)], hm: &Heightmap, x: f64, y: f64) -> f64 {
+        // The uncut material's top, until a tool goes lower.
+        let mut low: f64 = 0.0;
+        for (points, tool) in ops {
+            let r = tool.radius();
+            for q in points {
+                let d = det::hypot(q.x - x, q.y - y);
+                if d < r {
+                    let up = if tool.shape == CutterShape::Ball {
+                        r - (r * r - d * d).sqrt()
+                    } else {
+                        0.0
+                    };
+                    low = low.min(q.z + up);
+                }
+            }
+        }
+        low - hm.sample(x, y)
+    }
+
+    #[test]
+    fn every_finishing_pattern_covers_its_boundary_and_never_goes_under_the_surface() {
+        let hm = dome();
+        let bounds = [
+            None,
+            Some(Bounds {
+                regions: vec![square(7.0, 23.0)],
+                offset: 1.0,
+            }),
+        ];
+        let ways = [
+            (
+                FinishPattern::Raster,
+                RasterDir::Angle(30.0),
+                false,
+                Direction::Climb,
+            ),
+            (
+                FinishPattern::Raster,
+                RasterDir::Xy,
+                false,
+                Direction::Climb,
+            ),
+            (FinishPattern::Offset, RasterDir::X, false, Direction::Climb),
+            (
+                FinishPattern::Offset,
+                RasterDir::X,
+                true,
+                Direction::Conventional,
+            ),
+        ];
+        for bounds in &bounds {
+            for (pattern, direction, retract, cut) in ways {
+                let p = FinishSpec {
+                    tool: ball(3.0),
+                    stepover: 0.15,
+                    pattern,
+                    direction,
+                    retract,
+                    cut,
+                    bounds: bounds.clone(),
+                    ..FinishSpec::default()
+                };
+                let what = format!("{pattern:?} {direction:?} {retract} {}", bounds.is_some());
+                let op = finishing(&hm, &p).unwrap();
+                let points = walked(&op);
+                assert!(!points.is_empty(), "{what}");
+                for q in points.iter().step_by(37) {
+                    assert!(
+                        q.z >= true_tip(&hm, &p.tool, 0.0, q.x, q.y) - 0.03,
+                        "{what}: {q:?}"
+                    );
+                }
+                if bounds.is_some() {
+                    for q in &points {
+                        assert!(
+                            q.x > 5.9 && q.x < 24.1 && q.y > 5.9 && q.y < 24.1,
+                            "{what}: {q:?} is past the boundary"
+                        );
+                    }
+                }
+                let cut = [(points, p.tool)];
+                for i in 0..=14 {
+                    for j in 0..=14 {
+                        let (x, y) = (7.5 + f64::from(i), 7.5 + f64::from(j));
+                        // The crease round the dome is rounder than the ball.
+                        if (det::hypot(x - 15.0, y - 15.0) - 10.0).abs() < 1.5 {
+                            continue;
+                        }
+                        let d = left(&cut, &hm, x, y);
+                        assert!(d < 0.12, "{what}: ({x}, {y}) is left {d} high");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_finer_tool_finishes_only_what_the_first_left() {
+        // A floor with a 3 mm wide groove, 3 mm deep: a 6 mm ball cannot reach into it.
+        let hm = Heightmap::from_fn(301, 301, 0.0, 0.0, 0.1, |x, _| {
+            if (x - 15.0).abs() < 1.5 {
+                -4.0
+            } else {
+                -1.0
+            }
+        });
+        let p = FinishSpec {
+            tool: ball(6.0),
+            stepover: 0.1,
+            ..FinishSpec::default()
+        };
+        let ops = finishing_tools(&hm, &[(ball(1.0), 0.1)], &p).unwrap();
+        assert_eq!(ops.len(), 2);
+        let fine = walked(&ops[1]);
+        assert!(
+            fine.iter().any(|q| (q.x - 15.0).abs() < 0.5 && q.z < -3.9),
+            "the groove is reached"
+        );
+        for q in &fine {
+            assert!((q.x - 15.0).abs() < 5.0, "{q:?} is nowhere near the groove");
+        }
+        for q in fine.iter().step_by(53) {
+            assert!(
+                q.z >= true_tip(&hm, &ball(1.0), 0.0, q.x, q.y) - 0.03,
+                "{q:?}"
+            );
+        }
+        // With the same tool again there is nothing left: no passes, and it says so.
+        let same = finishing_tools(&hm, &[(ball(6.0), 0.1)], &p).unwrap();
+        assert!(
+            same[1].passes.is_empty() && !same[1].warnings.is_empty(),
+            "{:?}",
+            same[1].warnings
+        );
+    }
+
+    #[test]
+    fn every_roughing_pattern_leaves_the_allowance_and_clears_the_rest() {
+        let hm = dome();
+        let bounds = [
+            None,
+            Some(Bounds {
+                regions: vec![square(4.0, 26.0)],
+                offset: 0.0,
+            }),
+        ];
+        let ways = [
+            (RoughPattern::Offset, EdgePass::Last, true),
+            (RoughPattern::Raster, EdgePass::First, false),
+            (RoughPattern::Raster, EdgePass::Last, true),
+            (RoughPattern::Raster, EdgePass::None, false),
+            (RoughPattern::Surface, EdgePass::Last, false),
+        ];
+        for bounds in &bounds {
+            for (pattern, edge_pass, each_area) in ways {
+                let p = RoughSpec {
+                    tool: flat(3.0),
+                    stepdown: 1.0,
+                    allowance: 0.3,
+                    pattern,
+                    raster_angle_deg: 20.0,
+                    edge_pass,
+                    each_area,
+                    bounds: bounds.clone(),
+                    ..RoughSpec::default()
+                };
+                let what = format!("{pattern:?} {edge_pass:?} {each_area} {}", bounds.is_some());
+                let op = roughing(&hm, &p).unwrap();
+                let points = walked(&op);
+                for q in points.iter().step_by(17) {
+                    assert!(
+                        q.z >= true_tip(&hm, &p.tool, 0.3, q.x, q.y) - 0.05,
+                        "{what}: {q:?}"
+                    );
+                }
+                let cut = [(points, p.tool)];
+                for i in 0..=14 {
+                    for j in 0..=14 {
+                        let (x, y) = (8.0 + f64::from(i), 8.0 + f64::from(j));
+                        let d = left(&cut, &hm, x, y);
+                        // One level's step, the allowance, and a flat end beside a slope.
+                        assert!(d > 0.2 && d < 2.6, "{what}: ({x}, {y}) is left {d} high");
+                    }
+                }
+            }
+        }
     }
 }
