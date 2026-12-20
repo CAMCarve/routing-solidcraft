@@ -402,7 +402,7 @@ fn check_photo(p: &PhotoParams) -> Result<(), RoutingError> {
 }
 
 fn spec_place(p: &ImagePlace) -> SpecPlace {
-    SpecPlace { width: p.width, x: p.x, y: p.y, invert: p.invert }
+    SpecPlace { width: p.width, height: p.height, x: p.x, y: p.y, invert: p.invert }
 }
 
 fn spec_photo(p: &PhotoParams) -> PhotoSpec {
@@ -1184,7 +1184,7 @@ mod image_tests {
     }
 
     fn relief() -> ImageRelief {
-        ImageRelief { place: ImagePlace { width: 40.0, x: 0.0, y: 0.0, invert: false }, depth: 3.0 }
+        ImageRelief { place: ImagePlace { width: 40.0, height: None, x: 0.0, y: 0.0, invert: false }, depth: 3.0 }
     }
 
     fn zs(ops: &[Op]) -> Vec<[f64; 3]> {
