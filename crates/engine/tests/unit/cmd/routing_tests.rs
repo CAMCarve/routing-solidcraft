@@ -1797,6 +1797,38 @@ fn a_pocket_in_a_plates_corner_is_measured_from_the_plates_middle() {
     assert!(near(middle, [20.0 - 100.0, 20.0 - 50.0]), "{middle:?}");
 }
 
+/// A 3D toolpath at another scale cuts another size, grown from a corner: the box is what is cut,
+/// smaller or larger than the body, and on side 2 it grows from the corner that side does.
+#[test]
+fn a_scaled_models_box_is_what_is_cut() {
+    for (scale, side, want) in [
+        (1.0, 1, [40.0, 20.0, 10.0, 30.0]),
+        (2.0, 1, [80.0, 40.0, 10.0, 30.0]),
+        (0.5, 1, [20.0, 10.0, 10.0, 30.0]),
+        (2.0, 2, [80.0, 40.0, 10.0, 10.0]),
+    ] {
+        let mut s = pocketed([0.0, 0.0], [60.0, 20.0]);
+        run(&mut s, "routing.toolpath.delete", json!({"toolpath": "P"}));
+        run(&mut s, "solid.box", json!({"length": 40.0, "width": 20.0, "height": 6.0, "corner": [10.0, 30.0, -6.0]}));
+        run(
+            &mut s,
+            "routing.tool.add",
+            json!({"name": "Ball", "kind": "ball_nose", "diameter": 6.0, "rpm": 18000, "feed": 1000, "plunge_feed": 300}),
+        );
+        let body = json!([{"type": "body", "name": "Body1"}]);
+        let job = json!({"datum": "center", "thickness": 18.0, "job_type": "double_sided"});
+        run(&mut s, "routing.job_setup", job);
+        let cut = json!({"name": "F", "tool": "Ball", "sources": body, "scale": scale, "resolution": 1.0, "material_side": side});
+        run(&mut s, "routing.toolpath.finishing_3d", cut);
+        let r = run(&mut s, "routing.job_setup", json!({}));
+        let got = ["width", "height", "x", "y"].map(|k| r["job"][k].as_f64().unwrap());
+        assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6), "{scale} {side}: {got:?}");
+        // Cut round the model by the same on every side, to within a pass.
+        let (middle, _) = cut_middle(&mut s, json!({}));
+        assert!(middle.iter().all(|v| v.abs() < 1.5), "{scale} {side}: the zero is the cut's middle, not {middle:?} off it");
+    }
+}
+
 /// Files exported apart share the zero, side 2 is turned over about the same middle, and a second
 /// toolpath leaves the first up to date.
 #[test]
@@ -2866,6 +2898,36 @@ fn an_export_after_a_rename_says_the_new_name() {
     let r = run(&mut s, "routing.export_gcode", json!({}));
     assert!(r["warnings"][0].as_str().unwrap().starts_with("Pocket 33 goes outside"), "{}", r["warnings"]);
     assert!(r["files"][0]["gcode"].as_str().unwrap().contains("( -- Pocket 33 -- )"));
+}
+
+/// A kept result is exported under the names a fresh one has, renamed or not: an inlay's pocket and
+/// plug stay told apart, and only what clears is called clearing.
+#[test]
+fn an_inlays_export_names_its_parts_after_a_rename() {
+    let (mut s, _, rect, _) = shapes_session();
+    for (name, kind, d) in [("Flat3", "end_mill", 3.0), ("V", "v_bit", 12.0)] {
+        run(
+            &mut s,
+            "routing.tool.add",
+            json!({"name": name, "kind": kind, "diameter": d, "pass_depth": 10.0, "rpm": 18000, "feed": 1000, "plunge_feed": 300}),
+        );
+    }
+    run(&mut s, "routing.job_setup", json!({"thickness": 18.0}));
+    let inlay = json!({"tool": "V", "clear_tool": "Flat3", "sources": all_profiles(rect), "pocket_depth": 2.0, "start_depth": 1.0, "male_depth": 2.0,
+        "margin": 10.0, "part": "both", "name": "Star"});
+    run(&mut s, "routing.toolpath.inlay", inlay);
+    let names = |s: &mut Session| -> Vec<String> {
+        let r = run(s, "routing.export_gcode", json!({"files": "job"}));
+        let files = r["files"].as_array().unwrap().iter().map(|f| f["gcode"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        files.iter().flat_map(|g| g.lines()).filter_map(|l| l.strip_prefix("( -- ")?.strip_suffix(" -- )").map(str::to_string)).collect()
+    };
+    let fresh = names(&mut s);
+    assert!(fresh.len() >= 4 && fresh.iter().any(|n| n.contains("- plug")), "{fresh:?}");
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!(names(&mut s), fresh, "kept");
+    run(&mut s, "routing.toolpath.rename", json!({"toolpath": "Star", "name": "Moon"}));
+    let moon: Vec<String> = fresh.iter().map(|n| n.replace("Star", "Moon")).collect();
+    assert_eq!(names(&mut s), moon, "renamed");
 }
 
 #[test]
