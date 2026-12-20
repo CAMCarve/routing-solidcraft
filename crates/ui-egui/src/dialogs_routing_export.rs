@@ -48,8 +48,9 @@ pub struct RoutingExport {
     pub split: usize,
     /// Number each file after what it holds.
     pub numbered: bool,
-    /// The part lies outside the material's set size and position, so X0 Y0 would be off it: the
-    /// window says so and offers Size to part, ticked (CAMCarve/routing#49). `None`: it does not.
+    /// What is cut reaches outside the material's set size and position: the window says so and
+    /// offers Size to part (CAMCarve/routing#49). Ticked only for a design saved before that choice
+    /// existed: a size the user set is replaced only when they tick it. `None`: nothing reaches out.
     pub fit_to_part: Option<bool>,
 }
 
@@ -82,7 +83,8 @@ pub fn open(app: &mut SolveApp) -> bool {
         .collect();
     let off = routing.job.toolpaths.iter().filter(|tp| !tp.enabled).count();
     let outside = part_outside_material(&app.session.model.state(), &app.session.doc.canvases, &routing.setup, &routing.job);
-    let form = RoutingExport { rows, off, split: 0, numbered: true, fit_to_part: outside.then_some(true) };
+    let unasked = routing.setup.job.is_some_and(|j| j.fit_to_part.is_none());
+    let form = RoutingExport { rows, off, split: 0, numbered: true, fit_to_part: outside.then_some(unasked) };
     app.dialog = Some(crate::dialogs::Dialog::new(Kind::RoutingExport(form), Vec::new()));
     true
 }
@@ -471,34 +473,61 @@ mod tests {
         );
     }
 
-    /// CAMCarve/routing#49: a design whose set size the part lies outside says so in the window,
-    /// with Size to part ticked; OK saves it, and the program's zero is on the part. A part inside
-    /// its material is asked nothing, and unticking keeps the size that was set.
+    /// CAMCarve/routing#49, #50: a design whose set size the cut reaches outside says so in the
+    /// window and offers Size to part. Where the user set the size it is unticked, and OK keeps the
+    /// size unless they tick it; a design saved before there was that choice has it ticked. One whose
+    /// cut stays inside is asked nothing, nor is one whose toolpath reaching out is off.
     #[test]
     fn a_part_outside_its_material_is_offered_its_own_size() {
-        for (x, keep) in [(0.0, false), (0.0, true), (10.0, false)] {
+        // The material's corner, whether the design is from before the choice, whether its box is
+        // clicked, and whether the toolpath is on.
+        for (x, before, click, on) in [
+            (0.0, false, false, true),
+            (0.0, false, true, true),
+            (0.0, true, false, true),
+            (0.0, true, true, true),
+            (10.0, false, false, true),
+            (0.0, false, false, false),
+        ] {
             let (mut h, sketch) = routed();
-            make_profile(&mut h, sketch, "Cut", 4.0);
+            let id = make_profile(&mut h, sketch, "Cut", 4.0);
             // The part is 10..50 by 10..20.
             let set = json!({"width": 40.0, "height": 10.0, "x": x, "y": x, "datum": "center"});
             h.app.session.execute("routing.job_setup", &set).unwrap();
+            if before {
+                let mut doc: Value = serde_json::from_str(&h.app.session.doc.to_json()).unwrap();
+                doc["routing"]["setup"]["job"].as_object_mut().unwrap().remove("fit_to_part").unwrap();
+                h.app.session.doc = std::sync::Arc::new(solidcraft_engine::doc::Document::from_json(&doc.to_string()).unwrap());
+            }
+            if !on {
+                h.app.session.execute("routing.toolpath.enable", &json!({"toolpath": id, "enabled": false})).unwrap();
+            }
             assert!(open(&mut h.app));
             h.frames(3);
+            let case = format!("{x} {before} {click} {on}");
             let asked = crate::scenario::handle_at("dialog:routing_export:fit_to_part").is_some();
-            assert_eq!((asked, form(&h).fit_to_part), if x == 0.0 { (true, Some(true)) } else { (false, None) });
-            if keep {
+            let offered = x == 0.0 && on;
+            assert_eq!((asked, form(&h).fit_to_part), (offered, offered.then_some(before)), "{case}");
+            if !on {
+                continue;
+            }
+            if click {
                 h.step(&json!({"click": {"handle": "dialog:routing_export:fit_to_part"}})).unwrap();
-                assert_eq!(form(&h).fit_to_part, Some(false));
+                assert_eq!(form(&h).fit_to_part, Some(!before), "{case}");
             }
             let out = h.dir.join("zero");
             let s = form(&h);
             start(&mut h.app, s, out.to_string_lossy().into_owned());
             settle_export(&mut h);
+            let fits = offered && before != click;
             let job = h.app.session.execute("routing.job_setup", &json!({})).unwrap()["job"].clone();
-            assert_eq!(job["fit_to_part"], json!(x == 0.0 && !keep), "{job}");
+            assert_eq!(job["fit_to_part"], json!(fits), "{case}: {job}");
+            if !fits {
+                assert_eq!((&job["width"], &job["height"], &job["x"]), (&json!(40.0), &json!(10.0), &json!(x)), "{case}: the size set is kept");
+            }
             let file = std::fs::read_dir(&out).unwrap().next().unwrap().unwrap().path();
             let program = std::fs::read_to_string(file).unwrap();
-            assert_eq!(program.contains("goes outside the material"), keep || x != 0.0, "{program}");
+            assert_eq!(program.contains("goes outside the material"), !fits, "{case}: {program}");
         }
     }
 

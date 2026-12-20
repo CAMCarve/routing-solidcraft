@@ -35,7 +35,7 @@ use solidcraft_engine::schema::routing::{
     RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
-use solidcraft_feature_routing::compute::{Geometry, ModelSamples, Needs, check, compute, model_grid, needs, turned_picture};
+use solidcraft_feature_routing::compute::{Geometry, ModelSamples, Needs, check, compute, model_grid, needs, renamed, turned_picture};
 use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
@@ -848,7 +848,9 @@ pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
         s.routing_paths.keep(tp.id, inputs, Arc::clone(&ops));
     }
 
-    // Side 2 is computed turned over: shown back where it was drawn.
+    // A kept result may have been computed under the toolpath's old name. Side 2 is computed turned
+    // over: shown back where it was drawn.
+    let ops = renamed(&tp.kind, &ops, &tp.name);
     let ops = shown(&placed, tp, &ops);
     let deepest = ops.iter().map(|o| o.toolpath.deepest()).fold(0.0, f64::max);
     let cut_length = ops.iter().map(|o| o.toolpath.cut_length()).sum();

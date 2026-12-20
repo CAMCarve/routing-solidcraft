@@ -1797,6 +1797,23 @@ fn a_pocket_in_a_plates_corner_is_measured_from_the_plates_middle() {
     assert!(near(middle, [20.0 - 100.0, 20.0 - 50.0]), "{middle:?}");
 }
 
+/// A line engraved along a plate's very edge is cut on the plate: the plate is the part, as it is
+/// for one inside it. One beside the plate is the part on its own.
+#[test]
+fn a_line_along_a_plates_edge_is_measured_from_the_plate() {
+    for (x, want) in
+        [(0.0, [200.0, 100.0, 0.0, 0.0]), (1.0, [200.0, 100.0, 0.0, 0.0]), (200.0, [200.0, 100.0, 0.0, 0.0]), (-5.0, [0.001, 40.0, -5.0, 20.0])]
+    {
+        let (mut s, sketch, _) = drawn_session(&[("sketch.line", json!({"points": [[x, 20.0], [x, 60.0]]}))]);
+        run(&mut s, "solid.box", json!({"length": 200.0, "width": 100.0, "height": 18.0, "corner": [0.0, 0.0, -18.0]}));
+        run(&mut s, "routing.tool.add", json!({"name": "V90", "kind": "v_bit", "diameter": 12.0, "angle_deg": 90.0}));
+        run(&mut s, "routing.toolpath.quick_engrave", json!({"tool": "V90", "sources": all_profiles(sketch), "depth": 0.3}));
+        let r = run(&mut s, "routing.job_setup", json!({"datum": "center", "thickness": 18.0}));
+        let got = ["width", "height", "x", "y"].map(|k| r["job"][k].as_f64().unwrap());
+        assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6), "{x}: {got:?}");
+    }
+}
+
 /// A 3D toolpath at another scale cuts another size, grown from a corner: the box is what is cut,
 /// smaller or larger than the body, and on side 2 it grows from the corner that side does.
 #[test]
@@ -2895,6 +2912,8 @@ fn an_export_after_a_rename_says_the_new_name() {
     run(&mut s, "routing.job_setup", json!({"width": 60.0, "height": 20.0, "x": 0.0, "y": 0.0}));
     run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
     run(&mut s, "routing.toolpath.rename", json!({"toolpath": "P", "name": "Pocket 33"}));
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": "Pocket 33"}));
+    assert_eq!((&paths["name"], &paths["ops"][0]["name"]), (&json!("Pocket 33"), &json!("Pocket 33")), "the paths say it too");
     let r = run(&mut s, "routing.export_gcode", json!({}));
     assert!(r["warnings"][0].as_str().unwrap().starts_with("Pocket 33 goes outside"), "{}", r["warnings"]);
     assert!(r["files"][0]["gcode"].as_str().unwrap().contains("( -- Pocket 33 -- )"));
