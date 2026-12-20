@@ -295,6 +295,57 @@ pub struct MachineSetupParams {
     /// The machine name the job is cut on. An empty string clears it.
     #[serde(default)]
     pub machine_name: Option<String>,
+    /// The laser's output settings, each written only when given, over what the design holds (or
+    /// the defaults); `null` puts back the defaults. Only the laser's file reads them.
+    #[serde(default)]
+    pub laser: Option<RoutingLaserSetupParams>,
+}
+
+/// The laser's output settings as `routing.machine_setup` takes them: each one optional.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub struct RoutingLaserSetupParams {
+    /// The S value for full power (GRBL's `$30`), 1 to 100000.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_s_max_schema")]
+    pub s_max: Option<f64>,
+    /// M4, power following speed so corners don't burn, rather than M3's constant power.
+    #[serde(default)]
+    pub dynamic_power: Option<bool>,
+    /// Start with M17 (motors on), which some lasers need to run a file offline.
+    #[serde(default)]
+    pub enable_steppers: Option<bool>,
+    /// Write M8/M9 round toolpaths whose tool has air assist on.
+    #[serde(default)]
+    pub air_assist_codes: Option<bool>,
+    /// Go back to X0 Y0 at the end.
+    #[serde(default)]
+    pub return_home: Option<bool>,
+}
+
+fn optional_s_max_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "The S value for full power, 1 to 100000.",
+        "type": ["number", "null"],
+        "minimum": 1,
+        "maximum": 100000
+    })
+}
+
+/// The laser's output settings a design holds.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct RoutingLaserSetupState {
+    /// The S value for full power.
+    pub s_max: f64,
+    /// M4 (power follows speed) rather than M3.
+    pub dynamic_power: bool,
+    /// Start with M17.
+    pub enable_steppers: bool,
+    /// Write M8/M9 for air assist.
+    pub air_assist_codes: bool,
+    /// Go back to X0 Y0 at the end.
+    pub return_home: bool,
 }
 
 /// Parameters for `routing.list`: none. Any key is refused.
@@ -439,6 +490,9 @@ pub struct MachineSetupResult {
     pub machine: Option<MachineSetupState>,
     /// The machine name, or `null` when the design has none.
     pub machine_name: Option<String>,
+    /// The laser's output settings, or `null` while the design has none saved (its laser files
+    /// take the defaults: S 1000 at full power, M4, M17, no air-assist codes, back home).
+    pub laser: Option<RoutingLaserSetupState>,
 }
 
 /// One toolpath of the design's list, in cutting order.

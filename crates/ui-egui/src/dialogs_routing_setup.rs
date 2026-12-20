@@ -29,6 +29,8 @@ enum Input {
     Signed,
     /// Seconds, 0 to 600.
     Seconds,
+    /// A plain number in a range (a laser's full-power S).
+    Number(f64, f64),
     /// One of the engine's values, each with its label key (or a name that is not translated,
     /// a controller's).
     Choice(&'static [(&'static str, &'static str)]),
@@ -42,6 +44,8 @@ enum Shown {
     With(&'static str),
     Without(&'static str),
     WhenIs(&'static str, &'static str),
+    /// A laser's setting: only while the design has a laser (#67).
+    Laser,
 }
 
 /// One row: the engine's key, its label key and its input.
@@ -111,7 +115,28 @@ const MACHINE_ROWS: &[Row] = &[
     row("spindle_start", "routing.setup.spindle_start", Input::Choice(SPINDLE_STARTS)),
     Row { shown: Shown::WhenIs("spindle_start", "wait"), ..row("spindle_delay_s", "routing.setup.spindle_delay", Input::Seconds) },
     row("summary", "routing.setup.summary", Input::Toggle),
+    // The laser's own settings, sent as `laser` (#67).
+    Row { shown: Shown::Laser, ..row("laser.s_max", "routing.setup.laser_s_max", Input::Number(1.0, 100_000.0)) },
+    Row { shown: Shown::Laser, ..row("laser.dynamic_power", "routing.setup.laser_dynamic_power", Input::Toggle) },
+    Row { shown: Shown::Laser, ..row("laser.enable_steppers", "routing.setup.laser_steppers", Input::Toggle) },
+    Row { shown: Shown::Laser, ..row("laser.air_assist_codes", "routing.setup.laser_air_assist", Input::Toggle) },
+    Row { shown: Shown::Laser, ..row("laser.return_home", "routing.setup.laser_return_home", Input::Toggle) },
 ];
+
+/// The laser's defaults (`LaserSetup::default`), for a design with none saved.
+fn laser_defaults() -> Map<String, Value> {
+    let v = json!({"s_max": 1000.0, "dynamic_power": true, "enable_steppers": true, "air_assist_codes": false, "return_home": true});
+    v.as_object().cloned().unwrap_or_default()
+}
+
+/// Whether the design has a laser: a laser tool, a laser toolpath, or laser settings saved.
+fn has_laser(app: &SolveApp) -> bool {
+    app.session.doc.routing.as_ref().is_some_and(|r| {
+        r.setup.laser.is_some()
+            || r.tools.tools.iter().any(|t| t.geometry.kind == solidcraft_engine::feature_routing::ToolKind::Laser)
+            || r.job.toolpaths.iter().any(|tp| matches!(tp.kind, solidcraft_engine::feature_routing::Kind::LaserProfile(_)))
+    })
+}
 
 /// A row's value as the form holds it.
 #[derive(Clone, Debug, PartialEq)]
@@ -130,6 +155,8 @@ pub struct RoutingSetup {
     pub name: String,
     /// Manage Materials was pressed: [`crate::routing_material_pick::tick`] opens the panel.
     pub(crate) manage: bool,
+    /// The Machine Setup shows and sends the laser's settings: the design has a laser.
+    pub(crate) laser: bool,
 }
 
 impl RoutingSetup {
@@ -152,14 +179,19 @@ impl RoutingSetup {
         let defaults = if machine { machine_defaults() } else { job_defaults() };
         let held = state.get(part).and_then(Value::as_object);
         let rows = if machine { MACHINE_ROWS } else { JOB_ROWS };
+        let laser = laser_defaults();
         let slots = rows
             .iter()
             .map(|r| {
+                if let Some(key) = r.key.strip_prefix("laser.") {
+                    let value = state.get("laser").and_then(|l| l.get(key)).filter(|v| !v.is_null()).or_else(|| laser.get(key));
+                    return slot(r, value, None);
+                }
                 let value = held.and_then(|h| h.get(r.key)).filter(|v| !v.is_null()).or_else(|| defaults.get(r.key));
                 slot(r, value, held)
             })
             .collect();
-        Self { machine, slots, name: state.get(name).and_then(Value::as_str).unwrap_or_default().to_string(), manage: false }
+        Self { machine, slots, name: state.get(name).and_then(Value::as_str).unwrap_or_default().to_string(), manage: false, laser: false }
     }
 
     fn value_of(&self, key: &str) -> Option<Value> {
@@ -173,6 +205,7 @@ impl RoutingSetup {
             Shown::With(key) => self.value_of(key) == Some(Value::Bool(true)),
             Shown::Without(key) => self.value_of(key) == Some(Value::Bool(false)),
             Shown::WhenIs(key, value) => self.value_of(key).as_ref().and_then(Value::as_str) == Some(value),
+            Shown::Laser => self.laser,
         }
     }
 
@@ -187,6 +220,13 @@ impl RoutingSetup {
                 && !v.is_finite()
             {
                 return Err(tr!("routing.setup.not_a_number", field = tr(r.label)));
+            }
+            if let Some(key) = r.key.strip_prefix("laser.") {
+                let laser = p.entry("laser").or_insert_with(|| Value::Object(Map::new()));
+                if let Value::Object(laser) = laser {
+                    laser.insert(key.into(), slot_value(Some(r), s));
+                }
+                continue;
             }
             p.insert(r.key.into(), slot_value(Some(r), s));
         }
@@ -219,7 +259,7 @@ fn machine_defaults() -> Map<String, Value> {
 /// engine does: wait when there is a delay, else pause.
 fn slot(r: &Row, value: Option<&Value>, held: Option<&Map<String, Value>>) -> Slot {
     match r.input {
-        Input::Positive | Input::Signed | Input::Seconds => Slot::Number(value.and_then(Value::as_f64).unwrap_or(0.0)),
+        Input::Positive | Input::Signed | Input::Seconds | Input::Number(..) => Slot::Number(value.and_then(Value::as_f64).unwrap_or(0.0)),
         Input::Toggle => Slot::Toggle(value.and_then(Value::as_bool).unwrap_or(false)),
         Input::Choice(options) => {
             let mut name = value.and_then(Value::as_str);
@@ -259,7 +299,9 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
         setup
     });
     let state = setup.and_then(|s| serde_json::to_value(s).ok()).unwrap_or(Value::Null);
-    Some((Kind::RoutingSetup(RoutingSetup::from_state(machine, &state)), vec![]))
+    let mut form = RoutingSetup::from_state(machine, &state);
+    form.laser = machine && has_laser(app);
+    Some((Kind::RoutingSetup(form), vec![]))
 }
 
 pub fn command_id(s: &RoutingSetup) -> &'static str {
@@ -317,6 +359,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
     let opened = choices.place(&s.name).unwrap_or(0);
     let mut picked = opened;
     let mut fields = Vec::new();
+    let mut laser = Vec::new();
     for (i, (r, slot)) in rows.iter().zip(s.slots.iter_mut()).enumerate() {
         if !shown.get(i).copied().unwrap_or(false) {
             continue;
@@ -326,14 +369,23 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
             (Input::Positive, Slot::Number(v)) => Field::numeric(r.key, Numeric::BoundedLength(label, v, units, decimals, 0.001..=1e6, 0.5)),
             (Input::Signed, Slot::Number(v)) => Field::numeric(r.key, Numeric::BoundedLength(label, v, units, decimals, -1e6..=1e6, 0.5)),
             (Input::Seconds, Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, 0.0..=600.0, 0.5, " s")),
+            (Input::Number(lo, hi), Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, lo..=hi, 1.0, "")),
             (Input::Toggle, Slot::Toggle(b)) => Field::toggle(r.key, label, b),
             (Input::Choice(_), Slot::Choice(c)) => Field::choice(r.key, label, c, choices),
             _ => continue,
         };
-        fields.push(field.target(target));
+        // The laser's settings stand in a section of their own.
+        if r.key.starts_with("laser.") {
+            laser.push(field.target(target));
+        } else {
+            fields.push(field.target(target));
+        }
     }
     if s.machine {
         fields.push(Field::text(name_key, name_label, &mut s.name, "").target(&name_target));
+        if !laser.is_empty() {
+            fields.push(Field::section("laser", tr("routing.setup.laser"), true, laser));
+        }
         host.show(fields);
         return;
     }
@@ -590,5 +642,42 @@ mod tests {
         let error = h.app.dialog.as_ref().and_then(|d| d.error.clone());
         assert!(error.as_deref().is_some_and(|e| e.contains("M6")), "the engine's reason stays on the form: {error:?}");
         assert!(h.app.session.execute(MACHINE, &json!({})).unwrap()["machine"].is_null(), "nothing written");
+    }
+
+    /// CAMCarve/routing#67: the Machine Setup has a Laser section only while the design has a
+    /// laser; OK there saves the laser's settings with the machine's in one undo step.
+    #[test]
+    fn the_machine_form_sets_the_lasers_output_when_the_design_has_one() {
+        let mut h = Harness::new();
+        h.app.start(MACHINE);
+        h.frames(3);
+        assert!(handle_at("dialog:routing_machine:laser.s_max").is_none(), "no laser, no Laser section");
+        assert!(form(&h).params().unwrap().get("laser").is_none(), "nor are its settings sent");
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.settle();
+
+        h.app.session.execute("routing.tool.add", &json!({"name": "Diode", "kind": "laser", "diameter": 0.1})).unwrap();
+        h.app.start(MACHINE);
+        h.frames(3);
+        assert!(handle_at("dialog:routing_machine:laser.s_max").is_some(), "the Laser section with a laser tool");
+        assert_eq!(form(&h).value_of("laser.s_max"), Some(json!(1000.0)), "on the defaults");
+        set(&mut h, "laser.s_max", Slot::Number(255.0));
+        set(&mut h, "laser.dynamic_power", Slot::Toggle(false));
+        h.frames(1);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let read = h.app.session.execute(MACHINE, &json!({})).unwrap();
+        assert_eq!((&read["laser"]["s_max"], &read["laser"]["dynamic_power"]), (&json!(255.0), &json!(false)));
+        assert!(read["machine"].is_object(), "and the machine's own fields, as before");
+        // Opening again shows what was saved; one undo takes both back.
+        h.app.start(MACHINE);
+        h.frames(2);
+        assert_eq!(form(&h).value_of("laser.s_max"), Some(json!(255.0)));
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.settle();
+        h.app.session.execute("edit.undo", &json!({})).unwrap();
+        let read = h.app.session.execute(MACHINE, &json!({})).unwrap();
+        assert!(read["laser"].is_null() && read["machine"].is_null(), "{read}");
     }
 }

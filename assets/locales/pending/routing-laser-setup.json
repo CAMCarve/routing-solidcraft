@@ -1,0 +1,50 @@
+{
+  "en": {
+    "routing.setup.laser": "Laser",
+    "routing.setup.laser_s_max": "S at full power",
+    "routing.setup.laser_dynamic_power": "Power follows speed (M4)",
+    "routing.setup.laser_steppers": "Motors on first (M17)",
+    "routing.setup.laser_air_assist": "Air-assist codes (M8/M9)",
+    "routing.setup.laser_return_home": "Back to X0 Y0 at the end"
+  },
+  "ar": {
+    "routing.setup.laser": "الليزر",
+    "routing.setup.laser_s_max": "قيمة S عند القدرة الكاملة",
+    "routing.setup.laser_dynamic_power": "القدرة تتبع السرعة (M4)",
+    "routing.setup.laser_steppers": "تشغيل المحركات أولًا (M17)",
+    "routing.setup.laser_air_assist": "أكواد مساعد الهواء (M8/M9)",
+    "routing.setup.laser_return_home": "العودة إلى X0 Y0 في النهاية"
+  },
+  "he": {
+    "routing.setup.laser": "לייזר",
+    "routing.setup.laser_s_max": "ערך S בהספק מלא",
+    "routing.setup.laser_dynamic_power": "ההספק עוקב אחר המהירות (M4)",
+    "routing.setup.laser_steppers": "הפעלת המנועים תחילה (M17)",
+    "routing.setup.laser_air_assist": "קודי סיוע אוויר (M8/M9)",
+    "routing.setup.laser_return_home": "חזרה ל־X0 Y0 בסוף"
+  },
+  "ja": {
+    "routing.setup.laser": "レーザー",
+    "routing.setup.laser_s_max": "最大出力時のS値",
+    "routing.setup.laser_dynamic_power": "速度に応じた出力 (M4)",
+    "routing.setup.laser_steppers": "最初にモーターをオン (M17)",
+    "routing.setup.laser_air_assist": "エアアシストのコード (M8/M9)",
+    "routing.setup.laser_return_home": "最後にX0 Y0へ戻る"
+  },
+  "vi": {
+    "routing.setup.laser": "Laser",
+    "routing.setup.laser_s_max": "Giá trị S ở công suất tối đa",
+    "routing.setup.laser_dynamic_power": "Công suất theo tốc độ (M4)",
+    "routing.setup.laser_steppers": "Bật động cơ trước (M17)",
+    "routing.setup.laser_air_assist": "Mã thổi khí (M8/M9)",
+    "routing.setup.laser_return_home": "Về X0 Y0 khi kết thúc"
+  },
+  "zh": {
+    "routing.setup.laser": "激光",
+    "routing.setup.laser_s_max": "满功率时的 S 值",
+    "routing.setup.laser_dynamic_power": "功率随速度变化 (M4)",
+    "routing.setup.laser_steppers": "先开启电机 (M17)",
+    "routing.setup.laser_air_assist": "气泵代码 (M8/M9)",
+    "routing.setup.laser_return_home": "结束时回到 X0 Y0"
+  }
+}

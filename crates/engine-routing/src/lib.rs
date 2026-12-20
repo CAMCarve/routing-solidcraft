@@ -39,16 +39,18 @@ use solidcraft_engine::schema::routing::{
     LibraryListed, LibraryNewParams, LibraryOpenParams, LibraryOpened, LibrarySaveParams, LibrarySaved, ListParams, ListResult, MachineSetupParams,
     MachineSetupResult, MachineSetupState, MaterialAddParams, MaterialCopyParams, MaterialDeleteParams, MaterialEditParams, MaterialImportParams,
     MaterialListParams, MaterialListed, MaterialResult, MaterialsImported, MaterialsRestored, RoutingDatum, RoutingDialect, RoutingFlip,
-    RoutingGcodeUnits, RoutingJobType, RoutingJobUnits, RoutingModelPosition, RoutingResolution, RoutingSpindleStart, RoutingToolChange,
-    RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams, ToolResult,
-    ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams,
-    ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams, ToolpathPrismParams,
-    ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathThreadMillParams, ToolpathVcarveParams,
+    RoutingGcodeUnits, RoutingJobType, RoutingJobUnits, RoutingLaserSetupParams, RoutingLaserSetupState, RoutingModelPosition, RoutingResolution,
+    RoutingSpindleStart, RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams,
+    ToolEditParams, ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams,
+    ToolpathInlayParams, ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams,
+    ToolpathPrismParams, ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathThreadMillParams,
+    ToolpathVcarveParams,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::{
-    Datum, Dialect, Flip, JobSetup, JobType, JobUnits, MachineSetup, ModelPosition, Resolution, SpindleStart, ToolChange, ToolKind, Units, ZZero,
+    Datum, Dialect, Flip, JobSetup, JobType, JobUnits, LaserSetup, MachineSetup, ModelPosition, Resolution, SpindleStart, ToolChange, ToolKind,
+    Units, ZZero,
 };
 
 const JOB_SETUP: &str = "routing.job_setup";
@@ -126,11 +128,14 @@ pub static COMMANDS: &[CommandSpec] = &[
             "no parameters (or all absent) reads the design's Machine Setup; any field present writes the fields given and leaves the rest, \
              the model's own checks before anything is saved, a refusal leaving the design unchanged; machine_name alone writes the \
              name and leaves the machine as it is, and a field the command does not know is refused \
-             -> machine (the Machine Setup's fields, or null when the design has none), machine_name?; \
+             -> machine (the Machine Setup's fields, or null when the design has none), machine_name?, laser (the laser's \
+             settings, or null while none are saved); \
              fields: safe_z? (mm > 0), plunge_gap? (mm >= 0, not above the clearance), model_position? (gap_above|gap_below), \
              model_gap? (mm >= 0), summary?, home_x?/home_y? (mm), home_z? (mm > 0), return_home?, units? (mm|inch), \
              tool_change? (pause|m6), spindle_delay_s? (0..600), spindle_start? (pause|wait|none), \
-             dialect? (grbl|mach|masso|linux_cnc|marlin), machine_name? (empty clears)",
+             dialect? (grbl|mach|masso|linux_cnc|marlin), machine_name? (empty clears), laser? ({s_max? (S at full power, \
+             1..100000), dynamic_power? (M4, else M3), enable_steppers? (M17 first), air_assist_codes? (M8/M9), return_home?}: \
+             written apart from the machine's fields, over what the design holds; null puts back the defaults)",
         ),
     CommandSpec::new(LIST, "Toolpaths", solidcraft_engine::checked!("routing.list", run_list))
         .icon("routing_list")
@@ -611,8 +616,11 @@ const MACHINE_KEYS: &[&str] = &[
     "spindle_start",
     "dialect",
     "machine_name",
+    "laser",
 ];
 const MACHINE_NAME_KEY: &str = "machine_name";
+/// The laser's settings: written apart from the rest of the Machine Setup (#67).
+const MACHINE_LASER_KEY: &str = "laser";
 
 /// Whether the call gives a key any value other than null: absent and null both read as "not
 /// given".
@@ -639,7 +647,7 @@ fn job_fields_given(p: &Value) -> bool {
 
 /// Whether the call gives any Machine Setup field, read like [`job_fields_given`].
 fn machine_fields_given(p: &Value) -> bool {
-    MACHINE_KEYS.iter().any(|k| *k != MACHINE_NAME_KEY && given(p, k))
+    MACHINE_KEYS.iter().any(|k| *k != MACHINE_NAME_KEY && *k != MACHINE_LASER_KEY && given(p, k))
 }
 
 /// Refuse a call that gives a key the command does not know, naming it and listing the fields the
@@ -834,9 +842,39 @@ fn run_job_setup(s: &mut Session, p: &Value) -> Result<Value> {
     job_setup_result(s, JOB_SETUP)
 }
 
+/// The laser settings a call writes (#67): None when it gives none; `Some(None)` for `null`, the
+/// defaults again; else the given ones over what the design holds, checked.
+fn laser_given(s: &Session, p: &Value) -> Result<Option<Option<LaserSetup>>> {
+    let given = match p.get(MACHINE_LASER_KEY) {
+        None => return Ok(None),
+        Some(Value::Null) => return Ok(Some(None)),
+        Some(v) => serde_json::from_value::<RoutingLaserSetupParams>(v.clone()).map_err(|e| bad(MACHINE_SETUP, format!("`laser`: {e}")))?,
+    };
+    let mut laser = s.doc.routing.as_ref().map(|r| r.setup.laser_or_default()).unwrap_or_default();
+    if let Some(v) = given.s_max {
+        laser.s_max = v;
+    }
+    if let Some(v) = given.dynamic_power {
+        laser.dynamic_power = v;
+    }
+    if let Some(v) = given.enable_steppers {
+        laser.enable_steppers = v;
+    }
+    if let Some(v) = given.air_assist_codes {
+        laser.air_assist_codes = v;
+    }
+    if let Some(v) = given.return_home {
+        laser.return_home = v;
+    }
+    laser.check().map_err(|e| bad(MACHINE_SETUP, e))?;
+    Ok(Some(Some(laser)))
+}
+
 fn run_machine_setup(s: &mut Session, p: &Value) -> Result<Value> {
     reject_unknown_fields(p, MACHINE_SETUP, MACHINE_KEYS)?;
-    if !writes_machine_setup(p) {
+    // Checked before anything is written.
+    let laser = laser_given(s, p)?;
+    if !writes_machine_setup(p) && laser.is_none() {
         return machine_setup_result(s, MACHINE_SETUP);
     }
     // The name is the setup's, not the machine's — the same rule as the Job Setup's (review P4.1,
@@ -844,10 +882,15 @@ fn run_machine_setup(s: &mut Session, p: &Value) -> Result<Value> {
     // leaves `setup.machine` as it is, `None` included.
     if !machine_fields_given(p) {
         let name = setup_name(opt_str(p, MACHINE_NAME_KEY, MACHINE_SETUP)?, s.doc.routing.as_ref().and_then(|r| r.setup.machine_name.clone()));
-        // Clearing a name the design does not hold changes nothing; no section is opened for it.
-        if name.is_some() || s.doc.routing.is_some() {
+        // Clearing a name or the laser settings the design does not hold changes nothing; no
+        // section is opened for it.
+        if name.is_some() || laser.as_ref().is_some_and(Option::is_some) || s.doc.routing.is_some() {
             let doc = Arc::make_mut(&mut s.doc);
-            doc.routing.get_or_insert_with(RoutingJob::default).setup.machine_name = name;
+            let setup = &mut doc.routing.get_or_insert_with(RoutingJob::default).setup;
+            setup.machine_name = name;
+            if let Some(laser) = laser {
+                setup.laser = laser;
+            }
         }
         return machine_setup_result(s, MACHINE_SETUP);
     }
@@ -903,6 +946,9 @@ fn run_machine_setup(s: &mut Session, p: &Value) -> Result<Value> {
     let setup = &mut doc.routing.get_or_insert_with(RoutingJob::default).setup;
     setup.machine = Some(machine);
     setup.machine_name = machine_name;
+    if let Some(laser) = laser {
+        setup.laser = laser;
+    }
     machine_setup_result(s, MACHINE_SETUP)
 }
 
@@ -980,6 +1026,13 @@ fn machine_setup_result(s: &Session, cmd: &str) -> Result<Value> {
         &MachineSetupResult {
             machine: setup.and_then(|s| s.machine.as_ref()).map(machine_setup_state),
             machine_name: setup.and_then(|s| s.machine_name.clone()),
+            laser: setup.and_then(|s| s.laser.as_ref()).map(|l| RoutingLaserSetupState {
+                s_max: l.s_max,
+                dynamic_power: l.dynamic_power,
+                enable_steppers: l.enable_steppers,
+                air_assist_codes: l.air_assist_codes,
+                return_home: l.return_home,
+            }),
         },
         cmd,
     )

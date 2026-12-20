@@ -44,6 +44,7 @@ fn schemas_and_the_key_check_agree() {
             "home_x",
             "home_y",
             "home_z",
+            "laser",
             "machine_name",
             "model_gap",
             "model_position",
