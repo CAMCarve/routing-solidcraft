@@ -745,13 +745,13 @@ impl RoutingToolpath {
     /// Whether this dialog previews live: the 2D kinds and the V-carve family always do; the 3D
     /// kinds only with their Preview toggle on, so nothing computes until the user asks (their
     /// computes are slow — a body's sampling can take a minute or more on a curved body).
+    pub fn previews(&self) -> bool {
+        !self.def.preview_toggle || self.preview
+    }
+
     /// The command that makes or changes this kind of toolpath.
     pub(crate) fn command(&self) -> &'static str {
         self.def.command
-    }
-
-    pub fn previews(&self) -> bool {
-        !self.def.preview_toggle || self.preview
     }
 
     fn slot_at(&self, key: &str) -> Option<&Slot> {

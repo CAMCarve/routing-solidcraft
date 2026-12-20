@@ -12552,7 +12552,9 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
         Kind::RoutingToolpath(s) => {
             let mut cmds = crate::dialogs_routing_2d::commands(app, s, &d.inputs)?;
             // OK also takes up the moves the form computed, so the toolpath is drawn as it was
-            // previewed instead of waiting for Regenerate (CAMCarve/routing#66).
+            // previewed instead of waiting for Regenerate (CAMCarve/routing#66). It finds the
+            // toolpath through the `routing.toolpath.paths` step every kind's commands end with: a
+            // kind without that step would be left for Regenerate, as before.
             if !preview {
                 cmds.extend(crate::dialogs_routing_2d::adopt_command(&cmds));
             }
