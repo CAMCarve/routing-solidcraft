@@ -14,6 +14,7 @@ use solidcraft_doc::routing_place::placed_setup;
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{GcodeExport, GcodeFile, RoutingExportSplit};
 use solidcraft_engine::{EngineError, Result, Session};
+use solidcraft_feature_routing::compute::renamed;
 use solidcraft_feature_routing::{CuttingFit, ExportFile, JobSetup, Op, Split, ToolpathDef, export_files, require_job};
 
 use crate::toolpaths::{check_found, computed, find_toolpath, like_note};
@@ -137,14 +138,7 @@ fn kept_or_computed(s: &Session, model: &solidcraft_doc::ModelState, routing: &R
     let kept = fingerprint(model, &s.doc.canvases, &routing.setup, def).ok().and_then(|inputs| s.routing_paths.get(def.id, &inputs));
     match kept {
         // Kept under the name the toolpath had when it was computed: a rename computes nothing.
-        Some(kept) => {
-            let last = kept.len().saturating_sub(1);
-            let named = |(i, op): (usize, &Op)| {
-                let name = if i < last { format!("{} (clearing)", def.name) } else { def.name.clone() };
-                Op { name, ..op.clone() }
-            };
-            Ok(kept.iter().enumerate().map(named).collect())
-        }
+        Some(kept) => Ok(renamed(&def.kind, &kept, &def.name)),
         None => {
             s.routing_paths.counted();
             computed(s, def, cmd)
