@@ -612,4 +612,15 @@ fn an_anchored_canvas_counts_the_frame_it_shows() {
     assert_eq!(at(&model, &canvas(Some(anchor(sketch, None)))), shown, "a frame without its top corner keeps the picture's shape");
     // The same frame's points 20 mm up: the canvas shows itself twice as tall — a new cut.
     assert_ne!(at(&tall_model, &canvas(Some(anchor(tall_sketch, Some("tl"))))), shown, "a frame stretched apart from the picture's shape");
+    // A frame a hair off the picture's shape — the solver accepts up to 1e-6 mm, so a frame
+    // dimensioned to the picture's shape can land a hair either side after a solve — keeps the
+    // fingerprint: the cut has not changed (#45's review). The frame's own points are exact here;
+    // the test stands in for the solver's hair.
+    let (near_doc, near_sketch) = anchored(5.0 + 1e-8);
+    let near_model = evaluated(&near_doc);
+    assert_eq!(
+        at(&near_model, &canvas(Some(anchor(near_sketch, Some("tl"))))),
+        shown,
+        "a frame a hair off the picture's shape is the picture's shape"
+    );
 }

@@ -346,7 +346,10 @@ impl ImageRelief {
             let k = if detail > 0.0 { detail } else { 1.0 };
             (w.max(h) / (600.0 * k))
                 .max(tool_diameter / (24.0 * k))
-                .max(self.place.pixel(g))
+                // The finer of the two pixel sizes (#45's review): a squashed picture's rows are
+                // closer together than its columns, and a grid coarser than either would step
+                // over the relief in that direction.
+                .max(self.place.pixel(g).min(self.place.pixel_y(g)))
                 .max(0.02)
         };
         while ((w / res).floor() + 1.0) * ((h / res).floor() + 1.0) > MAX_SAMPLES as f64 {

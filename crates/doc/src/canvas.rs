@@ -188,9 +188,14 @@ impl Canvas {
     }
 
     /// The relative distance within which two shapes are the same shape (see
-    /// [`Canvas::shown_stretch`]): float noise of a few operations on the ratios, with room to
-    /// spare, and far below any stretch a cut could tell apart.
-    const SAME_SHAPE: f64 = 1e-12;
+    /// [`Canvas::shown_stretch`]). An anchored canvas takes its shape from solved sketch points,
+    /// and the sketch solver stops at 1e-9 mm and accepts up to 1e-6 mm (`crates/sketch`'s `TOL`
+    /// and `ACCEPT`): on a frame of tens of millimetres that is a relative 5e-8 or so, so a frame
+    /// dimensioned to the picture's own shape can read a hair stretched after one solve and not
+    /// after the next — the `stretch` key would come and go and the toolpath go out of date for a
+    /// cut that has not changed. 1e-6 covers the solver's acceptance with room to spare, and is
+    /// 1 µm on a metre, far below any stretch a cut could tell apart.
+    const SAME_SHAPE: f64 = 1e-6;
 
     /// The proportions `c` shows its picture at, when they differ from the picture's own: the
     /// shown height over the shown width (#45). An anchored canvas is shown across its anchor's
@@ -210,11 +215,12 @@ impl Canvas {
             return None; // No shape to compare; the picture itself is refused where it is read.
         }
         let (shown, shape) = (sh / sw, f64::from(ph) / f64::from(pw));
-        // Shapes within float noise of one another are the same shape, however they are written:
-        // a canvas at its picture's own proportions lands a hair above or below the fourth
-        // decimal's midpoint depending on its width — 800 x 531 pixels is a ratio of exactly
-        // 0.66375, which rounds to 0.6637 or 0.6638 — so an exact comparison would read a plain
-        // resize as a stretch (#45's review).
+        // Shapes within [`Canvas::SAME_SHAPE`] of one another are the same shape, however they are
+        // written or solved: a canvas at its picture's own proportions lands a hair above or below
+        // the fourth decimal's midpoint depending on its width — 800 x 531 pixels is a ratio of
+        // exactly 0.66375, which rounds to 0.6637 or 0.6638 — and a solved anchored frame lands a
+        // hair off within the solver's acceptance, so an exact comparison would read a plain
+        // resize or a re-solve as a stretch (#45's review).
         if (shown - shape).abs() <= Self::SAME_SHAPE * shown.max(shape) { None } else { Some(shown) }
     }
 
