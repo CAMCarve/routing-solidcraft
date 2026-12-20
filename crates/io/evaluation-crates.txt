@@ -1,0 +1,39 @@
+# The workspace crates a design's model is computed from, one a line: `doc` and every workspace
+# crate it depends on. The digest `crates/io/build.rs` computes (#7168) keys the model cache by
+# these crates' source, so each one `doc` is built from must be listed, and none else may.
+# `cargo xtask cache-key` (xtask/src/cache_key.rs) checks the list against the workspace
+# manifests; check.sh runs it.
+#
+# `viewport` and `render` are deliberately not keyed. The cache stores the kernel-encoded bodies
+# and the placement shares, never a display plan: the plans are derived on open from the decoded
+# bodies, so a change to either crate cannot change a cached model. Keying them made every
+# interface change rebuild every design (25 s on grid100) for nothing;
+# `a_model_is_computed_without_the_display_crates` keeps doc's model computation from naming them.
+color
+geom
+math
+profile
+smlib
+sketch
+kernel
+kernel/services
+kernel-solidcore
+kernel-api
+derive
+doc
+format
+image-orientation
+feature-cam
+feature-cell-grid
+feature-drawing
+feature-fabrication
+feature-forms
+feature-frames
+feature-holes
+feature-mesh-fit
+feature-plastic
+feature-route
+feature-routing
+feature-shaft-spline
+feature-sheet-metal
+feature-weld

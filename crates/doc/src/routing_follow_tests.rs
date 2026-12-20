@@ -5,7 +5,7 @@
 
 use cad_values::{Plane, Vec2, Vec3};
 use serde_json::{Value, json};
-use solidcraft_feature_routing::{Kind, ProfileParams, SourceRef, ToolpathDef, ToolpathId};
+use solidcraft_feature_routing::{CanvasId, Kind, ProfileParams, SourceRef, ToolpathDef, ToolpathId};
 use solidcraft_sketch::{CurveKind, Sketch};
 
 use super::{SourceStatus, source_status, source_statuses};
@@ -420,11 +420,57 @@ fn a_canvas_source_is_lost_when_its_canvas_is_deleted() {
     doc.canvases.push(canvas(5));
     doc.canvases.push(canvas(6));
     let model = evaluated(&doc);
-    let source = SourceRef::Canvas { canvas: 5 };
+    let source = SourceRef::Canvas { canvas: CanvasId::Numbered(5) };
     assert_eq!(source_status(&doc, &model.state(), &source), SourceStatus::Found);
     doc.canvases.retain(|c| c.id != crate::ids::ObjectId::numbered(5));
     let SourceStatus::Lost(why) = source_status(&doc, &model.state(), &source) else {
         panic!("a deleted canvas is lost");
     };
     assert!(why.contains("canvas 5"), "{why}");
+}
+
+/// A canvas with a random id (#1017's stage 4 makes canvas ids random) is found by a source
+/// holding its 26 characters, and lost the way a numbered canvas is once it is deleted. A source
+/// whose characters are not an id this design writes says what is wrong with them.
+#[test]
+fn a_canvas_source_finds_a_canvas_by_its_random_id() {
+    let (mut doc, _) = two_circles();
+    let id = crate::ids::ObjectId::from_random_bits(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef);
+    let chars = id.encode();
+    doc.canvases.push(crate::canvas::Canvas {
+        id,
+        name: "Random Picture".into(),
+        format: "png".into(),
+        data: b"bytes".into(),
+        pixels: [2, 1],
+        orientation: 1,
+        plane: PlaneRef::Origin { name: "XY".into() },
+        center: Vec2::new(0.0, 0.0),
+        width: 10.0,
+        height: None,
+        angle: 0.0,
+        opacity: 1.0,
+        flip: false,
+        visible: true,
+        locked: false,
+        component: 0,
+        anchor: None,
+    });
+    // Evaluated as it stands, not read back: a canvas's own id still loads as a number only
+    // until #1017's stage 4 gives canvases random ids, and the resolver works on the design as
+    // the session holds it.
+    let mut model = Model::new();
+    model.evaluate(&doc);
+    let source = SourceRef::Canvas { canvas: CanvasId::Text(chars.clone()) };
+    assert_eq!(source_status(&doc, &model.state(), &source), SourceStatus::Found);
+    doc.canvases.clear();
+    let SourceStatus::Lost(why) = source_status(&doc, &model.state(), &source) else {
+        panic!("a deleted canvas is lost");
+    };
+    assert!(why.contains(&chars), "{why}");
+    let not_an_id = SourceRef::Canvas { canvas: CanvasId::Text("not an id".into()) };
+    let SourceStatus::Lost(why) = source_status(&doc, &model.state(), &not_an_id) else {
+        panic!("characters that are not an id are lost");
+    };
+    assert!(why.contains("not an id"), "{why}");
 }

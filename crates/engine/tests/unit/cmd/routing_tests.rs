@@ -11,7 +11,7 @@ use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
 use solidcraft_doc::routing_fingerprint::fingerprint;
 use solidcraft_engine_app::routing_libraries as libraries;
 use solidcraft_engine_app::routing_materials as materials;
-use solidcraft_feature_routing::{Kind, LibTool, Library, Number, ProfileParams, Setup, SourceRef, ToolpathDef, ToolpathId, starter};
+use solidcraft_feature_routing::{CanvasId, Kind, LibTool, Library, Number, ProfileParams, Setup, SourceRef, ToolpathDef, ToolpathId, starter};
 
 use crate::Session;
 
@@ -3713,13 +3713,18 @@ fn hostile_3d_params_never_panic() {
     }
 }
 
-/// A picture for the image toolpaths: 40 × 20 pixels, its left half black and its right half
-/// white, as a PNG file for `canvas.insert`.
-fn half_black() -> String {
+/// The half-black picture's PNG bytes: 40 × 20 pixels, its left half black and its right half
+/// white.
+fn half_black_png() -> Vec<u8> {
     let img = image::RgbaImage::from_fn(40, 20, |x, _| if x < 20 { image::Rgba([0, 0, 0, 255]) } else { image::Rgba([255, 255, 255, 255]) });
     let mut out = std::io::Cursor::new(Vec::new());
     img.write_to(&mut out, image::ImageFormat::Png).unwrap();
-    crate::tests::image_file(&out.into_inner())
+    out.into_inner()
+}
+
+/// The half-black picture as a PNG file for `canvas.insert`.
+fn half_black() -> String {
+    crate::tests::image_file(&half_black_png())
 }
 
 /// The block session with the half-black picture as a canvas and a 60° V-bit; the canvas's id
@@ -3789,6 +3794,59 @@ fn photo_vcarve_grooves_follow_the_dark() {
     grooves.dedup();
     assert_eq!(grooves.len(), 20, "one groove a millimetre: {grooves:?}");
     assert!(points.iter().filter(|p| p[0] > 22.0).all(|p| p[2] > -0.01), "nothing cut over the white half");
+}
+
+/// A canvas with a random id (#1017's stage 4 makes canvas ids random) is picked and cut the
+/// same way a numbered one is: the toolpath's source holds the id's 26 characters, and the
+/// picture computes from it.
+#[test]
+fn a_random_id_canvas_is_picked_and_cut() {
+    let (mut s, _id) = picture_session();
+    let id = solidcraft_doc::ids::ObjectId::from_random_bits(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef);
+    let chars = id.encode();
+    s.doc_mut().canvases.push(solidcraft_doc::canvas::Canvas {
+        id,
+        name: "Random Picture".into(),
+        format: "png".into(),
+        data: half_black_png().into(),
+        pixels: [40, 20],
+        orientation: 1,
+        plane: solidcraft_doc::PlaneRef::Origin { name: "XY".into() },
+        center: cad_values::Vec2::new(0.0, 0.0),
+        width: 40.0,
+        height: None,
+        angle: 0.0,
+        opacity: 1.0,
+        flip: false,
+        visible: true,
+        locked: false,
+        component: 0,
+        anchor: None,
+    });
+    let op = computed_op(
+        &mut s,
+        "routing.toolpath.photo_vcarve",
+        json!({"tool": "V", "sources": [{"type": "canvas", "canvas": chars}], "width": 40, "line_spacing": 1.0, "max_depth": 1.5}),
+    );
+    let points = cut_points(&op);
+    let lowest = points.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+    assert!((lowest + 1.5).abs() < 1e-6, "the random-id picture carves the full depth: {lowest}");
+}
+
+/// The two spellings of one id are one source: a numbered id's 26 characters name the same canvas
+/// the number names, and the toolpath holds the number the picture listings hold it as, so an edit
+/// of the toolpath opens on the picture (#19's review).
+#[test]
+fn a_numbered_id_in_characters_is_the_number_the_listings_hold() {
+    let (mut s, id) = picture_session();
+    let chars = solidcraft_doc::ids::ObjectId::numbered(id).encode();
+    computed_op(
+        &mut s,
+        "routing.toolpath.photo_vcarve",
+        json!({"tool": "V", "sources": [{"type": "canvas", "canvas": chars}], "width": 40, "line_spacing": 1.0, "max_depth": 1.5}),
+    );
+    let held = s.doc.routing.as_ref().unwrap().job.toolpaths[0].sources.clone();
+    assert!(matches!(&held[..], [SourceRef::Canvas { canvas: c }] if *c == CanvasId::Numbered(id)), "the characters hold as the number: {held:?}");
 }
 
 /// An image toolpath cuts one canvas, and only an image toolpath cuts one; a placement is for a

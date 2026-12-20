@@ -5,7 +5,7 @@
 //!
 //! [`PATH_GATES`] is the one place that says which paths need which check.
 //!
-//! Each step that runs is numbered as it starts and timed as it ends (`ci: [7/18] clippy -D
+//! Each step that runs is numbered as it starts and timed as it ends (`ci: [17/19] clippy -D
 //! warnings: ok in 3m12s`), and a failure names its step. `--status-file PATH` also keeps one
 //! line of JSON about the current step in that file, for scripts and agents that watch a run.
 
@@ -74,7 +74,7 @@ pub const PATH_GATES: &[Gate] = &[
 ];
 
 /// The checks every run makes, in order, for the report.
-const ALWAYS: &str = "fmt --check, assets, icons, licences --check, lists, skills, layers, shared, ui-containers, ui-modules, \
+const ALWAYS: &str = "fmt --check, assets, icons, licences --check, lists, cache-key, skills, layers, shared, ui-containers, ui-modules, \
 mesh-decisions, app-geometry, maths-copies, ui-text-ids, clippy -D warnings, tests with the wasm check, web-offline-test (when Chrome is installed)";
 
 #[derive(Debug, Default, PartialEq)]
@@ -200,7 +200,7 @@ fn runner(check: &str) -> Option<Runner> {
 }
 
 /// The steps [`run`] always makes, whatever changed: one for each `p.step(` call there.
-const ALWAYS_STEPS: usize = 18;
+const ALWAYS_STEPS: usize = 19;
 
 /// How many steps a run makes: the ones every run makes and the path gates that are on.
 fn total_steps(plan: &[(&'static Gate, bool, String)]) -> usize {
@@ -293,6 +293,10 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     p.step("icons", || crate::icons::run(root))?;
     p.step("licences --check", || crate::licences::run(root, true))?;
     p.step("lists", || crate::lists::run(root, false))?;
+    // The model cache's key names every crate the model is computed from (#43). Fast — it reads
+    // manifests only, no features to compile — and every run makes it, so a dependency edge added
+    // anywhere cannot open designs with the model the code before it computed.
+    p.step("cache-key", || crate::cache_key::run(root))?;
     p.step("skills", || crate::skills::run(root))?;
     gate(&mut p, "scripts/test-format-pending.sh")?;
     gate(&mut p, "scripts/test-result-versions-pending.sh")?;
