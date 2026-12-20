@@ -1201,6 +1201,10 @@ fn adopt_dialog(app: &mut SolveApp, mut prepared: solidcraft_engine::ComputedCom
         prepared.coalesce_undo("Move/Copy");
     } else if d.editing.is_none() && matches!(d.kind, Kind::Surface(crate::dialogs_surface::Surf::SplitFace { .. })) {
         prepared.coalesce_undo("Split Face");
+    } else if let Kind::RoutingToolpath(s) = &d.kind {
+        // The toolpath and the moves it was computed with: one Undo takes both back.
+        let command = s.command();
+        prepared.coalesce_undo(solidcraft_engine::find_command(command).map_or(command, |spec| spec.label));
     }
     let replies = app.session.accept_commands(prepared).map_err(|e| e.to_string())?;
     app.big_operation = true;
@@ -12545,7 +12549,15 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
         Kind::InsertAirfoil(a) => return crate::dialogs_insert_airfoil::commands(a),
         Kind::Gear(g) => return crate::dialogs_gear::commands(g),
         Kind::RoutingSetup(s) => return crate::dialogs_routing_setup::commands(s),
-        Kind::RoutingToolpath(s) => return crate::dialogs_routing_2d::commands(app, s, &d.inputs),
+        Kind::RoutingToolpath(s) => {
+            let mut cmds = crate::dialogs_routing_2d::commands(app, s, &d.inputs)?;
+            // OK also takes up the moves the form computed, so the toolpath is drawn as it was
+            // previewed instead of waiting for Regenerate (CAMCarve/routing#66).
+            if !preview {
+                cmds.extend(crate::dialogs_routing_2d::adopt_command(&cmds));
+            }
+            return Ok(cmds);
+        }
         Kind::RoutingToolEdit(s) => return crate::dialogs_routing_tool::commands(s),
         Kind::RoutingToolLibrary(s) => return crate::dialogs_routing_tool::commands_lib(s),
         Kind::RoutingMaterial(s) => return crate::dialogs_routing_material::commands(s),

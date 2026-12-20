@@ -745,6 +745,11 @@ impl RoutingToolpath {
     /// Whether this dialog previews live: the 2D kinds and the V-carve family always do; the 3D
     /// kinds only with their Preview toggle on, so nothing computes until the user asks (their
     /// computes are slow — a body's sampling can take a minute or more on a curved body).
+    /// The command that makes or changes this kind of toolpath.
+    pub(crate) fn command(&self) -> &'static str {
+        self.def.command
+    }
+
     pub fn previews(&self) -> bool {
         !self.def.preview_toggle || self.preview
     }
@@ -1453,6 +1458,15 @@ pub fn commands(app: &SolveApp, s: &RoutingToolpath, inputs: &[SelInput]) -> Res
     Ok(vec![(s.def.command.to_string(), Value::Object(p)), (PATHS.to_string(), json!({"toolpath": key}))])
 }
 
+/// The step OK adds after [`commands`]: the toolpath's moves, which `paths` has just kept, written
+/// into the design as computed (`routing.toolpath.regenerate` for that toolpath, in place). It
+/// computes nothing more, so it costs OK nothing. None when the commands name no toolpath.
+pub(crate) fn adopt_command(cmds: &[(String, Value)]) -> Option<(String, Value)> {
+    let (_, paths) = cmds.iter().find(|(c, _)| c == PATHS)?;
+    let toolpath = paths.get("toolpath")?.clone();
+    Some(("routing.toolpath.regenerate".to_string(), json!({ "toolpath": toolpath, "wait": true })))
+}
+
 /// What the toolpath's sources are made of: the first pick box, then the second's open lines, or
 /// its shapes while the boundary is one.
 fn cut_picks(s: &RoutingToolpath, inputs: &[SelInput]) -> Vec<Sel> {
@@ -1638,6 +1652,11 @@ mod tests {
         let list = h.app.session.execute("routing.list", &json!({})).unwrap();
         let tp = &list["toolpaths"][0];
         assert_eq!((tp["name"].as_str(), tp["kind"]["depth"].as_f64(), tp["kind"]["side"].as_str()), (Some("Outline"), Some(3.0), Some("inside")));
+        // What the form previewed is drawn on, up to date, with nothing more to press (#66).
+        let id = tp["id"].as_u64().unwrap();
+        let drawn = crate::routing_overlay::drawn_for(&h.app, &std::collections::HashSet::new());
+        assert!(drawn.iter().any(|d| d.id == id && d.up_to_date && !d.lines.is_empty()), "the toolpath is drawn: {drawn:?}");
+        assert!(h.app.session.routing_paths.running().is_none(), "nothing was left to compute");
         h.step(&json!({"key": "Escape"})).unwrap();
         h.settle();
         h.app.session.execute("edit.undo", &json!({})).unwrap();
@@ -1751,6 +1770,13 @@ mod tests {
             (Some(id), Some(7.5), Some(false), Some(2)),
             "the edit keeps what the form does not show"
         );
+        // The changed toolpath is up to date on OK, and one Undo takes the change back (#66).
+        let statuses = crate::routing_overlay::statuses(&h.app);
+        assert!(statuses.iter().any(|s| s.id == id && !s.missing), "{statuses:?}");
+        let state = h.app.session.execute("routing.list", &json!({})).unwrap()["toolpaths"][0]["state"].clone();
+        assert_eq!(state, json!("up_to_date"));
+        h.app.session.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(h.app.session.execute("routing.list", &json!({})).unwrap()["toolpaths"][0]["kind"]["depth"].as_f64(), Some(4.0));
     }
 
     /// Review fix (P5.3a): an edit of a toolpath whose tool the design no longer holds (deleted in

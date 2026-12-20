@@ -11,7 +11,9 @@
 //! snapshot of the design: the design's `Arc` and the model's, so an edit made meanwhile never
 //! reaches it. The worker checks a cancel flag before each toolpath; a cancelled or failed result
 //! is never adopted. `wait` runs the queue in place and adopts it in the same call (scripts and
-//! tests; the window never waits), as does a build with no threads (the browser). `missing` queues
+//! tests, and a toolpath form's OK, whose moves its preview kept already; the window otherwise never
+//! waits), as does a build with no threads (the browser). With a regeneration under way a call
+//! starts nothing, but still writes the toolpaths whose moves are kept as computed. `missing` queues
 //! only the toolpaths that are up to date with no kept result: a design just opened has the
 //! fingerprints it was saved with and no moves, and computing them changes nothing in it.
 
@@ -62,11 +64,9 @@ pub(crate) fn run_regenerate(s: &mut Session, p: &Value) -> Result<Value> {
 
     let mut reply = RegenerateResult::default();
     adopt_finished(s, &mut reply);
-    if s.routing_paths.running().is_some() {
-        // One regeneration at a time: the one under way finishes, and the next call adopts it.
-        reply.running = true;
-        return value_of(&reply, cmd);
-    }
+    // One regeneration at a time: with one under way nothing new is computed, and the next call
+    // adopts it. A toolpath whose moves are kept already is written as computed all the same.
+    let busy = s.routing_paths.running().is_some();
 
     // The queue, from the design as it is now (after any adoption above).
     let doc = Arc::clone(&s.doc);
@@ -106,6 +106,11 @@ pub(crate) fn run_regenerate(s: &mut Session, p: &Value) -> Result<Value> {
         }
     }
     write_inputs(s, from_kept);
+    if busy {
+        reply.running = true;
+        reply.queued.clear();
+        return value_of(&reply, cmd);
+    }
     if queue.is_empty() {
         return value_of(&reply, cmd);
     }
