@@ -133,7 +133,7 @@ pub fn source_status(doc: &Document, state: &ModelState, source: &SourceRef) -> 
             Ok(object_id) if doc.canvases.iter().any(|c| c.id == object_id) => SourceStatus::Found,
             Ok(_) => SourceStatus::Lost(format!("canvas {canvas} is gone (it was deleted): pick it again")),
             Err(why) => SourceStatus::Lost(format!("{why}: pick it again")),
-        }
+        },
     }
 }
 

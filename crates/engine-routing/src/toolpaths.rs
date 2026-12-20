@@ -29,17 +29,17 @@ use solidcraft_doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_s
 use solidcraft_doc::routing_follow::{SourceStatus, source_status};
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{
-    ComputedMove, ComputedOp, ComputedPass, RoutingCanvasId, RoutingCuttingData, RoutingDirection, RoutingFill, RoutingFluteRamp,
-    RoutingImageRelief, RoutingInlayPart, RoutingLineDir, RoutingPassOrder, RoutingPocketStyle, RoutingRasterDir, RoutingSide, RoutingSourceRef,
-    RoutingTabShape, RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
+    ComputedMove, ComputedOp, ComputedPass, RoutingCanvasId, RoutingCuttingData, RoutingDirection, RoutingFill, RoutingFluteRamp, RoutingImageRelief,
+    RoutingInlayPart, RoutingLineDir, RoutingPassOrder, RoutingPocketStyle, RoutingRasterDir, RoutingSide, RoutingSourceRef, RoutingTabShape,
+    RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{Geometry, ModelSamples, Needs, check, compute, model_grid, needs, turned_picture};
 use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
-    CanvasId, CuttingFit, Direction, Fill, FinishParams, FluteRamp, ImageRelief, InlayPart, Job, Kind, LineDir, Op, PassOrder, PhotoParams, PocketStyle,
-    RasterDir, ReliefSource, RoughParams, Side, SourceRef, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
+    CanvasId, CuttingFit, Direction, Fill, FinishParams, FluteRamp, ImageRelief, InlayPart, Job, Kind, LineDir, Op, PassOrder, PhotoParams,
+    PocketStyle, RasterDir, ReliefSource, RoughParams, Side, SourceRef, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
 };
 use solidcraft_kernel::{BoolOp, planar_regions_boolean};
 use solidcraft_sketch::profile_by_curves;
@@ -1006,10 +1006,8 @@ fn image_of(canvases: &[Canvas], tp: &ToolpathDef, cmd: &str) -> Result<Gray> {
         return Err(bad(cmd, format!("a {} made from a picture cuts one canvas: its source is the canvas, by id", tp.kind.label())));
     };
     let object_id = canvas_object_id(canvas).map_err(|why| bad(cmd, why))?;
-    let c = canvases
-        .iter()
-        .find(|c| c.id == object_id)
-        .ok_or_else(|| bad(cmd, format!("canvas {canvas} is gone (it was deleted): pick it again")))?;
+    let c =
+        canvases.iter().find(|c| c.id == object_id).ok_or_else(|| bad(cmd, format!("canvas {canvas} is gone (it was deleted): pick it again")))?;
     let (w, h, px) = solidcraft_engine::cmd::canvas_gray(c).map_err(|e| bad(cmd, format!("canvas `{}`: {e}", c.name)))?;
     Ok(Gray { w, h, px })
 }

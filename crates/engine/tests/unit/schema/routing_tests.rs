@@ -237,13 +237,9 @@ fn a_canvas_source_takes_a_number_or_characters() {
     assert_eq!(branches.len(), 2, "two spellings, no more: {branches:?}");
     assert_eq!(branches[0]["type"], json!("integer"), "the number an older design saved");
     assert_eq!(branches[1]["type"], json!("string"), "the characters a random id writes as");
-    for (value, fits) in [
-        (json!(7), true),
-        (json!("4f7a2c9e01b3d5687901234567"), true),
-        (json!(true), false),
-        (json!(-1), false),
-        (json!(1.5), false),
-    ] {
+    for (value, fits) in
+        [(json!(7), true), (json!("4f7a2c9e01b3d5687901234567"), true), (json!(true), false), (json!(-1), false), (json!(1.5), false)]
+    {
         assert_eq!(conforms(root, id, &value), fits, "{value}");
     }
     let numbered = RoutingSourceRef::Canvas { canvas: RoutingCanvasId::Numbered(7) };
