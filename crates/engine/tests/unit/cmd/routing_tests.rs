@@ -3735,6 +3735,35 @@ fn a_stretched_canvas_is_cut_as_it_shows() {
     );
 }
 
+/// The part's box holds a picture as it is cut (#49): at its own shape, stretched, or in a sketch's
+/// frame, whatever height the canvas had before it followed one.
+#[test]
+fn the_parts_box_holds_a_picture_as_it_is_cut() {
+    let (mut s, id) = picture_session();
+    let cut = json!({"tool": "V", "sources": picture(id), "width": 40, "x": 500, "y": 0, "line_spacing": 1.0, "max_depth": 1.5});
+    run(&mut s, "routing.toolpath.photo_vcarve", cut);
+    let size = |s: &mut Session| {
+        let r = run(s, "routing.job_setup", json!({"thickness": 18.0}));
+        ["x", "width", "height"].map(|k| (r["job"][k].as_f64().unwrap() * 1e6).round() / 1e6)
+    };
+    assert_eq!(size(&mut s), [500.0, 40.0, 20.0], "the picture's own shape");
+    run(&mut s, "canvas.edit", json!({"canvas": id, "height": 80}));
+    assert_eq!(size(&mut s), [500.0, 40.0, 80.0], "stretched");
+    // A frame 10 wide and 30 tall, which the canvas's own 40 x 80 says nothing of.
+    let sketch = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Frame"}));
+    let r = run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0.0, 0.0], "p1": [10.0, 30.0]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let corner = |k: &str| r["corners"][k].as_str().unwrap().to_string();
+    let anchor = solidcraft_doc::canvas::CanvasAnchor {
+        sketch: sketch["sketch"].as_u64().or(sketch["id"].as_u64()).or(sketch["feature"].as_u64()).unwrap(),
+        bottom_left: corner("bottom_left"),
+        bottom_right: corner("bottom_right"),
+        top_left: Some(corner("top_left")),
+    };
+    s.doc_mut().canvases.iter_mut().for_each(|c| c.anchor = Some(anchor.clone()));
+    assert_eq!(size(&mut s), [500.0, 40.0, 120.0], "in a frame");
+}
+
 /// A canvas with a random id (#1017's stage 4 makes canvas ids random) is picked and cut the
 /// same way a numbered one is: the toolpath's source holds the id's 26 characters, and the
 /// picture computes from it.
