@@ -1922,7 +1922,7 @@ mod tests {
         assert_eq!(params["passes"], json!("each"));
         set(&mut h, "pass_depths", Slot::Lengths(Vec::new(), Some("2; deep".into())));
         let e = form(&h).params(&h.app).unwrap_err();
-        assert!(e.contains(&tr("routing.2d.pass_depths")), "{e}");
+        assert!(e.contains(tr("routing.2d.pass_depths")), "{e}");
         // Held depths show in the job's units when the form opens on them.
         set(&mut h, "pass_depths", Slot::Lengths(vec![2.54, 6.35], None));
         h.frames(2);

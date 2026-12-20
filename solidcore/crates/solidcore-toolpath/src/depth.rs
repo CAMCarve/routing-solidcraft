@@ -72,9 +72,8 @@ impl Passes {
     /// Whether these passes can cut `depth`.
     pub fn check(&self, depth: f64) -> Result<(), PassesError> {
         match self {
-            Passes::Tool => Ok(()),
             Passes::Count(n) if *n < 1 => Err(PassesError::NoPasses),
-            Passes::Count(_) => Ok(()),
+            Passes::Tool | Passes::Count(_) => Ok(()),
             Passes::Last(t) if t.is_finite() && *t > 0.0 && *t < depth => Ok(()),
             Passes::Last(_) => Err(PassesError::LastPassTooThick),
             Passes::Each(list) => {
@@ -82,7 +81,7 @@ impl Passes {
                     return Err(PassesError::NoDepths);
                 };
                 let rising = list.iter().all(|d| d.is_finite() && *d > 0.0)
-                    && list.windows(2).all(|w| w[1] > w[0]);
+                    && list.iter().zip(list.iter().skip(1)).all(|(a, b)| b > a);
                 if !rising {
                     Err(PassesError::DepthsOutOfOrder)
                 } else if *last > depth {
