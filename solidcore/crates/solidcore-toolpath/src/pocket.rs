@@ -363,7 +363,14 @@ fn clear_region(
             .iter()
             .filter_map(|b| {
                 let way = inset(&region.outer, &region.holes, b.radius() + clear, p.step);
-                (!way.is_empty()).then(|| Cleared::by(&outlines, &way, b.radius(), clear, r))
+                if way.is_empty() {
+                    return None;
+                }
+                if p.style == PocketStyle::Raster && p.edge_pass == EdgePass::None {
+                    let lines = raster_paths(&way, p.raster_angle_deg, b.stepover_width);
+                    return Some(Cleared::by_lines(&lines, b.radius(), r));
+                }
+                Some(Cleared::by(&outlines, &way, b.radius(), clear, r))
             })
             .collect();
         pieces = left_over(pieces, &cleared);
@@ -1836,7 +1843,7 @@ mod tests {
                         // Every place the last tool fits is cleared by one of them. A raster with no
                         // lap of the edge leaves its lines' scallops there.
                         let short = if style == PocketStyle::Raster && edge_pass == EdgePass::None {
-                            1.0
+                            0.25
                         } else {
                             0.05
                         };

@@ -40,7 +40,9 @@ use solidcraft_engine::schema::routing::{
     ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
-use solidcraft_feature_routing::compute::{Geometry, MAX_MORE_TOOLS, ModelSamples, Needs, check, compute, model_grid, needs, renamed, turned_picture};
+use solidcraft_feature_routing::compute::{
+    Geometry, MAX_MORE_TOOLS, ModelSamples, Needs, check, compute, model_grid, needs, renamed, turned_picture,
+};
 use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{

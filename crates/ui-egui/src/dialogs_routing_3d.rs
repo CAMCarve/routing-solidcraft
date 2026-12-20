@@ -249,6 +249,21 @@ mod tests {
         }
     }
 
+    /// The lines' angle goes with the raster's direction: an offset pattern has neither.
+    #[test]
+    fn an_offset_finish_shows_no_line_angle() {
+        let (mut h, _) = routed();
+        h.app.start(FINISHING_3D);
+        h.frames(3);
+        let angled = RASTER_DIRS.iter().position(|(word, _)| *word == "angle").unwrap();
+        set(&mut h, "direction", Slot::Choice(angled));
+        for (word, shown) in [("raster", true), ("offset", false)] {
+            let at = FINISH_PATTERNS.iter().position(|(w, _)| *w == word).unwrap();
+            set(&mut h, "pattern", Slot::Choice(at));
+            assert_eq!(form(&h).params(&h.app).unwrap().contains_key("raster_angle_deg"), shown, "{word}");
+        }
+    }
+
     /// The roughing form with a body pick OKs the toolpath the form shows in one undo step: the
     /// body source, the cutting rows, and the Model rows (the Picture rows stay out — the engine
     /// refuses a picture placement for a body cut).

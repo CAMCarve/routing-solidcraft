@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use cad_geom::det;
 use cad_geom::ring::Ring;
 use cad_geom::vec_geom::Vec2Geom;
 use cad_values::{Vec2, Vec3};
@@ -28,10 +29,25 @@ pub(crate) struct Near {
 
 impl Near {
     pub(crate) fn new<'a>(loops: impl IntoIterator<Item = &'a Ring<Vec2>>, reach: f64) -> Near {
+        Near::to_sides(
+            loops.into_iter().flat_map(cad_geom::ring::Chain::edges),
+            reach,
+        )
+    }
+
+    /// [`Near::new`] for open runs.
+    fn to_runs(runs: &[Vec<Vec2>], reach: f64) -> Near {
+        Near::to_sides(
+            runs.iter().flat_map(|r| r.iter().zip(r.iter().skip(1))),
+            reach,
+        )
+    }
+
+    fn to_sides<'a>(sides: impl Iterator<Item = (&'a Vec2, &'a Vec2)>, reach: f64) -> Near {
         let reach = reach.max(0.0);
         let cell = reach.max(1.0);
         let mut cells: HashMap<(i64, i64), Vec<(Vec2, Vec2)>> = HashMap::new();
-        for (a, b) in loops.into_iter().flat_map(cad_geom::ring::Chain::edges) {
+        for (a, b) in sides {
             let n = (a.dist(*b) / cell).ceil().clamp(1.0, MAX_LOOKS as f64) as usize;
             let at = |k: usize| {
                 let t = k as f64 / n as f64;
@@ -75,12 +91,27 @@ impl Near {
 }
 
 /// Where one earlier tool leaves nothing for a smaller one.
-pub(crate) struct Cleared {
-    /// The region's outlines nearer than the earlier tool's centre came to them.
-    edge: Near,
-    /// The earlier tool's outermost way round, as near as the smaller tool is inside its cut.
-    way: Near,
+pub(crate) enum Cleared {
+    /// It cleared all its centre could reach, and went round the edge of that.
+    Round {
+        /// The region's outlines nearer than the earlier tool's centre came to them.
+        edge: Near,
+        /// Its outermost way round, as near as the smaller tool is inside its cut.
+        way: Near,
+    },
+    /// It ran in lines and never round the edge: between their ends it left scallops.
+    Lines {
+        /// Its lines, as near as the smaller tool is inside their cut.
+        inside: Near,
+        /// Its lines, as far as they cut.
+        cut: Near,
+        /// The smaller tool's radius.
+        small: f64,
+    },
 }
+
+/// The places round the smaller tool that are looked at between two lines.
+const ROUND: usize = 32;
 
 impl Cleared {
     /// An earlier tool of radius `large` whose centre stayed `large + left` from `outlines`,
@@ -92,15 +123,40 @@ impl Cleared {
         left: f64,
         small: f64,
     ) -> Cleared {
-        Cleared {
+        Cleared::Round {
             edge: Near::new(outlines, large + left - SLACK),
             way: Near::new(way, large - small + SLACK),
         }
     }
 
+    /// An earlier tool of radius `large` that cut along `lines` and not round their ends, for a
+    /// later one of radius `small`.
+    pub(crate) fn by_lines(lines: &[Vec<Vec2>], large: f64, small: f64) -> Cleared {
+        Cleared::Lines {
+            inside: Near::to_runs(lines, large - small),
+            cut: Near::to_runs(lines, large + SLACK),
+            small,
+        }
+    }
+
     /// Whether the smaller tool at `q`, inside the region, cuts only air.
     fn holds(&self, q: Vec2) -> bool {
-        !self.edge.hit(q) || self.way.hit(q)
+        match self {
+            Cleared::Round { edge, way } => !edge.hit(q) || way.hit(q),
+            // Inside one line's cut, or all the tool covers inside several's.
+            Cleared::Lines { inside, cut, small } => {
+                inside.hit(q)
+                    || (cut.hit(q)
+                        && [1.0, 0.5].iter().all(|part| {
+                            (0..ROUND).all(|k| {
+                                let (s, c) =
+                                    det::sin_cos(std::f64::consts::TAU * k as f64 / ROUND as f64);
+                                let r = small * part;
+                                cut.hit(Vec2::new(q.x + r * c, q.y + r * s))
+                            })
+                        }))
+            }
+        }
     }
 }
 

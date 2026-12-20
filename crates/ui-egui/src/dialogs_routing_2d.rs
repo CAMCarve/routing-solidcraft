@@ -662,7 +662,8 @@ pub struct RoutingToolpath {
     /// When editing, the picture picker's selection as it opened.
     held_canvas: usize,
     /// The further tools' pickers: 0 is "none", else the place among the kept ones, then the
-    /// design's, plus one. The last is always "none": choosing a tool there adds another picker.
+    /// design's, plus one. The last is "none" while there is room for more: choosing a tool there
+    /// adds another picker ([`more_pickers`]).
     pub more: Vec<usize>,
     /// The toolpath's own further tools the design no longer holds, by name.
     pub kept_more: Vec<String>,
@@ -768,11 +769,16 @@ impl RoutingToolpath {
         }
     }
 
+    /// Whether another row shows: what it holds says nothing while it does not.
+    fn row_shown(&self, app: &SolveApp, key: &str) -> bool {
+        flat_rows(self.def).find(|r| r.key == key).is_none_or(|r| self.shown(app, r))
+    }
+
     fn shown(&self, app: &SolveApp, r: &Row) -> bool {
         match r.shown {
             Shown::Always => true,
             Shown::DoubleSided => double_sided(app),
-            Shown::WhenIs(key, value) => self.value_of(key).as_ref().and_then(Value::as_str) == Some(value),
+            Shown::WhenIs(key, value) => self.row_shown(app, key) && self.value_of(key).as_ref().and_then(Value::as_str) == Some(value),
             Shown::WhenIsNot(key, value) => self.value_of(key).as_ref().and_then(Value::as_str) != Some(value),
             // The 3D kinds' Model and Picture sections: the source is one body or one canvas, so
             // the two sections never show together.
@@ -975,6 +981,11 @@ pub(crate) fn clear_tool_options(app: &SolveApp) -> Vec<ToolOpt> {
     tools_where(app, &[ToolKind::EndMill, ToolKind::BullNose])
 }
 
+/// The further tools' pickers: the tools chosen, then one on "none" while there is room for more.
+fn more_pickers(chosen: &[usize]) -> Vec<usize> {
+    chosen.iter().copied().filter(|m| *m > 0).chain([0]).take(MAX_MORE_TOOLS).collect()
+}
+
 /// The design's tools a kind's further pickers offer.
 fn more_options(app: &SolveApp, def: &KindDef) -> Vec<ToolOpt> {
     match def.more {
@@ -1115,8 +1126,8 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
                     gone
                 }
             })
-            .chain([0])
             .collect();
+        s.more = more_pickers(&s.more);
         s.held_more = s.more.clone();
     }
     // The pick boxes open on the toolpath's own sources, so the form shows what it cuts: the
@@ -1390,11 +1401,9 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     host.show(fields);
     // One "none" is kept at the end: a tool chosen there adds the next picker, and one set back
     // to "none" goes.
-    if shows_more && s.more.iter().rev().skip(1).any(|m| *m == 0) || s.more.last().is_some_and(|m| *m > 0) {
-        s.more.retain(|m| *m > 0);
-        if s.more.len() < MAX_MORE_TOOLS {
-            s.more.push(0);
-        }
+    let pickers = more_pickers(&s.more);
+    if shows_more && pickers != s.more {
+        s.more = pickers;
         host.request_repaint();
     }
     let [place_starts, clear_starts, place_tabs, even_tabs, cross_tabs, clear_tabs] = pressed;
@@ -1990,6 +1999,18 @@ mod tests {
         assert!(s.params(&h.app).unwrap().get("more_tools").is_none(), "left alone: the toolpath keeps its own");
         s.more = vec![0];
         assert_eq!(s.params(&h.app).unwrap()["more_tools"], json!([]));
+    }
+
+    /// One picker stands on "none" while there is room for another tool, and the pickers then rest:
+    /// made again they are the same, so the form asks for no more frames.
+    #[test]
+    fn the_further_tools_pickers_rest() {
+        for (chosen, want) in [(vec![0], vec![0]), (vec![2], vec![2, 0]), (vec![2, 0, 1, 0], vec![2, 1, 0]), (vec![0, 0], vec![0])] {
+            assert_eq!(more_pickers(&chosen), want);
+            assert_eq!(more_pickers(&want), want);
+        }
+        let full = vec![1; MAX_MORE_TOOLS];
+        assert_eq!(more_pickers(&full), full, "no room for one more");
     }
 
     /// CAMCarve/routing#57: the second pick box's open lines are cut beside the shapes, on the

@@ -458,13 +458,23 @@ impl Shape {
         }
     }
 
+    /// The lines it is cut along first: the passes down, or the final pass's alone where only
+    /// that fits.
+    fn first_cut(&self) -> &[Track] {
+        if self.down.is_empty() {
+            &self.last
+        } else {
+            &self.down
+        }
+    }
+
     fn stop(&self) -> Option<Stop> {
-        Stop::around(self.down.iter().flat_map(|t| t.pts.iter()))
+        Stop::around(self.first_cut().iter().flat_map(|t| t.pts.iter()))
     }
 
     /// Whether this one lies inside `other`.
     fn inside(&self, other: &Shape) -> bool {
-        let (Some(a), Some(b)) = (self.down.first(), other.down.first()) else {
+        let (Some(a), Some(b)) = (self.first_cut().first(), other.first_cut().first()) else {
             return false;
         };
         let (Some(sa), Some(sb)) = (self.stop(), other.stop()) else {
@@ -831,11 +841,13 @@ impl<'a> Job<'a> {
         let Some(order) = self.p.order else {
             return (0..shapes.len()).collect();
         };
-        let stops: Vec<Stop> = shapes
+        // Each with its place among the shapes: one with no stop has nothing to cut.
+        let (known, stops): (Vec<usize>, Vec<Stop>) = shapes
             .iter()
-            .filter_map(|s| {
+            .enumerate()
+            .filter_map(|(i, s)| {
                 let stop = s.stop()?;
-                let first = s.down.first()?;
+                let first = s.first_cut().first()?;
                 let pts = self.begun(first.run(self.p.direction), first.closed, s, None);
                 let start = pts.first().copied()?;
                 let end = if first.closed {
@@ -843,21 +855,28 @@ impl<'a> Job<'a> {
                 } else {
                     pts.last().copied()?
                 };
-                Some(stop.through(start, end))
+                Some((i, stop.through(start, end)))
             })
-            .collect();
-        let first = |a: usize, b: usize| match (shapes.get(a), shapes.get(b)) {
+            .unzip();
+        let shape = |k: usize| known.get(k).and_then(|&i| shapes.get(i));
+        let back = |order: Vec<usize>| -> Vec<usize> {
+            order
+                .into_iter()
+                .filter_map(|k| known.get(k).copied())
+                .collect()
+        };
+        let first = |a: usize, b: usize| match (shape(a), shape(b)) {
             (Some(a), Some(b)) => a.inside(b),
             _ => false,
         };
         if self.p.start != StartAt::Nearest {
-            return cutting_order(&stops, order, first);
+            return back(cutting_order(&stops, order, first));
         }
         // The tool comes to each outline's nearest point, and leaves from there.
-        cutting_order_by(&stops, order, first, |i, at| {
-            let t = shapes.get(i).and_then(|s| s.down.first());
+        back(cutting_order_by(&stops, order, first, |i, at| {
+            let t = shape(i).and_then(|s| s.first_cut().first());
             let pts = t
-                .zip(shapes.get(i))
+                .zip(shape(i))
                 .map(|(t, shape)| self.begun(t.run(self.p.direction), t.closed, shape, Some(at)));
             let closed = t.is_some_and(|t| t.closed);
             let start = pts.as_ref().and_then(|p| p.first().copied()).unwrap_or(at);
@@ -867,7 +886,7 @@ impl<'a> Job<'a> {
                 pts.as_ref().and_then(|p| p.last().copied()).unwrap_or(at)
             };
             (start, end)
-        })
+        }))
     }
 
     /// An outline turned to start where the parameters say; `from` is where the tool comes from.
@@ -968,7 +987,13 @@ impl<'a> Job<'a> {
             };
             // Down the cleared slot beside the wall, then once round at full depth.
             let cut = self.pass(&line, -p.depth, -p.depth, true)?;
-            if p.final_pass_reversed || (p.ramp == RampShape::Along && self.ramps()) {
+            // A spiral comes in along its lead above the material, and cuts none of it.
+            let uncut = match p.ramp {
+                RampShape::Along => self.ramps(),
+                RampShape::Spiral => track.closed,
+                RampShape::BackAndForth => false,
+            };
+            if p.final_pass_reversed || uncut {
                 self.clear_leads(&cut, passes);
             }
             passes.push(cut.pts);
@@ -2654,5 +2679,96 @@ mod tests {
                     .all(|q| (q.y + 2.0).abs() < 1e-6 || (q.y - 22.0).abs() < 1e-6),
             "{bottom:?}"
         );
+    }
+
+    /// A slot only the final pass fits in is cut, and so is every shape beside it, whatever the
+    /// order.
+    #[test]
+    fn a_shape_only_the_final_pass_fits_in_keeps_its_place_in_the_order() {
+        let shapes = [
+            rect(0.0, 0.0, 6.5, 40.0),
+            rect(100.0, 0.0, 160.0, 40.0),
+            rect(200.0, 0.0, 206.5, 40.0),
+        ];
+        let regions: Vec<Region> = shapes
+            .iter()
+            .map(|r| Region {
+                outer: r.clone(),
+                holes: Vec::new(),
+            })
+            .collect();
+        for count in 1..=regions.len() {
+            for start in [StartAt::Outline, StartAt::Nearest] {
+                for order in [
+                    None,
+                    Some(CutOrder::AsSelected),
+                    Some(CutOrder::Optimized),
+                    Some(CutOrder::LeftToRight),
+                ] {
+                    let p = ProfileSpec {
+                        tool: end_mill(6.0),
+                        side: Side::Inside,
+                        final_pass: 0.5,
+                        start,
+                        order,
+                        ..ProfileSpec::default()
+                    };
+                    let op = profile(&regions[..count], &p).unwrap();
+                    let cut: Vec<f64> = [3.0, 103.0, 203.0]
+                        .into_iter()
+                        .filter(|x| {
+                            op.passes.iter().any(|ps| {
+                                ps.points()
+                                    .any(|q| (q.x - x).abs() < 0.01 && q.z < -p.depth + 1e-6)
+                            })
+                        })
+                        .collect();
+                    assert_eq!(cut.len(), count, "{order:?} {start:?}: {cut:?}");
+                }
+            }
+        }
+    }
+
+    /// The final pass's lead goes down no further than a pass at a time, whatever the ramp.
+    #[test]
+    fn the_final_pass_s_lead_is_cut_level_by_level() {
+        for ramp in [RampShape::Along, RampShape::BackAndForth, RampShape::Spiral] {
+            for out in [false, true] {
+                let p = ProfileSpec {
+                    tool: end_mill(6.0),
+                    depth: 18.0,
+                    final_pass: 0.5,
+                    ramp,
+                    lead: LeadSpec {
+                        shape: LeadShape::Straight,
+                        length: 12.0,
+                        out,
+                        ..LeadSpec::default()
+                    },
+                    ..ProfileSpec::default()
+                };
+                let op = profile(&rect_region(), &p).unwrap();
+                let (last, before) = op.passes.split_last().unwrap();
+                for at in [last.points().next(), last.points().last()] {
+                    let at = at.unwrap();
+                    let here = Vec2::new(at.x, at.y);
+                    let cut = before
+                        .iter()
+                        .flat_map(|ps| ps.moves.windows(2))
+                        .map(|w| (w[0].to, w[1].to))
+                        .filter(|(a, b)| {
+                            crate::region::seg_dist(here, Vec2::new(a.x, a.y), Vec2::new(b.x, b.y))
+                                < 1.0
+                        })
+                        .map(|(a, b)| a.z.max(b.z))
+                        .fold(0.0, f64::min);
+                    assert!(
+                        cut - at.z <= p.tool.pass_depth + 1e-6,
+                        "{ramp:?} {out}: {} over {cut}",
+                        at.z
+                    );
+                }
+            }
+        }
     }
 }
