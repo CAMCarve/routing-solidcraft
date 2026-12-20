@@ -180,7 +180,7 @@ pub fn run(app: &mut SolveApp, f: &RoutingExport) -> Result<(), String> {
 fn unready(app: &SolveApp, ids: &[u64]) -> Vec<u64> {
     let Some(routing) = app.session.doc.routing.as_ref() else { return Vec::new() };
     let model = app.session.model.state();
-    let placed = shown_setup(&model, &app.session.doc.canvases, &routing.setup, &routing.job);
+    let placed = shown_setup(&model, &app.session.doc.canvases, &routing.setup, &routing.job, &app.session.hidden_body_names());
     ids.iter()
         .copied()
         .filter(|id| {
@@ -263,7 +263,7 @@ pub(crate) fn resume(app: &mut SolveApp, reply: Option<&Value>) {
 fn left_reasons(app: &SolveApp, left: &[u64], reply: Option<&Value>) -> String {
     let Some(routing) = app.session.doc.routing.as_ref() else { return String::new() };
     let model = app.session.model.state();
-    let placed = shown_setup(&model, &app.session.doc.canvases, &routing.setup, &routing.job);
+    let placed = shown_setup(&model, &app.session.doc.canvases, &routing.setup, &routing.job, &app.session.hidden_body_names());
     let from_reply = |id: u64| -> Option<String> {
         let r = reply?;
         ["failed", "skipped", "discarded"]

@@ -17,6 +17,7 @@
 //! only the toolpaths that are up to date with no kept result: a design just opened has the
 //! fingerprints it was saved with and no moves, and computing them changes nothing in it.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -71,7 +72,8 @@ pub(crate) fn run_regenerate(s: &mut Session, p: &Value) -> Result<Value> {
     // The queue, from the design as it is now (after any adoption above).
     let doc = Arc::clone(&s.doc);
     let model = s.model.state();
-    let setup = doc.routing.as_ref().map(|r| shown_setup(&model, &doc.canvases, &r.setup, &r.job)).unwrap_or_default();
+    let hidden = s.hidden_body_names();
+    let setup = doc.routing.as_ref().map(|r| shown_setup(&model, &doc.canvases, &r.setup, &r.job, &hidden)).unwrap_or_default();
     let mut queue: Vec<(ToolpathId, Fingerprint, ToolpathDef)> = Vec::new();
     let mut from_kept: Vec<(ToolpathId, Fingerprint)> = Vec::new();
     for asked in &asked {
@@ -176,6 +178,7 @@ fn adopt_finished(s: &mut Session, reply: &mut RegenerateResult) {
     };
     // The canvases' pictures are shared, not copied: a clone is a handful of reference counts.
     let canvases = s.doc.canvases.clone();
+    let hidden = s.hidden_body_names();
     let mut writes: Vec<(ToolpathId, Fingerprint)> = Vec::new();
     for Regenerated { id, inputs, outcome } in job.results() {
         let Some(tp) = routing.job.toolpaths.iter().find(|t| t.id == id) else {
@@ -185,7 +188,7 @@ fn adopt_finished(s: &mut Session, reply: &mut RegenerateResult) {
         match outcome {
             Err(why) => reply.failed.push(entry(Some(why))),
             Ok(ops) => {
-                if current(&model, &canvases, &routing, tp).as_ref() != Some(&inputs) {
+                if current(&model, &canvases, &routing, tp, &hidden).as_ref() != Some(&inputs) {
                     reply.discarded.push(entry(Some("its inputs changed while it was computed".into())));
                     continue;
                 }
@@ -216,7 +219,7 @@ fn write_inputs(s: &mut Session, writes: Vec<(ToolpathId, Fingerprint)>) {
 }
 
 /// The toolpath's inputs' fingerprint now.
-fn current(model: &ModelState, canvases: &[Canvas], routing: &RoutingJob, tp: &ToolpathDef) -> Option<Fingerprint> {
-    let placed = shown_setup(model, canvases, &routing.setup, &routing.job);
+fn current(model: &ModelState, canvases: &[Canvas], routing: &RoutingJob, tp: &ToolpathDef, hidden: &BTreeSet<String>) -> Option<Fingerprint> {
+    let placed = shown_setup(model, canvases, &routing.setup, &routing.job, hidden);
     fingerprint(model, canvases, &placed, &routing.tools.for_job(tp, &routing.setup)).ok()
 }

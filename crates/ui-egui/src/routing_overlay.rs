@@ -111,6 +111,8 @@ pub(crate) struct Cache {
     computations: usize,
     running: Option<(usize, usize, usize, bool)>,
     hidden: std::collections::HashSet<u64>,
+    /// The bodies hidden in the browser: they leave the job's size, and so X0 Y0 (#70).
+    bodies: std::collections::BTreeSet<String>,
     drawn: Arc<Vec<Drawn>>,
     statuses: Arc<Vec<ToolpathStatus>>,
     /// Each toolpath's state, in cutting order, for this design and model.
@@ -128,16 +130,17 @@ struct Built {
 }
 
 /// The build `app` would cache now: the lines drawn with `hidden` as the eye's hidden set, and
-/// every toolpath's row state. `prev` is the last build: its states answer while the design and
-/// model are the same ones, and its lines while a toolpath's kept result and turn-over are.
-fn build(app: &SolveApp, hidden: &std::collections::HashSet<u64>, prev: Option<&Cache>) -> Built {
+/// every toolpath's row state, with `bodies` as the bodies hidden in the browser. `prev` is the
+/// last build: its states answer while the design, model and hidden bodies are the same ones, and
+/// its lines while a toolpath's kept result and turn-over are.
+fn build(app: &SolveApp, hidden: &std::collections::HashSet<u64>, bodies: &std::collections::BTreeSet<String>, prev: Option<&Cache>) -> Built {
     let Some(routing) = app.session.doc.routing.as_ref() else {
         return Built { drawn: Vec::new(), statuses: Vec::new(), states: Arc::default(), thinned: Default::default() };
     };
     let model = app.session.model.state();
-    let placed = shown_setup(&model, &app.session.doc.canvases, &routing.setup, &routing.job);
+    let placed = shown_setup(&model, &app.session.doc.canvases, &routing.setup, &routing.job, bodies);
     let states = match prev {
-        Some(c) if Arc::ptr_eq(&c.doc, &app.session.doc) && Arc::ptr_eq(&c.model, &model) => Arc::clone(&c.states),
+        Some(c) if Arc::ptr_eq(&c.doc, &app.session.doc) && Arc::ptr_eq(&c.model, &model) && c.bodies == *bodies => Arc::clone(&c.states),
         _ => Arc::new(routing.job.toolpaths.iter().map(|tp| (tp.id.0, toolpath_state(&app.session.doc, &model, &placed, tp))).collect()),
     };
     // A job under way computes its queue in order: a toolpath it holds and has not recorded is
@@ -204,19 +207,21 @@ fn current(app: &SolveApp) -> Option<Arc<Cache>> {
         hidden.extend(doc.routing.iter().flat_map(|r| r.job.toolpaths.iter().map(|tp| tp.id.0)));
     }
     let model = app.session.model.state();
-    let cache_of = |b: Built, model: Arc<ModelState>, hidden| Cache {
+    let bodies = app.session.hidden_body_names();
+    let cache_of = |b: Built, model: Arc<ModelState>, hidden, bodies| Cache {
         doc: doc.clone(),
         model,
         computations,
         running,
         hidden,
+        bodies,
         drawn: Arc::new(b.drawn),
         statuses: Arc::new(b.statuses),
         states: b.states,
         thinned: Arc::new(b.thinned),
     };
     let Ok(mut cache) = app.viewport.routing_overlay.lock() else {
-        return Some(Arc::new(cache_of(build(app, &hidden, None), model, hidden)));
+        return Some(Arc::new(cache_of(build(app, &hidden, &bodies, None), model, hidden, bodies)));
     };
     if let Some(c) = cache.as_ref()
         && Arc::ptr_eq(&c.doc, doc)
@@ -224,11 +229,12 @@ fn current(app: &SolveApp) -> Option<Arc<Cache>> {
         && c.computations == computations
         && c.running == running
         && c.hidden == hidden
+        && c.bodies == bodies
     {
         return Some(Arc::clone(c));
     }
-    let built = build(app, &hidden, cache.as_deref());
-    let fresh = Arc::new(cache_of(built, model, hidden));
+    let built = build(app, &hidden, &bodies, cache.as_deref());
+    let fresh = Arc::new(cache_of(built, model, hidden, bodies));
     *cache = Some(Arc::clone(&fresh));
     Some(fresh)
 }
@@ -247,7 +253,7 @@ pub(crate) fn statuses(app: &SolveApp) -> Arc<Vec<ToolpathStatus>> {
 /// drive, taken as a parameter so a test drives it without the session's own state.
 #[cfg(test)]
 pub(crate) fn drawn_for(app: &SolveApp, hidden: &std::collections::HashSet<u64>) -> Vec<Drawn> {
-    build(app, hidden, None).drawn
+    build(app, hidden, &app.session.hidden_body_names(), None).drawn
 }
 
 /// The toolpath lines a routing dialog's live preview computed: the `routing.toolpath.paths`
@@ -264,7 +270,7 @@ pub(crate) fn preview_lines(s: &Session, p: &Preview, cmds: &[(String, Value)]) 
     let tp = routing.job.toolpaths.iter().find(|t| t.id.0 == id)?;
     let cut = routing.tools.for_job(tp, &routing.setup);
     let model = p.model.state();
-    let placed = shown_setup(&model, &p.doc.canvases, &routing.setup, &routing.job);
+    let placed = shown_setup(&model, &p.doc.canvases, &routing.setup, &routing.job, &s.hidden_body_names());
     let inputs = fingerprint(&model, &p.doc.canvases, &placed, &cut).ok()?;
     let ops = s.routing_paths.get(tp.id, &inputs)?;
     Some((id, display_lines(&placed, tp, &ops)))

@@ -3,8 +3,11 @@
 //! the turn-over of side 2 and the fingerprints, so they always agree.
 //!
 //! The part is what the job's toolpaths cut — all of them, on or off and exported or not, so
-//! files exported apart share one zero — with every body lying under or over it, so a pocket in
-//! the corner of a plate is measured from the plate.
+//! files exported apart share one zero — with every shown body lying under or over it, so a pocket
+//! in the corner of a plate is measured from the plate. A hidden body is left out (a spare or a
+//! fixture beside the part, CAMCarve/routing#70), unless a toolpath cuts it.
+
+use std::collections::BTreeSet;
 
 use cad_geom::Aabb2;
 use cad_values::{Seg2, Vec2, Vec3};
@@ -25,10 +28,12 @@ const LEAST_SIZE: f64 = 1e-3;
 ///
 /// With why, when what a toolpath cuts cannot be found or measured: the box of the rest is
 /// another box, and a zero must not move unsaid.
-pub fn placed_setup(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) -> Result<Setup, String> {
+///
+/// `hidden` names the bodies hidden in the browser (`Session::hidden_body_names`).
+pub fn placed_setup(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job, hidden: &BTreeSet<String>) -> Result<Setup, String> {
     let mut placed = setup.clone();
     if let Some(j) = placed.job.as_mut().filter(|j| j.fitted())
-        && let Some(part) = part_box(model, canvases, setup, job)?
+        && let Some(part) = part_box(model, canvases, setup, job, hidden)?
     {
         // A part that is a single straight line has no width: the material still has some.
         let size = part.size();
@@ -42,8 +47,8 @@ pub fn placed_setup(model: &ModelState, canvases: &[Canvas], setup: &Setup, job:
 
 /// [`placed_setup`] for showing the job: as saved when the part cannot be measured (the toolpath
 /// at fault says so itself, and an export refuses).
-pub fn shown_setup(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) -> Setup {
-    placed_setup(model, canvases, setup, job).unwrap_or_else(|_| setup.clone())
+pub fn shown_setup(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job, hidden: &BTreeSet<String>) -> Setup {
+    placed_setup(model, canvases, setup, job, hidden).unwrap_or_else(|_| setup.clone())
 }
 
 /// Whether a size and position are set and what the toolpaths that are on cut reaches outside
@@ -74,8 +79,9 @@ fn cut_box(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) ->
     Ok(cut)
 }
 
-/// The part seen from above; `None` with no toolpaths.
-fn part_box(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) -> Result<Option<Aabb2>, String> {
+/// The part seen from above; `None` with no toolpaths. What the toolpaths cut counts whether
+/// shown or not; of the other bodies, only those not in `hidden`.
+fn part_box(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job, hidden: &BTreeSet<String>) -> Result<Option<Aabb2>, String> {
     let cut = cut_box(model, canvases, setup, job)?;
     if cut.is_empty() {
         return Ok(None);
@@ -86,7 +92,7 @@ fn part_box(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) -
         let cuts = |tp: &ToolpathDef| tp.sources.iter().any(|s| matches!(s, SourceRef::Body { name: n, .. } if n == name));
         job.toolpaths.iter().any(|tp| tp.kind.relief().is_some_and(|(r, _)| (r.scale - 1.0).abs() > f64::EPSILON) && cuts(tp))
     };
-    for body in model.bodies.iter().filter(|b| !scaled(&b.name)) {
+    for body in model.bodies.iter().filter(|b| !scaled(&b.name) && !hidden.contains(&b.name)) {
         let b = body.body.exact_bounds().map_err(|e| format!("the part's box cannot be worked out: body `{}`: {e}", body.name))?;
         let b = seen_from_above(&b);
         if boxes_overlap(&b, &cut) {

@@ -56,7 +56,7 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
     // Saved before the part's box could be the material, and read as that now: its zero moved.
     let moved = routing.setup.job.is_some_and(|j| j.fit_to_part.is_none() && j.fitted());
     // The material's box, for everything below.
-    routing.setup = placed_setup(&model, &s.doc.canvases, &routing.setup, &routing.job).map_err(|e| bad(cmd, e))?;
+    routing.setup = placed_setup(&model, &s.doc.canvases, &routing.setup, &routing.job, &s.hidden_body_names()).map_err(|e| bad(cmd, e))?;
     // Before anything is computed: a tool with no cutting data for the job's material would cut at
     // another's feeds, so nothing is written.
     check_cutting_data(&routing, &chosen, cmd)?;
