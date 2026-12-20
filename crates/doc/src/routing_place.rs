@@ -46,8 +46,19 @@ pub fn shown_setup(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: 
     placed_setup(model, canvases, setup, job).unwrap_or_else(|_| setup.clone())
 }
 
-/// The part seen from above; `None` with no toolpaths.
-fn part_box(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) -> Result<Option<Aabb2>, String> {
+/// Whether a size and position are set and what the toolpaths that are on cut reaches outside
+/// them: X0 Y0 is then a point of a box that does not hold the part. `false` when that cannot be
+/// told.
+pub fn part_outside_material(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) -> bool {
+    let Some(j) = setup.job.as_ref().filter(|j| !j.fitted()) else { return false };
+    let on = Job { toolpaths: job.toolpaths.iter().filter(|tp| tp.enabled).cloned().collect() };
+    let Ok(cut) = cut_box(model, canvases, setup, &on) else { return false };
+    let tol = 1e-3;
+    !cut.is_empty() && (cut.min.x < j.x - tol || cut.min.y < j.y - tol || cut.max.x > j.x + j.width + tol || cut.max.y > j.y + j.height + tol)
+}
+
+/// What the job's toolpaths cut, seen from above; empty with no toolpaths.
+fn cut_box(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) -> Result<Aabb2, String> {
     let mut cut = Aabb2::EMPTY;
     for tp in &job.toolpaths {
         for source in &tp.sources {
@@ -60,6 +71,12 @@ fn part_box(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) -
             cut = cut.union(&b);
         }
     }
+    Ok(cut)
+}
+
+/// The part seen from above; `None` with no toolpaths.
+fn part_box(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) -> Result<Option<Aabb2>, String> {
+    let cut = cut_box(model, canvases, setup, job)?;
     if cut.is_empty() {
         return Ok(None);
     }
