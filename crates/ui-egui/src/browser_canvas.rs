@@ -14,7 +14,10 @@ use crate::ui_kit;
 use crate::viewport::Proj;
 use solidcraft_engine::cmd::{PreparedTrace, TracePlacement};
 use solidcraft_engine::doc::ids::ObjectId;
-use solidcraft_engine::doc::{blob::Blob, canvas::Canvas};
+use solidcraft_engine::doc::{
+    blob::Blob,
+    canvas::{Canvas, canvas_anchor_frame},
+};
 use solidcraft_theme::Tokens;
 use std::sync::{Arc, Mutex, mpsc};
 
@@ -151,7 +154,7 @@ fn region_colors(count: usize, active: Option<usize>) -> Vec<egui::Color32> {
 }
 
 fn trace_frame(app: &SolveApp, c: &Canvas) -> Option<[Vec2; 4]> {
-    c.anchor.as_ref().and_then(|a| app.session.doc.canvas_anchor_frame(c, a, &app.session.model.state()).ok())
+    c.anchor.as_ref().and_then(|a| canvas_anchor_frame(c, a, &app.session.model.state()).ok())
 }
 
 fn preview_key(c: &Canvas, frame: Option<[Vec2; 4]>, regions: &[([f64; 2], f64)], resolution: u32) -> u64 {
@@ -1471,7 +1474,7 @@ fn canvas_point(app: &SolveApp, c: &Canvas, proj: &Proj, screen: Pos2, trace: bo
     // An anchored canvas shows, and is traced, in its anchor sketch's plane through the anchor's
     // frame: a trace click is read there, as `canvas.to_sketch` reads its point.
     let anchored = c.anchor.as_ref().filter(|_| trace).and_then(|a| {
-        let frame = doc.canvas_anchor_frame(c, a, &state).ok()?;
+        let frame = canvas_anchor_frame(c, a, &state).ok()?;
         Some((state.sketch(a.sketch)?.plane, frame))
     });
     let (plane, corners) = match anchored {

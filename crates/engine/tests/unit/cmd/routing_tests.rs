@@ -3369,7 +3369,8 @@ fn a_stretched_canvas_is_cut_as_it_shows() {
         grooves.dedup();
         grooves.len()
     };
-    // Unstretched, the cut is the picture's own shape: 20 mm tall, so 20 grooves a millimetre.
+    // Unstretched, the cut is the picture's own shape: 20 mm tall, so 20 grooves, one per
+    // millimetre.
     let op = computed_op(&mut s, "routing.toolpath.photo_vcarve", photo.clone());
     assert_eq!(deep_rows(&op), 20, "the picture's own proportions until the canvas is stretched");
     // The canvas stretched to 40 x 80: the cut follows it, 80 grooves over the 80 mm it shows.

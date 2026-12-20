@@ -134,22 +134,27 @@ fn attention(status: &SourceStatus) -> String {
 fn source_input(state: &ModelState, canvases: &[Canvas], source: &SourceRef, seen: &mut BTreeMap<u64, Value>) -> Result<Value, String> {
     match source {
         // A canvas through the picture as it shows: its bytes' digest, the orientation it is
-        // turned by, and the proportions it shows — its height over its width. A canvas stretched
-        // apart from its picture's shape is cut as it shows (#45), so the proportions ride. Its
-        // place and look on the screen are still the view's, not the cut's (the toolpath places
-        // the picture itself at its own width), so moving, fading or resizing it without changing
-        // its proportions leaves the toolpath up to date.
+        // turned by, and — only when the canvas shows its picture at other than the picture's own
+        // proportions — those proportions, the shown height over the shown width (#45). A canvas
+        // stretched apart from its picture's shape is cut as it shows, so the proportions are part
+        // of the cut; an unstretched canvas keeps the fingerprint it had before, however it is
+        // moved, faded or resized (its ratio lands a hair either side of the rounding midpoint
+        // depending on the width — 800 x 531 pixels is exactly 0.66375 — so a plain resize must
+        // not read as a change).
         SourceRef::Canvas { canvas } => {
             let c =
                 canvases.iter().find(|c| c.id == ObjectId::numbered(*canvas)).ok_or_else(|| format!("canvas {canvas} is gone (it was deleted)"))?;
             let digest: String = Sha256::digest(c.data.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
-            Ok(json!({
+            let mut input = json!({
                 "type": "canvas",
                 "canvas": canvas,
                 "picture": digest,
                 "orientation": c.orientation,
-                "stretch": c.height() / c.width,
-            }))
+            });
+            if let Some(stretch) = c.shown_stretch(state) {
+                input["stretch"] = json!(stretch);
+            }
+            Ok(input)
         }
         SourceRef::Profiles { sketch, loops } => Ok(json!({
             "type": "profiles",
