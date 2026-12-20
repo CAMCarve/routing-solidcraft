@@ -8,7 +8,7 @@
 use cad_values::Vec2;
 use serde_json::json;
 use solidcraft_feature_routing::{
-    Fingerprint, JobSetup, Kind, MachineSetup, ProfileParams, RoughParams, Setup, SourceRef, Tool, ToolpathDef, ToolpathId,
+    CanvasId, Fingerprint, JobSetup, Kind, MachineSetup, ProfileParams, RoughParams, Setup, SourceRef, Tool, ToolpathDef, ToolpathId,
 };
 use solidcraft_sketch::{CurveKind, Sketch};
 
@@ -492,7 +492,7 @@ fn a_canvas_source_rides_the_fingerprint_by_its_picture() {
         component: 0,
         anchor: None,
     };
-    let def = ToolpathDef { sources: vec![SourceRef::Canvas { canvas: 9 }], ..rough_toolpath() };
+    let def = ToolpathDef { sources: vec![SourceRef::Canvas { canvas: CanvasId::Numbered(9) }], ..rough_toolpath() };
     let at = |c: &crate::canvas::Canvas| fingerprint(&model.state(), std::slice::from_ref(c), &setup(), &def).unwrap();
     let before = at(&picture);
     let shown_elsewhere = crate::canvas::Canvas { center: Vec2::new(50.0, 20.0), width: 30.0, opacity: 0.2, ..picture.clone() };
@@ -546,7 +546,7 @@ fn a_resize_at_the_midpoint_of_its_ratio_is_not_a_stretch() {
         component: 0,
         anchor: None,
     };
-    let def = ToolpathDef { sources: vec![SourceRef::Canvas { canvas: 9 }], ..rough_toolpath() };
+    let def = ToolpathDef { sources: vec![SourceRef::Canvas { canvas: CanvasId::Numbered(9) }], ..rough_toolpath() };
     let at = |c: &crate::canvas::Canvas| fingerprint(&model.state(), std::slice::from_ref(c), &setup(), &def).unwrap();
     let before = at(&picture);
     // The picture's ratio is exactly 0.66375, the fourth decimal's midpoint: 40 mm wide stands
@@ -603,7 +603,7 @@ fn an_anchored_canvas_counts_the_frame_it_shows() {
         bottom_right: "br".into(),
         top_left: tl.map(str::to_string),
     };
-    let def = || ToolpathDef { sources: vec![SourceRef::Canvas { canvas: 9 }], ..rough_toolpath() };
+    let def = || ToolpathDef { sources: vec![SourceRef::Canvas { canvas: CanvasId::Numbered(9) }], ..rough_toolpath() };
     let at = |m: &Model, c: &crate::canvas::Canvas| fingerprint(&m.state(), std::slice::from_ref(c), &setup(), &def()).unwrap();
     // The frame 10 x 5 is the picture's own proportions: the cut is the unanchored picture's.
     let shown = at(&model, &canvas(Some(anchor(sketch, Some("tl")))));

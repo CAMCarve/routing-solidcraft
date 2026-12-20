@@ -91,9 +91,9 @@ mod tests {
 
     use serde_json::{Value, json};
     use solidcraft_feature_routing::{
-        ChamferParams, DrillParams, EngraveParams, FINGERPRINT_HEX_LEN, Fingerprint, FinishParams, FluteParams, InlayParams, InlayPart, JobSetup,
-        Kind, LaserParams, LibTool, MAX_CURVES_PER_LOOP, MAX_LOOPS, MachineSetup, PhotoParams, PocketParams, PrismParams, ProfileParams, RoughParams,
-        SourceRef, ThreadParams, Tool, ToolpathDef, ToolpathId, VCarveParams,
+        CanvasId, ChamferParams, DrillParams, EngraveParams, FINGERPRINT_HEX_LEN, Fingerprint, FinishParams, FluteParams, InlayParams, InlayPart,
+        JobSetup, Kind, LaserParams, LibTool, MAX_CURVES_PER_LOOP, MAX_LOOPS, MachineSetup, PhotoParams, PocketParams, PrismParams, ProfileParams,
+        RoughParams, SourceRef, ThreadParams, Tool, ToolpathDef, ToolpathId, VCarveParams,
     };
 
     use super::*;
@@ -432,12 +432,15 @@ mod tests {
             SourceRef::Curves { sketch: 1, curves: vec!["l1".into()] },
             SourceRef::Body { name: "Body1".into(), seen_pieces: vec![] },
             SourceRef::Body { name: "Body2".into(), seen_pieces: vec!["Body2 (2)".into()] },
+            SourceRef::Canvas { canvas: CanvasId::Numbered(7) },
+            SourceRef::Canvas { canvas: CanvasId::Text("4f7a2c9e01b3d5687901234567".into()) },
         ];
         doc.routing.as_mut().unwrap().job.toolpaths[0].sources = sources.clone();
         let back = Document::from_json(&doc.to_json()).unwrap();
         assert_eq!(back.routing.unwrap().job.toolpaths[0].sources, sources);
         // The file names each reference's type, and the ids and names ride as they are. An empty
-        // seen_pieces saves no field, the way an empty sources list does.
+        // seen_pieces saves no field, the way an empty sources list does. A canvas's id rides as
+        // the number an older design saved it as, or as the characters a random id writes.
         let file: Value = serde_json::from_str(&doc.to_json()).unwrap();
         let first = &file["routing"]["job"]["toolpaths"][0];
         assert_eq!(first["sources"][0]["type"], json!("profiles"));
@@ -449,6 +452,8 @@ mod tests {
         assert_eq!(first["sources"][2]["name"], json!("Body1"));
         assert!(first["sources"][2].get("seen_pieces").is_none());
         assert_eq!(first["sources"][3]["seen_pieces"], json!(["Body2 (2)"]));
+        assert_eq!(first["sources"][4], json!({"type": "canvas", "canvas": 7}));
+        assert_eq!(first["sources"][5], json!({"type": "canvas", "canvas": "4f7a2c9e01b3d5687901234567"}));
     }
 
     #[test]

@@ -14,7 +14,7 @@
 //! | [`Region::edge_distance`] | `Region::edge_distance`, `seg_dist` |
 //! | [`distance_to_loops`] | `distance_to_loops`          |
 //! | [`SketchProfile`]     | `Profile` (its curve ids are [`Seg2`]s here) |
-//! | [`inked_regions`]     | `sketch_regions`                  |
+//! | [`inked_regions`], [`inked_profiles`] | `sketch_regions`    |
 //! | [`sketch_circles`]    | `sketch_circles`                  |
 //!
 //! Deviations: the loops are [`Ring`]s, so the signed area and the containment test are
@@ -120,29 +120,11 @@ pub fn inked_regions(
     profiles: &[SketchProfile],
     step: f64,
 ) -> Result<(Vec<Region>, usize), ChainError> {
-    let outers: Vec<Ring<Vec2>> = profiles
-        .iter()
-        .map(|p| chain_loop(&p.outer, step).map(Ring::new))
-        .collect::<Result<_, _>>()?;
+    let outers = outer_loops(profiles, step)?;
     let mut regions = Vec::new();
     let mut skipped = 0;
     for (i, (outer, prof)) in outers.iter().zip(profiles.iter()).enumerate() {
-        // Nesting depth: how many other outer loops contain this one. The probe is a point of
-        // this profile's outer loop; a chained loop is never empty (`chain_loop` refuses open
-        // and empty curves), so the probe is always there — an empty loop would have no probe,
-        // be contained in nothing, and cut nothing.
-        let probe = outer.first().copied();
-        let probe_in = |j: usize, oj: &Ring<Vec2>| {
-            j != i
-                && probe.is_some_and(|p| oj.contains(p))
-                && !oj.iter().all(|q| outer.contains(*q))
-        };
-        let nesting = outers
-            .iter()
-            .enumerate()
-            .filter(|&(j, oj)| probe_in(j, oj))
-            .count();
-        if nesting % 2 == 1 {
+        if nested_odd(&outers, i, step) {
             skipped += 1;
             continue;
         }
@@ -157,6 +139,69 @@ pub fn inked_regions(
         });
     }
     Ok((regions, skipped))
+}
+
+/// Which of a sketch's profiles [`inked_regions`] keeps, by their place in `profiles`: for a
+/// caller that joins the profiles' exact curves before they are flattened.
+pub fn inked_profiles(profiles: &[SketchProfile], step: f64) -> Result<Vec<usize>, ChainError> {
+    let outers = outer_loops(profiles, step)?;
+    Ok((0..outers.len())
+        .filter(|&i| !nested_odd(&outers, i, step))
+        .collect())
+}
+
+fn outer_loops(profiles: &[SketchProfile], step: f64) -> Result<Vec<Ring<Vec2>>, ChainError> {
+    profiles
+        .iter()
+        .map(|p| chain_loop(&p.outer, step).map(Ring::new))
+        .collect()
+}
+
+/// Whether an odd number of the other outer loops contain loop `i`.
+fn nested_odd(outers: &[Ring<Vec2>], i: usize, step: f64) -> bool {
+    let Some(outer) = outers.get(i) else {
+        return false;
+    };
+    let nesting = outers
+        .iter()
+        .enumerate()
+        .filter(|&(j, oj)| {
+            j != i && inside(outer, oj, step) && !oj.iter().all(|q| outer.contains(*q))
+        })
+        .count();
+    nesting % 2 == 1
+}
+
+/// Whether `inner` lies in `outer`, two loops that do not cross. The probe is `inner`'s first
+/// point, as upstream's was; a chained loop is never empty (`chain_loop` refuses open and empty
+/// curves), and an empty one lies in nothing. Where the loops touch, that point can be on
+/// `outer` itself, where the ray test answers either way (and an arc the two share is flattened
+/// at different points, up to half a `step` apart), so within a step of `outer` the probe is the
+/// point of `inner`, its edges' middles included, farthest from it. Loops side by side have one
+/// clearly outside: two profiles of one sketch never share their whole outlines.
+fn inside(inner: &Ring<Vec2>, outer: &Ring<Vec2>, step: f64) -> bool {
+    let off = |p: Vec2| {
+        outer
+            .edges()
+            .map(|(a, b)| seg_dist(p, *a, *b))
+            .fold(f64::INFINITY, f64::min)
+    };
+    let Some(first) = inner.first().copied() else {
+        return false;
+    };
+    if off(first) > step {
+        return outer.contains(first);
+    }
+    let middles = inner
+        .edges()
+        .map(|(a, b)| Vec2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0));
+    inner
+        .iter()
+        .copied()
+        .chain(middles)
+        .map(|p| (off(p), p))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .is_some_and(|(_, p)| outer.contains(p))
 }
 
 /// The circles of a sketch, as (centre, radius) pairs: its full-turn arcs. Upstream's
@@ -184,7 +229,7 @@ mod tests {
     use cad_geom::ring::Ring;
     use cad_values::{Seg2, Vec2};
 
-    use super::{signed_area, sketch_circles, Region};
+    use super::{inked_profiles, signed_area, sketch_circles, Region, SketchProfile};
 
     fn ring(pts: &[[f64; 2]]) -> Ring<Vec2> {
         Ring::new(pts.iter().map(|&[x, y]| Vec2::new(x, y)).collect())
@@ -278,6 +323,54 @@ mod tests {
         };
         assert_eq!(with_hole.edge_distance(Vec2::new(3.0, 3.0)), 1.0);
         assert_eq!(with_hole.edge_distance(Vec2::new(10.0, 3.0)), 4.0);
+    }
+
+    #[test]
+    fn profiles_side_by_side_are_never_nested_in_each_other() {
+        // A U, the block that fills its notch (every corner of it on the U's outline) and a
+        // square against the U's side, each starting at every one of its corners and wound both
+        // ways: the probe falls on a shared line in many of them. CAMCarve/routing#48.
+        let polygon = |pts: &[[f64; 2]], from: usize, back: bool| {
+            let mut p: Vec<Vec2> = pts.iter().map(|&[x, y]| Vec2::new(x, y)).collect();
+            p.rotate_left(from % pts.len());
+            if back {
+                p.reverse();
+            }
+            let ends = p.iter().zip(p.iter().cycle().skip(1));
+            SketchProfile {
+                outer: ends.map(|(a, b)| Seg2::Line { a: *a, b: *b }).collect(),
+                holes: vec![],
+            }
+        };
+        let u = [
+            [0.0, 0.0],
+            [9.0, 0.0],
+            [9.0, 6.0],
+            [6.0, 6.0],
+            [6.0, 3.0],
+            [3.0, 3.0],
+            [3.0, 6.0],
+            [0.0, 6.0],
+        ];
+        let notch = [[3.0, 3.0], [6.0, 3.0], [6.0, 6.0], [3.0, 6.0]];
+        let side = [[9.0, 0.0], [15.0, 0.0], [15.0, 6.0], [9.0, 6.0]];
+        // Nested in the U for real, well inside it: left out, as an "O"'s counter is.
+        let counter = [[1.0, 1.0], [2.0, 1.0], [2.0, 2.0], [1.0, 2.0]];
+        for from in 0..8 {
+            for back in [false, true] {
+                let all = [
+                    polygon(&u, from, back),
+                    polygon(&notch, from, back),
+                    polygon(&side, from, back),
+                    polygon(&counter, from, back),
+                ];
+                assert_eq!(
+                    inked_profiles(&all, 0.15).unwrap(),
+                    [0, 1, 2],
+                    "{from} {back}"
+                );
+            }
+        }
     }
 
     #[test]

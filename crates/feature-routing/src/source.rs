@@ -11,6 +11,8 @@
 //! `crates/engine/src/job.rs` at `78e6a0c`), which an edit that reorders the profiles breaks; the
 //! curve-id set is the native form of the same pick.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::{RoutingError, err};
@@ -22,6 +24,32 @@ pub const MAX_LOOPS: usize = 64;
 /// The most curve ids one picked profile may name. The same bound sheet metal's curve picks carry
 /// (`doc`'s `profile_refs`): past it a repeated or excessive id list is refused, not resolved.
 pub const MAX_CURVES_PER_LOOP: usize = 512;
+
+/// A canvas's id as a source holds it. Canvas ids are numbered in an older design; #1017's stage 4
+/// makes them random, written as 26 characters the way any object id is (`doc`'s `ObjectId`).
+/// Untagged, so the two spellings are exactly the two the field holds and will hold: a plain
+/// number reads as [`CanvasId::Numbered`], as the field has always held it, and the characters
+/// read as [`CanvasId::Text`]. `doc` reads either as an `ObjectId` when a source is resolved,
+/// fingerprinted or computed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CanvasId {
+    /// A numbered id, exactly as an older design saved it.
+    Numbered(u64),
+    /// A random id's 26 characters.
+    Text(String),
+}
+
+impl fmt::Display for CanvasId {
+    /// The id as a message shows it: a numbered id as its decimal number, a random one as its
+    /// characters — the way `doc`'s `ObjectId` prints itself.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CanvasId::Numbered(number) => write!(f, "{number}"),
+            CanvasId::Text(text) => f.write_str(text),
+        }
+    }
+}
 
 /// What one toolpath cuts, by persistent reference (D2). A toolpath holds a list of them; which
 /// reference resolves to what now, and what happens when it does not, is `doc`'s
@@ -53,7 +81,7 @@ pub enum SourceRef {
     /// A canvas, by its id in the design: the picture an image toolpath cuts (an image relief,
     /// Photo V-carve), kept with the design (decision D2's image source, 2026-12-13). A deleted
     /// canvas is lost, never retargeted onto another.
-    Canvas { canvas: u64 },
+    Canvas { canvas: CanvasId },
 }
 
 impl SourceRef {
@@ -101,16 +129,40 @@ mod tests {
             SourceRef::Profiles { sketch: 7, loops: vec![vec!["c1".to_string(), "c2".into()], vec![]] },
             SourceRef::Curves { sketch: 7, curves: vec!["l1".into()] },
             SourceRef::Body { name: "Body1".into(), seen_pieces: vec![] },
-            SourceRef::Canvas { canvas: 7 },
+            SourceRef::Canvas { canvas: CanvasId::Numbered(7) },
         ];
         let text = serde_json::to_string(&sources).unwrap();
-        // The tag says the variant; the ids and names ride as they are. An empty seen_pieces
-        // saves no field, the way an empty sources list does.
+        // The tag says the variant; the ids and names ride as they are, and a numbered canvas id
+        // rides as the plain number the field has always held. An empty seen_pieces saves no
+        // field, the way an empty sources list does.
         assert!(text.contains(r#""type":"profiles""#), "{text}");
         assert!(text.contains(r#""type":"curves""#), "{text}");
         assert!(text.contains(r#""type":"body""#), "{text}");
+        assert!(text.contains(r#""canvas":7"#), "{text}");
         assert!(!text.contains("seen_pieces"), "{text}");
         assert_eq!(from_value::<Vec<SourceRef>>(serde_json::from_str(&text).unwrap()).unwrap(), sources);
+    }
+
+    /// A canvas's id reads and saves the way its two spellings are: a plain number, as an older
+    /// design saved it, and a random id's 26 characters. A message shows each as itself. A shape
+    /// neither spelling is — a negative or fractional number, a boolean, a missing field — is
+    /// refused.
+    #[test]
+    fn a_canvas_id_reads_either_spelling_and_saves_it_unchanged() {
+        let numbered: SourceRef = from_value(serde_json::json!({"type": "canvas", "canvas": 7})).unwrap();
+        assert_eq!(numbered, SourceRef::Canvas { canvas: CanvasId::Numbered(7) });
+        let chars = "4f7a2c9e01b3d5687901234567";
+        let random: SourceRef = from_value(serde_json::json!({"type": "canvas", "canvas": chars})).unwrap();
+        assert_eq!(random, SourceRef::Canvas { canvas: CanvasId::Text(chars.to_string()) });
+        // Each saves as it read: the number a plain number, the characters a string.
+        assert_eq!(serde_json::to_value(&numbered).unwrap(), serde_json::json!({"type": "canvas", "canvas": 7}));
+        assert_eq!(serde_json::to_value(&random).unwrap(), serde_json::json!({"type": "canvas", "canvas": chars}));
+        assert_eq!(CanvasId::Numbered(7).to_string(), "7");
+        assert_eq!(CanvasId::Text(chars.to_string()).to_string(), chars);
+        assert!(from_value::<SourceRef>(serde_json::json!({"type": "canvas", "canvas": -1})).is_err());
+        assert!(from_value::<SourceRef>(serde_json::json!({"type": "canvas", "canvas": 1.5})).is_err());
+        assert!(from_value::<SourceRef>(serde_json::json!({"type": "canvas", "canvas": true})).is_err());
+        assert!(from_value::<SourceRef>(serde_json::json!({"type": "canvas"})).is_err());
     }
 
     #[test]

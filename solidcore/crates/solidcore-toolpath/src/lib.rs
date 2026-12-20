@@ -106,7 +106,8 @@ pub use prism::{prism, PrismError, PrismSpec};
 pub use profile::{orient, profile, Direction, ProfileError, ProfileSpec};
 pub use ramp::{layer_step, ramp_closed, ramp_loop, ramp_open};
 pub use region::{
-    distance_to_loops, inked_regions, signed_area, sketch_circles, Region, SketchProfile,
+    distance_to_loops, inked_profiles, inked_regions, signed_area, sketch_circles, Region,
+    SketchProfile,
 };
 pub use relief::{
     contours, finishing, level_regions, roughing, FinishSpec, RasterDir, ReliefOpError, RoughSpec,

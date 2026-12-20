@@ -26,9 +26,9 @@ use sha2::{Digest, Sha256};
 use solidcraft_feature_routing::setup::Side;
 use solidcraft_feature_routing::{Fingerprint, Setup, SourceRef, ToolpathDef};
 
-use crate::canvas::Canvas;
+use crate::canvas::{Canvas, canvas_object_id};
 use crate::routing_follow::{SourceStatus, source_statuses};
-use crate::{Document, ModelState, ids::ObjectId};
+use crate::{Document, ModelState};
 
 /// The keys the fingerprint drops at any depth: the solver's flags. Carvepath's `settled` dropped
 /// them from the sketch's inspect output; a curve's or a point's `fixed` flag is the same thing
@@ -142,8 +142,8 @@ fn source_input(state: &ModelState, canvases: &[Canvas], source: &SourceRef, see
         // depending on the width — 800 x 531 pixels is exactly 0.66375 — so a plain resize must
         // not read as a change).
         SourceRef::Canvas { canvas } => {
-            let c =
-                canvases.iter().find(|c| c.id == ObjectId::numbered(*canvas)).ok_or_else(|| format!("canvas {canvas} is gone (it was deleted)"))?;
+            let object_id = canvas_object_id(canvas)?;
+            let c = canvases.iter().find(|c| c.id == object_id).ok_or_else(|| format!("canvas {canvas} is gone (it was deleted)"))?;
             let digest: String = Sha256::digest(c.data.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
             let mut input = json!({
                 "type": "canvas",
