@@ -55,7 +55,7 @@ use super::order::{region_order, CutOrder};
 use super::profile::{orient, Direction};
 use super::ramp::{ramp_angle, ramp_closed, ramp_open};
 use super::region::{seg_dist, signed_area, Region};
-use super::rest::{left_over, Cleared};
+use super::rest::{left_over, strays, Cleared};
 use super::{Pass, Toolpath};
 
 /// How a pocket's floor is cleared.
@@ -401,6 +401,26 @@ fn clear_region(
             .last()
             .and_then(|ps| ps.moves.last())
             .map(|m| Vec2::new(m.to.x, m.to.y));
+        // Where the clearing was kept out (a neck the final pass alone fits in), the wall is
+        // lapped level by level first: at full depth in one go it would be a slot as deep as
+        // the pocket.
+        let reach = p.final_pass + r / 2.0 + p.step;
+        let narrow: Vec<Piece> = walls
+            .iter()
+            .filter(|w| strays(w, true, edge.iter().map(|e| (&e[..], true)), reach))
+            .cloned()
+            .map(lap)
+            .collect();
+        if !narrow.is_empty() {
+            let mut prev = 0.0;
+            for depth in pass_depths(p.depth, tool.pass_depth) {
+                let angle = ramp_angle(depth - prev, p.ramp_angle_deg, p.ramp_distance);
+                let cut = stay_down(&narrow, -depth, -prev, angle, &walls, 1.5 * spacing)
+                    .ok_or(PocketError::RampTooShallow)?;
+                passes.extend(cut);
+                prev = depth;
+            }
+        }
         let mut laps: Vec<Piece> = walls.iter().cloned().map(lap).collect();
         if let (Some(from), Some(Piece::Closed(first))) = (from, laps.first_mut()) {
             *first = start_nearest(first, from);
@@ -678,6 +698,7 @@ mod tests {
         start_nearest, stay_down, CutOrder, Direction, EdgePass, Pass, Piece, PocketError,
         PocketSpec, PocketStyle, ToolSpec, Toolpath,
     };
+    use crate::region::seg_dist;
     use crate::region::{distance_to_loops, Region};
 
     fn v2(x: f64, y: f64) -> Vec2 {
@@ -1318,6 +1339,71 @@ mod tests {
                     "{style:?}: the clearing came {:.3} mm from a wall",
                     nearest(pass)
                 );
+            }
+        }
+    }
+
+    /// Where the clearing can't go (a narrow neck between two wide places), the walls' lap is cut
+    /// level by level first; a pocket cleared all the way round gets the one lap.
+    #[test]
+    fn pocket_final_pass_cuts_a_narrow_neck_level_by_level() {
+        let outline = |half: f64| Region {
+            outer: Ring::new(vec![
+                v2(0.0, 0.0),
+                v2(40.0, 0.0),
+                v2(40.0, 20.0 - half),
+                v2(70.0, 20.0 - half),
+                v2(70.0, 0.0),
+                v2(110.0, 0.0),
+                v2(110.0, 40.0),
+                v2(70.0, 40.0),
+                v2(70.0, 20.0 + half),
+                v2(40.0, 20.0 + half),
+                v2(40.0, 40.0),
+                v2(0.0, 40.0),
+            ]),
+            holes: Vec::new(),
+        };
+        let middle = v2(55.0, 20.0);
+        for style in [PocketStyle::Offset, PocketStyle::Raster] {
+            for ramp_angle_deg in [0.0, 3.0] {
+                for (half, narrow) in [(3.25, true), (8.0, false)] {
+                    let p = PocketSpec {
+                        tool: end_mill(6.0),
+                        depth: 18.0,
+                        style,
+                        ramp_angle_deg,
+                        final_pass: 0.5,
+                        ..PocketSpec::default()
+                    };
+                    let op = pocket(&[outline(half)], &p).unwrap();
+                    let mut at = 0.0_f64;
+                    for pass in &op.passes {
+                        let pts: Vec<Vec3> = pass.points().copied().collect();
+                        let here = pts
+                            .iter()
+                            .zip(pts.iter().skip(1))
+                            .filter(|(a, b)| {
+                                seg_dist(middle, v2(a.x, a.y), v2(b.x, b.y)) < half - 2.9
+                            })
+                            .map(|(a, b)| a.z.min(b.z))
+                            .fold(0.0, f64::min);
+                        assert!(
+                            here >= at - p.tool.pass_depth - 1e-6,
+                            "{style:?} {half} {ramp_angle_deg}: from {at} to {here}"
+                        );
+                        at = at.min(here);
+                    }
+                    assert!((at + 18.0).abs() < 1e-6, "{style:?} {half}: cut to {at}");
+                    // The walls' own line is gone round at full depth only, unless it is narrow.
+                    let high = op.passes.iter().flat_map(Pass::points).any(|q| {
+                        q.z > -17.0
+                            && q.z < -1.0
+                            && (q.y - (20.0 - half + 3.0)).abs() < 0.01
+                            && (q.x - 55.0).abs() < 15.5
+                    });
+                    assert_eq!(high, narrow, "{style:?} {half} {ramp_angle_deg}");
+                }
             }
         }
     }

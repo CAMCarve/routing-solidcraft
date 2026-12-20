@@ -43,6 +43,7 @@ use super::order::{cutting_order, cutting_order_by, CutOrder, Stop};
 use super::pocket::start_nearest;
 use super::ramp::{back_and_forth, ramp_angle, ramp_closed, spiral, RampShape};
 use super::region::{distance_to_loops, seg_dist, signed_area, Region};
+use super::rest::strays;
 use super::tabs::{
     apply_ramped_tabs, apply_tabs, ring_length, tab_centres, tab_intervals, tab_slope, TabShape,
 };
@@ -985,6 +986,14 @@ impl<'a> Job<'a> {
                 centred: self.on_line(shape),
                 counted: std::cell::Cell::new(false),
             };
+            // Where the passes down were kept out (a slot or a neck the final pass alone fits in),
+            // the line is cut level by level too: at full depth in one go it would be a slot as
+            // deep as the part.
+            let beside = shape.down.iter().map(|t| (t.pts.as_slice(), t.closed));
+            let reach = self.skin + p.cut_diameter() / 4.0 + p.step;
+            if strays(&track.pts, track.closed, beside, reach) {
+                self.down(&line, passes)?;
+            }
             // Down the cleared slot beside the wall, then once round at full depth.
             let cut = self.pass(&line, -p.depth, -p.depth, true)?;
             // A spiral comes in along its lead above the material, and cuts none of it.
@@ -1395,8 +1404,10 @@ fn stretch(ring: &[Vec2], from: f64, length: f64) -> Vec<Vec2> {
 
 #[cfg(test)]
 mod tests {
+    use crate::region::seg_dist;
     use cad_geom::det;
     use cad_geom::ring::Ring;
+    use cad_geom::vec_geom::Vec2Geom;
     use cad_values::{Vec2, Vec3};
 
     use super::{
@@ -2642,8 +2653,7 @@ mod tests {
         let runs = tab_runs(last, -4.0);
         let held = |x: f64, y: f64| {
             let at = v2(x, y);
-            let flat =
-                |a: &Vec3, b: &Vec3| crate::region::seg_dist(at, v2(a.x, a.y), v2(b.x, b.y)) < 1e-6;
+            let flat = |a: &Vec3, b: &Vec3| seg_dist(at, v2(a.x, a.y), v2(b.x, b.y)) < 1e-6;
             runs.iter().any(|run| {
                 run.windows(2)
                     .any(|w| (w[0].z + 2.5).abs() < 1e-9 && flat(&w[0], &w[1]))
@@ -2729,6 +2739,124 @@ mod tests {
         }
     }
 
+    /// Where the passes down can't go, the line the part is left at is cut level by level before
+    /// the final pass: a slot too narrow for them, one inside a wider shape, a hole, a narrow neck
+    /// between two wide places. Nowhere is cut more than a pass deeper than it was.
+    #[test]
+    fn a_place_only_the_final_pass_fits_in_is_cut_level_by_level() {
+        let alone = |outer: Ring<Vec2>| Region {
+            outer,
+            holes: Vec::new(),
+        };
+        let neck: Ring<Vec2> = [
+            (0.0, 0.0),
+            (40.0, 0.0),
+            (40.0, 16.75),
+            (70.0, 16.75),
+            (70.0, 0.0),
+            (110.0, 0.0),
+            (110.0, 40.0),
+            (70.0, 40.0),
+            (70.0, 23.25),
+            (40.0, 23.25),
+            (40.0, 40.0),
+            (0.0, 40.0),
+        ]
+        .into_iter()
+        .map(|(x, y)| v2(x, y))
+        .collect::<Vec<Vec2>>()
+        .into();
+        let holed = Region {
+            outer: rect(0.0, 0.0, 100.0, 100.0),
+            holes: vec![rect(40.0, 30.0, 46.5, 70.0)],
+        };
+        // Each with the middle of its narrow place, where only the final pass goes.
+        let cases = [
+            (
+                alone(rect(0.0, 0.0, 6.5, 40.0)),
+                Side::Inside,
+                v2(3.25, 20.0),
+            ),
+            (alone(neck), Side::Inside, v2(55.0, 20.0)),
+            (holed, Side::Outside, v2(43.25, 50.0)),
+        ];
+        for (k, (region, side, middle)) in cases.into_iter().enumerate() {
+            for ramp in [RampShape::Along, RampShape::BackAndForth, RampShape::Spiral] {
+                for order in [None, Some(CutOrder::Optimized)] {
+                    for reversed in [false, true] {
+                        let p = ProfileSpec {
+                            tool: end_mill(6.0),
+                            side,
+                            depth: 18.0,
+                            final_pass: 0.5,
+                            final_pass_reversed: reversed,
+                            ramp,
+                            order,
+                            ..ProfileSpec::default()
+                        };
+                        let step = p.tool.pass_depth;
+                        let op = profile(std::slice::from_ref(&region), &p).unwrap();
+                        let mut at = 0.0_f64;
+                        for pass in &op.passes {
+                            let pts: Vec<Vec3> = pass.points().copied().collect();
+                            let here = pts
+                                .iter()
+                                .zip(pts.iter().skip(1))
+                                .filter(|(a, b)| {
+                                    let (a, b) = (v2(a.x, a.y), v2(b.x, b.y));
+                                    seg_dist(middle, a, b) < 1.0
+                                })
+                                .map(|(a, b)| a.z.min(b.z))
+                                .fold(0.0, f64::min);
+                            // A spiral goes down once round each level in one pass.
+                            if ramp != RampShape::Spiral {
+                                assert!(
+                                    here >= at - step - 1e-6,
+                                    "{k} {ramp:?} {order:?}: from {at} to {here}"
+                                );
+                            }
+                            at = at.min(here);
+                        }
+                        assert!(
+                            (at + 18.0).abs() < 1e-6,
+                            "{k} {ramp:?}: it is cut through: {at}"
+                        );
+                        if ramp == RampShape::Spiral {
+                            let first = op
+                                .passes
+                                .iter()
+                                .flat_map(|ps| ps.points())
+                                .find(|q| v2(q.x, q.y).dist(middle) < 25.0)
+                                .unwrap();
+                            assert!(first.z >= -step - 1e-6, "{k} {order:?}: in at {}", first.z);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A shape the passes down go all the way round is cut as it was: each level, then one lap.
+    #[test]
+    fn a_final_pass_beside_the_passes_down_stays_one_lap() {
+        for side in [Side::Inside, Side::Outside] {
+            let region = Region {
+                outer: rect(0.0, 0.0, 60.0, 40.0),
+                holes: Vec::new(),
+            };
+            let p = ProfileSpec {
+                tool: end_mill(6.0),
+                side,
+                depth: 18.0,
+                final_pass: 0.5,
+                ..ProfileSpec::default()
+            };
+            let levels = (p.depth / p.tool.pass_depth).ceil() as usize;
+            let op = profile(&[region], &p).unwrap();
+            assert_eq!(op.passes.len(), levels + 1, "{side:?}");
+        }
+    }
+
     /// The final pass's lead goes down no further than a pass at a time, whatever the ramp.
     #[test]
     fn the_final_pass_s_lead_is_cut_level_by_level() {
@@ -2757,8 +2885,7 @@ mod tests {
                         .flat_map(|ps| ps.moves.windows(2))
                         .map(|w| (w[0].to, w[1].to))
                         .filter(|(a, b)| {
-                            crate::region::seg_dist(here, Vec2::new(a.x, a.y), Vec2::new(b.x, b.y))
-                                < 1.0
+                            seg_dist(here, Vec2::new(a.x, a.y), Vec2::new(b.x, b.y)) < 1.0
                         })
                         .map(|(a, b)| a.z.max(b.z))
                         .fold(0.0, f64::min);
