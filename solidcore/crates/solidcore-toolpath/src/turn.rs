@@ -213,6 +213,7 @@ mod tests {
         };
         let place = ImagePlace {
             width: 20.0,
+            height: None,
             x: 10.0,
             y: 0.0,
             invert: false,

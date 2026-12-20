@@ -1005,11 +1005,18 @@ pub(crate) fn computed_in(model: &ModelState, canvases: &[Canvas], setup: &Setup
             compute(&tp.kind, &tp.name, &Geometry::Model(&samples)).map_err(|e| bad(cmd, e.0))
         }
         Needs::Image => {
-            let gray = image_of(canvases, tp, cmd)?;
+            let (gray, stretch) = image_of(canvases, model, tp, cmd)?;
+            // The cut follows the proportions the canvas shows (#45): the place's height is the
+            // canvas's shown height over its width, at the toolpath's own width. The kind is a
+            // clone for the compute; the job's own definition keeps the sizes the user entered.
+            let mut kind = tp.kind.clone();
+            if let Some(ratio) = stretch {
+                shown_height(&mut kind, ratio);
+            }
             match turn {
-                None => compute(&tp.kind, &tp.name, &Geometry::Image { gray: &gray, setup }),
+                None => compute(&kind, &tp.name, &Geometry::Image { gray: &gray, setup }),
                 Some(t) => {
-                    let (kind, gray) = turned_picture(&tp.kind, &gray, t);
+                    let (kind, gray) = turned_picture(&kind, &gray, t);
                     compute(&kind, &tp.name, &Geometry::Image { gray: &gray, setup })
                 }
             }
@@ -1020,7 +1027,11 @@ pub(crate) fn computed_in(model: &ModelState, canvases: &[Canvas], setup: &Setup
 
 /// An image toolpath's picture: its canvas's, in gray as the canvas shows it (the engine's
 /// `canvas_gray`), read where compute runs — on the regeneration's worker, never the window.
-fn image_of(canvases: &[Canvas], tp: &ToolpathDef, cmd: &str) -> Result<Gray> {
+/// With the proportions the canvas shows them at when they differ from the picture's own (#45):
+/// a canvas stretched apart from its picture's shape is cut as it shows, the picture's rows
+/// blending as [`Gray::at` does]. The canvas's own sizes are the user's and are never changed;
+/// only the cut's picture follows.
+fn image_of(canvases: &[Canvas], model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Gray, Option<f64>)> {
     let [SourceRef::Canvas { canvas }] = tp.sources.as_slice() else {
         return Err(bad(cmd, format!("a {} made from a picture cuts one canvas: its source is the canvas, by id", tp.kind.label())));
     };
@@ -1028,7 +1039,24 @@ fn image_of(canvases: &[Canvas], tp: &ToolpathDef, cmd: &str) -> Result<Gray> {
     let c =
         canvases.iter().find(|c| c.id == object_id).ok_or_else(|| bad(cmd, format!("canvas {canvas} is gone (it was deleted): pick it again")))?;
     let (w, h, px) = solidcraft_engine::cmd::canvas_gray(c).map_err(|e| bad(cmd, format!("canvas `{}`: {e}", c.name)))?;
-    Ok(Gray { w, h, px })
+    // The proportions the canvas shows its picture at (#45): an anchored canvas's frame when it
+    // resolves, its own width and height otherwise; `None` when the canvas shows the picture's
+    // own proportions — the cut follows the picture as it is.
+    let stretch = c.shown_stretch(model);
+    Ok((Gray { w, h, px }, stretch))
+}
+
+/// A picture toolpath's place, its height set to the canvas's shown proportions (#45): the cut
+/// stands as tall as the canvas shows, at the width the toolpath places. Only the picture
+/// toolpaths' places carry a picture ([`needs`]); any other kind is no image toolpath.
+fn shown_height(kind: &mut Kind, ratio: f64) {
+    match kind {
+        Kind::Roughing3d(RoughParams { image: Some(img), .. }) | Kind::Finishing3d(FinishParams { image: Some(img), .. }) => {
+            img.place.height = Some(img.place.width * ratio);
+        }
+        Kind::PhotoVcarve(p) => p.place.height = Some(p.place.width * ratio),
+        _ => {}
+    }
 }
 
 /// A 3D toolpath's body, read where [`model_grid`] says: a ray straight down at each grid point,

@@ -3796,6 +3796,64 @@ fn photo_vcarve_grooves_follow_the_dark() {
     assert!(points.iter().filter(|p| p[0] > 22.0).all(|p| p[2] > -0.01), "nothing cut over the white half");
 }
 
+/// A canvas stretched apart from its picture's shape is cut as it shows (#45): Photo V-carve's
+/// grooves span the canvas's shown height, not the picture's own proportions — the picture's rows
+/// follow the canvas — and the cut leaves the canvas's entered sizes as the user set them.
+#[test]
+fn a_stretched_canvas_is_cut_as_it_shows() {
+    let (mut s, id) = picture_session();
+    let photo = json!({"tool": "V", "sources": picture(id), "width": 40, "line_spacing": 1.0, "max_depth": 1.5});
+    let deep_rows = |op: &Value| {
+        let mut grooves: Vec<i64> = cut_points(op).iter().filter(|p| p[2] < -1.4).map(|p| (p[1] * 1000.0).round() as i64).collect();
+        grooves.sort_unstable();
+        grooves.dedup();
+        grooves.len()
+    };
+    // Unstretched, the cut is the picture's own shape: 20 mm tall, so 20 grooves, one per
+    // millimetre.
+    let op = computed_op(&mut s, "routing.toolpath.photo_vcarve", photo.clone());
+    assert_eq!(deep_rows(&op), 20, "the picture's own proportions until the canvas is stretched");
+    // The canvas stretched to 40 x 80: the cut follows it, 80 grooves over the 80 mm it shows.
+    run(&mut s, "canvas.edit", json!({"canvas": id, "height": 80}));
+    let canvases = serde_json::to_string(&s.doc.canvases).expect("the canvases serialize");
+    let op = computed_op(&mut s, "routing.toolpath.photo_vcarve", photo);
+    assert_eq!(deep_rows(&op), 80, "the canvas's shown height, not the picture's own shape");
+    assert_eq!(
+        serde_json::to_string(&s.doc.canvases).expect("the canvases serialize"),
+        canvases,
+        "the cut leaves the canvas's entered sizes as they are"
+    );
+}
+
+/// The part's box holds a picture as it is cut (#49): at its own shape, stretched, or in a sketch's
+/// frame, whatever height the canvas had before it followed one.
+#[test]
+fn the_parts_box_holds_a_picture_as_it_is_cut() {
+    let (mut s, id) = picture_session();
+    let cut = json!({"tool": "V", "sources": picture(id), "width": 40, "x": 500, "y": 0, "line_spacing": 1.0, "max_depth": 1.5});
+    run(&mut s, "routing.toolpath.photo_vcarve", cut);
+    let size = |s: &mut Session| {
+        let r = run(s, "routing.job_setup", json!({"thickness": 18.0}));
+        ["x", "width", "height"].map(|k| (r["job"][k].as_f64().unwrap() * 1e6).round() / 1e6)
+    };
+    assert_eq!(size(&mut s), [500.0, 40.0, 20.0], "the picture's own shape");
+    run(&mut s, "canvas.edit", json!({"canvas": id, "height": 80}));
+    assert_eq!(size(&mut s), [500.0, 40.0, 80.0], "stretched");
+    // A frame 10 wide and 30 tall, which the canvas's own 40 x 80 says nothing of.
+    let sketch = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Frame"}));
+    let r = run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0.0, 0.0], "p1": [10.0, 30.0]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let corner = |k: &str| r["corners"][k].as_str().unwrap().to_string();
+    let anchor = solidcraft_doc::canvas::CanvasAnchor {
+        sketch: sketch["sketch"].as_u64().or(sketch["id"].as_u64()).or(sketch["feature"].as_u64()).unwrap(),
+        bottom_left: corner("bottom_left"),
+        bottom_right: corner("bottom_right"),
+        top_left: Some(corner("top_left")),
+    };
+    s.doc_mut().canvases.iter_mut().for_each(|c| c.anchor = Some(anchor.clone()));
+    assert_eq!(size(&mut s), [500.0, 40.0, 120.0], "in a frame");
+}
+
 /// A canvas with a random id (#1017's stage 4 makes canvas ids random) is picked and cut the
 /// same way a numbered one is: the toolpath's source holds the id's 26 characters, and the
 /// picture computes from it.
