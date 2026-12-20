@@ -463,9 +463,12 @@ fn a_pocket_moved_to_its_mirror_position_makes_it_stale() {
     assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &def), ToolpathState::Stale);
 }
 
-/// A canvas source counts through its picture: new bytes or a new orientation make the toolpath
-/// stale; moving, resizing or fading the canvas on the screen leaves it up to date (the toolpath
-/// places the picture itself). A deleted canvas cannot be fingerprinted, and says why.
+/// A canvas source counts through its picture: new bytes, a new orientation or a new proportion
+/// make the toolpath stale; moving or fading the canvas on the screen, or resizing it at the
+/// picture's own proportions, leaves it up to date (the toolpath places the picture itself at its
+/// own width). A canvas stretched apart from its picture's shape is cut as it shows (#45), and its
+/// shown proportions are part of the fingerprint. A deleted canvas cannot be fingerprinted, and
+/// says why.
 #[test]
 fn a_canvas_source_rides_the_fingerprint_by_its_picture() {
     let (doc, _) = two_sketches();
@@ -492,12 +495,132 @@ fn a_canvas_source_rides_the_fingerprint_by_its_picture() {
     let def = ToolpathDef { sources: vec![SourceRef::Canvas { canvas: CanvasId::Numbered(9) }], ..rough_toolpath() };
     let at = |c: &crate::canvas::Canvas| fingerprint(&model.state(), std::slice::from_ref(c), &setup(), &def).unwrap();
     let before = at(&picture);
-    let shown_elsewhere = crate::canvas::Canvas { center: Vec2::new(50.0, 20.0), width: 30.0, height: Some(5.0), opacity: 0.2, ..picture.clone() };
-    assert_eq!(at(&shown_elsewhere), before, "where the canvas shows is the view's");
+    let shown_elsewhere = crate::canvas::Canvas { center: Vec2::new(50.0, 20.0), width: 30.0, opacity: 0.2, ..picture.clone() };
+    assert_eq!(at(&shown_elsewhere), before, "where the canvas shows and how large are the view's; its proportions are not");
+    let resized = crate::canvas::Canvas { width: 30.0, height: Some(15.0), ..picture.clone() };
+    assert_eq!(at(&resized), before, "a resize at the picture's own proportions is the same cut");
+    let stretched = crate::canvas::Canvas { height: Some(20.0), ..picture.clone() };
+    assert_ne!(at(&stretched), before, "a canvas stretched apart from its picture's shape is a new cut (#45)");
+    // The stretch rides the fingerprint only when shown: an unstretched canvas keeps the shape
+    // the fingerprint had before #45, key for key (the digest is opaque, so its input is read).
+    let input = |c: &crate::canvas::Canvas| {
+        super::source_input(&model.state(), std::slice::from_ref(c), &def.sources[0], &mut std::collections::BTreeMap::new()).unwrap()
+    };
+    let plain = input(&picture);
+    let keys = plain.as_object().unwrap();
+    assert_eq!(keys.len(), 4, "an unstretched canvas says nothing of proportions: {plain}");
+    assert!(!keys.contains_key("stretch"), "{plain}");
+    assert_eq!(input(&stretched).get("stretch"), Some(&serde_json::json!(2.0)), "a stretched canvas says the proportions it shows");
     let new_bytes = crate::canvas::Canvas { data: b"second picture".into(), ..picture.clone() };
     assert_ne!(at(&new_bytes), before, "a new picture is a new cut");
     let turned = crate::canvas::Canvas { orientation: 6, ..picture.clone() };
     assert_ne!(at(&turned), before, "a turned picture is a new cut");
     let why = fingerprint(&model.state(), &[], &setup(), &def).unwrap_err();
     assert!(why.contains("canvas 9"), "{why}");
+}
+
+/// A canvas whose shown proportions land a hair either side of the picture's own — as every plain
+/// resize does, since a ratio like 531/800 stores below its midpoint while the shown height over
+/// the shown width stores above it for most widths — is not a stretch (#45's review): an exact
+/// comparison, or one rounded to the fourth decimal, would read the plainest resize as a new cut.
+#[test]
+fn a_resize_at_the_midpoint_of_its_ratio_is_not_a_stretch() {
+    let (doc, _) = two_sketches();
+    let model = evaluated(&doc);
+    let picture = crate::canvas::Canvas {
+        id: crate::ids::ObjectId::numbered(9),
+        name: "Picture".into(),
+        format: "png".into(),
+        data: b"the bytes are the bytes".into(),
+        pixels: [800, 531],
+        orientation: 1,
+        plane: PlaneRef::Origin { name: "XY".into() },
+        center: Vec2::new(0.0, 0.0),
+        width: 40.0,
+        height: None,
+        angle: 0.0,
+        opacity: 1.0,
+        flip: false,
+        visible: true,
+        locked: false,
+        component: 0,
+        anchor: None,
+    };
+    let def = ToolpathDef { sources: vec![SourceRef::Canvas { canvas: CanvasId::Numbered(9) }], ..rough_toolpath() };
+    let at = |c: &crate::canvas::Canvas| fingerprint(&model.state(), std::slice::from_ref(c), &setup(), &def).unwrap();
+    let before = at(&picture);
+    // The picture's ratio is exactly 0.66375, the fourth decimal's midpoint: 40 mm wide stands
+    // it 26.55 mm, and each way of writing that lands a hair from the others.
+    let written = crate::canvas::Canvas { height: Some(26.55), ..picture.clone() };
+    assert_eq!(at(&written), before, "the height written out at the picture's proportions");
+    let wider = crate::canvas::Canvas { width: 80.0, ..picture.clone() };
+    assert_eq!(at(&wider), before, "and a resize at the picture's proportions, any width");
+    let stretched = crate::canvas::Canvas { height: Some(20.0), ..picture.clone() };
+    assert_ne!(at(&stretched), before, "a shape apart from the picture's is a new cut");
+}
+
+/// An anchored canvas shows across its anchor's frame, so the frame's proportions are the shown
+/// ones: a frame at the picture's own shape leaves the cut as it was, a frame stretched taller is
+/// a new cut (#45). A frame without a top-left corner stands the picture at its own proportions.
+#[test]
+fn an_anchored_canvas_counts_the_frame_it_shows() {
+    // A sketch holding the three named corners a canvas follows, their positions the design's.
+    let anchored = |tl_y: f64| -> (Document, u64) {
+        let mut doc = Document::new("Anchored");
+        let mut sk = Sketch::new();
+        sk.add_point(Vec2::new(0.0, 0.0), Some("bl")).unwrap();
+        sk.add_point(Vec2::new(10.0, 0.0), Some("br")).unwrap();
+        sk.add_point(Vec2::new(0.0, tl_y), Some("tl")).unwrap();
+        let id = doc.add_feature(FeatureKind::Sketch { plane: PlaneRef::Origin { name: "XY".into() }, sketch: sk }, Some("Sketch1")).unwrap();
+        (doc, id)
+    };
+    let (doc, sketch) = anchored(5.0);
+    let model = evaluated(&doc);
+    let (tall_doc, tall_sketch) = anchored(20.0);
+    let tall_model = evaluated(&tall_doc);
+    let canvas = |anchor: Option<crate::canvas::CanvasAnchor>| crate::canvas::Canvas {
+        id: crate::ids::ObjectId::numbered(9),
+        name: "Picture".into(),
+        format: "png".into(),
+        data: b"first picture".into(),
+        pixels: [2, 1],
+        orientation: 1,
+        plane: PlaneRef::Origin { name: "XY".into() },
+        center: Vec2::new(0.0, 0.0),
+        width: 10.0,
+        height: None,
+        angle: 0.0,
+        opacity: 1.0,
+        flip: false,
+        visible: true,
+        locked: false,
+        component: 0,
+        anchor,
+    };
+    let anchor = |sketch: u64, tl: Option<&str>| crate::canvas::CanvasAnchor {
+        sketch,
+        bottom_left: "bl".into(),
+        bottom_right: "br".into(),
+        top_left: tl.map(str::to_string),
+    };
+    let def = || ToolpathDef { sources: vec![SourceRef::Canvas { canvas: CanvasId::Numbered(9) }], ..rough_toolpath() };
+    let at = |m: &Model, c: &crate::canvas::Canvas| fingerprint(&m.state(), std::slice::from_ref(c), &setup(), &def()).unwrap();
+    // The frame 10 x 5 is the picture's own proportions: the cut is the unanchored picture's.
+    let shown = at(&model, &canvas(Some(anchor(sketch, Some("tl")))));
+    assert_eq!(shown, at(&model, &canvas(None)), "a frame at the picture's proportions cuts the picture as it is");
+    // A frame without a top-left corner stands the picture at its own proportions too.
+    assert_eq!(at(&model, &canvas(Some(anchor(sketch, None)))), shown, "a frame without its top corner keeps the picture's shape");
+    // The same frame's points 20 mm up: the canvas shows itself twice as tall — a new cut.
+    assert_ne!(at(&tall_model, &canvas(Some(anchor(tall_sketch, Some("tl"))))), shown, "a frame stretched apart from the picture's shape");
+    // A frame a hair off the picture's shape — the solver accepts up to 1e-6 mm, so a frame
+    // dimensioned to the picture's shape can land a hair either side after a solve — keeps the
+    // fingerprint: the cut has not changed (#45's review). The frame's own points are exact here;
+    // the test stands in for the solver's hair.
+    let (near_doc, near_sketch) = anchored(5.0 + 1e-8);
+    let near_model = evaluated(&near_doc);
+    assert_eq!(
+        at(&near_model, &canvas(Some(anchor(near_sketch, Some("tl"))))),
+        shown,
+        "a frame a hair off the picture's shape is the picture's shape"
+    );
 }

@@ -12,7 +12,7 @@
 use cad_geom::det::DetMath;
 use cad_values::Vec2;
 use serde_json::{Value, json};
-use solidcraft_doc::canvas::{Canvas, image_info};
+use solidcraft_doc::canvas::{Canvas, canvas_anchor_frame, image_info};
 use solidcraft_geom::prelude::*;
 use solidcraft_io::Geom2;
 
@@ -75,7 +75,7 @@ fn to_sketch(s: &mut Session, p: &Value) -> Result<Value> {
     // An anchored canvas is traced where its frame shows it: into its sketch's plane, each pixel
     // placed through the frame's corners (stretched, turned and mirrored as shown).
     let anchored = canvas.anchor.as_ref().and_then(|a| {
-        let frame = s.doc.canvas_anchor_frame(&canvas, a, &s.model.state()).ok()?;
+        let frame = canvas_anchor_frame(&canvas, a, &s.model.state()).ok()?;
         match s.doc.feature(a.sketch).map(|f| &f.kind) {
             Some(solidcraft_doc::FeatureKind::Sketch { plane, .. }) => Some((plane.clone(), frame)),
             _ => None,
