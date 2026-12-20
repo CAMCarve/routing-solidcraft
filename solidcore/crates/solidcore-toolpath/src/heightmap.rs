@@ -49,6 +49,7 @@
 use cad_values::Vec2;
 
 use super::cutter::{Cutter, CutterShape};
+use super::turn::TurnOver;
 
 /// The most samples a model is read at.
 pub const MAX_SAMPLES: usize = 1_500_000;
@@ -195,6 +196,21 @@ impl ReliefSource {
             return Err(ReliefError::NotFinite);
         }
         Ok(())
+    }
+
+    /// The box the cut model fills, from the model's own: scaled about its lower-left corner as it
+    /// lies for the cut, which for a model turned over by `turn` is another corner of it as drawn.
+    /// Where [`ReliefSource::heightmap`] puts it.
+    pub fn footprint(
+        &self,
+        min: [f64; 3],
+        max: [f64; 3],
+        turn: Option<TurnOver>,
+    ) -> ([f64; 3], [f64; 3]) {
+        let turned = |(min, max)| turn.map_or((min, max), |t| t.bounds(min, max));
+        let (lo, hi): ([f64; 3], [f64; 3]) = turned((min, max));
+        let wide = |lo: f64, hi: f64| lo + (hi - lo) * self.scale;
+        turned((lo, [wide(lo[0], hi[0]), wide(lo[1], hi[1]), hi[2]]))
     }
 
     /// The sampling grid over the model's box (model coordinates), fine enough for
@@ -662,6 +678,28 @@ impl Heightmap {
 mod tests {
     use super::{Heightmap, ReliefError, ReliefSource, MAX_SAMPLES};
     use crate::cutter::{Cutter, CutterShape};
+    use crate::TurnOver;
+
+    /// The box grows from the corner the cut grows from: the lower-left one, or where that corner
+    /// of the turned-over model lies as drawn, wherever the material's middle is.
+    #[test]
+    fn a_scaled_models_box_grows_from_the_corner_the_cut_does() {
+        let source = ReliefSource {
+            scale: 2.0,
+            ..ReliefSource::default()
+        };
+        let of = |turn| {
+            let (lo, hi) = source.footprint([10.0, 20.0, -5.0], [40.0, 30.0, 0.0], turn);
+            [lo[0], lo[1], hi[0], hi[1]]
+        };
+        assert_eq!(of(None), [10.0, 20.0, 70.0, 40.0]);
+        for mid in [0.0, 25.0, -8.0] {
+            let end = of(Some(TurnOver::EndOverEnd { mid }));
+            assert_eq!(end, [10.0, 10.0, 70.0, 30.0]);
+            let side = of(Some(TurnOver::SideOverSide { mid }));
+            assert_eq!(side, [-20.0, 20.0, 40.0, 40.0]);
+        }
+    }
 
     #[test]
     fn heightmap_from_samples_places_the_model() {

@@ -564,6 +564,27 @@ pub fn model_grid(kind: &Kind, min: [f64; 3], max: [f64; 3], setup: &Setup) -> R
     spec_source(source, setup).grid(min, max, diameter).map_err(|e| RoutingError(e.to_string()))
 }
 
+/// Operations computed while the toolpath had another name, under `name`: what each says after the
+/// toolpath's own name (clearing, an inlay's pocket or plug) is kept. The last is named after the
+/// toolpath alone, an inlay's after it and its part.
+pub fn renamed(kind: &Kind, ops: &[Op], name: &str) -> Vec<Op> {
+    let last = ops.last().map_or("", |op| op.name.as_str());
+    let part = if matches!(kind, Kind::Inlay { .. }) { last.strip_suffix(" - plug").or_else(|| last.strip_suffix(" - pocket")) } else { None };
+    let was = part.unwrap_or(last);
+    let named = |op: &Op| match op.name.strip_prefix(was) {
+        Some(rest) => Op { name: format!("{name}{rest}"), ..op.clone() },
+        None => op.clone(),
+    };
+    ops.iter().map(named).collect()
+}
+
+/// The box a 3D toolpath's model fills as it is cut, seen from above, from the body's own box:
+/// `source`'s scale grows it from the corner the cut grows it from. `turn` is the toolpath's, when
+/// its side is turned over.
+pub fn model_footprint(source: &ReliefSource, min: [f64; 3], max: [f64; 3], turn: Option<TurnOver>) -> ([f64; 3], [f64; 3]) {
+    spec_source(source, &Setup::default()).footprint(min, max, turn)
+}
+
 /// The model as the cut sees it: the samples as heights below the material top, lowered by the
 /// setup's model position and gap (upstream's `gap_for_map`: the gap above a model as thick as
 /// its depth below its own top).
