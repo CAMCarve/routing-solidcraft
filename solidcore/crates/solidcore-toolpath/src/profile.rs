@@ -698,6 +698,9 @@ impl<'a> Job<'a> {
             } else {
                 self.lines
             },
+            // Profile's tabs lift in place and never split the cut, so no lead runs beside one.
+            bridges: &[],
+            bridge_distance: 0.0,
             within: region.filter(|_| inside).and_then(|i| self.regions.get(i)),
             distance,
             // The profile's cuts stand off their parts (or refuse leads on the line), so a

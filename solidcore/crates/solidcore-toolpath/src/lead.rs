@@ -115,6 +115,12 @@ pub(crate) struct Keep<'a> {
     pub parts: &'a [Region],
     /// The lines to stay away from (open cuts).
     pub lines: &'a [Vec<Vec2>],
+    /// The stretches of the cut the bridges leave: a lead keeps clear of these too, so it never
+    /// cuts the material a bridge leaves holding the part. Empty where there are no bridges.
+    pub bridges: &'a [Vec<Vec2>],
+    /// How far a lead's centre stays from a bridge's stretch, mm: the kerf's own width, so the
+    /// lead's kerf never reaches the cut's line where a bridge is.
+    pub bridge_distance: f64,
     /// The area the tool must stay in, for a cut inside an outline.
     pub within: Option<&'a Region>,
     /// How far the tool's centre stays from all of them, mm.
@@ -157,7 +163,16 @@ impl Keep<'_> {
                 .zip(l.iter().skip(1))
                 .any(|(a, b)| seg_dist(q, *a, *b) < need)
         };
-        !self.parts.iter().any(part) && !self.lines.iter().any(line)
+        // A bridge's stretch blocks a lead within its own width: the lead's kerf then never
+        // reaches the cut's line where the bridge is, and the bridge keeps its material.
+        let bridge = |l: &Vec<Vec2>| {
+            l.iter()
+                .zip(l.iter().skip(1))
+                .any(|(a, b)| seg_dist(q, *a, *b) < self.bridge_distance)
+        };
+        !self.parts.iter().any(part)
+            && !self.lines.iter().any(line)
+            && !self.bridges.iter().any(bridge)
     }
 
     /// Whether the tool's centre may run along `path`.
@@ -240,5 +255,25 @@ mod tests {
         // It runs into the cut without a corner.
         let before = l.get(l.len() - 2).unwrap();
         assert!(before.y.abs() < 0.01 * before.x.abs() + 0.003);
+    }
+
+    #[test]
+    fn a_lead_keeps_clear_of_the_stretch_a_bridge_leaves() {
+        // The bridge's stretch blocks a lead within the kerf's own width: within it the lead's
+        // kerf would reach the material the bridge leaves holding the part, so the lead is
+        // made shorter or left out, and clear of it the lead runs as asked.
+        let keep = Keep {
+            parts: &[],
+            lines: &[],
+            bridges: &[vec![Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0)]],
+            bridge_distance: 0.2,
+            within: None,
+            distance: 0.0,
+            boundary_is_clear: false,
+        };
+        assert!(!keep.clear(Vec2::new(5.0, 0.15)));
+        assert!(!keep.clear(Vec2::new(5.0, 0.0)));
+        assert!(keep.clear(Vec2::new(5.0, 0.25)));
+        assert!(keep.clear(Vec2::new(-1.0, 5.0)));
     }
 }

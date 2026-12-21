@@ -38,7 +38,7 @@ use super::offset::{side_loops, Side, ToolError, ToolSpec};
 use super::profile::{orient, stretch, Direction};
 use super::ramp::ramp_closed;
 use super::region::Region;
-use super::tabs::{apply_tabs, ring_length, tab_centres, tab_intervals};
+use super::tabs::{apply_tabs, point_at, ring_length, tab_centres, tab_intervals};
 use super::{Pass, Toolpath};
 
 /// The order passes go in when a shape is cut more than once.
@@ -201,16 +201,26 @@ fn depth_of(l: &Ring<Vec2>, loops: &[&Ring<Vec2>]) -> usize {
 
 /// The pieces of a closed ring outside the bridges (arc-length intervals from its first point),
 /// with the overcut's tail on: the cut runs `overcut` on past where it started, round the ring
-/// from its first point.
-fn bridge_pieces(ring: &[Vec2], intervals: &[(f64, f64)], overcut: f64) -> Vec<Vec<Vec3>> {
+/// from its first point. `join` merges the piece ending at the ring's start back onto the first,
+/// as one run through the seam; a lead asked for keeps it off, for the joined piece would start
+/// at a bridge's end instead of at the cut's own start.
+fn bridge_pieces(
+    ring: &[Vec2],
+    intervals: &[(f64, f64)],
+    overcut: f64,
+    join: bool,
+) -> Vec<Vec<Vec3>> {
     let closed: Vec<Vec3> = if overcut > 0.0 {
         // The ring closed, then the overcut's tail on round from its first point (Profile's
         // `finish`, the stretch measured on the ring the tabs were measured on, so a bridge at
         // the seam lifts the tail's start too). Built by hand, not through `ramp_closed`, which
         // would close the tail back onto the ring's first point with a chord.
+        let Some(first) = ring.first() else {
+            return vec![Vec::new()];
+        };
         let round = ring_length(ring);
         let mut pts: Vec<Vec3> = ring.iter().map(|q| Vec3::new(q.x, q.y, 0.0)).collect();
-        pts.push(Vec3::new(ring[0].x, ring[0].y, 0.0));
+        pts.push(Vec3::new(first.x, first.y, 0.0));
         pts.extend(
             stretch(ring, round, overcut)
                 .into_iter()
@@ -252,7 +262,9 @@ fn bridge_pieces(ring: &[Vec2], intervals: &[(f64, f64)], overcut: f64) -> Vec<V
     // A piece running over the ring's start continues the first one: join them. Only with no
     // overcut: its tail ends past the start, and a tail longer than the ring would come back
     // onto it, so the join would tuck the tail inside the piece instead of ending the cut on it.
-    if overcut <= 0.0 && pieces.len() > 1 {
+    // A lead asked for keeps the join off, for the joined piece would start at a bridge's end
+    // instead of at the cut's own start.
+    if join && overcut <= 0.0 && pieces.len() > 1 {
         let meets = pieces
             .last()
             .zip(pieces.first())
@@ -270,6 +282,55 @@ fn bridge_pieces(ring: &[Vec2], intervals: &[(f64, f64)], overcut: f64) -> Vec<V
         }
     }
     pieces
+}
+
+/// The stretches of the ring the bridges leave: the ring's own points over each interval, from
+/// its start to its end, so a lead can keep clear of them and never cut the material a bridge
+/// leaves holding the part. An interval running past the ring's end wraps round to its start.
+fn bridge_runs(ring: &[Vec2], intervals: &[(f64, f64)]) -> Vec<Vec<Vec2>> {
+    let perimeter = ring_length(ring);
+    if perimeter <= 0.0 {
+        return Vec::new();
+    }
+    // Every vertex's arc length from the ring's start, the close's after them all.
+    let mut at = 0.0;
+    let mut s: Vec<f64> = Vec::with_capacity(ring.len() + 1);
+    for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
+        s.push(at);
+        at += a.dist(*b);
+    }
+    s.push(at);
+    let collect = |lo: f64, hi: f64, pts: &mut Vec<Vec2>| {
+        pts.push(point_at(ring, lo));
+        // Each vertex after the ring's first, with its arc length from the start.
+        for (at, pt) in s.iter().zip(ring).skip(1) {
+            if *at > lo && *at < hi {
+                pts.push(*pt);
+            }
+        }
+        pts.push(point_at(ring, hi));
+    };
+    intervals
+        .iter()
+        .map(|&(lo, hi)| {
+            let mut pts: Vec<Vec2> = Vec::new();
+            if lo >= 0.0 && hi <= perimeter {
+                collect(lo, hi, &mut pts);
+            } else if lo >= 0.0 {
+                // Past the ring's end: the rest wraps round to its start.
+                collect(lo, perimeter, &mut pts);
+                collect(0.0, hi - perimeter, &mut pts);
+            } else if hi <= 0.0 {
+                // Before the ring's start: the whole stretch wrapped one lap on.
+                collect(lo + perimeter, hi + perimeter, &mut pts);
+            } else {
+                // Round the start: the lap before it, then the start to the end.
+                collect(lo + perimeter, perimeter, &mut pts);
+                collect(0.0, hi, &mut pts);
+            }
+            pts
+        })
+        .collect()
 }
 
 /// The run onto a piece's start, or off its end: Profile's [`lead`](super::profile), the
@@ -300,17 +361,25 @@ fn lead_run(along: &[Vec2], onto: bool, p: &LeadSpec, keep: &Keep) -> Option<Fit
     fitted(first, away, waste, p, keep)
 }
 
-/// A piece with its leads on: the run in before it, the run out after it (when asked), both kept
-/// clear of the parts, the piece's own points between them. Also what each lead came to, for the
-/// warnings: a missing run, or one shorter than asked.
+/// A piece with its leads on: the run in before it at `at_start`, the run out after it at
+/// `at_end` (when asked), both kept clear of the parts and the bridges' stretches, the piece's
+/// own points between them. A piece in the middle of a cut carries no leads: Profile gives a
+/// line one run in and one out, at its own ends, and a bridge does not split the line. Also
+/// what each lead came to, for the warnings: a missing run, or one shorter than asked.
 fn with_leads(
     piece: &[Vec3],
     p: &LeadSpec,
     keep: &Keep,
+    at_start: bool,
+    at_end: bool,
 ) -> (Vec<Vec3>, Option<Fitted>, Option<Fitted>) {
     let pts: Vec<Vec2> = piece.iter().map(|q| Vec2::new(q.x, q.y)).collect();
-    let way_in = lead_run(&pts, true, p, keep);
-    let way_out = if p.out {
+    let way_in = if at_start {
+        lead_run(&pts, true, p, keep)
+    } else {
+        None
+    };
+    let way_out = if at_end && p.out {
         lead_run(&pts, false, p, keep)
     } else {
         None
@@ -394,32 +463,48 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
         let centres = tab_centres(&ring, n, span, p.bridge_avoid_corners);
         let intervals = tab_intervals(&ring, &centres, 1e-6, span);
         // What the leads keep clear of, Profile's `keep`: every part for a cut outside or on the
-        // line, the region itself to stay within for a cut inside it. The laser has no open lines.
+        // line, the region itself to stay within for a cut inside it. The laser has no open
+        // lines, and the bridges' stretches block a lead within the kerf's own width, so a lead
+        // never cuts the material a bridge leaves holding the part.
         let inside = p.side == Side::Inside;
+        let runs: Vec<Vec<Vec2>> = if bridges_on {
+            bridge_runs(&ring, &intervals)
+        } else {
+            Vec::new()
+        };
         let keep = Keep {
             parts: if inside { &[] } else { regions },
             lines: &[],
-            within: inside.then_some(&regions[ri]),
+            bridges: &runs,
+            bridge_distance: p.tool.diameter,
+            within: if inside { regions.get(ri) } else { None },
             distance: d,
             // A cut on the line attaches its lead right on the boundary; the stand-off cuts do
             // not, and keep their boundary points blocked.
             boundary_is_clear: p.side == Side::On,
         };
+        // A lead asked for keeps the seam join off, so the first piece starts and the last ends
+        // where the cut itself does; the leads go on those two ends alone.
+        let pieces = bridge_pieces(
+            &ring,
+            &intervals,
+            p.overcut,
+            p.lead.shape == LeadShape::None,
+        );
+        let last = pieces.len() - 1;
         // The leads count once per ring, as Profile's count once per line: a run left out
         // anywhere on the ring outweighs a run made shorter.
         let mut missing = false;
         let mut cut_short = false;
         let mut cut = Vec::new();
-        for piece in bridge_pieces(&ring, &intervals, p.overcut) {
-            let (pts, way_in, way_out) = with_leads(&piece, &p.lead, &keep);
+        for (pi, piece) in pieces.iter().enumerate() {
+            let (pts, way_in, way_out) = with_leads(piece, &p.lead, &keep, pi == 0, pi == last);
             if p.lead.shape != LeadShape::None {
-                if way_in.is_none() || (p.lead.out && way_out.is_none()) {
+                let want_in = pi == 0;
+                let want_out = pi == last && p.lead.out;
+                if (want_in && way_in.is_none()) || (want_out && way_out.is_none()) {
                     missing = true;
-                } else if way_in
-                    .into_iter()
-                    .chain(way_out.into_iter())
-                    .any(|l| !l.whole)
-                {
+                } else if way_in.into_iter().chain(way_out).any(|l| !l.whole) {
                     cut_short = true;
                 }
             }
@@ -495,7 +580,7 @@ mod tests {
     use super::{
         laser_profile, LaserError, LaserSpec, LeadShape, LeadSpec, PassOrder, Side, ToolSpec,
     };
-    use crate::region::Region;
+    use crate::region::{seg_dist, Region};
 
     fn square(x: f64, y: f64, w: f64) -> Ring<Vec2> {
         let v = |x, y| Vec2::new(x, y);
@@ -683,29 +768,114 @@ mod tests {
         );
     }
 
-    #[test]
-    fn bridges_give_every_piece_its_own_lead() {
+    /// A 40 mm square, four bridges of `length` mm, a 0.1 mm kerf and a 5 mm lead of `shape`
+    /// (the lead out on or off): the material left at each bridge, measured against the
+    /// toolpath — the length of each bridge's stretch no pass's kerf reaches — the cut's
+    /// length, and the pass count.
+    fn material_left_at_bridges(
+        length: f64,
+        shape: LeadShape,
+        out: bool,
+    ) -> (Vec<f64>, f64, usize) {
         let r = Region {
             outer: square(0.0, 0.0, 40.0),
             holes: vec![],
         };
         let p = LaserSpec {
+            tool: ToolSpec {
+                diameter: 0.1,
+                feed: 600.0,
+                stepover_width: 0.08,
+                ..ToolSpec::default()
+            },
+            passes: 1,
             side: Side::On,
-            bridges: 2,
-            bridge_length: 2.0,
+            bridges: 4,
+            bridge_length: length,
             lead: LeadSpec {
-                shape: LeadShape::Straight,
+                shape,
                 length: 5.0,
+                out,
                 ..LeadSpec::default()
             },
-            ..params(1)
+            ..LaserSpec::default()
         };
         let o = laser_profile(&[r], &p).unwrap();
-        assert_eq!(o.passes.len(), 2, "two bridges split the loop in two");
         assert!(o.warnings.is_empty(), "{:?}", o.warnings);
-        let cut: f64 = o.cut_length();
-        // 160 mm round, less two bridges of 2 mm plus the kerf, plus a lead on each piece.
-        assert!((cut - (160.0 - 2.0 * 2.2 + 10.0)).abs() < 0.05, "{cut}");
+        let kerf = p.tool.diameter / 2.0;
+        // The pass edges every sample is measured against.
+        let edges: Vec<(Vec2, Vec2)> = o
+            .passes
+            .iter()
+            .flat_map(|pass| {
+                let pts: Vec<Vec2> = pass
+                    .moves
+                    .iter()
+                    .map(|m| Vec2::new(m.to.x, m.to.y))
+                    .collect();
+                pts.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()
+            })
+            .collect();
+        // The bridges sit at the edge midpoints, evenly spaced round a square whose edges are
+        // straight: each its `length` of material centred on the midpoint.
+        let centres = [
+            (Vec2::new(20.0, 0.0), Vec2::new(1.0, 0.0)),
+            (Vec2::new(40.0, 20.0), Vec2::new(0.0, 1.0)),
+            (Vec2::new(20.0, 40.0), Vec2::new(-1.0, 0.0)),
+            (Vec2::new(0.0, 20.0), Vec2::new(0.0, -1.0)),
+        ];
+        let step = 0.01;
+        let left = centres
+            .iter()
+            .map(|&(c, dir)| {
+                let mut left = 0.0;
+                let mut s = -length / 2.0;
+                while s <= length / 2.0 + 1e-9 {
+                    let q = Vec2::new(c.x + dir.x * s, c.y + dir.y * s);
+                    let nearest = edges
+                        .iter()
+                        .map(|&(a, b)| seg_dist(q, a, b))
+                        .fold(f64::MAX, f64::min);
+                    if nearest >= kerf - 1e-9 {
+                        left += step;
+                    }
+                    s += step;
+                }
+                left
+            })
+            .collect();
+        (left, o.cut_length(), o.passes.len())
+    }
+
+    #[test]
+    fn a_lead_leaves_every_bridge_its_whole_length() {
+        // The review's blocker, measured: a 40 mm square, four bridges, a 0.1 mm kerf and
+        // 5 mm leads — the material each bridge is left with, for both lead shapes and the
+        // lead out on and off. The leads run only at the cut's own start and end, and the
+        // bridges' stretches block them within the kerf's width, so every bridge keeps its
+        // whole length; the cut carries the leads too, and the seam stays split so the first
+        // piece starts and the last ends where the cut itself does.
+        for &length in &[0.5, 2.0, 5.0] {
+            for shape in [LeadShape::Straight, LeadShape::Arc] {
+                for out in [false, true] {
+                    let (left, cut, passes) = material_left_at_bridges(length, shape, out);
+                    for (k, l) in left.iter().enumerate() {
+                        assert!(
+                            (*l - length).abs() < 0.03,
+                            "bridge {k} of {length} mm with a {shape:?} lead, out {out}: \
+                             {l} mm left"
+                        );
+                    }
+                    assert_eq!(passes, 5, "four bridges split the loop, the seam unjoined");
+                    let span = length + 0.1;
+                    let leads = if out { 10.0 } else { 5.0 };
+                    assert!(
+                        (cut - (160.0 - 4.0 * span + leads)).abs() < 0.05,
+                        "{shape:?} lead, out {out}: cut {cut}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

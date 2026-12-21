@@ -112,7 +112,7 @@ pub(crate) const KINDS: &[KindDef] = &[
 mod tests {
     use super::*;
     use crate::dialogs::Kind as DialogKind;
-    use crate::dialogs_routing_2d::{RoutingToolpath, Slot, clear_tool_options, def_of_command, tool_options};
+    use crate::dialogs_routing_2d::{RoutingToolpath, Slot, clear_tool_options, def_of_command, job_units, tool_options};
     use crate::scenario::{Harness, handle_at};
     use serde_json::{Value, json};
     use solidcraft_engine::Sel;
@@ -174,7 +174,7 @@ mod tests {
                 .execute(command, &json!({"tool": "V", "sources": sources, "clear_tool": "Bit"}))
                 .unwrap_or_else(|e| panic!("{command}: {e}"));
             let held = made["toolpath"]["kind"].clone();
-            let opened = RoutingToolpath::fresh(def).params(&h.app).unwrap();
+            let opened = RoutingToolpath::fresh(def, job_units(&h.app)).params(&h.app).unwrap();
             for (key, value) in &opened {
                 if matches!(key.as_str(), "tool" | "name" | "id" | "type" | "material_side" | "clear_tool") {
                     continue;
@@ -227,11 +227,11 @@ mod tests {
     #[test]
     fn the_clearing_picker_sends_the_tool_or_null() {
         let (mut h, sketch) = routed();
-        let mut s = RoutingToolpath::fresh(def_of_command(VCARVE).unwrap());
+        let mut s = RoutingToolpath::fresh(def_of_command(VCARVE).unwrap(), job_units(&h.app));
         s.clear = 1;
         let p = s.params(&h.app).unwrap();
         assert_eq!(p["clear_tool"], json!("Bit"), "the picker's tool by name");
-        let s = RoutingToolpath::fresh(def_of_command(VCARVE).unwrap());
+        let s = RoutingToolpath::fresh(def_of_command(VCARVE).unwrap(), job_units(&h.app));
         let p = s.params(&h.app).unwrap();
         assert_eq!(p["clear_tool"], Value::Null, "none sends null, not nothing");
         // The engine takes both, and an edit back to "none" takes the clearing tool off again.
@@ -395,11 +395,11 @@ mod tests {
     #[test]
     fn hostile_values_never_panic() {
         let (mut h, sketch) = routed();
-        let mut s = RoutingToolpath::fresh(def_of_command(VCARVE).unwrap());
+        let mut s = RoutingToolpath::fresh(def_of_command(VCARVE).unwrap(), job_units(&h.app));
         s.set_slot("max_depth", Slot::Number(f64::NAN));
         assert!(s.params(&h.app).is_err(), "NaN is refused before the command runs");
         for bad in [f64::INFINITY, f64::NEG_INFINITY, 1e300, -1e300] {
-            let mut s = RoutingToolpath::fresh(def_of_command(VCARVE).unwrap());
+            let mut s = RoutingToolpath::fresh(def_of_command(VCARVE).unwrap(), job_units(&h.app));
             s.set_slot("max_depth", Slot::Number(bad));
             let _ = s.params(&h.app);
             // The engine takes what the form sends and never panics on it.

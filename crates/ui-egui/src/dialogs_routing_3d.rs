@@ -176,7 +176,7 @@ pub(crate) const KINDS: &[KindDef] = &[
 mod tests {
     use super::*;
     use crate::dialogs::Kind as DialogKind;
-    use crate::dialogs_routing_2d::{RoutingToolpath, Slot, def_of_command, def_of_kind};
+    use crate::dialogs_routing_2d::{RoutingToolpath, Slot, def_of_command, def_of_kind, job_units};
     use crate::scenario::{Harness, handle_at};
     use serde_json::{Value, json};
     use solidcraft_engine::Sel;
@@ -234,7 +234,7 @@ mod tests {
             let made =
                 h.app.session.execute(command, &json!({"tool": if command == PHOTO_VCARVE { "V" } else { "Bit" }, "sources": sources})).unwrap();
             let held = made["toolpath"]["kind"].clone();
-            let opened = RoutingToolpath::fresh(def).params(&h.app).unwrap();
+            let opened = RoutingToolpath::fresh(def, job_units(&h.app)).params(&h.app).unwrap();
             for (key, value) in &opened {
                 if matches!(key.as_str(), "tool" | "name" | "id" | "type" | "material_side") {
                     continue;
@@ -527,11 +527,11 @@ mod tests {
     #[test]
     fn hostile_values_never_panic() {
         let (mut h, canvas) = routed();
-        let mut s = RoutingToolpath::fresh(def_of_command(ROUGHING_3D).unwrap());
+        let mut s = RoutingToolpath::fresh(def_of_command(ROUGHING_3D).unwrap(), job_units(&h.app));
         s.set_slot("allowance", Slot::Number(f64::NAN));
         assert!(s.params(&h.app).is_err(), "NaN is refused before the command runs");
         for bad in [f64::INFINITY, f64::NEG_INFINITY, 1e300, -1e300] {
-            let mut s = RoutingToolpath::fresh(def_of_command(PHOTO_VCARVE).unwrap());
+            let mut s = RoutingToolpath::fresh(def_of_command(PHOTO_VCARVE).unwrap(), job_units(&h.app));
             s.set_slot("line_spacing", Slot::Number(bad));
             let _ = s.params(&h.app);
             // The engine takes what the form sends and never panics on it.
@@ -558,7 +558,7 @@ mod tests {
         assert_eq!(def.command, FINISHING_3D);
         assert!(matches!(def.source, Source::Body), "finishing cuts a body or a canvas");
         assert!(def.preview_toggle, "and opens without previewing");
-        let mut s = RoutingToolpath::fresh(def);
+        let mut s = RoutingToolpath::fresh(def, job_units(&h.app));
         assert!(!s.previews(), "the toggle gates the preview");
         s.preview = true;
         assert!(s.previews(), "and the toggle turns it on");
