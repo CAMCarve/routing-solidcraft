@@ -1274,6 +1274,20 @@ pub enum RoutingTabShape {
     Ramped,
 }
 
+/// How a Profile's or a Pocket's depth is split into passes.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingPasses {
+    /// Equal passes, each at most the tool's pass depth.
+    Tool,
+    /// `pass_count` equal passes.
+    Count,
+    /// Equal passes by the tool's pass depth, then a last pass `last_pass` thick.
+    Last,
+    /// The depths `pass_depths` lists.
+    Each,
+}
+
 /// How a pocket's floor is cleared.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -1640,6 +1654,21 @@ pub struct ToolpathProfileParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub final_pass: Option<f64>,
+    /// How the depth is split into passes; absent on create: by the tool's pass depth.
+    #[serde(default)]
+    pub passes: Option<RoutingPasses>,
+    /// For `passes` count: how many equal passes, 1 or more.
+    #[serde(default)]
+    pub pass_count: Option<u32>,
+    /// For `passes` last: the last pass's thickness, mm, more than 0 and less than the depth.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub last_pass: Option<f64>,
+    /// For `passes` each: each pass's depth from the start depth, mm, each deeper than the one
+    /// before and none below the depth; a last pass at the depth is added when the list ends above
+    /// it.
+    #[serde(default)]
+    pub pass_depths: Option<Vec<f64>>,
     /// The offset's flattening step, mm, more than 0.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
@@ -1821,6 +1850,21 @@ pub struct ToolpathPocketParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub final_pass: Option<f64>,
+    /// How the depth is split into passes; absent on create: by the tool's pass depth.
+    #[serde(default)]
+    pub passes: Option<RoutingPasses>,
+    /// For `passes` count: how many equal passes, 1 or more.
+    #[serde(default)]
+    pub pass_count: Option<u32>,
+    /// For `passes` last: the last pass's thickness, mm, more than 0 and less than the depth.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub last_pass: Option<f64>,
+    /// For `passes` each: each pass's depth from the start depth, mm, each deeper than the one
+    /// before and none below the depth; a last pass at the depth is added when the list ends above
+    /// it.
+    #[serde(default)]
+    pub pass_depths: Option<Vec<f64>>,
     /// The offset's flattening step, mm, more than 0.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]

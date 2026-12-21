@@ -1,0 +1,74 @@
+{
+  "en": {
+    "routing.2d.passes": "Passes",
+    "routing.2d.passes_tool": "From the tool",
+    "routing.2d.passes_count": "Number of passes",
+    "routing.2d.passes_last": "Thin last pass",
+    "routing.2d.passes_each": "Each pass's depth",
+    "routing.2d.pass_count": "How many",
+    "routing.2d.last_pass": "Last pass",
+    "routing.2d.pass_depths": "Pass depths",
+    "routing.2d.pass_depths_hint": "e.g. 2; 4; 5.5",
+    "routing.2d.not_lengths": "{field}: list lengths, separated by ; or ,"
+  },
+  "ar": {
+    "routing.2d.passes": "التمريرات",
+    "routing.2d.passes_tool": "من الأداة",
+    "routing.2d.passes_count": "عدد التمريرات",
+    "routing.2d.passes_last": "تمريرة أخيرة رفيعة",
+    "routing.2d.passes_each": "عمق كل تمريرة",
+    "routing.2d.pass_count": "العدد",
+    "routing.2d.last_pass": "التمريرة الأخيرة",
+    "routing.2d.pass_depths": "أعماق التمريرات",
+    "routing.2d.pass_depths_hint": "مثال: 2; 4; 5.5",
+    "routing.2d.not_lengths": "{field}: اكتب أطوالًا تفصل بينها ; أو ,"
+  },
+  "he": {
+    "routing.2d.passes": "מעברים",
+    "routing.2d.passes_tool": "לפי הכלי",
+    "routing.2d.passes_count": "מספר מעברים",
+    "routing.2d.passes_last": "מעבר אחרון דק",
+    "routing.2d.passes_each": "עומק כל מעבר",
+    "routing.2d.pass_count": "כמה",
+    "routing.2d.last_pass": "מעבר אחרון",
+    "routing.2d.pass_depths": "עומקי המעברים",
+    "routing.2d.pass_depths_hint": "לדוגמה: 2; 4; 5.5",
+    "routing.2d.not_lengths": "{field}: רשמו אורכים מופרדים ב־; או ,"
+  },
+  "ja": {
+    "routing.2d.passes": "パス",
+    "routing.2d.passes_tool": "工具に合わせる",
+    "routing.2d.passes_count": "パス数",
+    "routing.2d.passes_last": "薄い最終パス",
+    "routing.2d.passes_each": "各パスの深さ",
+    "routing.2d.pass_count": "数",
+    "routing.2d.last_pass": "最終パス",
+    "routing.2d.pass_depths": "パスの深さ",
+    "routing.2d.pass_depths_hint": "例: 2; 4; 5.5",
+    "routing.2d.not_lengths": "{field}: 長さを ; か , で区切って入力してください"
+  },
+  "vi": {
+    "routing.2d.passes": "Lượt cắt",
+    "routing.2d.passes_tool": "Theo dao",
+    "routing.2d.passes_count": "Số lượt",
+    "routing.2d.passes_last": "Lượt cuối mỏng",
+    "routing.2d.passes_each": "Độ sâu từng lượt",
+    "routing.2d.pass_count": "Bao nhiêu",
+    "routing.2d.last_pass": "Lượt cuối",
+    "routing.2d.pass_depths": "Độ sâu các lượt",
+    "routing.2d.pass_depths_hint": "Ví dụ: 2; 4; 5.5",
+    "routing.2d.not_lengths": "{field}: nhập các độ dài, cách nhau bằng ; hoặc ,"
+  },
+  "zh": {
+    "routing.2d.passes": "分层",
+    "routing.2d.passes_tool": "按刀具",
+    "routing.2d.passes_count": "层数",
+    "routing.2d.passes_last": "薄的最后一层",
+    "routing.2d.passes_each": "每层深度",
+    "routing.2d.pass_count": "数量",
+    "routing.2d.last_pass": "最后一层",
+    "routing.2d.pass_depths": "各层深度",
+    "routing.2d.pass_depths_hint": "例如：2; 4; 5.5",
+    "routing.2d.not_lengths": "{field}：请输入长度，用 ; 或 , 分隔"
+  }
+}

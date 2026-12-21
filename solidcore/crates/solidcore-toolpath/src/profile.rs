@@ -36,7 +36,7 @@ use cad_values::{Vec2, Vec3};
 use super::chamfer::{VBitError, VBitSpec};
 use super::corners::{climbs, right_of, sharp_outside, with_climbs, Climb};
 use super::curve::simplify;
-use super::depth::pass_depths;
+use super::depth::{depths_of, Passes, PassesError};
 use super::lead::{fitted, Fitted, Keep, LeadShape, LeadSpec};
 use super::offset::{open_offset, side_loops, Side, ToolError, ToolSpec};
 use super::order::{cutting_order, cutting_order_by, CutOrder, Stop};
@@ -112,6 +112,8 @@ pub enum ProfileError {
     Tool(ToolError),
     /// The V-bit failed [`VBitSpec::validate`].
     VBit(VBitError),
+    /// The passes can't cut the depth.
+    Passes(PassesError),
 }
 
 impl std::fmt::Display for ProfileError {
@@ -152,6 +154,7 @@ impl std::fmt::Display for ProfileError {
             }
             ProfileError::Tool(e) => write!(f, "{e}"),
             ProfileError::VBit(e) => write!(f, "{e}"),
+            ProfileError::Passes(e) => write!(f, "profile: {e}"),
         }
     }
 }
@@ -193,6 +196,8 @@ pub struct ProfileSpec {
     /// Material left on the wall by the passes down, then cut away by one last pass at full
     /// depth, mm (0: none). Inside and outside only.
     pub final_pass: f64,
+    /// How the depth is split into passes (CAMCarve/routing#71).
+    pub passes: Passes,
     /// The offset's flattening step, mm.
     pub step: f64,
     /// The V-bit the cut is made with, if it is one: it cuts as wide as its cone is at the depth.
@@ -303,6 +308,7 @@ impl Default for ProfileSpec {
             tab_length: 6.0,
             tab_thickness: 1.5,
             final_pass: 0.0,
+            passes: Passes::Tool,
             step: 0.15,
             v: None,
             order: None,
@@ -357,6 +363,9 @@ impl ProfileSpec {
         if !(self.final_pass >= 0.0) {
             return Err(ProfileError::FinalPassNegative);
         }
+        self.passes
+            .check(self.depth)
+            .map_err(ProfileError::Passes)?;
         let last = if self.side == Side::On {
             0.0
         } else {
@@ -662,7 +671,7 @@ impl<'a> Job<'a> {
             d: off(p.side == Side::On),
             open_d: off(p.open_side == OpenSide::On),
             skin: p.final_pass,
-            depths: pass_depths(p.depth, p.tool.pass_depth),
+            depths: depths_of(p.depth, p.tool.pass_depth, &p.passes),
             tab_top: -(p.depth - p.tab_thickness),
             lift,
             slope,

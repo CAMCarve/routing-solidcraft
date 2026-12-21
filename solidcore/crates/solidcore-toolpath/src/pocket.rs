@@ -49,7 +49,7 @@ use cad_geom::vec_geom::Vec2Geom;
 use cad_values::{Vec2, Vec3};
 
 use super::curve::simplify;
-use super::depth::pass_depths;
+use super::depth::{depths_of, Passes, PassesError};
 use super::offset::{concentric_loops, inset, ToolError, ToolSpec};
 use super::order::{region_order, CutOrder};
 use super::profile::{orient, Direction};
@@ -104,6 +104,8 @@ pub enum PocketError {
     /// The tool failed [`ToolSpec::validate`]; the message is the tool's own, already prefixed
     /// with the operation's name.
     Tool(ToolError),
+    /// The passes can't cut the depth.
+    Passes(PassesError),
 }
 
 impl std::fmt::Display for PocketError {
@@ -130,6 +132,7 @@ impl std::fmt::Display for PocketError {
                 f.write_str("pocket: the tool is too large for every selected area")
             }
             PocketError::Tool(e) => write!(f, "{e}"),
+            PocketError::Passes(e) => write!(f, "pocket: {e}"),
         }
     }
 }
@@ -159,6 +162,8 @@ pub struct PocketSpec {
     /// Material left on the walls by the clearing, then cut away by one last lap of each wall
     /// at full depth, mm (0: none). The floor is cleared as before.
     pub final_pass: f64,
+    /// How the depth is split into passes, by every tool (CAMCarve/routing#71).
+    pub passes: Passes,
     /// The offset's flattening step, mm.
     pub step: f64,
     /// A raster's lap of the edge: after its lines, before them or left out.
@@ -181,6 +186,7 @@ impl Default for PocketSpec {
             allowance: 0.0,
             ramp_angle_deg: 3.0,
             final_pass: 0.0,
+            passes: Passes::Tool,
             step: 0.15,
             edge_pass: EdgePass::Last,
             ramp_distance: 0.0,
@@ -208,6 +214,7 @@ impl PocketSpec {
         if self.final_pass > 0.0 && self.final_pass >= self.tool.radius() {
             return Err(PocketError::FinalPassTooWide);
         }
+        self.passes.check(self.depth).map_err(PocketError::Passes)?;
         // The two checks upstream had none of: the allowance and the step feed the offset. A
         // non-finite distance has no offset (`inset` gives no loops for a non-finite distance, where
         // cavalier's index panicked in a dev build and cut nothing in a release one), and a step of 0
@@ -376,7 +383,7 @@ fn clear_region(
         pieces = left_over(pieces, &cleared);
     }
     let mut prev = 0.0;
-    for depth in pass_depths(p.depth, tool.pass_depth) {
+    for depth in depths_of(p.depth, tool.pass_depth, &p.passes) {
         // A piece whose ramp refuses (an angle too shallow for the point cap) is an error:
         // skipping it would cut the next depths and the final pass beside a slot that was
         // never ramped.
@@ -413,7 +420,7 @@ fn clear_region(
             .collect();
         if !narrow.is_empty() {
             let mut prev = 0.0;
-            for depth in pass_depths(p.depth, tool.pass_depth) {
+            for depth in depths_of(p.depth, tool.pass_depth, &p.passes) {
                 let angle = ramp_angle(depth - prev, p.ramp_angle_deg, p.ramp_distance);
                 let cut = stay_down(&narrow, -depth, -prev, angle, &walls, 1.5 * spacing)
                     .ok_or(PocketError::RampTooShallow)?;

@@ -657,7 +657,23 @@ impl Harness {
             let at = match (self.at(v), field) {
                 (Ok(point), _) => egui::pos2(point[0] as f32, point[1] as f32),
                 (Err(_), Some(centre)) => centre,
-                (Err(e), None) => return Err(e),
+                (Err(e), None) => {
+                    // A row so far below what the card shows that it publishes no place yet: look
+                    // further down for it, as a person scrolls; a handle the form does not have
+                    // fails once the card is at its bottom.
+                    let (scroll, content) = (count_of("dialog:body:scroll_y").unwrap_or(0.0), count_of("dialog:body:content_height").unwrap_or(0.0));
+                    let Some(body) = rect_of("dialog:body:viewport").filter(|body| scroll + f64::from(body.height()) < content - 0.5) else {
+                        return Err(e);
+                    };
+                    self.call("ui.scroll", json!({"x":body.center().x,"y":body.center().y,"delta":-100}));
+                    for _ in 0..120 {
+                        if self.ctx.input(|input| !input.is_scrolling()) {
+                            break;
+                        }
+                        self.frame();
+                    }
+                    continue;
+                }
             };
             let shown = self.at(v).ok();
             let Some(body) = rect_of("dialog:body:viewport").filter(|body| body.x_range().contains(at.x)) else {

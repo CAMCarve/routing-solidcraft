@@ -35,9 +35,9 @@ use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{
     ComputedMove, ComputedOp, ComputedPass, PlacesResult, RoutingBoundary, RoutingCanvasId, RoutingCurvePoint, RoutingCutOrder, RoutingCuttingData,
     RoutingDepthOrder, RoutingDirection, RoutingEdgePass, RoutingFill, RoutingFinishPattern, RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart,
-    RoutingLead, RoutingLineDir, RoutingOpenSide, RoutingPassOrder, RoutingPlace, RoutingPocketStyle, RoutingRampStyle, RoutingRasterDir,
-    RoutingRoughPattern, RoutingSide, RoutingSourceRef, RoutingStartAt, RoutingTabShape, RoutingToolpathState, ToolpathEntry, ToolpathPaths,
-    ToolpathSaved,
+    RoutingLead, RoutingLineDir, RoutingOpenSide, RoutingPassOrder, RoutingPasses, RoutingPlace, RoutingPocketStyle, RoutingRampStyle,
+    RoutingRasterDir, RoutingRoughPattern, RoutingSide, RoutingSourceRef, RoutingStartAt, RoutingTabShape, RoutingToolpathState, ToolpathEntry,
+    ToolpathPaths, ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{
@@ -47,8 +47,8 @@ use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
     Boundary, CanvasId, CurvePoint, CutOrder, CuttingFit, DepthOrder, Direction, EdgePass, Fill, FinishParams, FinishPattern, FluteRamp, ImageRelief,
-    InlayPart, Job, Kind, Lead, LineDir, MAX_POINTS, Op, OpenSide, PassOrder, PhotoParams, PocketStyle, ProfileParams, RampStyle, RasterDir,
-    ReliefSource, RoughParams, RoughPattern, Side, SourceRef, StartAt, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
+    InlayPart, Job, Kind, Lead, LineDir, MAX_POINTS, Op, OpenSide, PassOrder, PassesBy, PhotoParams, PocketStyle, ProfileParams, RampStyle,
+    RasterDir, ReliefSource, RoughParams, RoughPattern, Side, SourceRef, StartAt, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
 };
 use solidcraft_kernel::{BoolOp, planar_regions_boolean};
 use solidcraft_sketch::profile_by_curves;
@@ -112,6 +112,10 @@ const PROFILE_KEYS: &[&str] = &[
     "tab_length",
     "tab_thickness",
     "final_pass",
+    "passes",
+    "pass_count",
+    "last_pass",
+    "pass_depths",
     "step",
     "start_depth",
     "order",
@@ -162,6 +166,10 @@ const POCKET_KEYS: &[&str] = &[
     "allowance",
     "ramp_angle_deg",
     "final_pass",
+    "passes",
+    "pass_count",
+    "last_pass",
+    "pass_depths",
     "step",
     "start_depth",
     "more_tools",
@@ -398,6 +406,23 @@ fn set_enum<C: serde::de::DeserializeOwned, M>(p: &Value, key: &str, cmd: &str, 
     if let Some(v) = opt_enum::<C>(p, key, cmd)? {
         *field = model(v);
     }
+    Ok(())
+}
+
+/// The most passes a count may ask for; the model's own check bounds them the same.
+const MAX_PASS_COUNT: u32 = 1_000;
+
+/// A list of lengths, mm, each a finite number; null clears it. The model checks their order.
+fn set_lengths(p: &Value, key: &str, cmd: &str, field: &mut Vec<f64>) -> Result<()> {
+    let given: Vec<f64> = match p.get(key) {
+        None => return Ok(()),
+        Some(Value::Null) => Vec::new(),
+        Some(v) => serde_json::from_value(v.clone()).map_err(|e| bad(cmd, format!("`{key}`: {e}")))?,
+    };
+    if given.len() > MAX_PASS_COUNT as usize {
+        return Err(bad(cmd, format!("`{key}` lists {} depths: at most {MAX_PASS_COUNT}", given.len())));
+    }
+    *field = given;
     Ok(())
 }
 
@@ -772,6 +797,12 @@ fn profile_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     if let Some(v) = opt_num(p, "final_pass", cmd)? {
         params.final_pass = v;
     }
+    set_enum(p, "passes", cmd, &mut params.passes, passes_by)?;
+    if let Some(v) = opt_count(p, "pass_count", cmd, 1, MAX_PASS_COUNT)? {
+        params.pass_count = v;
+    }
+    set_num(p, "last_pass", cmd, &mut params.last_pass)?;
+    set_lengths(p, "pass_depths", cmd, &mut params.pass_depths)?;
     if let Some(v) = opt_num(p, "step", cmd)? {
         params.step = v;
     }
@@ -846,6 +877,12 @@ fn pocket_fields(kind: &mut Kind, p: &Value, cmd: &str, more: Option<Vec<Tool>>)
     if let Some(v) = opt_num(p, "final_pass", cmd)? {
         params.final_pass = v;
     }
+    set_enum(p, "passes", cmd, &mut params.passes, passes_by)?;
+    if let Some(v) = opt_count(p, "pass_count", cmd, 1, MAX_PASS_COUNT)? {
+        params.pass_count = v;
+    }
+    set_num(p, "last_pass", cmd, &mut params.last_pass)?;
+    set_lengths(p, "pass_depths", cmd, &mut params.pass_depths)?;
     if let Some(v) = opt_num(p, "step", cmd)? {
         params.step = v;
     }
@@ -1803,6 +1840,15 @@ fn side(v: RoutingSide) -> Side {
         RoutingSide::Outside => Side::Outside,
         RoutingSide::Inside => Side::Inside,
         RoutingSide::On => Side::On,
+    }
+}
+
+fn passes_by(v: RoutingPasses) -> PassesBy {
+    match v {
+        RoutingPasses::Tool => PassesBy::Tool,
+        RoutingPasses::Count => PassesBy::Count,
+        RoutingPasses::Last => PassesBy::Last,
+        RoutingPasses::Each => PassesBy::Each,
     }
 }
 

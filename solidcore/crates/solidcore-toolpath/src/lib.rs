@@ -85,7 +85,7 @@ pub use curve::{
     chain_loop, chain_paths, dist_to_segment, flatten, simplify, simplify_indices, ChainError, Path,
 };
 pub use cutter::{Cutter, CutterError, CutterShape};
-pub use depth::pass_depths;
+pub use depth::{depths_of, pass_depths, Passes, PassesError};
 pub use display::{display_segments, Segment, Stroke};
 pub use drill::{drill, DrillError, DrillSpec};
 pub use engrave::{cut_width, quick_engrave, EngraveError, EngraveSpec, Fill};

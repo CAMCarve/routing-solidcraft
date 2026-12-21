@@ -56,6 +56,33 @@ pub enum Side {
     On,
 }
 
+/// How a Profile's or a Pocket's depth is split into passes (CAMCarve/routing#71).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PassesBy {
+    /// Equal passes, each at most the tool's pass depth: how every one was cut before.
+    #[default]
+    Tool,
+    /// A number of equal passes.
+    Count,
+    /// Equal passes by the tool's pass depth, then a last pass of a set thickness.
+    Last,
+    /// Each pass's depth.
+    Each,
+}
+
+impl PassesBy {
+    /// The passes as the maths reads them, from the setting and its value.
+    pub fn spec(self, count: u32, last: f64, each: &[f64]) -> solidcore_toolpath::Passes {
+        match self {
+            PassesBy::Tool => solidcore_toolpath::Passes::Tool,
+            PassesBy::Count => solidcore_toolpath::Passes::Count(count as usize),
+            PassesBy::Last => solidcore_toolpath::Passes::Last(last),
+            PassesBy::Each => solidcore_toolpath::Passes::Each(each.to_vec()),
+        }
+    }
+}
+
 /// The order a toolpath's shapes or holes are cut in. A shape inside another is always cut
 /// before the one round it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
@@ -178,6 +205,15 @@ pub struct ProfileParams {
     /// Material left on the wall by the passes down, then cut away by one last pass at full
     /// depth, mm (0: none). Inside and outside only.
     pub final_pass: f64,
+    /// How the depth is split into passes (CAMCarve/routing#71): by the tool's pass depth unless
+    /// set. `pass_count`, `last_pass` and `pass_depths` are read only by their own choice.
+    pub passes: PassesBy,
+    /// [`PassesBy::Count`]: how many equal passes.
+    pub pass_count: u32,
+    /// [`PassesBy::Last`]: the last pass's thickness, mm.
+    pub last_pass: f64,
+    /// [`PassesBy::Each`]: each pass's depth from the start depth, mm, deepest last.
+    pub pass_depths: Vec<f64>,
     pub step: f64,
     /// How far below the material's top the cut starts, mm; `depth` is measured from there.
     pub start_depth: f64,
@@ -238,6 +274,10 @@ impl Default for ProfileParams {
             tab_length: 6.0,
             tab_thickness: 1.5,
             final_pass: 0.0,
+            passes: PassesBy::Tool,
+            pass_count: 2,
+            last_pass: 0.5,
+            pass_depths: Vec::new(),
             step: 0.15,
             start_depth: 0.0,
             order: None,
@@ -288,6 +328,15 @@ pub struct PocketParams {
     /// Material left on the walls by the clearing, then cut away by one last lap of each wall
     /// at full depth, mm (0: none). The floor is cleared as before.
     pub final_pass: f64,
+    /// How the depth is split into passes (CAMCarve/routing#71): by the tool's pass depth unless
+    /// set. `pass_count`, `last_pass` and `pass_depths` are read only by their own choice.
+    pub passes: PassesBy,
+    /// [`PassesBy::Count`]: how many equal passes.
+    pub pass_count: u32,
+    /// [`PassesBy::Last`]: the last pass's thickness, mm.
+    pub last_pass: f64,
+    /// [`PassesBy::Each`]: each pass's depth from the start depth, mm, deepest last.
+    pub pass_depths: Vec<f64>,
     pub step: f64,
     /// How far below the material's top the pocket starts, mm; `depth` is measured from there.
     pub start_depth: f64,
@@ -311,6 +360,10 @@ impl Default for PocketParams {
             allowance: 0.0,
             ramp_angle_deg: 3.0,
             final_pass: 0.0,
+            passes: PassesBy::Tool,
+            pass_count: 2,
+            last_pass: 0.5,
+            pass_depths: Vec::new(),
             step: 0.15,
             start_depth: 0.0,
             more_tools: Vec::new(),
