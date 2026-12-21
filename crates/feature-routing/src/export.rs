@@ -189,8 +189,9 @@ pub struct ExportFile {
 /// on the machine, split into files as `split` says and written for the Machine Setup's
 /// controller, side 1's files then side 2's on a double-sided job. Returns the files and the
 /// warnings, each side's also opening its first file as comments (upstream's `export_files` and
-/// `side_ops`). A side-2 toolpath in a single-sided job is refused: it would be cut on the wrong
-/// face.
+/// `side_ops`); a laser file's machine assumptions (#68) are named in the warnings once per
+/// export, as they are in the file's own head. A side-2 toolpath in a single-sided job is refused:
+/// it would be cut on the wrong face.
 pub fn export_files(
     ops: Vec<(String, Op, Side)>,
     setup: &Setup,
@@ -218,6 +219,9 @@ pub fn export_files(
     let extension = setup.machine_or_default().dialect.syntax().extension;
     let mut files = Vec::new();
     let mut warnings = Vec::new();
+    // The laser preflight (#68) is named once in the result however many laser files are written;
+    // each laser file also carries it in its own head.
+    let mut laser_preflight = false;
     for &side in sides {
         let (names, mut mine): (Vec<String>, Vec<Op>) = ops.iter().filter(|(_, _, s)| *s == side).map(|(n, o, _)| (n.clone(), o.clone())).unzip();
         let mut these = check_tools(&mine);
@@ -245,9 +249,19 @@ pub fn export_files(
             // A file holds one machine's operations (`file_plan` keeps them apart): a laser's go
             // to the laser writer, with the material's position as a note (upstream's `program`).
             let gcode = if !part.is_empty() && part.iter().all(|o| o.tool.is_laser()) {
+                let ls = setup.laser_or_default();
+                // The file's head carries the preflight (#68); the result names it once too, so a
+                // panel or sender reading only the warnings cannot miss the machine's settings.
+                if !laser_preflight {
+                    laser_preflight = true;
+                    warnings.push(format!(
+                        "the laser file assumes a GRBL-family controller in laser mode, $32=1, with $30 set to S{} - its full power; GRBL clamps S at $30, so a different $30 makes every power percent come out wrong",
+                        ls.s_max
+                    ));
+                }
                 let mut laser_notes: Vec<String> = notes.to_vec();
                 laser_notes.push(material_note(job));
-                laser_gcode(&part, &title, &setup.laser_or_default(), &laser_notes)?
+                laser_gcode(&part, &title, &ls, &laser_notes)?
             } else {
                 job_gcode_notes(&part, &title, &post, None, notes)?
             };
@@ -319,7 +333,7 @@ fn lasers_within<'a>(ops: impl IntoIterator<Item = (&'a Op, &'a str)>, job: &Job
 mod tests {
     use super::*;
     use crate::setup::{Datum, JobType, ZZero};
-    use crate::{Move, Pass, Tool, Toolpath};
+    use crate::{LaserSetup, Move, Pass, Tool, ToolKind, Toolpath};
 
     /// One cutting move at `at`, as an operation of `name`.
     fn op_at(name: &str, at: Vec3) -> Op {
@@ -368,6 +382,32 @@ mod tests {
         let two = vec![("B".to_string(), op_at("B", Vec3::new(5.0, 5.0, -1.0)), Side::Two)];
         let why = export_files(two, &setup, Split::Toolpath, "Job", true).unwrap_err().0;
         assert!(why.contains("B cuts side 2"), "{why}");
+    }
+
+    /// #68: a laser export names the machine settings its file assumes — in the result's warnings
+    /// and in the file's own head — with the design's saved S; a router export names no such thing.
+    #[test]
+    fn a_laser_export_names_the_machines_assumptions() {
+        let op = Op {
+            name: "Laser Profile 1".into(),
+            tool: Tool { kind: ToolKind::Laser, diameter: 0.2, feed: 600.0, power_pct: 80.0, ..Tool::default() },
+            toolpath: Toolpath { passes: vec![Pass { moves: vec![Move { to: Vec3::new(5.0, 5.0, 0.0), rapid: false }] }], ..Toolpath::default() },
+        };
+        let one = || vec![("Laser Profile 1".to_string(), op.clone(), Side::One)];
+        let setup = || Setup { job: Some(JobSetup { width: 100.0, height: 50.0, thickness: 18.0, ..JobSetup::default() }), ..Setup::default() };
+        let (files, warnings) = export_files(one(), &setup(), Split::Toolpath, "Job", true).unwrap();
+        assert!(warnings.iter().any(|w| w.contains("$30 set to S1000")), "{warnings:?}");
+        assert!(files[0].gcode.contains("PREFLIGHT: written for a GRBL-family controller"), "{}", files[0].gcode);
+        // The design's saved setup is what both name, not the defaults'.
+        let saved = Setup { laser: Some(LaserSetup { s_max: 255.0, ..LaserSetup::default() }), ..setup() };
+        let (files, warnings) = export_files(one(), &saved, Split::Toolpath, "Job", true).unwrap();
+        assert!(warnings.iter().any(|w| w.contains("$30 set to S255")), "{warnings:?}");
+        assert!(files[0].gcode.contains("must be S255 - this file's full power"), "{}", files[0].gcode);
+        // A router export names no laser assumption.
+        let router = op_at("Profile 1", Vec3::new(5.0, 5.0, -1.0));
+        let (files, warnings) = export_files(vec![("Profile 1".to_string(), router, Side::One)], &setup(), Split::Toolpath, "Job", true).unwrap();
+        assert!(!warnings.iter().any(|w| w.contains("$30")), "{warnings:?}");
+        assert!(!files[0].gcode.contains("PREFLIGHT"), "{}", files[0].gcode);
     }
 
     /// A double-sided job writes side 1's files, then side 2's, each named and titled for its
