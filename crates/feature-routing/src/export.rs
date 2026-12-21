@@ -397,7 +397,7 @@ mod tests {
         let setup = || Setup { job: Some(JobSetup { width: 100.0, height: 50.0, thickness: 18.0, ..JobSetup::default() }), ..Setup::default() };
         let (files, warnings) = export_files(one(), &setup(), Split::Toolpath, "Job", true).unwrap();
         assert!(warnings.iter().any(|w| w.contains("$30 set to S1000")), "{warnings:?}");
-        assert!(files[0].gcode.contains("PREFLIGHT: written for a GRBL-family controller"), "{}", files[0].gcode);
+        assert!(files[0].gcode.contains("PREFLIGHT - what must be true of the machine"), "{}", files[0].gcode);
         // The design's saved setup is what both name, not the defaults'.
         let saved = Setup { laser: Some(LaserSetup { s_max: 255.0, ..LaserSetup::default() }), ..setup() };
         let (files, warnings) = export_files(one(), &saved, Split::Toolpath, "Job", true).unwrap();

@@ -1,6 +1,6 @@
 # The routing laser's controller scope
 
-**Decision (2026-12-20, CAMCarve/routing#68 — project 2 of 8 in the December 2026 laser plan):**
+**Decision (2026-12-20, CAMCarve/routing#68):**
 the laser G-code export is written for the GRBL family only — GRBL and its kin, grblHAL and
 FluidNC. Ruida DSP, Trocen, galvo scanners and vendor protocols are out of scope. Nothing later in
 the laser track plans for them; reaching one is a new decision recorded here, not a setting.
