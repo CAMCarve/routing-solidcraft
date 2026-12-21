@@ -6985,7 +6985,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-engine-routing"
-version = "0.68.0"
+version = "0.69.0"
 dependencies = [
  "cad-values",
  "serde",
@@ -7154,7 +7154,7 @@ dependencies = [
 
 [[package]]
 name = "solidcraft-feature-routing"
-version = "0.68.0"
+version = "0.69.0"
 dependencies = [
  "cad-geom",
  "cad-values",
