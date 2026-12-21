@@ -22,13 +22,20 @@
 //! are upstream's, and the two checks upstream had none of (the finite allowance, the positive
 //! step — the same two [`ProfileSpec::validate`] gained, for the same reason) are here.
 //!
+//! The leads and the overcut are ours, not upstream's: Profile's machinery — the [`LeadSpec`] of
+//! [`lead`](super::lead), its fitting to the room and its warnings, the profile's overcut — for
+//! the laser to come onto and off the cut from the waste beside it.
+//!
 //! Experimental: not yet tried on a real laser.
 
 use cad_geom::ring::Ring;
+use cad_geom::vec_geom::Vec2Geom;
 use cad_values::{Vec2, Vec3};
 
+use super::corners::right_of;
+use super::lead::{fitted, Fitted, Keep, LeadShape, LeadSpec};
 use super::offset::{side_loops, Side, ToolError, ToolSpec};
-use super::profile::{orient, Direction};
+use super::profile::{orient, stretch, Direction};
 use super::ramp::ramp_closed;
 use super::region::Region;
 use super::tabs::{apply_tabs, ring_length, tab_centres, tab_intervals};
@@ -69,10 +76,14 @@ pub struct LaserSpec {
     pub bridge_avoid_corners: bool,
     /// The offset's flattening step, mm.
     pub step: f64,
+    /// How the laser comes onto the cut, and whether it leaves the same way.
+    pub lead: LeadSpec,
+    /// How far the cut runs on past where it started, mm (0: no overcut).
+    pub overcut: f64,
 }
 
 impl Default for LaserSpec {
-    /// Upstream's `LaserParams::default()`.
+    /// Upstream's `LaserParams::default()`, with the leads and the overcut off.
     fn default() -> Self {
         LaserSpec {
             tool: ToolSpec::default(),
@@ -85,13 +96,16 @@ impl Default for LaserSpec {
             bridge_length: 0.5,
             bridge_avoid_corners: true,
             step: 0.15,
+            lead: LeadSpec::default(),
+            overcut: 0.0,
         }
     }
 }
 
 /// Why [`laser_profile`] refused its parameters. Each variant's message is upstream's, verbatim,
-/// except the two refusals Carvepath had none of (the allowance and the step, as
-/// [`ProfileSpec::validate`](super::profile::ProfileSpec::validate) gained them).
+/// except the refusals Carvepath had none of: the allowance and the step, as
+/// [`ProfileSpec::validate`](super::profile::ProfileSpec::validate) gained them, and the lead and
+/// the overcut, which are ours (Profile's checks, in Profile's words).
 #[derive(Debug, Clone, PartialEq)]
 pub enum LaserError {
     /// The tool failed [`ToolSpec::validate`]; the message is the tool's own, already prefixed
@@ -105,6 +119,10 @@ pub enum LaserError {
     AllowanceNotFinite,
     /// The offset's flattening step is not positive and finite.
     StepNotPositive,
+    /// The lead is not a run the shape reads can make.
+    LeadInvalid,
+    /// The overcut is negative or not finite.
+    OvercutInvalid,
     /// Nothing to cut: every shape came out smaller than the kerf.
     NothingToCut,
 }
@@ -123,6 +141,10 @@ impl std::fmt::Display for LaserError {
             LaserError::StepNotPositive => {
                 f.write_str("laser profile: the step must be positive and finite")
             }
+            LaserError::LeadInvalid => f.write_str(
+                "laser profile: the lead needs a length above 0, and an angle above 0 and at most 90 degrees or a radius above 0",
+            ),
+            LaserError::OvercutInvalid => f.write_str("laser profile: the overcut can't be negative"),
             LaserError::NothingToCut => {
                 f.write_str("laser profile: nothing to cut (the shapes are smaller than the kerf)")
             }
@@ -158,25 +180,50 @@ impl LaserSpec {
         if !(self.step > 0.0 && self.step.is_finite()) {
             return Err(LaserError::StepNotPositive);
         }
+        if !self.lead.sound() {
+            return Err(LaserError::LeadInvalid);
+        }
+        if !(self.overcut >= 0.0 && self.overcut.is_finite()) {
+            return Err(LaserError::OvercutInvalid);
+        }
         Ok(())
     }
 }
 
 /// How deep a loop sits: the number of other loops around it.
-fn depth_of(l: &Ring<Vec2>, loops: &[Ring<Vec2>]) -> usize {
+fn depth_of(l: &Ring<Vec2>, loops: &[&Ring<Vec2>]) -> usize {
     let Some(&p) = l.first() else { return 0 };
     loops
         .iter()
-        .filter(|o| !std::ptr::eq(*o, l) && o.len() > 2 && o.contains(p))
+        .filter(|o| !std::ptr::eq(**o, l) && o.len() > 2 && o.contains(p))
         .count()
 }
 
-/// The pieces of a closed ring outside the bridges (arc-length intervals from its first point).
-fn outside_bridges(ring: &[Vec2], intervals: &[(f64, f64)]) -> Vec<Vec<Vec3>> {
-    // A flat ring (angle 0) always closes: the refusal `ramp_closed` can give is a ramp's, for a
-    // depth it must reach, not this one's.
-    let Some(closed) = ramp_closed(ring, 0.0, 0.0, 0.0) else {
-        return vec![Vec::new()];
+/// The pieces of a closed ring outside the bridges (arc-length intervals from its first point),
+/// with the overcut's tail on: the cut runs `overcut` on past where it started, round the ring
+/// from its first point.
+fn bridge_pieces(ring: &[Vec2], intervals: &[(f64, f64)], overcut: f64) -> Vec<Vec<Vec3>> {
+    let closed: Vec<Vec3> = if overcut > 0.0 {
+        // The ring closed, then the overcut's tail on round from its first point (Profile's
+        // `finish`, the stretch measured on the ring the tabs were measured on, so a bridge at
+        // the seam lifts the tail's start too). Built by hand, not through `ramp_closed`, which
+        // would close the tail back onto the ring's first point with a chord.
+        let round = ring_length(ring);
+        let mut pts: Vec<Vec3> = ring.iter().map(|q| Vec3::new(q.x, q.y, 0.0)).collect();
+        pts.push(Vec3::new(ring[0].x, ring[0].y, 0.0));
+        pts.extend(
+            stretch(ring, round, overcut)
+                .into_iter()
+                .map(|q| Vec3::new(q.x, q.y, 0.0)),
+        );
+        pts
+    } else {
+        // A flat ring (angle 0) always closes: the refusal `ramp_closed` can give is a ramp's,
+        // for a depth it must reach, not this one's.
+        match ramp_closed(ring, 0.0, 0.0, 0.0) {
+            Some(c) => c,
+            None => return vec![Vec::new()],
+        }
     };
     if intervals.is_empty() {
         return vec![closed];
@@ -202,8 +249,10 @@ fn outside_bridges(ring: &[Vec2], intervals: &[(f64, f64)]) -> Vec<Vec<Vec3>> {
     if cur.len() > 1 {
         pieces.push(cur);
     }
-    // A piece running over the ring's start continues the first one: join them.
-    if pieces.len() > 1 {
+    // A piece running over the ring's start continues the first one: join them. Only with no
+    // overcut: its tail ends past the start, and a tail longer than the ring would come back
+    // onto it, so the join would tuck the tail inside the piece instead of ending the cut on it.
+    if overcut <= 0.0 && pieces.len() > 1 {
         let meets = pieces
             .last()
             .zip(pieces.first())
@@ -223,6 +272,63 @@ fn outside_bridges(ring: &[Vec2], intervals: &[(f64, f64)]) -> Vec<Vec<Vec3>> {
     pieces
 }
 
+/// The run onto a piece's start, or off its end: Profile's [`lead`](super::profile), the
+/// direction fixed to Climb — the waste on the left of the travel, the side the material is not
+/// on. `None` when no shape was asked, or the room has none: the tool goes in on the cut.
+fn lead_run(along: &[Vec2], onto: bool, p: &LeadSpec, keep: &Keep) -> Option<Fitted> {
+    if p.shape == LeadShape::None {
+        return None;
+    }
+    let first = *(if onto { along.first() } else { along.last() })?;
+    let far = |q: &&Vec2| q.dist(first) > 1e-6;
+    let next = *(if onto {
+        along.iter().find(far)
+    } else {
+        along.iter().rev().find(far)
+    })?;
+    let l = first.dist(next);
+    let away = Vec2::new((next.x - first.x) / l, (next.y - first.y) / l);
+    // `away` is the way the tool goes onto the cut, and the way it came off it: the waste is on
+    // the left of a climb cut going on, on its right looking back (Profile's rule with the
+    // direction fixed — both are the waste side of the cut).
+    let side = right_of(away);
+    let waste = if onto {
+        Vec2::new(-side.x, -side.y)
+    } else {
+        side
+    };
+    fitted(first, away, waste, p, keep)
+}
+
+/// A piece with its leads on: the run in before it, the run out after it (when asked), both kept
+/// clear of the parts, the piece's own points between them. Also what each lead came to, for the
+/// warnings: a missing run, or one shorter than asked.
+fn with_leads(
+    piece: &[Vec3],
+    p: &LeadSpec,
+    keep: &Keep,
+) -> (Vec<Vec3>, Option<Fitted>, Option<Fitted>) {
+    let pts: Vec<Vec2> = piece.iter().map(|q| Vec2::new(q.x, q.y)).collect();
+    let way_in = lead_run(&pts, true, p, keep);
+    let way_out = if p.out {
+        lead_run(&pts, false, p, keep)
+    } else {
+        None
+    };
+    let mut out: Vec<Vec2> = Vec::new();
+    out.extend(way_in.iter().flat_map(|l| l.path.iter().copied()));
+    out.extend(pts);
+    if let Some(l) = &way_out {
+        out.extend(l.path.iter().rev().copied());
+    }
+    out.dedup_by(|b, a| (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9);
+    (
+        out.iter().map(|q| Vec3::new(q.x, q.y, 0.0)).collect(),
+        way_in,
+        way_out,
+    )
+}
+
 /// Cut round the regions with a laser: on the line, or outside or inside offset by half the kerf.
 /// Inner loops (holes, and parts inside them) are cut before the loops round them, so a part never
 /// comes loose before its holes are cut.
@@ -234,16 +340,16 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
         p.tool.radius() + p.allowance
     };
     // Every loop, oriented (the cut direction matters little to a laser; the same rule as
-    // Profile's keeps drawings alike).
-    let mut loops: Vec<Ring<Vec2>> = Vec::new();
-    for region in regions {
+    // Profile's keeps drawings alike), with the region it came from beside it: a lead inside a
+    // region keeps to that region, and every lead keeps clear of every part.
+    let mut loops: Vec<(Ring<Vec2>, usize)> = Vec::new();
+    for (ri, region) in regions.iter().enumerate() {
         for (ring, material_inside) in side_loops(region, p.side, d, p.step) {
             if ring.len() > 2 {
-                loops.push(Ring::new(orient(
-                    ring.to_vec(),
-                    material_inside,
-                    Direction::Climb,
-                )));
+                loops.push((
+                    Ring::new(orient(ring.to_vec(), material_inside, Direction::Climb)),
+                    ri,
+                ));
             }
         }
     }
@@ -252,13 +358,14 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
     }
     // Inner loops first; otherwise in the order found: a stable sort on depth descending keeps the
     // found order among equal depths.
-    let depths: Vec<usize> = loops.iter().map(|l| depth_of(l, &loops)).collect();
-    let mut ranked: Vec<(std::cmp::Reverse<usize>, Ring<Vec2>)> = loops
+    let all: Vec<&Ring<Vec2>> = loops.iter().map(|(l, _)| l).collect();
+    let depths: Vec<usize> = loops.iter().map(|(l, _)| depth_of(l, &all)).collect();
+    let mut ranked: Vec<(std::cmp::Reverse<usize>, Ring<Vec2>, usize)> = loops
         .into_iter()
         .zip(depths)
-        .map(|(l, d)| (std::cmp::Reverse(d), l))
+        .map(|((l, ri), d)| (std::cmp::Reverse(d), l, ri))
         .collect();
-    ranked.sort_by_key(|(d, _)| *d);
+    ranked.sort_by_key(|(d, _, _)| *d);
 
     // A bridge spans its length plus the kerf.
     let bridges_on = p.bridges > 0 || p.bridge_spacing > 0.0;
@@ -271,23 +378,60 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
         }
     };
     let mut bare = 0;
-    let shapes: Vec<Vec<Vec<Vec3>>> = ranked
-        .iter()
-        .map(|(_, ring)| {
-            let perimeter = ring_length(ring);
-            let n = if bridges_on {
-                wanted(perimeter).min((perimeter / (2.0 * span)).floor() as usize)
-            } else {
-                0
-            };
-            if bridges_on && n == 0 {
-                bare += 1;
+    let mut shorter = 0;
+    let mut no_lead = 0;
+    let mut shapes: Vec<Vec<Vec<Vec3>>> = Vec::new();
+    for (_, ring, ri) in ranked {
+        let perimeter = ring_length(&ring);
+        let n = if bridges_on {
+            wanted(perimeter).min((perimeter / (2.0 * span)).floor() as usize)
+        } else {
+            0
+        };
+        if bridges_on && n == 0 {
+            bare += 1;
+        }
+        let centres = tab_centres(&ring, n, span, p.bridge_avoid_corners);
+        let intervals = tab_intervals(&ring, &centres, 1e-6, span);
+        // What the leads keep clear of, Profile's `keep`: every part for a cut outside or on the
+        // line, the region itself to stay within for a cut inside it. The laser has no open lines.
+        let inside = p.side == Side::Inside;
+        let keep = Keep {
+            parts: if inside { &[] } else { regions },
+            lines: &[],
+            within: inside.then_some(&regions[ri]),
+            distance: d,
+            // A cut on the line attaches its lead right on the boundary; the stand-off cuts do
+            // not, and keep their boundary points blocked.
+            boundary_is_clear: p.side == Side::On,
+        };
+        // The leads count once per ring, as Profile's count once per line: a run left out
+        // anywhere on the ring outweighs a run made shorter.
+        let mut missing = false;
+        let mut cut_short = false;
+        let mut cut = Vec::new();
+        for piece in bridge_pieces(&ring, &intervals, p.overcut) {
+            let (pts, way_in, way_out) = with_leads(&piece, &p.lead, &keep);
+            if p.lead.shape != LeadShape::None {
+                if way_in.is_none() || (p.lead.out && way_out.is_none()) {
+                    missing = true;
+                } else if way_in
+                    .into_iter()
+                    .chain(way_out.into_iter())
+                    .any(|l| !l.whole)
+                {
+                    cut_short = true;
+                }
             }
-            let centres = tab_centres(ring, n, span, p.bridge_avoid_corners);
-            let intervals = tab_intervals(ring, &centres, 1e-6, span);
-            outside_bridges(ring, &intervals)
-        })
-        .collect();
+            cut.push(pts);
+        }
+        if missing {
+            no_lead += 1;
+        } else if cut_short {
+            shorter += 1;
+        }
+        shapes.push(cut);
+    }
 
     let n = p.passes.max(1) as usize;
     let mut passes = Vec::new();
@@ -316,6 +460,26 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
         };
         warnings.push(format!("{what} too short for a bridge and will cut free"));
     }
+    if shorter > 0 {
+        let on = if shorter == 1 {
+            "1 shape".to_string()
+        } else {
+            format!("{shorter} shapes")
+        };
+        warnings.push(format!(
+            "the lead is shorter than asked on {on}, to stay clear of the parts"
+        ));
+    }
+    if no_lead > 0 {
+        let on = if no_lead == 1 {
+            "1 shape".to_string()
+        } else {
+            format!("{no_lead} shapes")
+        };
+        warnings.push(format!(
+            "there is no room for a lead on {on}: the tool goes in on the cut there"
+        ));
+    }
     Ok(Toolpath {
         passes,
         dwell_s: 0.0,
@@ -328,7 +492,9 @@ mod tests {
     use cad_geom::ring::Ring;
     use cad_values::Vec2;
 
-    use super::{laser_profile, LaserError, LaserSpec, PassOrder, Side, ToolSpec};
+    use super::{
+        laser_profile, LaserError, LaserSpec, LeadShape, LeadSpec, PassOrder, Side, ToolSpec,
+    };
     use crate::region::Region;
 
     fn square(x: f64, y: f64, w: f64) -> Ring<Vec2> {
@@ -446,5 +612,203 @@ mod tests {
         };
         let e = laser_profile(&[r], &p).unwrap_err();
         assert_eq!(e, LaserError::NothingToCut);
+    }
+
+    #[test]
+    fn a_lead_comes_on_from_the_waste_side_and_out_again() {
+        // A 20 mm square cut on the line, run on from the waste side (the square is 0..20, the
+        // cut runs clockwise round it, the waste left of the travel): the 5 mm lead at 45 degrees
+        // starts 3.54 out above the start. The ring is closed, so the lead out leaves the closing
+        // point the same way — both runs end at the same point above the start.
+        let r = Region {
+            outer: square(0.0, 0.0, 20.0),
+            holes: vec![],
+        };
+        let p = LaserSpec {
+            side: Side::On,
+            lead: LeadSpec {
+                shape: LeadShape::Straight,
+                length: 5.0,
+                angle_deg: 45.0,
+                out: true,
+                ..LeadSpec::default()
+            },
+            ..params(1)
+        };
+        let o = laser_profile(&[r], &p).unwrap();
+        assert_eq!(o.passes.len(), 1);
+        assert!(o.warnings.is_empty(), "{:?}", o.warnings);
+        let (x0, y0, x1, y1) = bbox(&o);
+        let off = 5.0 / 2.0f64.sqrt();
+        assert!(
+            (x0 + off).abs() < 1e-6
+                && y0.abs() < 1e-6
+                && (x1 - 20.0).abs() < 1e-6
+                && (y1 - 20.0 - off).abs() < 1e-6,
+            "{x0} {y0} {x1} {y1}"
+        );
+        // The run starts and ends off the cut, on the lead's outer ends.
+        let first = o.passes[0].moves.first().unwrap().to;
+        let last = o.passes[0].moves.last().unwrap().to;
+        assert!(
+            (first.x + off).abs() < 1e-6 && (first.y - 20.0 - off).abs() < 1e-6,
+            "{first:?}"
+        );
+        assert!(
+            (last.x + off).abs() < 1e-6 && (last.y - 20.0 - off).abs() < 1e-6,
+            "{last:?}"
+        );
+    }
+
+    #[test]
+    fn an_overcut_runs_on_past_the_start() {
+        let r = Region {
+            outer: square(0.0, 0.0, 20.0),
+            holes: vec![],
+        };
+        let p = LaserSpec {
+            side: Side::On,
+            overcut: 10.0,
+            ..params(1)
+        };
+        let o = laser_profile(&[r], &p).unwrap();
+        assert_eq!(o.passes.len(), 1);
+        // 80 mm round, then 10 on past the start: the tail ends 10 mm along the first edge.
+        let cut: f64 = o.cut_length();
+        assert!((cut - 90.0).abs() < 1e-6, "{cut}");
+        let last = o.passes[0].moves.last().unwrap().to;
+        assert!(
+            (last.x - 10.0).abs() < 1e-6 && (last.y - 20.0).abs() < 1e-6,
+            "{last:?}"
+        );
+    }
+
+    #[test]
+    fn bridges_give_every_piece_its_own_lead() {
+        let r = Region {
+            outer: square(0.0, 0.0, 40.0),
+            holes: vec![],
+        };
+        let p = LaserSpec {
+            side: Side::On,
+            bridges: 2,
+            bridge_length: 2.0,
+            lead: LeadSpec {
+                shape: LeadShape::Straight,
+                length: 5.0,
+                ..LeadSpec::default()
+            },
+            ..params(1)
+        };
+        let o = laser_profile(&[r], &p).unwrap();
+        assert_eq!(o.passes.len(), 2, "two bridges split the loop in two");
+        assert!(o.warnings.is_empty(), "{:?}", o.warnings);
+        let cut: f64 = o.cut_length();
+        // 160 mm round, less two bridges of 2 mm plus the kerf, plus a lead on each piece.
+        assert!((cut - (160.0 - 2.0 * 2.2 + 10.0)).abs() < 0.05, "{cut}");
+    }
+
+    #[test]
+    fn a_lead_that_would_cross_the_next_part_is_made_shorter_with_a_warning() {
+        // A's cut starts at (20, 20) with its waste side running into B, 2 mm off: the asked
+        // 5 mm lead at 45 degrees would reach 3.54 mm across, into B; the 2.5 mm one stays
+        // 1.77 mm across, clear of it. B's own lead runs off into empty space.
+        let a = Region {
+            outer: Ring::new(vec![
+                Vec2::new(0.0, 20.0),
+                Vec2::new(0.0, 0.0),
+                Vec2::new(20.0, 0.0),
+                Vec2::new(20.0, 20.0),
+            ]),
+            holes: vec![],
+        };
+        let b = Region {
+            outer: Ring::new(vec![
+                Vec2::new(22.0, 10.0),
+                Vec2::new(42.0, 10.0),
+                Vec2::new(42.0, 30.0),
+                Vec2::new(22.0, 30.0),
+            ]),
+            holes: vec![],
+        };
+        let p = LaserSpec {
+            side: Side::On,
+            lead: LeadSpec {
+                shape: LeadShape::Straight,
+                length: 5.0,
+                angle_deg: 45.0,
+                ..LeadSpec::default()
+            },
+            ..params(1)
+        };
+        let o = laser_profile(&[a, b], &p).unwrap();
+        assert_eq!(o.warnings.len(), 1, "{:?}", o.warnings);
+        assert!(
+            o.warnings[0].contains("the lead is shorter than asked on 1 shape"),
+            "{}",
+            o.warnings[0]
+        );
+    }
+
+    #[test]
+    fn a_lead_with_no_room_goes_without_one_and_warns() {
+        // B's cut sits inside A, so every run onto B's cut would land in A: the lead is left
+        // out and the tool goes in on the cut, with a warning. A's own lead runs clear.
+        let a = Region {
+            outer: square(0.0, 0.0, 20.0),
+            holes: vec![],
+        };
+        let b = Region {
+            outer: square(5.0, 5.0, 10.0),
+            holes: vec![],
+        };
+        let p = LaserSpec {
+            side: Side::Outside,
+            lead: LeadSpec {
+                shape: LeadShape::Straight,
+                length: 5.0,
+                ..LeadSpec::default()
+            },
+            ..params(1)
+        };
+        let o = laser_profile(&[a, b], &p).unwrap();
+        assert_eq!(o.warnings.len(), 1, "{:?}", o.warnings);
+        assert!(
+            o.warnings[0].contains("there is no room for a lead on 1 shape"),
+            "{}",
+            o.warnings[0]
+        );
+    }
+
+    #[test]
+    fn a_bad_lead_or_overcut_is_refused() {
+        let e = laser_profile(
+            &[Region {
+                outer: square(0.0, 0.0, 20.0),
+                holes: vec![],
+            }],
+            &LaserSpec {
+                lead: LeadSpec {
+                    shape: LeadShape::Straight,
+                    angle_deg: 0.0,
+                    ..LeadSpec::default()
+                },
+                ..params(1)
+            },
+        )
+        .unwrap_err();
+        assert_eq!(e, LaserError::LeadInvalid);
+        let e = laser_profile(
+            &[Region {
+                outer: square(0.0, 0.0, 20.0),
+                holes: vec![],
+            }],
+            &LaserSpec {
+                overcut: -1.0,
+                ..params(1)
+            },
+        )
+        .unwrap_err();
+        assert_eq!(e, LaserError::OvercutInvalid);
     }
 }

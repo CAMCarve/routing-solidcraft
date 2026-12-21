@@ -1232,6 +1232,25 @@ fn optional_percent_schema(_: &mut SchemaGenerator) -> Schema {
     })
 }
 
+/// A toolpath's power over its tool's: 0 is the tool's own, the rest a percentage of full power.
+fn optional_override_percent_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "Percent, 0 for the tool's own, otherwise more than 0 and at most 100.",
+        "type": ["number", "null"],
+        "minimum": 0,
+        "maximum": 100
+    })
+}
+
+/// A toolpath's feed over its tool's: 0 is the tool's own, the rest a speed in mm/min.
+fn optional_override_feed_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "Millimetres per minute, 0 for the tool's own, otherwise more than 0.",
+        "type": ["number", "null"],
+        "minimum": 0
+    })
+}
+
 /// Which side of a region a profile cuts on.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -1738,7 +1757,8 @@ pub struct ToolpathProfileParams {
 /// Parameters for `routing.toolpath.laser_profile`: a laser profile toolpath, created or updated.
 /// The same create/update shape as `routing.toolpath.profile`; the tool must be a laser (the
 /// command refuses any other kind), and the cut has no depth — the laser cuts through in one go,
-/// its power and passes coming off the tool.
+/// its power, feed and passes coming off the tool, which this toolpath may set its own power and
+/// feed over.
 #[derive(Debug, Deserialize, JsonSchema, Default)]
 #[schemars(deny_unknown_fields)]
 pub struct ToolpathLaserProfileParams {
@@ -1792,6 +1812,37 @@ pub struct ToolpathLaserProfileParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub step: Option<f64>,
+    /// How the laser comes onto the cut from the waste beside it. A lead that would enter the
+    /// part, or another shape's cut, is made shorter or left out, with a warning.
+    #[serde(default)]
+    pub lead: Option<RoutingLead>,
+    /// A straight lead's length, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub lead_length: Option<f64>,
+    /// A straight lead's angle to the cut, degrees.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_degrees_schema")]
+    pub lead_angle_deg: Option<f64>,
+    /// An arc lead's radius, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub lead_radius: Option<f64>,
+    /// Leave the cut as it was come to.
+    #[serde(default)]
+    pub lead_out: Option<bool>,
+    /// Go on past the start of the cut by this much before leaving, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub overcut: Option<f64>,
+    /// This toolpath's power, percent (0: the tool's own).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_override_percent_schema")]
+    pub power_pct: Option<f64>,
+    /// This toolpath's feed, mm/min (0: the tool's own).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_override_feed_schema")]
+    pub feed: Option<f64>,
 }
 
 /// Parameters for `routing.toolpath.pocket`: a pocket toolpath, created or updated. The same

@@ -52,6 +52,23 @@ pub struct LaserParams {
     /// Move bridges onto straight stretches, off corners and curves.
     pub bridge_avoid_corners: bool,
     pub step: f64,
+    /// How the laser comes onto a cut from the waste beside it (Profile's lead, without the Z:
+    /// the laser has no depth to ramp down).
+    pub lead: crate::ops::Lead,
+    /// How far the laser runs before it is on the cut, mm.
+    pub lead_length: f64,
+    /// A straight lead's angle to the cut, degrees.
+    pub lead_angle_deg: f64,
+    /// An arc lead's radius, mm.
+    pub lead_radius: f64,
+    /// Leave the cut the same way it came on.
+    pub lead_out: bool,
+    /// Run on past the start of the cut, mm, so the whole outline is cut through (Profile's).
+    pub overcut: f64,
+    /// This toolpath's power, percent (0: the tool's own).
+    pub power_pct: f64,
+    /// This toolpath's feed, mm/min (0: the tool's own).
+    pub feed: f64,
 }
 
 impl Default for LaserParams {
@@ -67,6 +84,14 @@ impl Default for LaserParams {
             bridge_length: 0.5,
             bridge_avoid_corners: true,
             step: 0.15,
+            lead: crate::ops::Lead::None,
+            lead_length: 5.0,
+            lead_angle_deg: 45.0,
+            lead_radius: 3.0,
+            lead_out: false,
+            overcut: 0.0,
+            power_pct: 0.0,
+            feed: 0.0,
         }
     }
 }
@@ -132,6 +157,16 @@ mod tests {
         assert_eq!(p.bridge_length, 0.5);
         assert!(p.bridge_avoid_corners);
         assert_eq!(p.step, 0.15);
+        // The lead, overcut and toolpath overrides start at nothing: a toolpath that sets none
+        // exports exactly as before (#69).
+        assert_eq!(p.lead, crate::ops::Lead::None);
+        assert_eq!(p.lead_length, 5.0);
+        assert_eq!(p.lead_angle_deg, 45.0);
+        assert_eq!(p.lead_radius, 3.0);
+        assert!(!p.lead_out);
+        assert_eq!(p.overcut, 0.0);
+        assert_eq!(p.power_pct, 0.0);
+        assert_eq!(p.feed, 0.0);
         let t = laser_tool();
         assert!(t.is_laser());
         assert_eq!((t.diameter, t.feed, t.power_pct, t.passes, t.flutes), (0.1, 300.0, 100.0, 2, 1));

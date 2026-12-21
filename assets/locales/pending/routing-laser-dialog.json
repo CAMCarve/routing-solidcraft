@@ -9,7 +9,12 @@
     "routing.laser.bridges": "Bridges",
     "routing.laser.each_pass": "Each pass over every shape",
     "routing.laser.each_shape": "Every pass on one shape",
-    "routing.laser.order": "Pass order"
+    "routing.laser.feed": "Speed",
+    "routing.laser.feed_help": "0 uses the tool's own speed.",
+    "routing.laser.order": "Pass order",
+    "routing.laser.power": "Power",
+    "routing.laser.power_help": "0 uses the tool's own power.",
+    "routing.laser.power_section": "Power and speed"
   },
   "ar": {
     "cmd.routing.toolpath.laser_profile": "قطع محيطي بالليزر (تجريبي)",
@@ -21,7 +26,12 @@
     "routing.laser.bridges": "الجسور",
     "routing.laser.each_pass": "مرور على كل الأشكال",
     "routing.laser.each_shape": "كل المرورات على شكل واحد",
-    "routing.laser.order": "ترتيب المرور"
+    "routing.laser.feed": "السرعة",
+    "routing.laser.feed_help": "الصفر يستخدم سرعة الأداة نفسها.",
+    "routing.laser.order": "ترتيب المرور",
+    "routing.laser.power": "الطاقة",
+    "routing.laser.power_help": "الصفر يستخدم طاقة الأداة نفسها.",
+    "routing.laser.power_section": "الطاقة والسرعة"
   },
   "he": {
     "cmd.routing.toolpath.laser_profile": "חיתוך היקפי בלייזר (ניסיוני)",
@@ -33,7 +43,12 @@
     "routing.laser.bridges": "גשרים",
     "routing.laser.each_pass": "מעבר על כל הצורות",
     "routing.laser.each_shape": "כל המעברים על צורה אחת",
-    "routing.laser.order": "סדר המעברים"
+    "routing.laser.feed": "מהירות",
+    "routing.laser.feed_help": "0 משתמש במהירות של הכלי עצמו.",
+    "routing.laser.order": "סדר המעברים",
+    "routing.laser.power": "הספק",
+    "routing.laser.power_help": "0 משתמש בהספק של הכלי עצמו.",
+    "routing.laser.power_section": "הספק ומהירות"
   },
   "ja": {
     "cmd.routing.toolpath.laser_profile": "レーザー輪郭切削 (試験的)",
@@ -45,7 +60,12 @@
     "routing.laser.bridges": "ブリッジ",
     "routing.laser.each_pass": "1回ずつ全形状を切削",
     "routing.laser.each_shape": "全回を1形状ずつ切削",
-    "routing.laser.order": "切削順"
+    "routing.laser.feed": "速度",
+    "routing.laser.feed_help": "0 はツール自身の速度を使います。",
+    "routing.laser.order": "切削順",
+    "routing.laser.power": "パワー",
+    "routing.laser.power_help": "0 はツール自身のパワーを使います。",
+    "routing.laser.power_section": "パワーと速度"
   },
   "vi": {
     "cmd.routing.toolpath.laser_profile": "Cắt biên dạng laser (thử nghiệm)",
@@ -57,7 +77,12 @@
     "routing.laser.bridges": "Cầu nối",
     "routing.laser.each_pass": "Mỗi lượt trên mọi hình",
     "routing.laser.each_shape": "Mọi lượt trên một hình",
-    "routing.laser.order": "Thứ tự lượt chạy"
+    "routing.laser.feed": "Tốc độ",
+    "routing.laser.feed_help": "0 dùng tốc độ của chính dao.",
+    "routing.laser.order": "Thứ tự lượt chạy",
+    "routing.laser.power": "Công suất",
+    "routing.laser.power_help": "0 dùng công suất của chính dao.",
+    "routing.laser.power_section": "Công suất và tốc độ"
   },
   "zh": {
     "cmd.routing.toolpath.laser_profile": "激光轮廓切割（实验性）",
@@ -69,6 +94,11 @@
     "routing.laser.bridges": "桥位",
     "routing.laser.each_pass": "逐遍切完所有形状",
     "routing.laser.each_shape": "逐形切完所有遍",
-    "routing.laser.order": "切削顺序"
+    "routing.laser.feed": "速度",
+    "routing.laser.feed_help": "0 使用刀具自身的速度。",
+    "routing.laser.order": "切削顺序",
+    "routing.laser.power": "功率",
+    "routing.laser.power_help": "0 使用刀具自身的功率。",
+    "routing.laser.power_section": "功率与速度"
   }
 }

@@ -700,6 +700,9 @@ impl<'a> Job<'a> {
             },
             within: region.filter(|_| inside).and_then(|i| self.regions.get(i)),
             distance,
+            // The profile's cuts stand off their parts (or refuse leads on the line), so a
+            // boundary point stays blocked.
+            boundary_is_clear: false,
         }
     }
 
@@ -1375,8 +1378,9 @@ fn intervals(
     open_tab_intervals(pts, centres, within, lift)
 }
 
-/// The points `length` on round a closed ring from `from` along it.
-fn stretch(ring: &[Vec2], from: f64, length: f64) -> Vec<Vec2> {
+/// The points `length` on round a closed ring from `from` along it. The laser's overcut reads
+/// them too (`laser.rs`), as Profile's `finish` does.
+pub(crate) fn stretch(ring: &[Vec2], from: f64, length: f64) -> Vec<Vec2> {
     let round = ring_length(ring);
     if round <= 1e-9 || !round.is_finite() {
         return Vec::new();

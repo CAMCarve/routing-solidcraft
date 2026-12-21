@@ -64,6 +64,9 @@ const SHARES: [f64; 4] = [1.0, 0.75, 0.5, 0.25];
 /// How far apart a lead is checked against the part, mm, and the most places.
 const CHECK_STEP: f64 = 0.25;
 const MAX_CHECKS: usize = 1 << 14;
+/// How close to a boundary counts as on it, mm: a lead's attachment point sits right on the cut,
+/// and a sample a hair off it is still the cut, not the part.
+const ON_BOUNDARY: f64 = 1e-9;
 /// The longest side of a curved lead's chords, mm.
 const CHORD: f64 = 0.15;
 /// The most chords a curved lead has.
@@ -116,6 +119,11 @@ pub(crate) struct Keep<'a> {
     pub within: Option<&'a Region>,
     /// How far the tool's centre stays from all of them, mm.
     pub distance: f64,
+    /// A point on a part's boundary counts as clear, not in it. The laser's cut on the line
+    /// attaches its lead right on the boundary, and the even-odd ray reads a boundary point as
+    /// inside on some edges; the stand-off cuts (Profile's, the laser's outside and inside) keep
+    /// their boundary points blocked, so this is off for them.
+    pub boundary_is_clear: bool,
 }
 
 impl Keep<'_> {
@@ -136,7 +144,14 @@ impl Keep<'_> {
             let reach = need.max(0.0);
             q.x >= lo.x - reach && q.x <= hi.x + reach && q.y >= lo.y - reach && q.y <= hi.y + reach
         };
-        let part = |r: &Region| near(&r.outer) && (r.contains(q) || r.edge_distance(q) < need);
+        // A point counts as in a part when the ray reads it inside and it is not on the boundary
+        // (or the boundary is allowed); a point near a boundary is also in, as far as `need`
+        // reaches.
+        let part = |r: &Region| {
+            let in_part =
+                r.contains(q) && !(self.boundary_is_clear && r.edge_distance(q) <= ON_BOUNDARY);
+            near(&r.outer) && (in_part || r.edge_distance(q) < need)
+        };
         let line = |l: &Vec<Vec2>| {
             l.iter()
                 .zip(l.iter().skip(1))

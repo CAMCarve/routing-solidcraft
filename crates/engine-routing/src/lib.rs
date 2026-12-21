@@ -183,8 +183,11 @@ pub static COMMANDS: &[CommandSpec] = &[
              the toolpath's when absent), sources (create: required, at least one `profiles` source; update: keeps when absent); \
              kind fields, each writing only the one given: side? (outside|inside|on), allowance? (mm, negative cuts into the part), \
              order? (each_pass|each_shape), bridges? (count >= 0), bridge_spacing? (mm >= 0), bridge_length? (mm > 0 when bridges \
-             are on), bridge_avoid_corners?, step? (mm > 0); the tool must be a laser, and the cut has no depth — the power and the \
-             passes come off the tool; the model's own checks before anything is saved, a refusal leaving the design unchanged",
+             are on), bridge_avoid_corners?, step? (mm > 0), lead? (none|straight|arc), lead_length? (mm), lead_angle_deg?, \
+             lead_radius? (mm), lead_out?, overcut? (mm >= 0), power_pct? (0: the tool's own, otherwise 0..100), feed? (mm/min; \
+             0: the tool's own); the tool must be a laser, and the cut has no depth — the power, the feed and the passes come off \
+             the tool, which power_pct and feed may set over for this toolpath alone; the model's own checks before anything is \
+             saved, a refusal leaving the design unchanged",
         ),
     CommandSpec::new(toolpaths::POCKET, "Pocket", solidcraft_engine::checked!("routing.toolpath.pocket", toolpaths::run_pocket))
         .icon("routing_pocket")

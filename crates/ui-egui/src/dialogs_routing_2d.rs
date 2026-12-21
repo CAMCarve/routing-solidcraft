@@ -63,6 +63,10 @@ pub(crate) enum Input {
     Angle(f64, f64),
     /// Seconds, 0 to 600.
     Seconds,
+    /// A percentage, 0 to 100 (a laser toolpath's power over its tool's).
+    Percent,
+    /// A feed, mm/min (a laser toolpath's over its tool's).
+    Feed,
     /// A whole count.
     Count(u32, u32),
     /// A fraction of the cut's width.
@@ -475,6 +479,7 @@ const PRISM_SECTIONS: &[Section] = &[
 /// them. Its `step` (the offset's flattening step) has no row, as upstream's form has none: it is
 /// the maths' own, and the command still takes it.
 const BRIDGES: &str = "routing_laser:bridges";
+const POWER: &str = "routing_laser:power";
 
 const LASER_SECTIONS: &[Section] = &[
     cut(&[
@@ -493,6 +498,26 @@ const LASER_SECTIONS: &[Section] = &[
             },
             row("bridge_length", "routing.laser.bridge_length", Input::Length(0.0, 500.0)),
             row("bridge_avoid_corners", "routing.laser.bridge_avoid_corners", Input::Toggle),
+        ],
+    ),
+    section(
+        LEAD,
+        "routing.2d.lead_section",
+        &[
+            row("lead", "routing.2d.lead", Input::Choice(LEADS)),
+            Row { shown: Shown::WhenIs("lead", "straight"), ..row("lead_length", "routing.2d.lead_length", Input::Length(0.0, 500.0)) },
+            Row { shown: Shown::WhenIs("lead", "straight"), ..row("lead_angle_deg", "routing.2d.lead_angle", Input::Angle(0.0, 90.0)) },
+            Row { shown: Shown::WhenIs("lead", "arc"), ..row("lead_radius", "routing.2d.lead_radius", Input::Length(0.0, 500.0)) },
+            Row { shown: Shown::WhenIsNot("lead", "none"), ..row("lead_out", "routing.2d.lead_out", Input::Toggle) },
+            row("overcut", "routing.2d.overcut", Input::Length(0.0, 500.0)),
+        ],
+    ),
+    section(
+        POWER,
+        "routing.laser.power_section",
+        &[
+            Row { help: Some("routing.laser.power_help"), ..row("power_pct", "routing.laser.power", Input::Percent) },
+            Row { help: Some("routing.laser.feed_help"), ..row("feed", "routing.laser.feed", Input::Feed) },
         ],
     ),
     side_section(),
@@ -974,7 +999,7 @@ fn insert_at(p: &mut Map<String, Value>, key: &str, value: Value) {
 /// A row's slot from a held value, or the row's first place when the design holds nothing.
 fn slot(r: &Row, value: Option<&Value>) -> Slot {
     match r.input {
-        Input::Length(..) | Input::Signed(..) | Input::Angle(..) | Input::Seconds | Input::Ratio(..) => {
+        Input::Length(..) | Input::Signed(..) | Input::Angle(..) | Input::Seconds | Input::Ratio(..) | Input::Percent | Input::Feed => {
             Slot::Number(value.and_then(Value::as_f64).unwrap_or(0.0))
         }
         Input::Count(..) => Slot::Count(value.and_then(Value::as_u64).unwrap_or(0) as u32),
@@ -1360,6 +1385,8 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
             (Input::Signed(a, b), Slot::Number(v)) => Field::numeric(r.key, Numeric::BoundedLength(label, v, unit_name(units), decimals, a..=b, 0.5)),
             (Input::Angle(a, b), Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, a..=b, 0.5, "°")),
             (Input::Seconds, Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, 0.0..=600.0, 0.5, " s")),
+            (Input::Percent, Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, 0.0..=100.0, 1.0, "%")),
+            (Input::Feed, Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, 0.0..=100_000.0, 10.0, " mm/min")),
             (Input::Count(a, b), Slot::Count(n)) => Field::numeric(r.key, Numeric::Unsigned(label, n, a..=b, 1.0, "")),
             (Input::Ratio(a, b), Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, a..=b, 0.05, "")),
             (Input::Toggle, Slot::Toggle(b)) => Field::toggle(r.key, label, b),
