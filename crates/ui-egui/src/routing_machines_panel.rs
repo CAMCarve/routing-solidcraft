@@ -32,7 +32,7 @@ pub struct MachinesPanel {
     focus_pending: bool,
     /// The library as the last command replied it.
     machines: Vec<MachineState>,
-    /// The machine the design's job is cut on, as the last list reported it.
+    /// The machine the design's job is cut on: its `machine_name`, read from the design each frame.
     design_machine: Option<String>,
     /// The library is to be read again before the rows are drawn.
     stale: bool,
@@ -89,14 +89,15 @@ pub(crate) fn set_focus_pending(app: &mut SolveApp, pending: bool) {
     }
 }
 
-/// A command ran: one that changes the library, or picks the job's machine, has the panel read it
-/// again. `routing.machine_setup` changes no machine, but it moves the job's machine, which the
-/// row's "this job" chip follows.
+/// A command ran: one that changes the library has the panel read it again. The job's machine,
+/// which the row's "this job" chip follows, is read from the design each frame instead, so a pick,
+/// an undo or a plugin's change moves the chip whatever ran it.
 pub(crate) fn command_ran(app: &mut SolveApp, id: &str) {
-    if id.starts_with("routing.machine.") && id != "routing.machine.list" {
-        if let Some(d) = &mut app.routing_machines_panel {
-            d.stale = true;
-        }
+    if id.starts_with("routing.machine.")
+        && id != "routing.machine.list"
+        && let Some(d) = &mut app.routing_machines_panel
+    {
+        d.stale = true;
     }
 }
 
@@ -112,7 +113,12 @@ pub(crate) fn menu_items(app: &SolveApp, id: &str) -> Vec<crate::ui_kit::Item> {
         return Vec::new();
     }
     let item = |command: &str, label: &str, icon: &'static str| Item::action(command, label, icon).with(json!({ "machine": id }));
-    vec![item("ui.machineEdit", "Edit", "edit"), item("ui.machineCopy", "Copy", "copy"), Item::sep(), item("ui.machineDelete", "Delete", "delete")]
+    vec![
+        item("ui.machineEdit", &tr!("routing_machines_panel.menu_edit"), "edit"),
+        item("ui.machineCopy", &tr!("routing_machines_panel.menu_copy"), "copy"),
+        Item::sep(),
+        item("ui.machineDelete", &tr!("routing_machines_panel.menu_delete"), "delete"),
+    ]
 }
 
 /// Run one of [`menu_items`] on the machine `id`.
@@ -159,9 +165,6 @@ fn run(app: &mut SolveApp, d: &mut MachinesPanel, command: &str, params: Value) 
     match read {
         Ok((reply, machines)) => {
             d.machines = machines;
-            if let Some(design) = reply.get("design_machine") {
-                d.design_machine = design.as_str().map(str::to_string);
-            }
             Some(reply)
         }
         Err(e) => {
@@ -200,10 +203,11 @@ fn delete_asked(app: &mut SolveApp, d: &mut MachinesPanel, id: &str) {
     run(app, d, "routing.machine.delete", json!({ "machine": id }));
 }
 
-/// Whether `held` names `m`, by its name or its id, in any case (the library's rule).
+/// Whether `held` names `m`, by its name or its id, in any case — the library's own folding
+/// (`to_lowercase`, so "FRÄSE" is "Fräse"), not ASCII's.
 fn names_machine(held: &str, m: &MachineState) -> bool {
-    let held = held.trim();
-    !held.is_empty() && (held.eq_ignore_ascii_case(m.name.trim()) || held.eq_ignore_ascii_case(&m.id))
+    let held = held.trim().to_lowercase();
+    !held.is_empty() && (held == m.name.trim().to_lowercase() || held == m.id.to_lowercase())
 }
 
 /// The design's tools that have cutting data for `m` under its name or id, or a tool number on it.
@@ -261,6 +265,9 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MachinesPanel) -> Option<
     if d.pending_delete != d.picked {
         d.pending_delete = None;
     }
+    // The job's machine, from the design itself: a pick, a rename, an undo or a plugin's change
+    // moves the "this job" chip on the next frame.
+    d.design_machine = app.session.doc.routing.as_ref().and_then(|r| r.setup.machine_name.clone());
     let row_focus = d.request_row_focus.take();
     toolbar(app, ui, d);
     let rows_top = ui.cursor().top();

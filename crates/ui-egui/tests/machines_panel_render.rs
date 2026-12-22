@@ -59,9 +59,13 @@ fn shoot(h: &mut Harness, width: u32, height: u32, name: &str) {
 #[test]
 fn the_machines_panel_renders_at_full_and_small_sizes() {
     // The panel reads the user's machine library; without a data folder there is nothing to show.
-    if solidcraft_engine::recovery::data_dir().is_none() {
-        return;
-    }
+    let Some(dir) = solidcraft_engine::recovery::data_dir() else { return };
+    // The shots go on a public pull request: they show the starter machines only, never the
+    // user's own. The library is held as it was and put back when the test ends; without the file
+    // the panel's first read makes it with the starters in it.
+    std::fs::create_dir_all(&dir).unwrap();
+    let _held = solidcraft_ui_egui::scenario::HeldFile::hold(dir.join("machines.json")).unwrap();
+    let _ = std::fs::remove_file(dir.join("machines.json"));
     for (width, height) in [(1280, 720), (860, 580)] {
         let mut h = opened(width, height);
         assert!(h.app.routing_machines_panel.is_some(), "the Machines panel is open");

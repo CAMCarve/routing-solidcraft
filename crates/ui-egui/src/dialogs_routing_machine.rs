@@ -289,15 +289,21 @@ pub fn rows(app: &crate::SolveApp, host: &mut impl ToolBody, s: &mut MachineForm
     let lib_options: Vec<&str> = lib_options.iter().map(String::as_str).collect();
     let decimals = app.preferences.length_decimals;
     let f = &mut s.fields;
-    let limits = vec![
+    // The spindle's rows show only for a machine with a spindle, and the laser's only for one with
+    // a laser (#92). A hidden row keeps its value, so turning the toggle back on loses nothing;
+    // the toggles' new state shows from the next frame.
+    let (spindle, laser) = (f.spindle, f.laser);
+    let mut limits = vec![
         Field::text("travel_x", tr!("routing_machine.travel_x"), &mut f.travel_x, "").target("dialog:routing_machine:travel_x"),
         Field::text("travel_y", tr!("routing_machine.travel_y"), &mut f.travel_y, "").target("dialog:routing_machine:travel_y"),
         Field::text("travel_z", tr!("routing_machine.travel_z"), &mut f.travel_z, "").target("dialog:routing_machine:travel_z"),
-        Field::text("max_rpm", tr!("routing_machine.max_rpm"), &mut f.max_rpm, "").target("dialog:routing_machine:max_rpm"),
-        Field::text("max_feed", tr!("routing_machine.max_feed"), &mut f.max_feed, "").target("dialog:routing_machine:max_feed"),
-        Field::hint("limits_hint", tr!("routing_machine.limits_hint")),
     ];
-    let laser = vec![
+    if spindle {
+        limits.push(Field::text("max_rpm", tr!("routing_machine.max_rpm"), &mut f.max_rpm, "").target("dialog:routing_machine:max_rpm"));
+    }
+    limits.push(Field::text("max_feed", tr!("routing_machine.max_feed"), &mut f.max_feed, "").target("dialog:routing_machine:max_feed"));
+    limits.push(Field::hint("limits_hint", tr!("routing_machine.limits_hint")));
+    let laser_rows = vec![
         Field::numeric("laser_s_max", Numeric::Number(tr!("routing.setup.laser_s_max"), &mut f.laser_s_max, 1.0..=100_000.0, 1.0, ""))
             .target("dialog:routing_machine:laser_s_max"),
         Field::toggle("laser_dynamic_power", tr!("routing.setup.laser_dynamic_power"), &mut f.laser_dynamic_power)
@@ -309,19 +315,25 @@ pub fn rows(app: &crate::SolveApp, host: &mut impl ToolBody, s: &mut MachineForm
         Field::toggle("laser_return_home", tr!("routing.setup.laser_return_home"), &mut f.laser_return_home)
             .target("dialog:routing_machine:laser_return_home"),
     ];
-    host.show([
+    let mut rows = vec![
         Field::text("name", tr!("routing_tool.name"), &mut f.name, "").target("dialog:routing_machine:name"),
         Field::text("notes", tr!("routing_tool.notes"), &mut f.notes, "").target("dialog:routing_machine:notes"),
         Field::toggle("spindle", tr!("routing_machine.spindle"), &mut f.spindle).target("dialog:routing_machine:spindle"),
         Field::toggle("laser", tr!("routing_machine.laser"), &mut f.laser).target("dialog:routing_machine:laser"),
         Field::choice("dialect", tr!("routing.setup.dialect"), &mut f.dialect, &dialects).target("dialog:routing_machine:dialect"),
         Field::choice("units", tr!("routing.setup.gcode_units"), &mut f.units, &units).target("dialog:routing_machine:units"),
-        Field::choice("tool_change", tr!("routing.setup.tool_change"), &mut f.tool_change, &tool_changes)
-            .target("dialog:routing_machine:tool_change"),
-        Field::choice("spindle_start", tr!("routing.setup.spindle_start"), &mut f.spindle_start, &spindle_starts)
-            .target("dialog:routing_machine:spindle_start"),
-        Field::numeric("spindle_delay_s", Numeric::Number(tr!("routing.setup.spindle_delay"), &mut f.spindle_delay_s, 0.0..=600.0, 0.5, " s"))
-            .target("dialog:routing_machine:spindle_delay_s"),
+    ];
+    if spindle {
+        rows.extend([
+            Field::choice("tool_change", tr!("routing.setup.tool_change"), &mut f.tool_change, &tool_changes)
+                .target("dialog:routing_machine:tool_change"),
+            Field::choice("spindle_start", tr!("routing.setup.spindle_start"), &mut f.spindle_start, &spindle_starts)
+                .target("dialog:routing_machine:spindle_start"),
+            Field::numeric("spindle_delay_s", Numeric::Number(tr!("routing.setup.spindle_delay"), &mut f.spindle_delay_s, 0.0..=600.0, 0.5, " s"))
+                .target("dialog:routing_machine:spindle_delay_s"),
+        ]);
+    }
+    rows.extend([
         Field::numeric("safe_z", Numeric::BoundedLength(tr!("routing.setup.safe_z"), &mut f.safe_z, "mm", decimals, 0.001..=1e6, 0.5))
             .target("dialog:routing_machine:safe_z"),
         Field::text("plunge_gap", tr!("routing_machine.plunge_gap"), &mut f.plunge_gap, "").target("dialog:routing_machine:plunge_gap"),
@@ -334,9 +346,12 @@ pub fn rows(app: &crate::SolveApp, host: &mut impl ToolBody, s: &mut MachineForm
             .target("dialog:routing_machine:home_z"),
         Field::toggle("return_home", tr!("routing.setup.return_home"), &mut f.return_home).target("dialog:routing_machine:return_home"),
         Field::section("limits", tr!("routing_machine.limits"), true, limits),
-        Field::section("laser_settings", tr!("routing.setup.laser"), true, laser),
-        Field::choice("library", tr!("routing_machine.library"), &mut f.library, &lib_options).target("dialog:routing_machine:library"),
     ]);
+    if laser {
+        rows.push(Field::section("laser_settings", tr!("routing.setup.laser"), true, laser_rows));
+    }
+    rows.push(Field::choice("library", tr!("routing_machine.library"), &mut f.library, &lib_options).target("dialog:routing_machine:library"));
+    host.show(rows);
 }
 
 #[cfg(test)]
