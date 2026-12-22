@@ -2687,6 +2687,11 @@ pub struct ToolpathInlayParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub margin: Option<f64>,
+    /// The plug's background runs out to the edges of the job's material in place of the margin
+    /// (default false): the plug is cut on its own sheet, so not with `part` both, and the
+    /// material needs a size of its own.
+    #[serde(default)]
+    pub plug_to_edge: Option<bool>,
     /// Which part it cuts; a plug needs a `clear_tool` for its background.
     #[serde(default)]
     pub part: Option<RoutingInlayPart>,

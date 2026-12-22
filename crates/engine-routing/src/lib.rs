@@ -285,7 +285,8 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params(
             "a V-carve inlay toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); `profiles` sources, a \
              V-bit; kind fields: pocket_depth? (mm > start_depth), pocket_start_depth? (mm >= 0: the pocket starts this far down), start_depth? (mm >= 0: the plug's), male_depth? (mm > 0), margin? (mm >= \
-             0), part? (both|female|male; a plug needs clear_tool), and the V-carve's clear_tool?, stepover?, stepdown?, \
+             0), plug_to_edge? (bool: the plug's background out to the material's edges, in place of the margin; not with part \
+             both, and the material needs a size), part? (both|female|male; a plug needs clear_tool), and the V-carve's clear_tool?, stepover?, stepdown?, \
              floor_ridge?, sharpen_corners?, ramp_angle_deg?, ramp_distance?, more_clear_tools?, clear_style?, clear_angle_deg?, clear_direction?, order?, step?",
         ),
     CommandSpec::new(toolpaths::ROUGHING_3D, "3D Roughing", solidcraft_engine::checked!("routing.toolpath.roughing_3d", toolpaths::run_roughing_3d))

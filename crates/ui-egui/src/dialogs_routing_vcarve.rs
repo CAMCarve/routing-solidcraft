@@ -71,6 +71,7 @@ const INLAY_SECTIONS: &[Section] = &[
         row("pocket_start_depth", "routing.vcarve.pocket_start_depth", Input::Length(0.0, 500.0)),
         row("start_depth", "routing.vcarve.start_depth", Input::Length(0.0, 500.0)),
         row("male_depth", "routing.vcarve.male_depth", Input::Length(0.0, 500.0)),
+        Row { shown: Shown::WhenIs("part", "male"), ..row("plug_to_edge", "routing.vcarve.plug_to_edge", Input::Toggle) },
         row("margin", "routing.vcarve.margin", Input::Length(0.0, 500.0)),
         SHARPEN_ROW,
         ORDER_ROW,

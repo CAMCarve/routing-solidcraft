@@ -57,6 +57,15 @@ pub enum Geometry<'a> {
     },
     /// Circles as (centre, radius): what drilling and thread milling cut.
     Circles(&'a [(Vec2, f64)]),
+    /// Closed regions and the job's material, its lower-left and upper-right corners (`None`:
+    /// the material has no size of its own, it fits the part): what an inlay cuts, its plug's
+    /// background run out to the material's edges when asked (#75).
+    OnSheet {
+        /// The closed shapes.
+        regions: &'a [Region],
+        /// The material's rectangle.
+        sheet: Option<(Vec2, Vec2)>,
+    },
     /// Chained sketch lines, and the closed regions among them: fluting follows the open lines,
     /// quick engrave follows every line and fills the regions when asked.
     Lines {
@@ -153,7 +162,7 @@ impl Geometry<'_> {
     fn regions(&self, what: &str) -> Result<&[Region], RoutingError> {
         match self {
             Geometry::Regions(r) => Ok(r),
-            Geometry::Outlines { regions, .. } => Ok(regions),
+            Geometry::Outlines { regions, .. } | Geometry::OnSheet { regions, .. } => Ok(regions),
             _ => err(format!("{what} cuts closed sketch profiles")),
         }
     }
@@ -375,7 +384,14 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
         Kind::Inlay { inlay: ip, params, v_tool, clear_tool, part } => {
             // The inlay's own parameter check, before any shape (no shapes: nothing is carved).
             distances(&[("pocket_start_depth", ip.pocket_start_depth)])?;
-            inlay(&[], &spec_inlay(ip), &spec_vcarve(params, v_tool, clear_tool.as_ref(), &[])).map_err(|e| RoutingError(e.to_string()))?;
+            inlay(&[], &spec_inlay(ip, None), &spec_vcarve(params, v_tool, clear_tool.as_ref(), &[])).map_err(|e| RoutingError(e.to_string()))?;
+            // A plug cut beside its pocket shares its sheet: run out to the edges, it would clear
+            // the pocket away (#75).
+            if ip.plug_to_edge && *part == InlayPart::Both {
+                return err(
+                    "the plug's background can run to the sheet's edges only when the plug is cut on its own sheet: set the part to the plug (male), or turn off running it to the edges",
+                );
+            }
             // The plug's background must be cleared flat around it: an uncut background keeps the
             // plug from seating in the pocket (upstream's rule and wording).
             if *part != InlayPart::Female && clear_tool.is_none() {
@@ -922,8 +938,17 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
         }
         Kind::Inlay { inlay: ip, params, v_tool, clear_tool, part } => {
             let regions = geometry.regions(kind.label())?;
-            let (female, male) =
-                inlay(regions, &spec_inlay(ip), &spec_vcarve(params, v_tool, clear_tool.as_ref(), &[])).map_err(|e| RoutingError(e.to_string()))?;
+            let sheet = match (ip.plug_to_edge, geometry) {
+                (false, _) => None,
+                (true, Geometry::OnSheet { sheet: Some(sheet), .. }) => Some(*sheet),
+                (true, _) => {
+                    return err(
+                        "the plug's background runs to the sheet's edges, but the job's material has no size of its own (it fits the part): set its size and position in Job Setup",
+                    );
+                }
+            };
+            let (female, male) = inlay(regions, &spec_inlay(ip, sheet), &spec_vcarve(params, v_tool, clear_tool.as_ref(), &[]))
+                .map_err(|e| RoutingError(e.to_string()))?;
             let pocket = || {
                 let ops = vcarve_ops(&female, params, ip.pocket_depth, v_tool, clear_tool.as_ref(), &format!("{name} - pocket"))?;
                 from_depth(ops, ip.pocket_start_depth)
@@ -1365,8 +1390,8 @@ fn spec_vcarve(p: &VCarveParams, v_tool: &Tool, clear_tool: Option<&Tool>, start
 }
 
 /// The inlay parameters as the operation's spec.
-fn spec_inlay(p: &InlayParams) -> InlaySpec {
-    InlaySpec { pocket_depth: p.pocket_depth, start_depth: p.start_depth, male_depth: p.male_depth, margin: p.margin }
+fn spec_inlay(p: &InlayParams, sheet: Option<(Vec2, Vec2)>) -> InlaySpec {
+    InlaySpec { pocket_depth: p.pocket_depth, start_depth: p.start_depth, male_depth: p.male_depth, margin: p.margin, sheet }
 }
 
 /// A single-operation kind's result as its one [`Op`], named after the toolpath, once it is within

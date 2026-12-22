@@ -4439,6 +4439,35 @@ fn vcarving_follows_the_centre_line_as_deep_as_the_shape_is_wide() {
     assert!((-1.0 - 1e-9..-1.0 + 1e-6).contains(&z0), "the V-bit stops at the cap: {z0}");
 }
 
+/// CAMCarve/routing#75: a plug cut on its own sheet clears its background out to the material's
+/// edges; beside its pocket, or on a material that fits the part, it is refused.
+#[test]
+fn an_inlay_plug_clears_out_to_the_sheet_edge_when_asked() {
+    let (mut s, _, rect, _) = shapes_session();
+    run(&mut s, "routing.tool.add", json!({"name": "Flat3", "kind": "end_mill", "diameter": 3.0, "pass_depth": 10.0}));
+    let plug = |extra: Value| {
+        let mut p = json!({"tool": "V90", "sources": all_profiles(rect), "pocket_depth": 2.0, "start_depth": 1.0, "male_depth": 2.0,
+            "margin": 5.0, "clear_tool": "Flat3", "part": "male", "plug_to_edge": true});
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        p
+    };
+    // The material fits the part: no edge to run to.
+    run(&mut s, "routing.job_setup", json!({"fit_to_part": true}));
+    let made = run(&mut s, "routing.toolpath.inlay", plug(json!({"name": "Fitted"})));
+    let why = s.execute("routing.toolpath.paths", &json!({"toolpath": made["toolpath"]["id"]})).unwrap_err().to_string();
+    assert!(why.contains("Job Setup"), "{why}");
+    // A 60 × 40 sheet from (-20, -15): the rectangle [0, 20] × [0, 10] lies on it, and the
+    // plug's clearing reaches toward its edges, far past the 5 mm margin, never past them.
+    run(&mut s, "routing.job_setup", json!({"fit_to_part": false, "width": 60.0, "height": 40.0, "x": -20.0, "y": -15.0}));
+    let ops = computed_ops(&mut s, "routing.toolpath.inlay", plug(json!({"name": "Edge"})));
+    let (x0, x1, y0, y1, _, _) = extents(&ops[0]);
+    assert!(x0 >= -20.0 - 1e-6 && x1 <= 40.0 + 1e-6 && y0 >= -15.0 - 1e-6 && y1 <= 25.0 + 1e-6, "on the sheet: {x0}..{x1}, {y0}..{y1}");
+    assert!(x0 < -10.0 && x1 > 30.0 && y0 < -10.0 && y1 > 20.0, "out past the margin toward the edges: {x0}..{x1}, {y0}..{y1}");
+    // Beside its pocket the plug shares the sheet: refused.
+    let why = s.execute("routing.toolpath.inlay", &plug(json!({"part": "both", "name": "Beside"}))).unwrap_err().to_string();
+    assert!(why.contains("own sheet"), "{why}");
+}
+
 #[test]
 fn an_inlay_cuts_the_pocket_and_the_mirrored_plug_beside_it() {
     let (mut s, _, rect, _) = shapes_session();

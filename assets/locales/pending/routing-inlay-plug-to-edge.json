@@ -1,0 +1,20 @@
+{
+  "en": {
+    "routing.vcarve.plug_to_edge": "Clear the plug to the sheet edge"
+  },
+  "ar": {
+    "routing.vcarve.plug_to_edge": "تفريغ القطعة المُطعَّمة حتى حافة اللوح"
+  },
+  "he": {
+    "routing.vcarve.plug_to_edge": "פינוי השיבוץ עד קצה הלוח"
+  },
+  "ja": {
+    "routing.vcarve.plug_to_edge": "象嵌の周囲を板の端まで削る"
+  },
+  "vi": {
+    "routing.vcarve.plug_to_edge": "Phay nền miếng khảm đến mép tấm"
+  },
+  "zh": {
+    "routing.vcarve.plug_to_edge": "将镶件背景清到板边"
+  }
+}

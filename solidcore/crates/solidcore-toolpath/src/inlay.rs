@@ -49,6 +49,9 @@ pub struct InlaySpec {
     pub male_depth: f64,
     /// Background around the male plug, mm.
     pub margin: f64,
+    /// The sheet the plug is cut from, its lower-left and upper-right corners: with one, the
+    /// plug's background runs out to its edges in place of the margin (CAMCarve/routing#75).
+    pub sheet: Option<(Vec2, Vec2)>,
 }
 
 impl Default for InlaySpec {
@@ -59,6 +62,7 @@ impl Default for InlaySpec {
             start_depth: 2.5,
             male_depth: 5.0,
             margin: 5.0,
+            sheet: None,
         }
     }
 }
@@ -73,6 +77,9 @@ pub enum InlayError {
     DepthsInvalid,
     /// A V-carve of one of the parts refused; the message is the V-carve's own.
     VCarve(VCarveError),
+    /// The sheet the plug's background runs out to is empty or not finite, or does not hold the
+    /// shapes (CAMCarve/routing#75).
+    PlugOffSheet,
 }
 
 impl std::fmt::Display for InlayError {
@@ -82,6 +89,9 @@ impl std::fmt::Display for InlayError {
                 "inlay: need pocket depth > start depth ≥ 0, a positive male depth and a margin ≥ 0",
             ),
             InlayError::VCarve(e) => write!(f, "{e}"),
+            InlayError::PlugOffSheet => f.write_str(
+                "inlay: the plug's background runs to the sheet's edges, but the shapes are not on the sheet: set the job's material to hold them",
+            ),
         }
     }
 }
@@ -120,6 +130,46 @@ pub fn inlay_male_regions(regions: &[Region], margin: f64) -> Vec<Region> {
         return Vec::new();
     }
     let (x0, y0, x1, y1) = bbox(regions);
+    male_regions_in(
+        regions,
+        (
+            Vec2::new(x0 - margin, y0 - margin),
+            Vec2::new(x1 + margin, y1 + margin),
+        ),
+    )
+}
+
+/// The male plug's background run out to `sheet`'s edges in place of a margin (#75): the sheet
+/// less the mirrored shapes. The mirror is about the shapes' own centre line, so the mirrored
+/// shapes take the same box as the shapes, and that box must lie on the sheet.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+pub fn inlay_male_regions_to(
+    regions: &[Region],
+    sheet: (Vec2, Vec2),
+) -> Result<Vec<Region>, InlayError> {
+    if regions.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (lo, hi) = sheet;
+    let (x0, y0, x1, y1) = bbox(regions);
+    if !(lo.x.is_finite()
+        && lo.y.is_finite()
+        && hi.x.is_finite()
+        && hi.y.is_finite()
+        && lo.x <= x0
+        && lo.y <= y0
+        && x1 <= hi.x
+        && y1 <= hi.y)
+    {
+        return Err(InlayError::PlugOffSheet);
+    }
+    Ok(male_regions_in(regions, sheet))
+}
+
+/// The plug's background inside the box `(lo, hi)`: the box less the mirrored shapes, and the
+/// shapes' mirrored holes.
+fn male_regions_in(regions: &[Region], (lo, hi): (Vec2, Vec2)) -> Vec<Region> {
+    let (x0, _, x1, _) = bbox(regions);
     let cx = (x0 + x1) / 2.0;
     let mirror = |l: &[Vec2]| -> Vec<Vec2> {
         l.iter()
@@ -128,10 +178,10 @@ pub fn inlay_male_regions(regions: &[Region], margin: f64) -> Vec<Region> {
             .collect()
     };
     let rect = vec![
-        Vec2::new(x0 - margin, y0 - margin),
-        Vec2::new(x1 + margin, y0 - margin),
-        Vec2::new(x1 + margin, y1 + margin),
-        Vec2::new(x0 - margin, y1 + margin),
+        Vec2::new(lo.x, lo.y),
+        Vec2::new(hi.x, lo.y),
+        Vec2::new(hi.x, hi.y),
+        Vec2::new(lo.x, hi.y),
     ];
     let mut out = vec![Region {
         outer: Ring::new(rect),
@@ -197,7 +247,10 @@ pub fn inlay(
         max_depth: ip.male_depth,
         ..base.clone()
     };
-    let male_regions = inlay_male_regions(regions, ip.margin);
+    let male_regions = match ip.sheet {
+        Some(sheet) => inlay_male_regions_to(regions, sheet)?,
+        None => inlay_male_regions(regions, ip.margin),
+    };
     let mut male = vcarve_regions(&male_regions, &mp).map_err(InlayError::VCarve)?;
     // The male's V-carve starts this far below the surface: the plug seats when its face is
     // start_depth into the pocket.
@@ -214,7 +267,9 @@ pub fn inlay(
 
 #[cfg(test)]
 mod tests {
-    use super::{inlay, inlay_male_regions, inlay_plug_shift, InlaySpec};
+    use super::{
+        inlay, inlay_male_regions, inlay_male_regions_to, inlay_plug_shift, InlayError, InlaySpec,
+    };
     use crate::ob::ob_regions;
     use crate::vcarve::{VCarveSpec, VCarveStats};
 
@@ -227,6 +282,7 @@ mod tests {
             start_depth: 1.5,
             male_depth: 3.0,
             margin: 4.0,
+            sheet: None,
         };
         let base = VCarveSpec {
             bit_angle_deg: 60.0,
@@ -350,5 +406,83 @@ mod tests {
         assert_eq!(male.stats, VCarveStats::default());
         assert_eq!(inlay_plug_shift(&[], 5.0), 0.0);
         assert!(inlay_male_regions(&[], 5.0).is_empty());
+    }
+
+    /// CAMCarve/routing#75: with a sheet, the plug's background is the sheet less the mirrored
+    /// shapes, out to its edges; shapes off the sheet, or a sheet not finite, are refused.
+    #[test]
+    fn a_plugs_background_runs_to_the_sheets_edges() {
+        use cad_values::Vec2;
+        let regions = ob_regions();
+        let around = |rs: &[crate::region::Region]| {
+            rs.iter()
+                .flat_map(|r| r.outer.iter())
+                .fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |b, q| {
+                    (b.0.min(q.x), b.1.min(q.y), b.2.max(q.x), b.3.max(q.y))
+                })
+        };
+        let (x0, y0, x1, y1) = around(&regions);
+        let sheet = (
+            Vec2::new(x0 - 30.0, y0 - 20.0),
+            Vec2::new(x1 + 40.0, y1 + 25.0),
+        );
+        let to = inlay_male_regions_to(&regions, sheet).unwrap();
+        let by_margin = inlay_male_regions(&regions, 4.0);
+        // The same mirrored shapes cut out of it, the background now the whole sheet.
+        assert_eq!(to.len(), by_margin.len());
+        assert_eq!(
+            around(&to[..1]),
+            (sheet.0.x, sheet.0.y, sheet.1.x, sheet.1.y)
+        );
+        assert_eq!(to[0].holes, by_margin[0].holes);
+        assert_eq!(to[1..], by_margin[1..]);
+        // Through the inlay: the plug's cuts reach out past the margin's rectangle toward the
+        // sheet's edges, never past them.
+        let ip = InlaySpec {
+            pocket_depth: 3.0,
+            start_depth: 1.5,
+            male_depth: 3.0,
+            sheet: Some(sheet),
+            ..InlaySpec::default()
+        };
+        let base = VCarveSpec {
+            bit_angle_deg: 60.0,
+            flat_tool_diameter: 6.0,
+            ..VCarveSpec::default()
+        };
+        let (_, male) = inlay(&regions, &ip, &base).unwrap();
+        let pts: Vec<_> = male.passes.iter().chain(&male.clearing).flatten().collect();
+        let lowest_x = pts.iter().map(|q| q.x).fold(f64::MAX, f64::min);
+        assert!(
+            lowest_x < x0 - 20.0,
+            "out toward the sheet's left edge: {lowest_x}"
+        );
+        for q in &pts {
+            assert!(
+                q.x >= sheet.0.x - 1e-9
+                    && q.x <= sheet.1.x + 1e-9
+                    && q.y >= sheet.0.y - 1e-9
+                    && q.y <= sheet.1.y + 1e-9,
+                "{q:?} off the sheet"
+            );
+        }
+        // Off the sheet, or a sheet that is not finite: refused.
+        for bad in [
+            (Vec2::new(x0 + 1.0, y0 - 1.0), Vec2::new(x1 + 1.0, y1 + 1.0)),
+            (Vec2::new(f64::NAN, y0 - 1.0), Vec2::new(x1 + 1.0, y1 + 1.0)),
+        ] {
+            assert_eq!(
+                inlay(
+                    &regions,
+                    &InlaySpec {
+                        sheet: Some(bad),
+                        ..ip.clone()
+                    },
+                    &base
+                )
+                .err(),
+                Some(InlayError::PlugOffSheet)
+            );
+        }
     }
 }

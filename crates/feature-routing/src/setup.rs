@@ -215,6 +215,11 @@ impl JobSetup {
             (self.width, self.height, self.x, self.y) == (new.width, new.height, new.x, new.y)
         })
     }
+    /// The material's lower-left and upper-right corners in the design, when it has a size of its
+    /// own (not [`JobSetup::fitted`]).
+    pub fn sheet(&self) -> Option<(Vec2, Vec2)> {
+        (!self.fitted()).then(|| (Vec2::new(self.x, self.y), Vec2::new(self.x + self.width, self.y + self.height)))
+    }
     /// X0 Y0 in design coordinates.
     pub fn origin(&self) -> Vec2 {
         let (fx, fy) = match self.datum {

@@ -211,7 +211,7 @@ const THREAD_MILL_KEYS: &[&str] = &[
 const CHAMFER_KEYS: &[&str] = &["width", "size_by", "depth", "overcut", "line_at", "angle_deg", "side", "direction", "step", "start_depth", "order"];
 /// The V-carve's own keys; an inlay's are these without the start depth, which is its plug's.
 const VCARVE_KEYS: &[&str] = &["max_depth", "start_depth", "start_at", "start_points"];
-const INLAY_KEYS: &[&str] = &["pocket_depth", "pocket_start_depth", "start_depth", "male_depth", "margin", "part"];
+const INLAY_KEYS: &[&str] = &["pocket_depth", "pocket_start_depth", "start_depth", "male_depth", "margin", "plug_to_edge", "part"];
 /// The keys a V-carve and an inlay share: the carve's and its clearing's.
 const CARVE_KEYS: &[&str] = &[
     "clear_tool",
@@ -685,6 +685,7 @@ fn vcarve_fields(kind: &mut Kind, p: &Value, cmd: &str, clear: ClearingGiven) ->
             set_num(p, "start_depth", cmd, &mut inlay.start_depth)?;
             set_num(p, "male_depth", cmd, &mut inlay.male_depth)?;
             set_num(p, "margin", cmd, &mut inlay.margin)?;
+            set_bool(p, "plug_to_edge", cmd, &mut inlay.plug_to_edge)?;
             if let Some(v) = opt_enum::<RoutingInlayPart>(p, "part", cmd)? {
                 *part = inlay_part(v);
             }
@@ -1299,7 +1300,13 @@ pub(crate) fn computed_in(model: &ModelState, canvases: &[Canvas], setup: &Setup
             if let Some(t) = turn {
                 regions = regions.iter().map(|r| t.region(r)).collect();
             }
-            compute(&tp.kind, &tp.name, &Geometry::Regions(&regions)).map_err(|e| bad(cmd, e.0))
+            // An inlay is given the material too: its plug's background may run out to its
+            // edges (#75). Side 2's turn is across the material, which it leaves where it is.
+            let geometry = match tp.kind {
+                Kind::Inlay { .. } => Geometry::OnSheet { regions: &regions, sheet: setup.job.as_ref().and_then(|j| j.sheet()) },
+                _ => Geometry::Regions(&regions),
+            };
+            compute(&tp.kind, &tp.name, &geometry).map_err(|e| bad(cmd, e.0))
         }
         Needs::Outlines => {
             let (mut regions, mut lines) = outlines_of(model, tp, cmd)?;

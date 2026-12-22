@@ -690,11 +690,14 @@ pub struct InlayParams {
     /// How far below the material's top the pocket starts, mm; `pocket_depth` is measured from
     /// there. The plug's carve has its own `start_depth`, which is something else.
     pub pocket_start_depth: f64,
+    /// The plug's background runs out to the edges of the job's material, in place of the
+    /// margin (#75): the plug is then cut on its own sheet.
+    pub plug_to_edge: bool,
 }
 
 impl Default for InlayParams {
     fn default() -> Self {
-        InlayParams { pocket_depth: 5.0, start_depth: 2.5, male_depth: 5.0, margin: 5.0, pocket_start_depth: 0.0 }
+        InlayParams { pocket_depth: 5.0, start_depth: 2.5, male_depth: 5.0, margin: 5.0, pocket_start_depth: 0.0, plug_to_edge: false }
     }
 }
 
