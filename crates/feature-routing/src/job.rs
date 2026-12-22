@@ -307,6 +307,27 @@ impl Kind {
         };
         starts.iter().chain(tabs)
     }
+    /// The kind without the places picked on a design's curves (CAMCarve/routing#82's templates):
+    /// its start points and tab points cleared, and a start at picked places back at the default.
+    /// What is left is the kind's own settings, which another design can take.
+    pub fn drop_places(&mut self) {
+        match self {
+            Kind::Profile(p) => {
+                p.start_points.clear();
+                p.tab_points.clear();
+                if p.start_at == StartAt::Picked {
+                    p.start_at = StartAt::default();
+                }
+            }
+            Kind::Vcarve { params, .. } => {
+                params.start_points.clear();
+                if params.start_at == StartAt::Picked {
+                    params.start_at = StartAt::default();
+                }
+            }
+            _ => {}
+        }
+    }
     /// Where a 3D toolpath's tool may go.
     pub fn boundary(&self) -> Option<Boundary> {
         match self {

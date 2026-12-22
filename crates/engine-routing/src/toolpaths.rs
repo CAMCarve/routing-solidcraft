@@ -18,7 +18,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use cad_values::{Region2, Vec3};
 use solidcore_toolpath::{
@@ -1219,6 +1219,210 @@ pub(crate) fn find_toolpath<'a>(all: &'a [ToolpathDef], key: &Value, cmd: &str) 
             bad(cmd, format!("no toolpath `{shown_key}`; its toolpaths: {shown}{tail}"))
         }
     })
+}
+
+/// `routing.toolpath.select`: shapes picked by a filter, not one by one (CAMCarve/routing#82).
+pub(crate) const SELECT: &str = "routing.toolpath.select";
+/// `routing.template.save`: toolpaths as a template another design can load (#82).
+pub(crate) const TEMPLATE_SAVE: &str = "routing.template.save";
+/// `routing.template.load`: a template's toolpaths made in this design (#82).
+pub(crate) const TEMPLATE_LOAD: &str = "routing.template.load";
+const SELECT_KEYS: &[&str] = &["sketches", "shapes", "min_size", "max_size"];
+const TEMPLATE_SAVE_KEYS: &[&str] = &["toolpaths"];
+const TEMPLATE_LOAD_KEYS: &[&str] = &["template", "sources"];
+/// What a template says it is, and the one version there is.
+const TEMPLATE_FORMAT: &str = "solidcraft-routing-template";
+const TEMPLATE_VERSION: u64 = 1;
+
+/// `routing.toolpath.select`: the shapes of the sketches named (every sketch flat on the material
+/// otherwise; a sketch is what a layer is elsewhere), closed, open or both, whose box seen from
+/// above has its longer side in the size range, as the sources a toolpath takes: each sketch's
+/// closed shapes as one `profiles` source picking them, its open curves (each on its own, those
+/// bounding no closed shape) as one `curves` source. Read-only.
+pub(crate) fn run_select(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, SELECT, SELECT_KEYS)?;
+    let (closed, open) = match opt_str(p, "shapes", SELECT)?.as_deref() {
+        None | Some("any") => (true, true),
+        Some("closed") => (true, false),
+        Some("open") => (false, true),
+        Some(other) => return Err(bad(SELECT, format!("`shapes` is closed, open or any, not `{other}`"))),
+    };
+    let min = opt_num(p, "min_size", SELECT)?.unwrap_or(0.0);
+    let max = opt_num(p, "max_size", SELECT)?.unwrap_or(0.0);
+    if !(min >= 0.0 && max >= 0.0 && min.is_finite() && max.is_finite()) {
+        return Err(bad(SELECT, "`min_size` and `max_size` are mm, 0 or more (0: no limit)"));
+    }
+    let fits = |size: f64| size >= min - 1e-9 && (max <= 0.0 || size <= max + 1e-9);
+    let model = s.model.state();
+    let wanted: Option<Vec<u64>> = match p.get("sketches") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(serde_json::from_value(v.clone()).map_err(|_| bad(SELECT, "`sketches` is a list of sketch feature ids"))?),
+    };
+    let sketches: Vec<&solidcraft_doc::SolvedSketch> = match &wanted {
+        None => model.sketches.iter().map(|ss| &**ss).filter(|ss| OnTop::of(&ss.plane).is_some()).collect(),
+        Some(ids) => {
+            ids.iter().map(|id| model.sketch(*id).ok_or_else(|| bad(SELECT, format!("no sketch feature {id}")))).collect::<Result<Vec<_>>>()?
+        }
+    };
+    // The longer side of a run of points' box, seen from above.
+    let size_of = |top: &OnTop, segs: &[cad_values::Seg2]| {
+        let pts: Vec<cad_values::Vec2> = polyline(segs, SOURCE_STEP).into_iter().map(|q| top.point(q)).collect();
+        let (lo, hi) =
+            pts.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), q| ([lo[0].min(q.x), lo[1].min(q.y)], [hi[0].max(q.x), hi[1].max(q.y)]));
+        (hi[0] - lo[0]).max(hi[1] - lo[1])
+    };
+    let mut sources = Vec::new();
+    let mut shapes = 0usize;
+    for ss in sketches {
+        let Some(top) = OnTop::of(&ss.plane) else {
+            return Err(bad(SELECT, format!("sketch '{}' is not parallel to the material's top: a router cuts from above", ss.name)));
+        };
+        if closed {
+            let loops: Vec<Vec<String>> =
+                ss.profiles.iter().filter(|pr| fits(size_of(&top, &pr.region.outer.segs))).map(|pr| pr.outer_curves.clone()).collect();
+            if !loops.is_empty() {
+                shapes += loops.len();
+                sources.push(json!({"type": "profiles", "sketch": ss.feature, "loops": loops}));
+            }
+        }
+        if open {
+            let bounding: BTreeSet<&str> =
+                ss.profiles.iter().flat_map(|pr| pr.outer_curves.iter().chain(pr.hole_curves.iter().flatten())).map(String::as_str).collect();
+            let curves: Vec<String> = ss
+                .sketch
+                .curves
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| !c.construction && !bounding.contains(c.id.as_str()))
+                .filter(|(ci, _)| fits(size_of(&top, &ss.sketch.segs(*ci))))
+                .map(|(_, c)| c.id.clone())
+                .collect();
+            if !curves.is_empty() {
+                shapes += curves.len();
+                sources.push(json!({"type": "curves", "sketch": ss.feature, "curves": curves}));
+            }
+        }
+    }
+    Ok(json!({"sources": sources, "shapes": shapes}))
+}
+
+/// `routing.template.save`: the toolpaths named (every toolpath otherwise), in the job's order, as
+/// a template: each one's name, side and settings with its tools, and nothing of this design's
+/// own: no sources, and no places picked on its curves. Read-only.
+pub(crate) fn run_template_save(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, TEMPLATE_SAVE, TEMPLATE_SAVE_KEYS)?;
+    let Some(routing) = s.doc.routing.as_ref() else {
+        return Err(bad(TEMPLATE_SAVE, "the design has no routing job yet: no toolpaths to save"));
+    };
+    let all = &routing.job.toolpaths;
+    let picked: Vec<&ToolpathDef> = match p.get("toolpaths") {
+        None | Some(Value::Null) => all.iter().collect(),
+        Some(Value::Array(keys)) => keys.iter().map(|k| find_toolpath(all, k, TEMPLATE_SAVE)).collect::<Result<Vec<_>>>()?,
+        Some(_) => return Err(bad(TEMPLATE_SAVE, "`toolpaths` is a list of toolpath ids or names")),
+    };
+    if picked.is_empty() {
+        return Err(bad(TEMPLATE_SAVE, "the job has no toolpaths to save"));
+    }
+    let mut toolpaths = Vec::new();
+    for tp in picked {
+        let mut kind = tp.kind.clone();
+        kind.drop_places();
+        let kind = serde_json::to_value(&kind).map_err(|e| bad(TEMPLATE_SAVE, format!("{}: {e}", tp.name)))?;
+        let side = if tp.side == JobSide::Two { 2 } else { 1 };
+        toolpaths.push(json!({"name": tp.name, "material_side": side, "kind": kind}));
+    }
+    Ok(json!({"template": {"format": TEMPLATE_FORMAT, "version": TEMPLATE_VERSION, "toolpaths": toolpaths}}))
+}
+
+/// `routing.template.load`: every toolpath of a template made in this design on the `sources`
+/// given, in one undo step, or none. Each tool is this design's tool the template's came from
+/// (its library entry, else its name), with the job's cutting data; a template naming a tool the
+/// design lacks is refused with the tools to add. A name the job has already is made fresh.
+pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
+    let cmd = TEMPLATE_LOAD;
+    reject_unknown_fields(p, cmd, TEMPLATE_LOAD_KEYS)?;
+    let template = p.get("template").ok_or_else(|| bad(cmd, "`template` is required: what routing.template.save gave"))?;
+    if template.get("format").and_then(Value::as_str) != Some(TEMPLATE_FORMAT) {
+        return Err(bad(cmd, "`template` is not a toolpath template: routing.template.save makes one"));
+    }
+    if template.get("version").and_then(Value::as_u64) != Some(TEMPLATE_VERSION) {
+        return Err(bad(cmd, format!("this template is a version this release does not read (it reads version {TEMPLATE_VERSION})")));
+    }
+    let entries = template.get("toolpaths").and_then(Value::as_array).filter(|t| !t.is_empty());
+    let entries = entries.ok_or_else(|| bad(cmd, "the template has no toolpaths"))?;
+    let sources: Vec<SourceRef> = match p.get("sources") {
+        Some(v) => serde_json::from_value::<Vec<RoutingSourceRef>>(v.clone())
+            .map_err(|e| bad(cmd, format!("`sources`: {e}")))?
+            .iter()
+            .map(|r| source_model(r).map_err(|why| bad(cmd, format!("`sources`: {why}"))))
+            .collect::<Result<Vec<_>>>()?,
+        None => return Err(bad(cmd, "`sources` is required: what the template's toolpaths cut")),
+    };
+    if sources.is_empty() {
+        return Err(bad(cmd, "`sources` must name at least one source"));
+    }
+    check_found(s, &sources, cmd)?;
+    let tools = snapshot(s);
+    let pair = JobPair::of(s);
+    let mut job = s.doc.routing.as_ref().map(|r| r.job.clone()).unwrap_or_default();
+    if job.toolpaths.len().saturating_add(entries.len()) > MAX_TOOLPATHS {
+        return Err(bad(cmd, format!("the job keeps at most {MAX_TOOLPATHS} toolpaths: this template's would be more")));
+    }
+    let mut next = s.doc.next_id;
+    let mut made = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
+    for entry in entries {
+        let name = entry.get("name").and_then(Value::as_str).unwrap_or_default().trim().to_string();
+        let mut kind: Kind = serde_json::from_value(entry.get("kind").cloned().unwrap_or(Value::Null))
+            .map_err(|e| bad(cmd, format!("the template's toolpath `{name}`: {e}")))?;
+        kind.drop_places();
+        for tool in kind.tools_mut() {
+            let key = tool.library_name.clone().unwrap_or_else(|| tool.name());
+            match tools.find(&key, pair.machine()) {
+                Some(found) => *tool = found.tool_for(&pair.cut, pair.machine()),
+                None => missing.push(key),
+            }
+        }
+        if !missing.is_empty() {
+            continue;
+        }
+        for tool in kind.tools() {
+            if !kind.accepts().contains(&tool.kind) {
+                return Err(bad(cmd, format!("the template's toolpath `{name}`: {} needs another kind of tool than {}", kind.label(), tool.name())));
+            }
+        }
+        check(&kind).map_err(|e| bad(cmd, format!("the template's toolpath `{name}`: {}", e.0)))?;
+        sources_fit(&kind, &sources, cmd)?;
+        let side = match entry.get("material_side").and_then(Value::as_u64) {
+            None | Some(1) => JobSide::One,
+            Some(2) => JobSide::Two,
+            Some(_) => return Err(bad(cmd, format!("the template's toolpath `{name}`: its side is 1 or 2"))),
+        };
+        let taken = job.toolpaths.iter().any(|t| t.name.trim().eq_ignore_ascii_case(&name));
+        let name = if name.is_empty() {
+            job.fresh_name(kind.label())
+        } else if taken {
+            job.fresh_name(&name)
+        } else {
+            checked_name(&name, &job, None, cmd)?
+        };
+        let id = ToolpathId(next);
+        next = next.checked_add(1).ok_or_else(|| bad(cmd, "the design's identifier space is exhausted"))?;
+        let def = ToolpathDef { enabled: true, side, id, name, sources: sources.clone(), inputs: None, kind };
+        job.upsert(def.clone());
+        made.push(def);
+    }
+    if !missing.is_empty() {
+        missing.sort();
+        missing.dedup();
+        return Err(bad(cmd, format!("the design has none of these tools the template uses: {}; add them first", missing.join(", "))));
+    }
+    // The write: one undo step.
+    let doc = Arc::make_mut(&mut s.doc);
+    doc.next_id = next;
+    doc.routing.get_or_insert_with(RoutingJob::default).job = job;
+    let entries = made.iter().map(|def| entry_of(s, def, cmd)).collect::<Result<Vec<_>>>()?;
+    Ok(json!({"toolpaths": entries}))
 }
 
 /// `routing.toolpath.paths`: the toolpath's operations computed now from its sources as the

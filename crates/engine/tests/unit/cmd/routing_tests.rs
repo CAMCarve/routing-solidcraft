@@ -3394,6 +3394,60 @@ fn shapes_session() -> (Session, u64, u64, u64) {
     (s, holes, rect, line)
 }
 
+/// CAMCarve/routing#82: shapes picked by a filter (closed or open, by size, from some sketches),
+/// and a template of toolpaths saved and loaded into this design and another, its tools found
+/// there or the missing ones named.
+#[test]
+fn shapes_by_filter_and_toolpath_templates() {
+    let (mut s, holes, rect, line) = shapes_session();
+    // Closed and at most 8 mm across: the Ø6 hole alone.
+    let small = run(&mut s, "routing.toolpath.select", json!({"shapes": "closed", "max_size": 8.0}));
+    assert_eq!(small["shapes"], 1, "{small}");
+    assert_eq!(small["sources"][0]["sketch"], holes);
+    // Open: the line, in its own sketch.
+    let open = run(&mut s, "routing.toolpath.select", json!({"shapes": "open"}));
+    assert_eq!(open["shapes"], 1, "{open}");
+    assert_eq!((open["sources"][0]["type"].as_str(), &open["sources"][0]["sketch"]), (Some("curves"), &json!(line)));
+    // Every shape of the box's sketch, at least 15 mm: the rectangle.
+    let boxed = run(&mut s, "routing.toolpath.select", json!({"sketches": [rect], "min_size": 15.0}));
+    assert_eq!(boxed["shapes"], 1, "{boxed}");
+    // The picked sources cut: drilling the small hole.
+    let op = computed_op(
+        &mut s,
+        "routing.toolpath.drill",
+        json!({"tool": "Drill3", "sources": small["sources"], "depth": 6.0, "peck": 2.0, "name": "Small"}),
+    );
+    assert!(!op["passes"].as_array().unwrap().is_empty());
+
+    // A template of that drilling, loaded on both holes: the same settings, a fresh name.
+    let template = run(&mut s, "routing.template.save", json!({"toolpaths": ["Small"]}))["template"].clone();
+    assert_eq!(template["toolpaths"].as_array().map(Vec::len), Some(1));
+    assert!(template["toolpaths"][0].get("sources").is_none(), "no sources in a template");
+    let loaded = run(&mut s, "routing.template.load", json!({"template": template, "sources": all_profiles(holes)}));
+    let made = &loaded["toolpaths"][0];
+    assert_eq!(made["name"], "Small 1", "{made}");
+    let saved = s.doc.routing.as_ref().unwrap().job.toolpaths.iter().find(|t| t.name == "Small 1").unwrap().kind.clone();
+    let Kind::Drill(d) = saved else { panic!("a drilling") };
+    assert_eq!((d.depth, d.peck), (6.0, 2.0));
+
+    // Another design without the drill: refused, naming it; with it, made.
+    let mut other = crate::session();
+    let sk = run(&mut other, "sketch.create", json!({"plane": "XY", "name": "Holes"}))["sketch"].as_u64().unwrap();
+    run(&mut other, "sketch.circle.center", json!({"center": [5, 5], "radius": 2}));
+    run(&mut other, "sketch.finish", json!({}));
+    let e = other.execute("routing.template.load", &json!({"template": template, "sources": all_profiles(sk)})).unwrap_err().to_string();
+    assert!(e.contains("Drill3"), "{e}");
+    assert!(other.doc.routing.as_ref().is_none_or(|r| r.job.toolpaths.is_empty()), "nothing made");
+    run(&mut other, "routing.tool.add", json!({"name": "Drill3", "kind": "drill", "diameter": 3.0}));
+    let loaded = run(&mut other, "routing.template.load", json!({"template": template, "sources": all_profiles(sk)}));
+    assert_eq!(loaded["toolpaths"][0]["name"], "Small");
+    // Not a template, or of a version this release does not read: refused.
+    assert!(other.execute("routing.template.load", &json!({"template": {"toolpaths": []}, "sources": all_profiles(sk)})).is_err());
+    let mut newer = template.clone();
+    newer["version"] = json!(2);
+    assert!(other.execute("routing.template.load", &json!({"template": newer, "sources": all_profiles(sk)})).is_err());
+}
+
 /// The one operation `cmd` with `p` computes, through `routing.toolpath.paths`.
 fn computed_op(s: &mut Session, cmd: &str, p: Value) -> Value {
     let made = run(s, cmd, p);

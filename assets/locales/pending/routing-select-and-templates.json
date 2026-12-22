@@ -1,0 +1,32 @@
+{
+  "en": {
+    "cmd.routing.toolpath.select": "Select Shapes",
+    "cmd.routing.template.save": "Save Toolpath Template",
+    "cmd.routing.template.load": "Load Toolpath Template"
+  },
+  "ar": {
+    "cmd.routing.toolpath.select": "تحديد الأشكال",
+    "cmd.routing.template.save": "حفظ قالب مسارات الأداة",
+    "cmd.routing.template.load": "تحميل قالب مسارات الأداة"
+  },
+  "he": {
+    "cmd.routing.toolpath.select": "בחירת צורות",
+    "cmd.routing.template.save": "שמירת תבנית מסלולי כלי",
+    "cmd.routing.template.load": "טעינת תבנית מסלולי כלי"
+  },
+  "ja": {
+    "cmd.routing.toolpath.select": "形状を選択",
+    "cmd.routing.template.save": "ツールパステンプレートを保存",
+    "cmd.routing.template.load": "ツールパステンプレートを読み込む"
+  },
+  "vi": {
+    "cmd.routing.toolpath.select": "Chọn hình",
+    "cmd.routing.template.save": "Lưu mẫu đường chạy dao",
+    "cmd.routing.template.load": "Tải mẫu đường chạy dao"
+  },
+  "zh": {
+    "cmd.routing.toolpath.select": "选择形状",
+    "cmd.routing.template.save": "保存刀路模板",
+    "cmd.routing.template.load": "加载刀路模板"
+  }
+}

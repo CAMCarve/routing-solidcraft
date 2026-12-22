@@ -2022,6 +2022,85 @@ pub struct RoutingPlace {
     pub y: f64,
 }
 
+/// Which shapes `routing.toolpath.select` picks.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingShapes {
+    /// Closed shapes and open curves (the default).
+    Any,
+    /// Closed shapes only.
+    Closed,
+    /// Open curves only: those bounding no closed shape.
+    Open,
+}
+
+/// Parameters for `routing.toolpath.select`: shapes picked by a filter, as a toolpath's sources.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathSelectParams {
+    /// The sketches to pick from, by feature id: a sketch is what a layer is elsewhere. Absent:
+    /// every sketch flat on the material's top.
+    #[serde(default)]
+    pub sketches: Option<Vec<u64>>,
+    /// Closed shapes, open curves, or both (the default).
+    #[serde(default)]
+    pub shapes: Option<RoutingShapes>,
+    /// Only shapes whose box, seen from above, has its longer side at least this long, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub min_size: Option<f64>,
+    /// Only shapes whose box's longer side is at most this long, mm (0: no limit).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub max_size: Option<f64>,
+}
+
+/// What `routing.toolpath.select` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SelectResult {
+    /// The shapes picked, as the sources a toolpath takes: one `profiles` source a sketch for its
+    /// closed shapes, one `curves` source for its open curves.
+    pub sources: Vec<RoutingSourceRef>,
+    /// How many shapes and curves were picked.
+    pub shapes: u64,
+}
+
+/// Parameters for `routing.template.save`: toolpaths as a template.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct TemplateSaveParams {
+    /// The toolpaths to save, by id or name. Absent: every toolpath, in the job's order.
+    #[serde(default)]
+    pub toolpaths: Option<Vec<serde_json::Value>>,
+}
+
+/// What `routing.template.save` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct TemplateSaved {
+    /// The template, to keep as a file and give to `routing.template.load`: `format`
+    /// (`solidcraft-routing-template`), `version` (1) and `toolpaths`, each its `name`,
+    /// `material_side` and `kind` (its settings and tools, as a design saves them, without the
+    /// places picked on the design's curves). No sources.
+    pub template: serde_json::Value,
+}
+
+/// Parameters for `routing.template.load`: a template's toolpaths made in this design.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct TemplateLoadParams {
+    /// What `routing.template.save` gave.
+    pub template: serde_json::Value,
+    /// What every one of the template's toolpaths cuts, as a toolpath takes them.
+    pub sources: Vec<RoutingSourceRef>,
+}
+
+/// What `routing.template.load` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct TemplateLoaded {
+    /// The toolpaths made, in the template's order.
+    pub toolpaths: Vec<ToolpathEntry>,
+}
+
 /// What `routing.toolpath.places` returns.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct PlacesResult {

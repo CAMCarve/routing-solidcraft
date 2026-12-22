@@ -90,6 +90,9 @@ const TOOLPATH_LASER_PROFILE_CONTRACT: TypedContract<ToolpathLaserProfileParams>
 const TOOLPATH_POCKET_CONTRACT: TypedContract<ToolpathPocketParams> = TypedContract::new();
 const TOOLPATH_PLACES_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathPlacesParams> = TypedContract::new();
 const TOOLPATH_PATHS_CONTRACT: TypedContract<ToolpathPathsParams> = TypedContract::new();
+const TOOLPATH_SELECT_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathSelectParams> = TypedContract::new();
+const TEMPLATE_SAVE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::TemplateSaveParams> = TypedContract::new();
+const TEMPLATE_LOAD_CONTRACT: TypedContract<solidcraft_engine::schema::routing::TemplateLoadParams> = TypedContract::new();
 const REGENERATE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::RegenerateParams> = TypedContract::new();
 const ADOPT_CONTRACT: TypedContract<solidcraft_engine::schema::routing::RegenerateAdoptParams> = TypedContract::new();
 const RENAME_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathRenameParams> = TypedContract::new();
@@ -465,6 +468,37 @@ pub static COMMANDS: &[CommandSpec] = &[
              curve's length), x, y}], to give as a toolpath's start_points or tab_points; nothing is saved",
         )
         .read_only(),
+    CommandSpec::new(toolpaths::SELECT, "Select Shapes", solidcraft_engine::checked!("routing.toolpath.select", toolpaths::run_select))
+        .icon("routing_toolpath_paths")
+        .contract(&TOOLPATH_SELECT_CONTRACT)
+        .output(output_schema_for::<solidcraft_engine::schema::routing::SelectResult>)
+        .params(
+            "sketches? (feature ids: a sketch is a layer; absent: every sketch flat on the material's top), shapes? \
+             (closed|open|any), min_size?/max_size? (mm: the longer side of each shape's box seen from above; 0: no limit) -> \
+             sources (one `profiles` source a sketch picking its closed shapes, one `curves` source picking its open curves), \
+             shapes (how many); give the sources to a toolpath; nothing is saved",
+        )
+        .read_only(),
+    CommandSpec::new(toolpaths::TEMPLATE_SAVE, "Save Toolpath Template", solidcraft_engine::checked!("routing.template.save", toolpaths::run_template_save))
+        .icon("routing_toolpath_paths")
+        .contract(&TEMPLATE_SAVE_CONTRACT)
+        .output(output_schema_for::<solidcraft_engine::schema::routing::TemplateSaved>)
+        .params(
+            "toolpaths? (ids or names; absent: every toolpath) -> template: the toolpaths' names, sides, settings and tools, \
+             without sources or places picked on the design's curves, to keep as a file and load into another design; nothing \
+             is saved",
+        )
+        .read_only(),
+    CommandSpec::new(toolpaths::TEMPLATE_LOAD, "Load Toolpath Template", solidcraft_engine::checked!("routing.template.load", toolpaths::run_template_load))
+        .icon("routing_toolpath_paths")
+        .contract(&TEMPLATE_LOAD_CONTRACT)
+        .output(output_schema_for::<solidcraft_engine::schema::routing::TemplateLoaded>)
+        .params(
+            "template (as routing.template.save gave it), sources (what every one of its toolpaths cuts) -> toolpaths: every \
+             toolpath made, in one undo step, or none; each tool is the design's tool the template's came from (its library \
+             entry, else its name) with the job's cutting data, and a template naming a tool the design lacks is refused with \
+             the tools to add; a name the job has already is made fresh",
+        ),
     CommandSpec::new(toolpaths::PATHS, "Toolpath Paths", solidcraft_engine::checked!("routing.toolpath.paths", toolpaths::run_paths))
         .icon("routing_toolpath_paths")
         .contract(&TOOLPATH_PATHS_CONTRACT)
