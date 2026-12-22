@@ -53,7 +53,12 @@ pub const VERSION: u32 = 1;
 #[serde(default)]
 pub struct Cutting {
     pub material: String,
+    /// The machine's name: a label for people and for Carvepath and tooldb, which read it.
     pub machine: String,
+    /// The machine's hidden id (#93): when the row and the job both have one, the row is that
+    /// machine's whatever either is named; a row without one (older files) goes by the name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine_id: Option<String>,
     /// Deepest cut per pass, mm.
     pub pass_depth: f64,
     /// Stepover, a fraction of the diameter.
@@ -85,6 +90,7 @@ impl Default for Cutting {
         Cutting {
             material: String::new(),
             machine: String::new(),
+            machine_id: None,
             pass_depth: 1.5,
             stepover: 0.4,
             rpm: 18000.0,
@@ -98,10 +104,50 @@ impl Default for Cutting {
 }
 
 /// A tool number on one machine.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Number {
+    /// The machine's name, a label, as [`Cutting::machine`].
     pub machine: String,
+    /// The machine's hidden id, as [`Cutting::machine_id`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_id: Option<String>,
     pub number: u32,
+}
+
+/// The machine cutting data and tool numbers are looked up for (#93): its hidden id when known,
+/// and its name. A row and a key that both carry an id match by id alone, so renaming a machine
+/// changes nothing they find; otherwise the names match, in any case (older files, and a job
+/// with no machine from the library).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MachineKey<'a> {
+    pub id: Option<&'a str>,
+    pub name: &'a str,
+}
+
+impl<'a> MachineKey<'a> {
+    /// Whether a row with the machine id `id` and the name `name` is this machine's.
+    pub fn matches(&self, id: Option<&str>, name: &str) -> bool {
+        match (self.id.filter(|i| !i.is_empty()), id.filter(|i| !i.is_empty())) {
+            (Some(a), Some(b)) => a == b,
+            _ => same_name(self.name, name),
+        }
+    }
+    /// The id to write on a new row: the key's, when it has one.
+    pub fn id_owned(&self) -> Option<String> {
+        self.id.filter(|i| !i.is_empty()).map(str::to_string)
+    }
+}
+
+impl<'a> From<&'a str> for MachineKey<'a> {
+    fn from(name: &'a str) -> Self {
+        MachineKey { id: None, name }
+    }
+}
+
+impl<'a> From<&'a String> for MachineKey<'a> {
+    fn from(name: &'a String) -> Self {
+        MachineKey { id: None, name }
+    }
 }
 
 /// What a cutter is: its type and exact shape.
@@ -210,6 +256,32 @@ pub struct LibTool {
 }
 
 impl LibTool {
+    /// The tool's cutting data and tool numbers for the machine `id` (by id, or by the name `old`
+    /// where a row has no id) labelled `new` and given the id, so they stay that machine's under
+    /// any later name (#93). Whether any changed.
+    pub fn rename_machine(&mut self, id: &str, old: &str, new: &str) -> bool {
+        let key = MachineKey { id: Some(id), name: old };
+        let mut moved = false;
+        for c in self.cutting.iter_mut().filter(|c| key.matches(c.machine_id.as_deref(), &c.machine)) {
+            moved |= c.machine != new || c.machine_id.as_deref() != Some(id);
+            c.machine = new.to_string();
+            c.machine_id = Some(id.to_string());
+        }
+        for n in self.numbers.iter_mut().filter(|n| key.matches(n.machine_id.as_deref(), &n.machine)) {
+            moved |= n.machine != new || n.machine_id.as_deref() != Some(id);
+            n.machine = new.to_string();
+            n.machine_id = Some(id.to_string());
+        }
+        moved
+    }
+
+    /// Whether the tool has cutting data or a tool number that goes by the machine name `name`
+    /// alone (no machine id), in any case: rows a rename of that machine would cut off.
+    pub fn names_machine(&self, name: &str) -> bool {
+        self.cutting.iter().any(|c| c.machine_id.is_none() && same_name(&c.machine, name))
+            || self.numbers.iter().any(|n| n.machine_id.is_none() && same_name(&n.machine, name))
+    }
+
     /// The units its sizes and feeds are shown in: its own, else inches when its name says so.
     pub fn units(&self) -> crate::setup::JobUnits {
         self.units.unwrap_or_else(|| {
@@ -223,9 +295,10 @@ impl LibTool {
     /// names no material. With none of them the fit is [`CuttingFit::Missing`] and the data is only
     /// a starting point, another material's: never to be cut with. A job that names no material
     /// takes the tool's first entry.
-    pub fn cutting_for(&self, material: &CutMaterial, machine: &str) -> (Cutting, CuttingFit) {
+    pub fn cutting_for<'m>(&self, material: &CutMaterial, machine: impl Into<MachineKey<'m>>) -> (Cutting, CuttingFit) {
+        let machine = machine.into();
         let pick = |fits: &dyn Fn(&Cutting) -> bool| {
-            let on = |c: &&Cutting| c.machine.eq_ignore_ascii_case(machine);
+            let on = |c: &&Cutting| machine.matches(c.machine_id.as_deref(), &c.machine);
             self.cutting.iter().filter(|c| fits(c)).find(on).or_else(|| self.cutting.iter().find(|c| fits(c))).cloned()
         };
         let first = || self.cutting.first().cloned().unwrap_or_default();
@@ -248,12 +321,14 @@ impl LibTool {
             None => (first(), CuttingFit::Missing),
         }
     }
-    pub fn number_on(&self, machine: &str) -> Option<u32> {
-        self.numbers.iter().find(|n| n.machine.eq_ignore_ascii_case(machine)).map(|n| n.number)
+    pub fn number_on<'m>(&self, machine: impl Into<MachineKey<'m>>) -> Option<u32> {
+        let machine = machine.into();
+        self.numbers.iter().find(|n| machine.matches(n.machine_id.as_deref(), &n.machine)).map(|n| n.number)
     }
     /// The engine's tool: this geometry with the cutting data for a material and machine. It
     /// records the material the data is for, so data that is not the job's own says whose it is.
-    pub fn tool_for(&self, material: &CutMaterial, machine: &str) -> Tool {
+    pub fn tool_for<'m>(&self, material: &CutMaterial, machine: impl Into<MachineKey<'m>>) -> Tool {
+        let machine = machine.into();
         let g = &self.geometry;
         let (c, fit) = self.cutting_for(material, machine);
         let made_for = if fit == CuttingFit::Own { material.name().to_string() } else { c.material.clone() };
@@ -274,6 +349,8 @@ impl LibTool {
             number: self.number_on(machine),
             library_name: Some(self.name.clone()),
             material: Some(made_for),
+            machine: Some(machine.name.to_string()).filter(|n| !n.trim().is_empty()),
+            machine_id: machine.id_owned(),
             power_pct: c.power_pct,
             passes: c.passes,
             air_assist: c.air_assist,
@@ -308,7 +385,7 @@ impl Default for Library {
 /// two callers cannot drift (the P2.2 review's nit 1): a tool by id, then by name (any case),
 /// then by its number on `machine` — an earlier rule wins over a later one. The rules run in
 /// order, so the tools are materialised once; a library holds dozens of tools, not thousands.
-fn find_tool<'a>(tools: impl Iterator<Item = &'a LibTool>, key: &str, machine: &str) -> Option<&'a LibTool> {
+fn find_tool<'a>(tools: impl Iterator<Item = &'a LibTool>, key: &str, machine: MachineKey<'_>) -> Option<&'a LibTool> {
     let key = key.trim();
     let tools: Vec<&LibTool> = tools.collect();
     let by = |f: &dyn Fn(&LibTool) -> bool| tools.iter().copied().find(|t| f(t));
@@ -318,12 +395,33 @@ fn find_tool<'a>(tools: impl Iterator<Item = &'a LibTool>, key: &str, machine: &
 }
 
 impl Library {
+    /// Every tool's data for the machine `id` labelled `new` and given the id
+    /// ([`LibTool::rename_machine`]), and the library's machine list renamed (#93). Whether
+    /// anything changed.
+    pub fn rename_machine(&mut self, id: &str, old: &str, new: &str) -> bool {
+        let mut moved = false;
+        for t in self.groups.iter_mut().flat_map(|g| g.tools.iter_mut()) {
+            moved |= t.rename_machine(id, old, new);
+        }
+        let folded = old.trim().to_lowercase();
+        for m in self.machines.iter_mut().filter(|m| m.trim().to_lowercase() == folded) {
+            *m = new.to_string();
+            moved = true;
+        }
+        moved
+    }
+
+    /// Whether any tool has data or a number that goes by the machine name `name` alone.
+    pub fn names_machine(&self, name: &str) -> bool {
+        self.tools().any(|(_, t)| t.names_machine(name))
+    }
+
     pub fn tools(&self) -> impl Iterator<Item = (&Group, &LibTool)> {
         self.groups.iter().flat_map(|g| g.tools.iter().map(move |t| (g, t)))
     }
     /// A tool by id, by name (any case), or by its number on `machine`.
-    pub fn find(&self, key: &str, machine: &str) -> Option<&LibTool> {
-        find_tool(self.tools().map(|(_, t)| t), key, machine)
+    pub fn find<'m>(&self, key: &str, machine: impl Into<MachineKey<'m>>) -> Option<&LibTool> {
+        find_tool(self.tools().map(|(_, t)| t), key, machine.into())
     }
     pub fn find_mut(&mut self, id: &str) -> Option<&mut LibTool> {
         self.groups.iter_mut().flat_map(|g| g.tools.iter_mut()).find(|t| t.id == id)
@@ -469,23 +567,18 @@ pub struct NumberClash {
 
 /// The first [`NumberClash`] among `tools`, or `None` when every number is one tool's.
 pub fn number_clash<'a>(tools: impl Iterator<Item = &'a LibTool>) -> Option<NumberClash> {
-    let mut held: std::collections::BTreeMap<(String, u32), (&str, &str)> = std::collections::BTreeMap::new();
+    // Each pair by `MachineKey::matches` (#93): an older row that names the machine alone and a
+    // row with its id are on one machine when the names agree, so keying by the id or the name
+    // would let the two share a number unseen. A design holds dozens of numbers, not thousands.
+    let mut held: Vec<(&Number, &str)> = Vec::new();
     for t in tools {
         for n in &t.numbers {
-            let key = (n.machine.to_lowercase(), n.number);
-            match held.get(&key) {
-                Some((first, machine)) => {
-                    return Some(NumberClash {
-                        number: n.number,
-                        machine: (*machine).to_string(),
-                        first: (*first).to_string(),
-                        second: t.name.clone(),
-                    });
-                }
-                None => {
-                    held.insert(key, (t.name.as_str(), n.machine.as_str()));
-                }
+            let key = MachineKey { id: n.machine_id.as_deref(), name: &n.machine };
+            // The machine as the first tool spells it, as the clash has always been named.
+            if let Some((h, first)) = held.iter().find(|(h, _)| h.number == n.number && key.matches(h.machine_id.as_deref(), &h.machine)) {
+                return Some(NumberClash { number: n.number, machine: h.machine.clone(), first: (*first).to_string(), second: t.name.clone() });
             }
+            held.push((n, t.name.as_str()));
         }
     }
     None
@@ -665,7 +758,7 @@ fn first_starter() -> Library {
             notes: notes.to_string(),
             cutting: cutting(rows),
             geometry: g,
-            numbers: vec![Number { machine: MACHINE.to_string(), number }],
+            numbers: vec![Number { machine: MACHINE.to_string(), number, ..Number::default() }],
             units: None,
         }
     };
@@ -810,7 +903,7 @@ fn first_starter() -> Library {
                 ..Cutting::default()
             })
             .collect(),
-        numbers: vec![Number { machine: MACHINE.to_string(), number: 90 }],
+        numbers: vec![Number { machine: MACHINE.to_string(), number: 90, ..Number::default() }],
         units: Some(crate::setup::JobUnits::Mm),
     };
     lib.groups.push(Group { name: "Lasers".into(), tools: vec![laser] });
@@ -837,8 +930,8 @@ impl ToolSnapshot {
     /// the Setup's names (the design carries no library's lists to default them from), so a
     /// toolpath made before the material changed cuts with the new material's data.
     pub fn feeds_for_job(&self, tool: &mut Tool, setup: &crate::setup::Setup) -> CuttingFit {
-        let machine = setup.machine_name.clone().unwrap_or_default();
-        feeds_from(tool, &setup.cut_material(), &machine, |k| self.find(k, &machine))
+        let machine = setup.machine_key();
+        feeds_from(tool, &setup.cut_material(), machine, |k| self.find(k, machine))
     }
     /// The toolpath as the job cuts it: each of its tools with the job material's cutting data
     /// ([`ToolSnapshot::feeds_for_job`]). Its passes depend on them, so this, and not the toolpath
@@ -852,8 +945,8 @@ impl ToolSnapshot {
     }
     /// A tool by id, by name (any case), or by its number on `machine`: the same lookup as
     /// [`Library::find`], so code that reads either finds a tool the same way.
-    pub fn find(&self, key: &str, machine: &str) -> Option<&LibTool> {
-        find_tool(self.tools.iter(), key, machine)
+    pub fn find<'m>(&self, key: &str, machine: impl Into<MachineKey<'m>>) -> Option<&LibTool> {
+        find_tool(self.tools.iter(), key, machine.into())
     }
     /// An id none of the design's tools has, made from a name as [`Library::fresh_id`] makes one.
     pub fn fresh_id(&self, name: &str) -> String {
@@ -891,14 +984,15 @@ pub fn job_context(lib: &Library, setup: &crate::setup::Setup) -> (String, Strin
 /// material's keeps its own (an edit made in the toolpath's form stays). Returns how the data fits;
 /// a tool with none for the material is left as it is and reported [`CuttingFit::Missing`].
 pub fn feeds_for_job(tool: &mut Tool, lib: &Library, setup: &crate::setup::Setup) -> CuttingFit {
-    let (material, machine) = job_context(lib, setup);
+    let (material, name) = job_context(lib, setup);
     let material = if setup.material_name.is_some() { setup.cut_material() } else { CutMaterial::named(&material) };
-    feeds_from(tool, &material, &machine, |k| lib.find(k, &machine))
+    let machine = MachineKey { id: setup.machine_key().id, name: &name };
+    feeds_from(tool, &material, machine, |k| lib.find(k, machine))
 }
 
 /// [`feeds_for_job`]'s rule with the tool looked up by `find` (a library's tools or the
 /// design's copy of them, [`ToolSnapshot::feeds_for_job`]).
-fn feeds_from<'a>(tool: &mut Tool, material: &CutMaterial, machine: &str, find: impl Fn(&str) -> Option<&'a LibTool>) -> CuttingFit {
+fn feeds_from<'a>(tool: &mut Tool, material: &CutMaterial, machine: MachineKey<'_>, find: impl Fn(&str) -> Option<&'a LibTool>) -> CuttingFit {
     let Some(made_for) = tool.material.clone() else { return CuttingFit::Own };
     if material.is_unnamed() {
         return CuttingFit::Own;
@@ -915,11 +1009,18 @@ fn feeds_from<'a>(tool: &mut Tool, material: &CutMaterial, machine: &str, find: 
         };
     };
     let (c, fit) = lt.cutting_for(material, machine);
-    let (already, now) = match &fit {
+    let (same_material, now) = match &fit {
         CuttingFit::Missing => return fit,
         CuttingFit::Own => (material.is_named(&made_for), material.name()),
         CuttingFit::Like(like) => (same_name(like, &made_for), like.as_str()),
     };
+    // Fed for this machine too (#93): a tool fed for another takes this one's data. One that says
+    // no machine (an older toolpath, or a job with none) is any machine's, as before.
+    let same_machine = match (&tool.machine, &tool.machine_id) {
+        (None, None) => true,
+        (name, id) => machine.matches(id.as_deref(), name.as_deref().unwrap_or_default()),
+    };
+    let already = same_material && same_machine;
     if !already {
         tool.feed = c.feed;
         tool.plunge_feed = c.plunge_feed;
@@ -932,6 +1033,8 @@ fn feeds_from<'a>(tool: &mut Tool, material: &CutMaterial, machine: &str, find: 
             tool.air_assist = c.air_assist;
         }
         tool.material = Some(now.to_string());
+        tool.machine = Some(machine.name.to_string()).filter(|n| !n.trim().is_empty());
+        tool.machine_id = machine.id_owned();
     }
     fit
 }
@@ -945,6 +1048,20 @@ mod tests {
 
     /// The starter set holds at least one tool of every kind, so a new user can start any toolpath
     /// from it, and both of the most common end mills.
+    /// A row by the machine's id and an older row by its name alone are on one machine: the two
+    /// sharing a number is a clash (#93).
+    #[test]
+    fn a_number_clash_is_seen_between_an_id_row_and_a_name_row() {
+        let tool = |name: &str, n: Number| LibTool { id: name.to_lowercase(), name: name.into(), numbers: vec![n], ..LibTool::default() };
+        let by_name = tool("Old", Number { machine: "Router".into(), number: 1, ..Number::default() });
+        let by_id = tool("New", Number { machine: "router".into(), number: 1, machine_id: Some("m1".into()) });
+        let c = number_clash([&by_name, &by_id].into_iter());
+        assert!(c.is_some_and(|c| c.first == "Old" && c.second == "New"));
+        // Two machines' ids keep apart, even under one name.
+        let other = tool("Other", Number { machine: "Router".into(), number: 1, machine_id: Some("m2".into()) });
+        assert!(number_clash([&by_id, &other].into_iter()).is_none());
+    }
+
     #[test]
     fn the_starter_set_has_a_tool_of_every_kind() {
         let every = [
@@ -1111,7 +1228,7 @@ mod tests {
         let tool = |name: &str, numbers: &[(&str, u32)]| LibTool {
             id: name.to_lowercase(),
             name: name.into(),
-            numbers: numbers.iter().map(|(m, n)| Number { machine: (*m).into(), number: *n }).collect(),
+            numbers: numbers.iter().map(|(m, n)| Number { machine: (*m).into(), number: *n, ..Number::default() }).collect(),
             ..LibTool::default()
         };
         let a = tool("A", &[("Router", 1), ("Laser", 2)]);

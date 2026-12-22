@@ -1196,8 +1196,8 @@ fn picked_tool(tools: &ToolSnapshot, key: &str, pair: &JobPair, cmd: &str) -> Re
     let Some(found) = tools.tools.get(at) else {
         return Err(bad(cmd, format!("the design's tools changed under the call: no tool `{key}`")));
     };
-    if let Some(n) = found.number_on(pair.machine())
-        && let Some(other) = tools.tools.iter().find(|o| o.id != found.id && o.number_on(pair.machine()) == Some(n))
+    if let Some(n) = found.number_on(pair.key())
+        && let Some(other) = tools.tools.iter().find(|o| o.id != found.id && o.number_on(pair.key()) == Some(n))
     {
         return Err(bad(
             cmd,
@@ -1209,7 +1209,7 @@ fn picked_tool(tools: &ToolSnapshot, key: &str, pair: &JobPair, cmd: &str) -> Re
             ),
         ));
     }
-    Ok(found.tool_for(&pair.cut, pair.machine()))
+    Ok(found.tool_for(&pair.cut, pair.key()))
 }
 
 /// The tool kind as a person reads it (review P4.3's nit 1: the P2.2 carry asks for "end mill"

@@ -15,6 +15,9 @@ pub use solidcraft_engine_routing::libraries as routing_libraries;
 /// `routing.list` run on a machine library folder given (`None`: the system's): the engine's
 /// tests read a design's machine link without touching the user's library (#90).
 pub use solidcraft_engine_routing::list_in as routing_list;
+/// `routing.machine_setup` on a machine library folder and a tool library folder given: the
+/// engine's tests pick a machine whose tool database opens, without the user's folders (#93).
+pub use solidcraft_engine_routing::machine_setup_at as routing_machine_setup_at;
 /// `routing.machine_setup` run on a machine library folder given (`None`: the system's): the
 /// engine's tests pick, reset and update a machine without touching the user's library (#90).
 pub use solidcraft_engine_routing::machine_setup_in as routing_machine_setup;

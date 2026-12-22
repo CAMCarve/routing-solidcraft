@@ -13,7 +13,7 @@
 
 use serde_json::{Map, Value, json};
 use solidcraft_engine::feature_routing::{
-    CutMaterial, Cutting, CuttingFit, Geometry, JobUnits, LibTool, MAX_STEPOVER, MIN_STEPOVER, ToolKind, ToolSnapshot,
+    CutMaterial, Cutting, CuttingFit, Geometry, JobUnits, LibTool, MAX_STEPOVER, MIN_STEPOVER, MachineKey, ToolKind, ToolSnapshot,
 };
 
 use crate::SolveApp;
@@ -112,6 +112,8 @@ pub struct EditTool {
     /// The job's material: [`rows`] offers "no material" only when it names none.
     pub job_material: String,
     pub machine: String,
+    /// The job machine's hidden id, when it was picked from the machine library (#93).
+    pub machine_id: Option<String>,
     /// The tool as the form opened on it, for the data of another material; `None` in create mode.
     pub tool: Option<LibTool>,
     /// What the fields held when the material shown was loaded.
@@ -134,7 +136,12 @@ impl EditTool {
     /// The form on a design tool: its geometry, its notes, and the cutting data for the job's
     /// material and machine (the tool's own entry for them, fed through its fallbacks). A tool with
     /// no number on the job's machine opens on the next free one.
-    fn from_tool(tool: &LibTool, tools: &ToolSnapshot, material: &CutMaterial, machine: &str, decimals: u8) -> Self {
+    /// The job's machine as cutting data and numbers are looked up for it.
+    fn machine_key(&self) -> MachineKey<'_> {
+        MachineKey { id: self.machine_id.as_deref(), name: &self.machine }
+    }
+
+    fn from_tool(tool: &LibTool, tools: &ToolSnapshot, material: &CutMaterial, machine: MachineKey<'_>, decimals: u8) -> Self {
         let units = tool.units();
         let n = Numbers::of(&Cutting::default(), units);
         // The length fields hold millimetres and show the tool's own units (`BoundedLength`
@@ -166,7 +173,8 @@ impl EditTool {
             air_assist: n.air_assist,
             material: String::new(),
             job_material: material.name().to_string(),
-            machine: machine.to_string(),
+            machine: machine.name.to_string(),
+            machine_id: machine.id_owned(),
             tool: Some(tool.clone()),
             loaded: None,
             others: Vec::new(),
@@ -201,7 +209,7 @@ impl EditTool {
             self.cutting_label = cutting_heading(&self.material, &self.machine);
             return;
         };
-        let (cutting, fit) = tool.cutting_for(material, &self.machine);
+        let (cutting, fit) = tool.cutting_for(material, self.machine_key());
         let held = Numbers::of(&cutting, self.units);
         self.cutting_label = match &fit {
             CuttingFit::Own => cutting_heading(material.name(), &self.machine),
@@ -261,7 +269,7 @@ impl EditTool {
 }
 
 /// The lowest number on `machine` no design tool holds, past the highest; 1 when none is free.
-fn next_free_number(tools: &ToolSnapshot, machine: &str) -> u32 {
+fn next_free_number(tools: &ToolSnapshot, machine: MachineKey<'_>) -> u32 {
     let taken: Vec<u32> = tools.tools.iter().filter_map(|t| t.number_on(machine)).collect();
     let after = taken.iter().max().copied().unwrap_or(0).saturating_add(1);
     if after <= MAX_NUMBER { after } else { (1..=MAX_NUMBER).find(|n| !taken.contains(n)).unwrap_or(1) }
@@ -307,8 +315,7 @@ pub fn open_edit(app: &mut SolveApp, id: &str) -> bool {
     let Some(tool) = routing.tools.tools.iter().find(|t| t.id == id) else {
         return false;
     };
-    let machine = routing.setup.machine_name.clone().unwrap_or_default();
-    let form = EditTool::from_tool(tool, &routing.tools, &routing.setup.cut_material(), &machine, app.preferences.length_decimals);
+    let form = EditTool::from_tool(tool, &routing.tools, &routing.setup.cut_material(), routing.setup.machine_key(), app.preferences.length_decimals);
     app.dialog = Some(crate::dialogs::Dialog::new(Kind::RoutingToolEdit(form), Vec::new()));
     true
 }
@@ -339,7 +346,7 @@ pub fn open_create(app: &mut SolveApp) -> bool {
         flute_length: geometry.flute_length,
         corner_radius: geometry.corner_radius,
         tip_radius: geometry.tip_radius,
-        number: next_free_number(&routing.tools, &machine),
+        number: next_free_number(&routing.tools, routing.setup.machine_key()),
         notes: String::new(),
         units,
         decimals: app.preferences.length_decimals,
@@ -354,6 +361,7 @@ pub fn open_create(app: &mut SolveApp) -> bool {
         material: material.clone(),
         job_material: material.clone(),
         machine: machine.clone(),
+        machine_id: routing.setup.machine_key().id_owned(),
         tool: None,
         loaded: None,
         others: Vec::new(),
@@ -860,6 +868,7 @@ mod tests {
             material: String::new(),
             job_material: String::new(),
             machine: String::new(),
+            machine_id: None,
             tool: None,
             loaded: None,
             others: Vec::new(),

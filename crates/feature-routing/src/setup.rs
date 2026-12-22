@@ -590,6 +590,15 @@ pub struct Setup {
 }
 
 impl Setup {
+    /// The job's machine as its cutting data and tool numbers are looked up (#93): the hidden id
+    /// of the machine picked from the library (its copy's), and the name the job holds.
+    pub fn machine_key(&self) -> crate::MachineKey<'_> {
+        crate::MachineKey {
+            id: self.machine_entry.as_ref().map(|m| m.id.as_str()).filter(|i| !i.is_empty()),
+            name: self.machine_name.as_deref().unwrap_or_default(),
+        }
+    }
+
     /// The job's material as cutting data is looked up for it: its names, and those of the one it
     /// cuts like. The database's entry counts only while it is the named material's.
     pub fn cut_material(&self) -> crate::CutMaterial {

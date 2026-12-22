@@ -7,7 +7,8 @@
 //! `routing.machine.restore_starters`; one that can't be read, or that is newer than this build
 //! reads, is reported and never written over.
 //!
-//! The commands change the user's library, not the design: they keep no undo step. A machine is
+//! The commands change the user's library, and an edit's rename the names the design shows (#93):
+//! they keep no undo step. A machine is
 //! found by its id or its name in any case. Each command is also given the folder (`*_in`), so a
 //! test runs it on a temporary one.
 
@@ -246,10 +247,22 @@ pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// `routing.machine.add` to the library in `dir`.
 pub fn add_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, ADD, FIELD_KEYS)?;
+    let keys: Vec<&str> = std::iter::once("id").chain(FIELD_KEYS.iter().copied()).collect();
+    reject_unknown_fields(p, ADD, &keys)?;
     let mut db = read(dir, ADD)?;
-    let name = opt_str(p, "name", ADD)?.filter(|n| !n.trim().is_empty()).ok_or_else(|| bad(ADD, "`name` is required: the new machine's name"))?;
-    let mut m = Machine { id: db.fresh_id(&name), ..Machine::default() };
+    // The name is required; `apply_fields` writes it.
+    opt_str(p, "name", ADD)?.filter(|n| !n.trim().is_empty()).ok_or_else(|| bad(ADD, "`name` is required: the new machine's name"))?;
+    let id = match opt_str(p, "id", ADD)?.map(|i| i.trim().to_string()).filter(|i| !i.is_empty()) {
+        Some(id) if id.chars().count() > 64 || id.chars().any(char::is_control) => {
+            return Err(bad(ADD, "`id` must be a machine's id: at most 64 characters, none of them control characters"));
+        }
+        Some(id) => match db.machines.iter().find(|m| m.id == id) {
+            Some(other) => return Err(bad(ADD, format!("the machine library already has {} under that id", other.name))),
+            None => id,
+        },
+        None => new_id(&db, ADD)?,
+    };
+    let mut m = Machine { id, ..Machine::default() };
     apply_fields(&mut m, p, ADD)?;
     let id = m.id.clone();
     db.machines.push(m);
@@ -263,19 +276,76 @@ pub(crate) fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// `routing.machine.edit` in the library in `dir`.
-pub fn edit_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
+pub fn edit_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
+    edit_at(s, p, dir, crate::libraries::folder().as_deref())
+}
+
+/// `routing.machine.edit` in the library in `dir`, with the tool library folder `tools` (#93).
+/// Designs and tool data link to a machine by its hidden id, so a rename needs no relinking; it
+/// only refreshes the name shown, and gives the id to older rows that went by the name alone, in
+/// the design's tools and the machine's own tool library. The folder's other libraries are left
+/// alone; those still holding rows by the old name alone are named in a warning. The command keeps
+/// no undo step (the library file can't be undone): an undo of an earlier step takes the design
+/// back whole, its machine's name and the rows with it, which still agree.
+pub fn edit_at(s: &mut Session, p: &Value, dir: &Path, tools: Option<&Path>) -> Result<Value> {
     let keys: Vec<&str> = std::iter::once("machine").chain(FIELD_KEYS.iter().copied()).collect();
     reject_unknown_fields(p, EDIT, &keys)?;
     let held = read(dir, EDIT)?;
     let at = index_of(&held, p, EDIT)?;
     let mut db = held.clone();
     let Some(m) = db.machines.get_mut(at) else { return Err(missing(EDIT)) };
+    let old = m.name.clone();
     apply_fields(m, p, EDIT)?;
-    let id = m.id.clone();
+    let (id, new, library) = (m.id.clone(), m.name.clone(), m.library.clone());
+    let renamed = !folded_eq(&old, &new);
+    // The tool libraries first: a library that can't be written leaves the machine's name too.
+    let others = match (renamed, tools) {
+        (true, Some(folder)) => crate::libraries::rename_machine(folder, library.as_deref(), &id, &old, &new, EDIT)?,
+        _ => Vec::new(),
+    };
     if db != held {
         write(dir, &db, EDIT)?;
     }
-    result(&db, Some(id), EDIT)
+    if renamed {
+        rename_in_design(s, &id, &old, &new);
+    }
+    let warnings = if others.is_empty() {
+        Vec::new()
+    } else {
+        vec![format!(
+            "{old} is now {new} in this design and in its own tool library; the tool libraries {} still hold data under {old}, and were not changed: open each and give its tools {new}'s data, or keep them for {old}",
+            others.join(", ")
+        )]
+    };
+    value_of(&MachineResult { machine: Some(id), machines: states(&db), warnings }, EDIT)
+}
+
+/// The design's tools' rows for the machine `id` (or, without an id, named `old`) labelled `new`
+/// and given the id, and the job's machine name shown when the job is on it: one write, only when
+/// something changes.
+fn rename_in_design(s: &mut Session, id: &str, old: &str, new: &str) {
+    let Some(routing) = s.doc.routing.as_ref() else { return };
+    // By the design's copy's id when it has one: a copy of another machine of the same name (from
+    // another computer) is not this one. A job with no copy goes by the name.
+    let job_on_it = match routing.setup.machine_entry.as_ref() {
+        Some(m) => m.id == id,
+        None => routing.setup.machine_name.as_deref().is_some_and(|n| folded_eq(n, old)),
+    };
+    let tools_on_it = routing.tools.tools.iter().any(|t| t.clone().rename_machine(id, old, new));
+    if !job_on_it && !tools_on_it {
+        return;
+    }
+    let doc = std::sync::Arc::make_mut(&mut s.doc);
+    let Some(routing) = doc.routing.as_mut() else { return };
+    for t in &mut routing.tools.tools {
+        t.rename_machine(id, old, new);
+    }
+    if job_on_it {
+        routing.setup.machine_name = Some(new.to_string());
+        if let Some(copy) = routing.setup.machine_entry.as_mut() {
+            copy.name = new.to_string();
+        }
+    }
 }
 
 pub(crate) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
@@ -298,11 +368,24 @@ pub fn copy_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
             if taken(&base) { (2..).map(|k| format!("{base} {k}")).find(|n| !taken(n)).unwrap_or(base) } else { base }
         }
     };
-    let copy = Machine { id: db.fresh_id(&name), name, ..from.clone() };
+    let copy = Machine { id: new_id(&db, COPY)?, name, ..from.clone() };
     let id = copy.id.clone();
     db.machines.insert(at + 1, copy);
     write(dir, &db, COPY)?;
     result(&db, Some(id), COPY)
+}
+
+/// A new machine's hidden id (#93): a GUID, never shown, which designs and tool data link to, so
+/// a machine is renamed freely. (The starter machines keep the fixed ids they ship with.) Drawn
+/// again in the unlikely case that the library holds it already.
+fn new_id(db: &Machines, cmd: &str) -> Result<String> {
+    for _ in 0..4 {
+        let id = solidcraft_doc::ids::new_object_id().map_err(|e| EngineError::Internal(cmd.to_string(), e.to_string()))?.encode();
+        if !db.machines.iter().any(|m| m.id == id) {
+            return Ok(id);
+        }
+    }
+    Err(EngineError::Internal(cmd.to_string(), "no machine id free".into()))
 }
 
 /// Whether two machine names are the same, in any case (the library's rule).
@@ -351,7 +434,7 @@ fn missing(cmd: &str) -> EngineError {
 }
 
 fn result(db: &Machines, machine: Option<String>, cmd: &str) -> Result<Value> {
-    value_of(&MachineResult { machine, machines: states(db) }, cmd)
+    value_of(&MachineResult { machine, machines: states(db), warnings: Vec::new() }, cmd)
 }
 
 fn states(db: &Machines) -> Vec<MachineState> {
