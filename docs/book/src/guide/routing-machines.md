@@ -61,7 +61,8 @@ designs that use it keep their copy.
   nothing changes.
 - **Cutting data and tool numbers.** A tool keeps its speeds, feeds and number for each machine.
   Change the job's machine and the toolpaths are marked out of date, then cut with the new
-  machine's data. A tool with no data for the new machine stops the export: nothing is made up.
+  machine's data. A tool with no data of the new machine's own uses its data for the job's material
+  from another machine; one with none for the material at all stops the export.
 
 ## The export checks
 
