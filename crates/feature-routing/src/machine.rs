@@ -127,9 +127,8 @@ impl Default for Machine {
 impl Machine {
     /// The G-code half as the design's Machine Setup, for the design's own checks and for a job
     /// that picks the machine. The toolpath-list summary and the model position stay with the
-    /// job, so they are not the machine's to copy. A machine that follows the job's units reads
-    /// `mm` here: the checks never read the units, and a job gives its own when it copies the
-    /// machine.
+    /// job, so they are not the machine's to copy. A machine that pins no units reads `mm` here:
+    /// the checks never read the units, and a pick gives the job's own units (#90).
     pub fn machine_setup(&self) -> MachineSetup {
         MachineSetup {
             safe_z: self.safe_z,
@@ -147,6 +146,12 @@ impl Machine {
             spindle_start: self.spindle_start,
             dialect: self.dialect,
         }
+    }
+
+    /// Whether `name` — a machine name as a job holds it — is this machine: its id, or its name
+    /// in any case. A machine the list no longer has is still named by its own name (#90).
+    pub fn is_named(&self, name: &str) -> bool {
+        self.id == name.trim() || folded(&self.name) == folded(name)
     }
 }
 

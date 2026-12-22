@@ -91,14 +91,17 @@ fn job_setup_write_touches_only_the_fields_given() {
 /// A plugin's form may only read, so `routing.list` gives what the two setup commands do.
 #[test]
 fn list_gives_the_jobs_material_and_machine() {
+    let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
     let list = run(&mut s, "routing.list", json!({}));
     for key in ["material_name", "material", "machine_name"] {
         assert_eq!(list.get(key), Some(&Value::Null), "{key}");
     }
     run(&mut s, "routing.job_setup", json!({"material_name": "MDF"}));
-    run(&mut s, "routing.machine_setup", json!({"machine_name": "Router 1"}));
-    let list = run(&mut s, "routing.list", json!({}));
+    // The machine half goes through #90's seams: a design's machine link reads the machine library,
+    // and the tests must never touch the user's folder.
+    setup_in(&mut s, json!({"machine_name": "Router 1"}), dir.path());
+    let list = list_at(&mut s, dir.path());
     let job = run(&mut s, "routing.job_setup", json!({}));
     assert_eq!((&list["material_name"], &list["material"]), (&job["material_name"], &job["material"]));
     assert_eq!(list["material"]["name"], "MDF", "the database's entry, not only the name");
@@ -141,12 +144,15 @@ fn machine_setup_write_creates_the_section_with_defaults_in_the_job_units() {
     assert_eq!(m["plunge_gap"], Value::Null, "setups from before it existed: null until given");
     assert_eq!(m["spindle_start"], Value::Null);
 
-    // machine_name, the same rules as the Job Setup's material_name.
-    run(&mut s, "routing.machine_setup", json!({"machine_name": "Router 1"}));
-    let r = run(&mut s, "routing.machine_setup", json!({"safe_z": 12.0}));
+    // machine_name, the same rules as the Job Setup's material_name. The name half goes through
+    // #90's seam: naming a machine reads the machine library, and the tests must never touch the
+    // user's folder.
+    let dir = tempfile::tempdir().unwrap();
+    setup_in(&mut s, json!({"machine_name": "Router 1"}), dir.path());
+    let r = setup_in(&mut s, json!({"safe_z": 12.0}), dir.path());
     assert_eq!(r["machine_name"], "Router 1", "the name not given must survive");
     assert_eq!(r["machine"]["safe_z"], 12.0);
-    let r = run(&mut s, "routing.machine_setup", json!({"machine_name": ""}));
+    let r = setup_in(&mut s, json!({"machine_name": ""}), dir.path());
     assert_eq!(r["machine_name"], Value::Null);
 }
 
@@ -203,8 +209,10 @@ fn a_name_alone_writes_the_name_and_invents_no_setup() {
     assert!(setup.job.is_none(), "the design holds no Job Setup after a name-only write");
     assert_eq!(setup.material_name.as_deref(), Some("MDF"));
 
-    // The same rule for the machine name.
-    let r = run(&mut s, "routing.machine_setup", json!({"machine_name": "Router 1"}));
+    // The same rule for the machine name — through #90's seam, since naming a machine reads the
+    // machine library and the tests must never touch the user's folder.
+    let dir = tempfile::tempdir().unwrap();
+    let r = setup_in(&mut s, json!({"machine_name": "Router 1"}), dir.path());
     assert_eq!(r["machine"], Value::Null, "a name alone invents no Machine Setup");
     assert_eq!(r["machine_name"], "Router 1");
     let setup = s.doc.routing.as_ref().unwrap().setup.clone();
@@ -497,9 +505,11 @@ fn a_new_tool_takes_defaults_a_free_name_and_the_next_number() {
 
 #[test]
 fn cutting_data_is_the_job_materials_on_the_job_machine() {
+    let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
     run(&mut s, "routing.job_setup", json!({"material_name": "MDF"}));
-    run(&mut s, "routing.machine_setup", json!({"machine_name": "Router"}));
+    // Through #90's seam: naming the job's machine reads the machine library.
+    setup_in(&mut s, json!({"machine_name": "Router"}), dir.path());
     let r = run(&mut s, "routing.tool.add", json!({"name": "Bit", "feed": 1500.0, "pass_depth": 3.0, "plunge_feed": 300.0, "rpm": 18000.0}));
     let t = &r["tools"][0];
     assert_eq!(
@@ -973,9 +983,12 @@ fn a_tool_added_without_data_has_none_for_the_jobs_material() {
 /// names; its first data is given whole, as the job's is.
 #[test]
 fn a_tools_data_is_written_for_the_material_the_call_names() {
+    let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
     run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "material_name": "MDF"}));
-    run(&mut s, "routing.machine_setup", json!({"machine_name": "Shop"}));
+    // Through #90's seam: naming the job's machine reads the machine library, and a "Shop" on the
+    // machine that runs the tests must not link to a "Shop" in the user's own list.
+    setup_in(&mut s, json!({"machine_name": "Shop"}), dir.path());
     run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 6.0, "feed": 1500.0, "pass_depth": 1.5, "plunge_feed": 300.0, "rpm": 18000.0}));
     let whole = json!({"tool": "Bit", "material": "Aluminum", "feed": 400.0, "plunge_feed": 100.0, "rpm": 18000.0, "pass_depth": 0.5});
     let r = run(&mut s, "routing.tool.edit", whole);
@@ -1482,6 +1495,11 @@ fn setup_in(s: &mut Session, p: Value, dir: &std::path::Path) -> Value {
     solidcraft_engine_app::routing_machine_setup(s, &p, Some(dir)).unwrap()
 }
 
+/// `routing.list` on the machine library in `dir` (#90's seam for the job's machine link).
+fn list_at(s: &mut Session, dir: &std::path::Path) -> Value {
+    solidcraft_engine_app::routing_list(s, &json!({}), Some(dir)).unwrap()
+}
+
 /// The design's copy of its machine, read from the session.
 fn machine_entry(s: &Session) -> Option<solidcraft_feature_routing::Machine> {
     s.doc.routing.as_ref().and_then(|r| r.setup.machine_entry.clone())
@@ -1682,13 +1700,140 @@ fn clearing_the_name_unlinks_the_machines_copy_and_routing_list_reports_the_link
     assert_eq!(r["machine_name"], Value::Null);
     assert!(machine_entry(&s).is_none(), "the copy goes with the name");
     assert!(r["machine_link"].is_null(), "no name, no link to report");
-    // routing.list gives the job's machine and its link (#35's pattern). The list reads the
-    // system's own library, so the link is asserted by its name alone.
+    // routing.list gives the job's machine and its link (#35's pattern), through #90's seam: the
+    // link reads the machine library in `dir`, where the pick left the starter machine.
     setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
-    let list = run(&mut s, "routing.list", json!({}));
+    let list = list_at(&mut s, dir.path());
     assert_eq!(list["machine_name"], "Generic GRBL router");
     assert_eq!(list["machine_link"]["name"], "Generic GRBL router");
-    assert!(list["machine_link"]["in_list"].is_boolean());
+    assert_eq!(list["machine_link"]["id"], "generic-grbl-router");
+    assert_eq!(list["machine_link"]["in_list"], true);
+    assert_eq!(list["machine_link"]["changed"], false);
+    assert_eq!(list["machine_link"]["overrides"], json!([]));
+}
+
+/// #90's finding 2: the job's settings and its copy belong to the machine picked, and the name is
+/// what its cutting data and tool numbers are looked up by — a pick never goes apart from a
+/// different name.
+#[test]
+fn a_pick_with_a_different_name_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    let before = s.doc.to_json();
+    let err = match solidcraft_engine_app::routing_machine_setup(&mut s, &json!({"machine": "generic-grbl-router", "machine_name": "Shop"}), Some(dir.path())) {
+        Err(e) => e.to_string(),
+        Ok(r) => panic!("a pick with a different name should be refused: {r}"),
+    };
+    assert!(err.contains("Shop") && err.contains("Generic GRBL router"), "{err}");
+    assert_eq!(s.doc.to_json(), before, "a refusal changes nothing");
+    // A name that is the machine picked — its own, in any case — is the pick's own: it goes through.
+    let r = setup_in(&mut s, json!({"machine": "generic-grbl-router", "machine_name": "Generic GRBL Router"}), dir.path());
+    assert_eq!(r["machine_name"], "Generic GRBL Router");
+    assert_eq!(machine_entry(&s).unwrap().id, "generic-grbl-router");
+    // An empty name clears the link the pick just made: a different name too, and refused.
+    let before = s.doc.to_json();
+    let err = match solidcraft_engine_app::routing_machine_setup(&mut s, &json!({"machine": "generic-grbl-router", "machine_name": ""}), Some(dir.path())) {
+        Err(e) => e.to_string(),
+        Ok(r) => panic!("a pick with an empty name should be refused: {r}"),
+    };
+    assert!(err.contains("Generic GRBL router"), "{err}");
+    assert_eq!(s.doc.to_json(), before, "a refusal changes nothing");
+}
+
+/// #90's finding 2: a new name on a linked job drops the copy, as clearing does — the job's
+/// settings stay, as its own — and links by name where the list has that machine.
+#[test]
+fn a_new_name_on_a_linked_job_drops_the_copy_and_links_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    let picked = setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    let settings = picked["machine"].clone();
+    let r = setup_in(&mut s, json!({"machine_name": "xTool D1 Pro"}), dir.path());
+    assert_eq!(r["machine_name"], "xTool D1 Pro");
+    assert_eq!(machine_entry(&s).unwrap().id, "xtool-d1-pro", "the list has it: the link pins it");
+    assert_eq!(r["machine_link"]["in_list"], true);
+    assert_eq!(r["machine"], settings, "the job's settings stay, as its own");
+    // A name the list doesn't have: kept and reported not in the list, with no copy to pin.
+    let r = setup_in(&mut s, json!({"machine_name": "ShopBot"}), dir.path());
+    assert_eq!(r["machine_name"], "ShopBot");
+    assert!(machine_entry(&s).is_none());
+    assert_eq!(r["machine_link"]["in_list"], false);
+    // A spelling of the machine the job is on keeps the copy: the same machine under another name.
+    setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    let r = setup_in(&mut s, json!({"machine_name": "GENERIC GRBL ROUTER"}), dir.path());
+    assert_eq!(r["machine_name"], "GENERIC GRBL ROUTER");
+    assert_eq!(machine_entry(&s).unwrap().id, "generic-grbl-router", "the copy stays: the same machine");
+    assert_eq!(r["machine_link"]["in_list"], true);
+}
+
+/// #90's finding 3: the G-code units follow the job's until the machine says otherwise. A machine
+/// that pins no units takes the job's at the pick; a Job Setup unit change after the pick reads as
+/// an override until `reset` or `update` puts the job's units back; the machine itself reads
+/// unchanged throughout.
+#[test]
+fn a_machine_that_pins_no_units_follows_the_jobs_units() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    // A job in inch G-code picks a machine that pins no units: the pick takes the job's.
+    run(&mut s, "routing.job_setup", json!({"units": "in"}));
+    let r = setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    assert_eq!(r["machine"]["units"], "inch");
+    assert_eq!(r["machine_link"]["overrides"], json!([]));
+    // A Job Setup unit change after the pick: the job's units differ from the machine's value —
+    // the job's — so they read as an override.
+    run(&mut s, "routing.job_setup", json!({"units": "mm"}));
+    let r = setup_in(&mut s, json!({}), dir.path());
+    assert_eq!(r["machine_link"]["overrides"], json!(["units"]), "the job's units have moved since the pick");
+    assert_eq!(r["machine_link"]["changed"], false, "the machine has not changed");
+    // `update` puts the job's units back, as it does every setting the job does not override.
+    let r = setup_in(&mut s, json!({"update": true}), dir.path());
+    assert_eq!(r["machine"]["units"], "mm");
+    assert_eq!(setup_in(&mut s, json!({}), dir.path())["machine_link"]["overrides"], json!([]));
+    // `reset` puts them back too.
+    run(&mut s, "routing.job_setup", json!({"units": "in"}));
+    let r = setup_in(&mut s, json!({"reset": "all"}), dir.path());
+    assert_eq!(r["machine"]["units"], "inch");
+    assert_eq!(setup_in(&mut s, json!({}), dir.path())["machine_link"]["overrides"], json!([]));
+}
+
+/// #90's finding 3's other side: a machine that pins units keeps them, whatever the job says — a
+/// Job Setup unit change after the pick does not carry over to it.
+#[test]
+fn a_machine_that_pins_units_keeps_them_whatever_the_job_says() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut live = solidcraft_feature_routing::starter_machines();
+    live.machines.iter_mut().find(|m| m.id == "generic-grbl-router").unwrap().units = Some(solidcraft_feature_routing::Units::Inch);
+    std::fs::write(dir.path().join("machines.json"), live.to_text()).unwrap();
+    let mut s = crate::session();
+    run(&mut s, "routing.job_setup", json!({"units": "mm"}));
+    // The pick takes the machine's own units, not the job's.
+    let r = setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    assert_eq!(r["machine"]["units"], "inch");
+    // A Job Setup change after the pick does not carry over: the machine pins its units.
+    run(&mut s, "routing.job_setup", json!({"units": "in"}));
+    let r = setup_in(&mut s, json!({}), dir.path());
+    assert_eq!(r["machine_link"]["overrides"], json!([]));
+    assert_eq!(r["machine_link"]["changed"], false);
+}
+
+/// #90's finding 1: a plugin's or an agent's file scope must not tell the job's machine link the
+/// user's list is empty. `routing.list` reads the library through the same unscoped read
+/// `routing.machine.list` uses, and the folder stays hidden from the reply as there hides it.
+#[test]
+fn the_machine_link_reads_the_users_list_under_a_file_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    // Under a scope that reaches no folder the raw read is refused — the link would say the list
+    // has no machine. Through `app_files`, as the command runs it, the user's list is read all the
+    // same.
+    let plugins = solidcraft_engine::io::vfs::scoped(Some(Default::default()), || {
+        machines::app_files(dir.path(), "routing.list", || solidcraft_engine_app::routing_list(&mut s, &json!({}), Some(dir.path())))
+    })
+    .unwrap();
+    assert_eq!(plugins["machine_link"]["in_list"], true, "the user's list is read, not refused");
+    assert_eq!(plugins["machine_link"]["id"], "generic-grbl-router");
+    assert!(!plugins.to_string().contains(&*dir.path().to_string_lossy()), "{plugins}");
 }
 
 #[test]
@@ -1737,9 +1882,10 @@ fn a_library_never_brings_or_takes_a_tool_number_clash() {
     std::fs::write(dir.path().join("Shop.json"), lib.to_text()).unwrap();
 
     // A design on that machine whose own tool holds the number: opening the library is refused,
-    // naming the number, the machine and both tools; nothing is renumbered.
+    // naming the number, the machine and both tools; nothing is renumbered. The machine name goes
+    // through #90's seam: naming a machine reads the machine library in `dir`, not the user's.
     let mut s = crate::session();
-    run(&mut s, "routing.machine_setup", json!({"machine_name": machine.to_uppercase()}));
+    setup_in(&mut s, json!({"machine_name": machine.to_uppercase()}), dir.path());
     run(&mut s, "routing.tool.add", json!({"name": "My own bit", "number": number}));
     let before = s.doc.to_json();
     let err = libraries::open_in(&mut s, &json!({"name": "Shop"}), dir.path()).unwrap_err().to_string();
