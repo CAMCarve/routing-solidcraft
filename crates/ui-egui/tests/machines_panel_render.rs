@@ -79,3 +79,24 @@ fn the_machines_panel_renders_at_full_and_small_sizes() {
     assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(solidcraft_ui_egui::dialogs::Kind::RoutingMachine(_))));
     shoot(&mut h, 1280, 720, "1280x720-new");
 }
+
+/// CAMCarve/routing#91's evidence: the Machine Setup on a job that picked the starter router and
+/// holds one setting as its own, at 1280×720 and in a small window, the starter machines only.
+#[test]
+fn the_machine_setup_renders_with_its_machine() {
+    let Some(dir) = solidcraft_engine::recovery::data_dir() else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let _held = solidcraft_ui_egui::scenario::HeldFile::hold(dir.join("machines.json")).unwrap();
+    let _ = std::fs::remove_file(dir.join("machines.json"));
+    for (width, height) in [(1280, 720), (860, 580)] {
+        let mut h = Harness::new();
+        h.app.home.open = false;
+        h.call("ui.resize", json!({"width": width, "height": height}));
+        h.app.session.execute("routing.machine_setup", &json!({"machine": "generic-grbl-router"})).unwrap();
+        h.app.session.execute("routing.machine_setup", &json!({"safe_z": 12.0})).unwrap();
+        h.app.start("routing.machine_setup");
+        h.frames(4);
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(solidcraft_ui_egui::dialogs::Kind::RoutingSetup(_))));
+        shoot(&mut h, width, height, &format!("setup-{width}x{height}"));
+    }
+}

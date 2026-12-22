@@ -1236,6 +1236,7 @@ pub(crate) fn sync_production_visibility(app: &mut crate::SolveApp) -> PanelResu
     sync_toolpaths(app)?;
     sync_tools(app)?;
     crate::routing_material_pick::tick(app);
+    crate::routing_machine_pick::tick(app);
     sync_materials(app)?;
     sync_machines(app)
 }

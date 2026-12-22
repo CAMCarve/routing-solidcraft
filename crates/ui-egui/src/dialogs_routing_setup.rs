@@ -6,6 +6,11 @@
 //! Lengths are held in mm and shown in the Job Setup's units — the form's own Units choice here,
 //! the job's in the Machine Setup (whose own Units is the G-code's) — fractions and inch
 //! expressions included (the kit's length field parses them); the commands take mm.
+//!
+//! The Machine Setup picks the job's machine from the user's list (#91): picking one fills every
+//! row from it, and OK sends the pick with only the rows changed since, which the job then holds
+//! as its own. A row the job holds as its own is marked, with Reset to machine; the form's machine
+//! actions run their commands from [`crate::routing_machine_pick`].
 
 use serde_json::{Map, Value, json};
 use solidcraft_engine::doc::routing_place::shown_setup;
@@ -14,8 +19,10 @@ use solidcraft_ui_text::tr;
 use crate::SolveApp;
 use crate::dialogs::Kind;
 use crate::dialogs::tool_body::ToolBody;
+use crate::routing_machine_pick::{Ask, Choices, Link, MachineUi};
 use crate::selection::SelInput;
 use crate::tool_form::{Content, Field, Numeric};
+use solidcraft_engine::schema::routing::MachineState;
 
 pub const JOB: &str = "routing.job_setup";
 pub const MACHINE: &str = "routing.machine_setup";
@@ -123,6 +130,9 @@ const MACHINE_ROWS: &[Row] = &[
     Row { shown: Shown::Laser, ..row("laser.return_home", "routing.setup.laser_return_home", Input::Toggle) },
 ];
 
+/// The spindle's rows: hidden for a machine with no spindle (#91).
+const SPINDLE_ROWS: &[&str] = &["tool_change", "spindle_start", "spindle_delay_s"];
+
 /// The laser's defaults, for a design with none saved: the model's own (`LaserSetup::default`),
 /// under the names the command takes, so the two cannot differ.
 fn laser_defaults() -> Map<String, Value> {
@@ -130,7 +140,7 @@ fn laser_defaults() -> Map<String, Value> {
 }
 
 /// Whether the design has a laser: a laser tool, a laser toolpath, or laser settings saved.
-fn has_laser(app: &SolveApp) -> bool {
+pub(crate) fn has_laser(app: &SolveApp) -> bool {
     app.session.doc.routing.as_ref().is_some_and(|r| {
         r.setup.laser.is_some()
             || r.tools.tools.iter().any(|t| t.geometry.kind == solidcraft_engine::feature_routing::ToolKind::Laser)
@@ -140,7 +150,7 @@ fn has_laser(app: &SolveApp) -> bool {
 
 /// A row's value as the form holds it.
 #[derive(Clone, Debug, PartialEq)]
-enum Slot {
+pub(crate) enum Slot {
     Number(f64),
     Choice(usize),
     Toggle(bool),
@@ -155,8 +165,22 @@ pub struct RoutingSetup {
     pub name: String,
     /// Manage Materials was pressed: [`crate::routing_material_pick::tick`] opens the panel.
     pub(crate) manage: bool,
-    /// The Machine Setup shows and sends the laser's settings: the design has a laser.
+    /// The Machine Setup shows and sends the laser's settings: the machine has a laser, or, with
+    /// no machine known, the design has one.
     pub(crate) laser: bool,
+    /// The Machine Setup shows the spindle's rows (tool change, spindle start and wait): no machine
+    /// known, or one with a spindle (#91).
+    pub(crate) spindle: bool,
+    /// The user's machines, for the picker, as read when the form opened or a machine command ran.
+    pub(crate) machines: Vec<MachineState>,
+    /// The job's machine against that list, as `routing.machine_setup` reported it.
+    pub(crate) link: Option<Link>,
+    /// The machine picked in this form, by id: OK sends it as `machine`.
+    pub(crate) picked: Option<String>,
+    /// The rows as the pick filled them: OK sends only the rows changed since, the job's own.
+    pub(crate) filled: Option<Vec<Slot>>,
+    /// The machine buttons pressed, run by [`crate::routing_machine_pick::tick`].
+    pub(crate) machine_ui: MachineUi,
 }
 
 impl RoutingSetup {
@@ -191,7 +215,75 @@ impl RoutingSetup {
                 slot(r, value, held)
             })
             .collect();
-        Self { machine, slots, name: state.get(name).and_then(Value::as_str).unwrap_or_default().to_string(), manage: false, laser: false }
+        Self {
+            machine,
+            slots,
+            name: state.get(name).and_then(Value::as_str).unwrap_or_default().to_string(),
+            manage: false,
+            laser: false,
+            spindle: true,
+            machines: Vec::new(),
+            link: None,
+            picked: None,
+            filled: None,
+            machine_ui: MachineUi { resets: vec![false; rows.len()], ..MachineUi::default() },
+        }
+    }
+
+    /// The engine keys of the rows, in the form's order.
+    pub(crate) fn row_keys(&self) -> Vec<&'static str> {
+        self.rows().iter().map(|r| r.key).collect()
+    }
+
+    /// The machine the form is on: the one picked here, else the list's machine the job links to.
+    pub(crate) fn known(&self) -> Option<&MachineState> {
+        let id = self.picked.as_deref().or_else(|| self.link.as_ref().filter(|l| l.in_list).and_then(|l| l.id.as_deref()))?;
+        self.machines.iter().find(|m| m.id == id)
+    }
+
+    /// The rows that follow the machine: the laser's with a laser, the spindle's with a spindle;
+    /// with no machine known, the laser's while the design has a laser (#67) and the spindle's.
+    pub(crate) fn follow_machine(&mut self, design_has_laser: bool) {
+        let (laser, spindle) = self.known().map_or((design_has_laser, true), |m| (m.laser, m.spindle));
+        self.laser = laser;
+        self.spindle = spindle;
+    }
+
+    /// Pick `id` from the list: every row filled from the machine — the G-code units the job's
+    /// (`job_units`, `mm` or `inch`) where the machine pins none — and its name.
+    pub(crate) fn pick(&mut self, id: &str, job_units: &str) {
+        let Some(m) = self.machines.iter().find(|m| m.id == id).cloned() else { return };
+        let Some(obj) = serde_json::to_value(&m).ok().and_then(|v| v.as_object().cloned()) else { return };
+        for (r, at) in MACHINE_ROWS.iter().zip(self.slots.iter_mut()) {
+            let value = if let Some(k) = r.key.strip_prefix("laser.") {
+                obj.get("laser_setup").and_then(|l| l.get(k)).cloned()
+            } else if r.key == "units" {
+                Some(obj.get("units").filter(|u| !u.is_null()).cloned().unwrap_or_else(|| json!(job_units)))
+            } else {
+                obj.get(r.key).cloned()
+            };
+            // The summary line is the job's, not the machine's.
+            if r.key == "summary" || (value.as_ref().is_none_or(Value::is_null) && r.key != "spindle_start") {
+                continue;
+            }
+            *at = slot(r, value.as_ref().filter(|v| !v.is_null()), Some(&obj));
+        }
+        self.name = m.name.clone();
+        self.picked = Some(m.id.clone());
+        self.filled = Some(self.slots.clone());
+        self.laser = m.laser;
+        self.spindle = m.spindle;
+    }
+
+    /// The form's settings as `routing.machine.add` and `routing.machine.edit` take them.
+    pub(crate) fn settings(&self) -> Map<String, Value> {
+        crate::routing_machine_pick::settings_of(self.rows().iter().zip(&self.slots).map(|(r, s)| (r.key, slot_value(Some(r), s))))
+    }
+
+    /// Whether the row is one the job holds as its own: a setting that differs from the machine's,
+    /// as the link reports it. Not while a pick in this form waits for OK.
+    fn overridden(&self, key: &str) -> bool {
+        self.picked.is_none() && self.link.as_ref().is_some_and(|l| l.in_list && l.overrides.iter().any(|o| *o == key.replace('.', "_")))
     }
 
     fn value_of(&self, key: &str) -> Option<Value> {
@@ -209,11 +301,26 @@ impl RoutingSetup {
         }
     }
 
-    /// The parameters OK sends: every row shown, and the name.
+    /// Whether a row shows: its own rule, and the spindle's rows only with a spindle (#91).
+    fn visible(&self, r: &Row) -> bool {
+        if self.machine && !self.spindle && SPINDLE_ROWS.contains(&r.key) {
+            return false;
+        }
+        self.shown(r)
+    }
+
+    /// The parameters OK sends: every row shown, and the name. A machine picked in the form is
+    /// sent as `machine`, with only the rows changed since the pick filled them: the job's own.
     pub fn params(&self) -> Result<Value, String> {
         let mut p = Map::new();
-        for (r, s) in self.rows().iter().zip(&self.slots) {
-            if !self.shown(r) {
+        if let Some(id) = &self.picked {
+            p.insert("machine".into(), json!(id));
+        }
+        for (i, (r, s)) in self.rows().iter().zip(&self.slots).enumerate() {
+            if !self.visible(r) {
+                continue;
+            }
+            if self.picked.is_some() && self.filled.as_ref().and_then(|f| f.get(i)) == Some(s) {
                 continue;
             }
             if let Slot::Number(v) = s
@@ -230,7 +337,10 @@ impl RoutingSetup {
             }
             p.insert(r.key.into(), slot_value(Some(r), s));
         }
-        p.insert(self.name_key().into(), Value::String(self.name.trim().to_string()));
+        // A pick names the job's machine itself.
+        if self.picked.is_none() {
+            p.insert(self.name_key().into(), Value::String(self.name.trim().to_string()));
+        }
         Ok(Value::Object(p))
     }
 }
@@ -301,6 +411,11 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
     let state = setup.and_then(|s| serde_json::to_value(s).ok()).unwrap_or(Value::Null);
     let mut form = RoutingSetup::from_state(machine, &state);
     form.laser = machine && has_laser(app);
+    if machine {
+        form.machines = app.routing_machines.clone();
+        form.link = app.routing_machine_link.clone();
+        form.follow_machine(has_laser(app));
+    }
     Some((Kind::RoutingSetup(form), vec![]))
 }
 
@@ -310,6 +425,14 @@ pub fn command_id(s: &RoutingSetup) -> &'static str {
 
 pub fn title(s: &RoutingSetup) -> &'static str {
     if s.machine { "cmd.routing.machine_setup" } else { "cmd.routing.job_setup" }
+}
+
+/// The job's units as the G-code's (`mm` or `inch`): what a machine that pins no units takes.
+pub(crate) fn job_gcode_units(app: &SolveApp) -> &'static str {
+    match app.session.doc.routing.as_ref().and_then(|r| r.setup.job.as_ref()).map(|j| j.units) {
+        Some(solidcraft_engine::feature_routing::JobUnits::In) => "inch",
+        _ => "mm",
+    }
 }
 
 /// The unit the length rows show and take their entries in: the Job Setup form's own Units
@@ -338,8 +461,14 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
     let rows = s.rows();
     let units = length_units(app, s);
     let decimals = app.preferences.length_decimals;
-    let shown: Vec<bool> = rows.iter().map(|r| s.shown(r)).collect();
-    let labels: Vec<&str> = rows.iter().map(|r| tr(r.label)).collect();
+    let shown: Vec<bool> = rows.iter().map(|r| s.visible(r)).collect();
+    // A row the job holds as its own reads so, with Reset to machine under it (#91).
+    let marked: Vec<bool> = rows.iter().map(|r| s.machine && s.overridden(r.key)).collect();
+    let labels: Vec<String> = rows
+        .iter()
+        .zip(&marked)
+        .map(|(r, m)| if *m { tr!("routing_machine_setup.overridden", label = tr(r.label)) } else { tr(r.label).to_string() })
+        .collect();
     let options: Vec<Vec<&str>> = rows
         .iter()
         .map(|r| match r.input {
@@ -350,6 +479,9 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
         .collect();
     let prefix = if s.machine { "dialog:routing_machine:" } else { "dialog:routing_job:" };
     let targets: Vec<String> = rows.iter().map(|r| format!("{prefix}{}", r.key)).collect();
+    let reset_ids: Vec<String> = rows.iter().map(|r| format!("reset_{}", r.key)).collect();
+    let reset_targets: Vec<String> = rows.iter().map(|r| format!("{prefix}reset:{}", r.key)).collect();
+    let reset_label = tr("routing_machine_setup.reset_row");
     let name_label = tr(if s.machine { "routing.setup.machine_name" } else { "routing.setup.material_name" });
     let name_key = s.name_key();
     let name_target = format!("{prefix}{name_key}");
@@ -358,13 +490,30 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
     let headings: Vec<(usize, &str)> = choices.headings.iter().map(|(at, heading)| (*at, heading.as_str())).collect();
     let opened = choices.place(&s.name).unwrap_or(0);
     let mut picked = opened;
+    // The Machine Setup's machine (#91), read before the rows borrow the form.
+    let machines = Choices::new(&s.machines, &s.name);
+    let machine_labels: Vec<&str> = machines.labels.iter().map(String::as_str).collect();
+    let linked = s.link.as_ref().filter(|l| l.in_list).and_then(|l| l.id.clone());
+    let machine_opened = machines.place(s.picked.as_deref(), linked.as_deref(), &s.name);
+    let mut machine_picked = machine_opened;
+    let known = s.known().map(|m| m.name.clone());
+    let on_link = s.picked.is_none();
+    let orphan = on_link && !s.name.trim().is_empty() && !s.link.as_ref().is_some_and(|l| l.in_list);
+    let changed = on_link && s.link.as_ref().is_some_and(|l| l.in_list && l.changed);
+    let any_marked = marked.iter().any(|m| *m);
+    let ask = match (s.machine_ui.ask, &known) {
+        (Some(Ask::Delete), Some(name)) => Some(tr!("routing_machine_setup.delete_ask", name = name)),
+        (Some(Ask::Save), Some(name)) => Some(tr!("routing_machine_setup.save_ask", name = name)),
+        _ => None,
+    };
     let mut fields = Vec::new();
     let mut laser = Vec::new();
-    for (i, (r, slot)) in rows.iter().zip(s.slots.iter_mut()).enumerate() {
+    let resets = s.machine_ui.resets.iter_mut();
+    for (i, ((r, slot), reset)) in rows.iter().zip(s.slots.iter_mut()).zip(resets).enumerate() {
         if !shown.get(i).copied().unwrap_or(false) {
             continue;
         }
-        let (Some(label), Some(target), Some(choices)) = (labels.get(i).copied(), targets.get(i), options.get(i)) else { continue };
+        let (Some(label), Some(target), Some(choices)) = (labels.get(i).map(String::as_str), targets.get(i), options.get(i)) else { continue };
         let field = match (r.input, slot) {
             (Input::Positive, Slot::Number(v)) => Field::numeric(r.key, Numeric::BoundedLength(label, v, units, decimals, 0.001..=1e6, 0.5)),
             (Input::Signed, Slot::Number(v)) => Field::numeric(r.key, Numeric::BoundedLength(label, v, units, decimals, -1e6..=1e6, 0.5)),
@@ -375,18 +524,77 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
             _ => continue,
         };
         // The laser's settings stand in a section of their own.
-        if r.key.starts_with("laser.") {
-            laser.push(field.target(target));
-        } else {
-            fields.push(field.target(target));
+        let group = if r.key.starts_with("laser.") { &mut laser } else { &mut fields };
+        group.push(field.target(target));
+        if marked.get(i).copied().unwrap_or(false)
+            && let (Some(id), Some(at)) = (reset_ids.get(i), reset_targets.get(i))
+        {
+            group.push(Field::action(id, reset_label, true, reset).target(at));
         }
     }
     if s.machine {
-        fields.push(Field::text(name_key, name_label, &mut s.name, "").target(&name_target));
+        // Field by field: the rows above hold the Reset to machine presses.
+        let MachineUi {
+            ref mut add,
+            ref mut update,
+            ref mut reset_all,
+            ref mut new,
+            ref naming,
+            ref mut new_name,
+            ref mut create,
+            ref mut save,
+            ref mut delete,
+            ref mut manage,
+            ..
+        } = s.machine_ui;
+        let mut head = vec![Field::choice(name_key, name_label, &mut machine_picked, &machine_labels).target(&name_target)];
+        if let Some(ask) = &ask {
+            head.push(Field::hint("machine_ask", ask));
+        }
+        if orphan {
+            head.push(Field::hint("machine_not_in_list", tr("routing_machine_setup.not_in_list")));
+            head.push(Field::action("machine_add", tr("routing_machine_setup.add_it"), true, add).target("dialog:routing_machine:add"));
+        }
+        if changed {
+            head.push(Field::hint("machine_changed", tr("routing_machine_setup.changed")));
+            head.push(Field::action("machine_update", tr("routing_machine_setup.update"), true, update).target("dialog:routing_machine:update"));
+        }
+        fields.splice(0..0, head);
         if !laser.is_empty() {
             fields.push(Field::section("laser", tr("routing.setup.laser"), true, laser));
         }
+        if any_marked {
+            fields.push(
+                Field::action("machine_reset_all", tr("routing_machine_setup.reset_all"), true, reset_all).target("dialog:routing_machine:reset_all"),
+            );
+        }
+        let in_list = known.is_some();
+        fields.push(Field::action("machine_new", tr("routing_machine_setup.new"), true, new).target("dialog:routing_machine:new"));
+        if *naming {
+            let can_make = !new_name.trim().is_empty();
+            fields
+                .push(Field::text("machine_new_name", tr("routing_machine_setup.new_name"), new_name, "").target("dialog:routing_machine:new_name"));
+            fields
+                .push(Field::action("machine_create", tr("routing_machine_setup.create"), can_make, create).target("dialog:routing_machine:create"));
+        }
+        fields.push(Field::action("machine_save", tr("routing_machine_setup.save"), in_list, save).target("dialog:routing_machine:save"));
+        fields.push(Field::action("machine_delete", tr("routing_machine_setup.delete"), in_list, delete).target("dialog:routing_machine:delete"));
+        fields.push(Field::action("machine_manage", tr("routing_machine_setup.manage"), true, manage).target("dialog:routing_machine:manage"));
         host.show(fields);
+        if machine_picked != machine_opened {
+            match (machines.ids.get(machine_picked), machines.names.get(machine_picked)) {
+                (Some(Some(id)), _) => s.pick(id, job_gcode_units(app)),
+                (Some(None), Some(name)) => {
+                    // No machine, or the job's name the list lacks: the rows stay the job's.
+                    s.name = name.clone();
+                    s.picked = None;
+                    s.filled = None;
+                    s.laser = has_laser(app);
+                    s.spindle = true;
+                }
+                _ => {}
+            }
+        }
         return;
     }
     let choice = Content::GroupedChoice { label: name_label, selected: &mut picked, options: &names, headings: &headings };
@@ -684,5 +892,182 @@ mod tests {
         h.app.session.execute("edit.undo", &json!({})).unwrap();
         let read = h.app.session.execute(MACHINE, &json!({})).unwrap();
         assert!(read["laser"].is_null() && read["machine"].is_null(), "{read}");
+    }
+
+    /// #91's tests read and change the user's machine library: they take turns at it with the
+    /// Machines panel's tests and hold the file as it was ([`crate::scenario::HeldFile`]), starting
+    /// from the starter machines alone. `None` where the system has no data folder.
+    fn on_machines() -> Option<(Harness, std::sync::MutexGuard<'static, ()>, crate::scenario::HeldFile)> {
+        let dir = solidcraft_engine::recovery::data_dir()?;
+        let turn = crate::routing_machines_panel::tests::DATABASE.lock().unwrap_or_else(|e| e.into_inner());
+        std::fs::create_dir_all(&dir).ok()?;
+        let held = crate::scenario::HeldFile::hold(dir.join("machines.json")).ok()?;
+        let _ = std::fs::remove_file(dir.join("machines.json"));
+        let mut h = Harness::new();
+        h.app.session.execute("routing.machine.list", &json!({})).unwrap();
+        Some((h, turn, held))
+    }
+
+    /// The machine library file as it stands.
+    fn library() -> String {
+        let dir = solidcraft_engine::recovery::data_dir().unwrap();
+        std::fs::read_to_string(dir.join("machines.json")).unwrap_or_default()
+    }
+
+    fn listed(h: &mut Harness) -> Vec<MachineState> {
+        serde_json::from_value(h.app.session.execute("routing.machine.list", &json!({})).unwrap()["machines"].clone()).unwrap()
+    }
+
+    fn open_machine(h: &mut Harness) {
+        h.app.start(MACHINE);
+        h.frames(3);
+    }
+
+    fn click(h: &mut Harness, handle: &str) {
+        h.step(&json!({"click": {"handle": handle}})).unwrap_or_else(|e| panic!("{handle}: {e}"));
+        h.frames(3);
+    }
+
+    /// Pick a machine in the open form, as the picker does.
+    fn pick_in_form(h: &mut Harness, id: &str) {
+        let units = job_gcode_units(&h.app);
+        if let Some(Kind::RoutingSetup(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            s.pick(id, units);
+        }
+        h.frames(2);
+    }
+
+    fn machine_read(h: &mut Harness) -> Value {
+        h.app.session.execute(MACHINE, &json!({})).unwrap()
+    }
+
+    /// Picking a machine fills every row from it; OK writes the pick and the one row changed
+    /// since, as the job's own, and leaves the machine's definition in the file as it was.
+    #[test]
+    fn picking_a_machine_fills_the_form_and_ok_writes_the_job_only() {
+        let Some((mut h, _turn, _held)) = on_machines() else { return };
+        open_machine(&mut h);
+        assert!(handle_at("dialog:routing_machine:machine_name").is_some(), "the machine is a choice of the user's");
+        let router = listed(&mut h).into_iter().find(|m| m.id == "generic-grbl-router").unwrap();
+        pick_in_form(&mut h, "generic-grbl-router");
+        assert_eq!(form(&h).value_of("safe_z"), Some(json!(router.safe_z)), "the pick fills the rows");
+        assert_eq!(form(&h).value_of("home_z"), Some(json!(router.home_z)));
+        set(&mut h, "safe_z", Slot::Number(router.safe_z + 4.0));
+        let sent = form(&h).params().unwrap();
+        assert_eq!(sent, json!({"machine": "generic-grbl-router", "safe_z": router.safe_z + 4.0}), "the pick, and only the row changed since");
+        let before = library();
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let read = machine_read(&mut h);
+        assert_eq!(read["machine_name"], "Generic GRBL router");
+        assert_eq!(read["machine_link"]["id"], "generic-grbl-router");
+        assert_eq!(read["machine_link"]["overrides"], json!(["safe_z"]));
+        assert_eq!(library(), before, "OK changes the job only: the machine's definition is unchanged");
+    }
+
+    /// A row the job holds as its own is marked, with Reset to machine; Reset all puts every row
+    /// back. Each runs `routing.machine_setup`'s reset and the form opens again on it.
+    #[test]
+    fn an_overridden_row_is_marked_and_resets_to_the_machine() {
+        let Some((mut h, _turn, _held)) = on_machines() else { return };
+        h.app.session.execute(MACHINE, &json!({"machine": "generic-grbl-router"})).unwrap();
+        let router = listed(&mut h).into_iter().find(|m| m.id == "generic-grbl-router").unwrap();
+        h.app.session.execute(MACHINE, &json!({"safe_z": 11.0, "home_z": 44.0})).unwrap();
+        open_machine(&mut h);
+        assert!(handle_at("dialog:routing_machine:reset:safe_z").is_some() && handle_at("dialog:routing_machine:reset:home_z").is_some());
+        assert!(handle_at("dialog:routing_machine:reset:home_x").is_none(), "a row on the machine's value has nothing to reset");
+        assert!(
+            !h.widgets(&tr!("routing_machine_setup.overridden", label = tr("routing.setup.safe_z"))).is_empty(),
+            "the row reads as the job's own"
+        );
+        click(&mut h, "dialog:routing_machine:reset:safe_z");
+        let read = machine_read(&mut h);
+        assert_eq!(read["machine"]["safe_z"], json!(router.safe_z), "the row is the machine's again");
+        assert_eq!(read["machine_link"]["overrides"], json!(["home_z"]));
+        assert_eq!(form(&h).value_of("safe_z"), Some(json!(router.safe_z)), "and the form shows it");
+        click(&mut h, "dialog:routing_machine:reset_all");
+        assert_eq!(machine_read(&mut h)["machine_link"]["overrides"], json!([]));
+        assert!(handle_at("dialog:routing_machine:reset_all").is_none(), "nothing left to reset");
+    }
+
+    /// A machine edited since the job picked it: a line says so, and Update brings over its new
+    /// values for the rows the job does not override.
+    #[test]
+    fn update_brings_over_a_machine_edited_since() {
+        let Some((mut h, _turn, _held)) = on_machines() else { return };
+        h.app.session.execute(MACHINE, &json!({"machine": "generic-grbl-router"})).unwrap();
+        h.app.session.execute(MACHINE, &json!({"safe_z": 11.0})).unwrap();
+        h.app.session.execute("routing.machine.edit", &json!({"machine": "generic-grbl-router", "home_z": 33.0, "safe_z": 6.5})).unwrap();
+        open_machine(&mut h);
+        assert!(handle_at("dialog:routing_machine:update").is_some(), "the machine has changed");
+        click(&mut h, "dialog:routing_machine:update");
+        let read = machine_read(&mut h);
+        assert_eq!((&read["machine"]["home_z"], &read["machine"]["safe_z"]), (&json!(33.0), &json!(11.0)), "the new value, and the override kept");
+        assert!(handle_at("dialog:routing_machine:update").is_none());
+    }
+
+    /// New machine… makes a machine of the form's settings under the name typed and picks it.
+    /// Delete machine asks first, then deletes it; the job keeps its settings and says its machine
+    /// is not in the list, and Add it to my machines puts the design's copy back.
+    #[test]
+    fn new_delete_and_add_a_machine_from_the_form() {
+        let Some((mut h, _turn, _held)) = on_machines() else { return };
+        open_machine(&mut h);
+        set(&mut h, "safe_z", Slot::Number(8.0));
+        click(&mut h, "dialog:routing_machine:new");
+        click(&mut h, "dialog:routing_machine:new_name");
+        h.step(&json!({"text": "Shop router"})).unwrap();
+        h.frames(2);
+        click(&mut h, "dialog:routing_machine:create");
+        let made = listed(&mut h).into_iter().find(|m| m.name == "Shop router").expect("the machine is made");
+        assert_eq!(made.safe_z, 8.0, "from the form's settings");
+        assert_eq!(form(&h).picked.as_deref(), Some(made.id.as_str()), "and the form picks it");
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert_eq!(machine_read(&mut h)["machine_link"]["id"], json!(made.id));
+
+        open_machine(&mut h);
+        click(&mut h, "dialog:routing_machine:delete");
+        assert!(listed(&mut h).iter().any(|m| m.id == made.id), "the first press only asks");
+        assert!(!h.widgets(&tr!("routing_machine_setup.delete_ask", name = "Shop router")).is_empty(), "and says what it will do");
+        let settings = machine_read(&mut h)["machine"].clone();
+        click(&mut h, "dialog:routing_machine:delete");
+        assert!(listed(&mut h).iter().all(|m| m.id != made.id), "the second deletes it");
+        let read = machine_read(&mut h);
+        assert_eq!((&read["machine"], &read["machine_link"]["in_list"]), (&settings, &json!(false)), "the job keeps its settings");
+        assert!(handle_at("dialog:routing_machine:add").is_some(), "the job's machine is not in the list");
+        click(&mut h, "dialog:routing_machine:add");
+        let back = listed(&mut h).into_iter().find(|m| m.name == "Shop router").expect("the copy is in the list again");
+        assert_eq!(back.safe_z, 8.0);
+        assert_eq!(machine_read(&mut h)["machine_link"]["in_list"], true);
+    }
+
+    /// Save to machine asks first, then writes the form's settings into the machine's definition.
+    #[test]
+    fn save_to_machine_asks_then_writes_the_machine() {
+        let Some((mut h, _turn, _held)) = on_machines() else { return };
+        h.app.session.execute(MACHINE, &json!({"machine": "generic-grbl-router"})).unwrap();
+        open_machine(&mut h);
+        set(&mut h, "home_z", Slot::Number(51.0));
+        let before = library();
+        click(&mut h, "dialog:routing_machine:save");
+        assert_eq!(library(), before, "the first press only asks");
+        click(&mut h, "dialog:routing_machine:save");
+        let router = listed(&mut h).into_iter().find(|m| m.id == "generic-grbl-router").unwrap();
+        assert_eq!(router.home_z, 51.0, "the second writes the machine");
+    }
+
+    /// A laser-only machine hides the spindle's rows; a machine with no laser hides the laser's.
+    #[test]
+    fn the_rows_follow_the_machines_spindle_and_laser() {
+        let Some((mut h, _turn, _held)) = on_machines() else { return };
+        h.app.session.execute(MACHINE, &json!({"machine": "xtool-d1-pro"})).unwrap();
+        open_machine(&mut h);
+        assert!(handle_at("dialog:routing_machine:laser.s_max").is_some(), "a laser's machine shows its rows");
+        assert!(handle_at("dialog:routing_machine:tool_change").is_none() && handle_at("dialog:routing_machine:spindle_start").is_none());
+        pick_in_form(&mut h, "generic-grbl-router");
+        assert!(handle_at("dialog:routing_machine:laser.s_max").is_none(), "a router with no laser has none");
+        assert!(handle_at("dialog:routing_machine:tool_change").is_some());
     }
 }
