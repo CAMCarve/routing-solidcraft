@@ -731,6 +731,8 @@ pub struct VCarveParams {
     /// (narrower than the end mill), mm. Sets the spacing of extra V-bit floor
     /// passes. 0 = no extra passes.
     pub floor_ridge: f64,
+    /// Carry the carve on into each outside corner so it comes out sharp (#74).
+    pub sharpen_corners: bool,
     /// End mill entry: ramp down along each clearing loop at this angle,
     /// degrees from horizontal. 0 = plunge straight down.
     pub ramp_angle_deg: f64,
@@ -772,6 +774,7 @@ impl Default for VCarveParams {
             stepover: 0.4,
             stepdown: 0.0,
             floor_ridge: 0.1,
+            sharpen_corners: false,
             ramp_angle_deg: 3.0,
             rpm: 18000.0,
             start_depth: 0.0,

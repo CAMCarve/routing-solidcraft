@@ -148,6 +148,7 @@ const LATER_SETTINGS: &[(&str, &str, Before)] = &[
     ("params", "order", Before::Word("optimized")),
     ("params", "start_at", Before::Word("outline")),
     ("params", "start_points", Before::Empty),
+    ("params", "sharpen_corners", Before::Off),
     // 3D.
     ("", "boundary", Before::Word("around")),
     ("", "boundary_offset", Before::Number(0.0)),

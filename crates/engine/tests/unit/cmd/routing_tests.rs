@@ -4385,6 +4385,26 @@ fn computed_ops(s: &mut Session, cmd: &str, p: Value) -> Vec<Value> {
     paths["ops"].as_array().unwrap_or_else(|| panic!("paths has ops: {paths}")).clone()
 }
 
+/// CAMCarve/routing#74: with `sharpen_corners` the V-carve reaches each of the rectangle's four
+/// corners at the top; without it, none.
+#[test]
+fn vcarving_sharpens_the_outside_corners_when_asked() {
+    let (mut s, _, rect, _) = shapes_session();
+    let corners = [[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0]];
+    for sharpen in [false, true] {
+        let ops = computed_ops(
+            &mut s,
+            "routing.toolpath.vcarve",
+            json!({"tool": "V90", "sources": all_profiles(rect), "max_depth": 10.0, "sharpen_corners": sharpen}),
+        );
+        let pts = cut_points(&ops[0]);
+        for c in corners {
+            let reached = pts.iter().any(|p| (p[0] - c[0]).abs() < 1e-6 && (p[1] - c[1]).abs() < 1e-6 && p[2].abs() < 1e-6);
+            assert_eq!(reached, sharpen, "corner {c:?} with sharpen_corners {sharpen}");
+        }
+    }
+}
+
 #[test]
 fn vcarving_follows_the_centre_line_as_deep_as_the_shape_is_wide() {
     let (mut s, _, rect, _) = shapes_session();

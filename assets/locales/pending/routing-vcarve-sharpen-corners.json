@@ -1,0 +1,20 @@
+{
+  "en": {
+    "routing.vcarve.sharpen_corners": "Sharpen outside corners"
+  },
+  "ar": {
+    "routing.vcarve.sharpen_corners": "شحذ الزوايا الخارجية"
+  },
+  "he": {
+    "routing.vcarve.sharpen_corners": "חידוד פינות חיצוניות"
+  },
+  "ja": {
+    "routing.vcarve.sharpen_corners": "外側の角をシャープにする"
+  },
+  "vi": {
+    "routing.vcarve.sharpen_corners": "Làm sắc góc ngoài"
+  },
+  "zh": {
+    "routing.vcarve.sharpen_corners": "锐化外角"
+  }
+}

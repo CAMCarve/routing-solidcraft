@@ -2586,6 +2586,10 @@ pub struct ToolpathVcarveParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub floor_ridge: Option<f64>,
+    /// Carry the carve on into each outside corner, rising to the top at its point, so the
+    /// corners come out sharp (default false).
+    #[serde(default)]
+    pub sharpen_corners: Option<bool>,
     /// The clearing tool's entry: ramps down along each loop at this angle from horizontal,
     /// 0..45 degrees; 0 plunges.
     #[serde(default)]
@@ -2705,6 +2709,10 @@ pub struct ToolpathInlayParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub floor_ridge: Option<f64>,
+    /// Carry the carve on into each outside corner, rising to the top at its point, so the
+    /// corners come out sharp (default false).
+    #[serde(default)]
+    pub sharpen_corners: Option<bool>,
     /// The clearing tool's entry: ramps down along each loop at this angle from horizontal,
     /// 0..45 degrees; 0 plunges.
     #[serde(default)]

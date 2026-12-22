@@ -222,6 +222,7 @@ const CARVE_KEYS: &[&str] = &[
     "stepover",
     "stepdown",
     "floor_ridge",
+    "sharpen_corners",
     "ramp_angle_deg",
     "ramp_distance",
     "order",
@@ -709,6 +710,7 @@ fn vcarve_fields(kind: &mut Kind, p: &Value, cmd: &str, clear: ClearingGiven) ->
     set_num(p, "stepover", cmd, &mut params.stepover)?;
     set_num(p, "stepdown", cmd, &mut params.stepdown)?;
     set_num(p, "floor_ridge", cmd, &mut params.floor_ridge)?;
+    set_bool(p, "sharpen_corners", cmd, &mut params.sharpen_corners)?;
     set_num(p, "ramp_angle_deg", cmd, &mut params.ramp_angle_deg)?;
     set_num(p, "step", cmd, &mut params.step)
 }

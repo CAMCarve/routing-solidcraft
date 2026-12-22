@@ -36,6 +36,9 @@ const fn section(id: &'static str, label: &'static str, rows: &'static [Row]) ->
     crate::dialogs_routing_2d::section(id, label, rows)
 }
 
+/// Corner sharpening (#74): the carve carried on into each outside corner.
+const SHARPEN_ROW: Row = row("sharpen_corners", "routing.vcarve.sharpen_corners", Input::Toggle);
+
 /// The clearing rows, the engine's own ranges: the step-over a fraction of the clearing tool's
 /// diameter, the rest lengths in mm.
 const CLEARING_ROWS: &[Row] = &[
@@ -53,6 +56,7 @@ const VCARVE_SECTIONS: &[Section] = &[
     cut(&[
         Row { help: Some("routing.vcarve.max_depth_help"), ..row("max_depth", "routing.vcarve.max_depth", Input::Length(0.0, 500.0)) },
         START_DEPTH_ROW,
+        SHARPEN_ROW,
         ORDER_ROW,
     ]),
     start_section(),
@@ -68,6 +72,7 @@ const INLAY_SECTIONS: &[Section] = &[
         row("start_depth", "routing.vcarve.start_depth", Input::Length(0.0, 500.0)),
         row("male_depth", "routing.vcarve.male_depth", Input::Length(0.0, 500.0)),
         row("margin", "routing.vcarve.margin", Input::Length(0.0, 500.0)),
+        SHARPEN_ROW,
         ORDER_ROW,
     ]),
     clearing(CLEARING_ROWS),

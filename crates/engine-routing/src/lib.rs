@@ -273,7 +273,7 @@ pub static COMMANDS: &[CommandSpec] = &[
             "a V-carve toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); `profiles` sources, a \
              V-bit (its angle is the carve's); kind fields: max_depth? (mm > 0), clear_tool? (a design end mill or bull nose \
              clearing the capped floor; null: none), stepover? (0.05..0.95), stepdown? (mm >= 0; 0: one layer), floor_ridge? \
-             (mm >= 0), ramp_angle_deg? (0..45), ramp_distance? (mm; 0: by the angle), \
+             (mm >= 0), sharpen_corners? (bool: carry the carve into each outside corner so it comes out sharp), ramp_angle_deg? (0..45), ramp_distance? (mm; 0: by the angle), \
              more_clear_tools? ([design tools], each clearing what the one before could not reach), clear_style? (offset|raster), \
              clear_angle_deg?, clear_direction? (climb|conventional), start_depth? (mm >= 0), order?, start_at?, start_points? \
              (as routing.toolpath.profile's), step? (mm >= 0.01); at most 1,000 layers or floor passes",
@@ -286,7 +286,7 @@ pub static COMMANDS: &[CommandSpec] = &[
             "a V-carve inlay toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); `profiles` sources, a \
              V-bit; kind fields: pocket_depth? (mm > start_depth), pocket_start_depth? (mm >= 0: the pocket starts this far down), start_depth? (mm >= 0: the plug's), male_depth? (mm > 0), margin? (mm >= \
              0), part? (both|female|male; a plug needs clear_tool), and the V-carve's clear_tool?, stepover?, stepdown?, \
-             floor_ridge?, ramp_angle_deg?, ramp_distance?, more_clear_tools?, clear_style?, clear_angle_deg?, clear_direction?, order?, step?",
+             floor_ridge?, sharpen_corners?, ramp_angle_deg?, ramp_distance?, more_clear_tools?, clear_style?, clear_angle_deg?, clear_direction?, order?, step?",
         ),
     CommandSpec::new(toolpaths::ROUGHING_3D, "3D Roughing", solidcraft_engine::checked!("routing.toolpath.roughing_3d", toolpaths::run_roughing_3d))
         .icon("routing_roughing_3d")

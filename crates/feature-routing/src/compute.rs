@@ -1360,6 +1360,7 @@ fn spec_vcarve(p: &VCarveParams, v_tool: &Tool, clear_tool: Option<&Tool>, start
         stepdown: p.stepdown,
         floor_ridge: p.floor_ridge,
         ramp_angle_deg: p.ramp_angle_deg,
+        sharpen_corners: p.sharpen_corners,
     }
 }
 
