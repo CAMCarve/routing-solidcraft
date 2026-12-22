@@ -4992,6 +4992,53 @@ fn photo_vcarve_grooves_follow_the_dark() {
     assert!(points.iter().filter(|p| p[0] > 22.0).all(|p| p[2] > -0.01), "nothing cut over the white half");
 }
 
+/// CAMCarve/routing#79: Photo V-carve's grooves at an angle, cross-hatched, and alongside a
+/// drawn line given beside the canvas, through the command.
+#[test]
+fn photo_vcarve_grooves_at_an_angle_cross_hatched_or_along_a_drawn_line() {
+    let (mut s, id) = picture_session();
+    let made = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Guide"}));
+    let sketch = made["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.line", json!({"points": [[5.0, 10.0], [35.0, 10.0]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let seen = run(&mut s, "sketch.inspect", json!({"sketch": sketch}));
+    let curve = seen["curves"][0]["id"].clone();
+    let photo = |extra: Value| {
+        let mut p = json!({"tool": "V", "sources": picture(id), "width": 40, "line_spacing": 1.0, "max_depth": 1.5});
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        p
+    };
+    let deep = |op: &Value| cut_points(op).into_iter().filter(|p| p[2] < -1.4).collect::<Vec<_>>();
+    // At 90 degrees: the grooves run along Y, one a millimetre across the black half.
+    let op = computed_op(&mut s, "routing.toolpath.photo_vcarve", photo(json!({"direction": "angle", "line_angle_deg": 90.0, "name": "Up"})));
+    let mut xs: Vec<i64> = deep(&op).iter().map(|p| (p[0] * 1000.0).round() as i64).collect();
+    xs.sort_unstable();
+    xs.dedup();
+    assert!((18..=21).contains(&xs.len()), "a groove a millimetre along Y over the black half: {xs:?}");
+    // Cross-hatched along X: the 20 grooves along X and the ones along Y both cut.
+    let plain = cut_points(&computed_op(&mut s, "routing.toolpath.photo_vcarve", photo(json!({"name": "Plain"})))).len();
+    let hatched = cut_points(&computed_op(&mut s, "routing.toolpath.photo_vcarve", photo(json!({"cross_hatch": true, "name": "Hatched"})))).len();
+    assert!(hatched > plain, "{hatched} > {plain}");
+    // Alongside the line at y = 10: grooves along X, a whole millimetre off it.
+    let mut follow = photo(json!({"direction": "follow", "name": "Along"}));
+    follow["sources"] = json!([{"type": "canvas", "canvas": id}, {"type": "curves", "sketch": sketch, "curves": [curve]}]);
+    let op = computed_op(&mut s, "routing.toolpath.photo_vcarve", follow.clone());
+    let points = deep(&op);
+    assert!(!points.is_empty());
+    for p in &points {
+        let off = p[1] - 10.0;
+        assert!((off - off.round()).abs() < 1e-6, "a whole millimetre off the line: {p:?}");
+    }
+    // Following with no line, or cross-hatched, is refused.
+    assert!(s.execute("routing.toolpath.photo_vcarve", &photo(json!({"direction": "follow"}))).is_err());
+    let mut both = follow;
+    both["cross_hatch"] = json!(true);
+    both["name"] = json!("Both");
+    let made = run(&mut s, "routing.toolpath.photo_vcarve", both);
+    let computed = s.execute("routing.toolpath.paths", &json!({"toolpath": made["toolpath"]["id"]}));
+    assert!(computed.is_err() || computed.unwrap()["ops"].as_array().is_none_or(Vec::is_empty), "following cross-hatched cuts nothing");
+}
+
 /// A canvas stretched apart from its picture's shape is cut as it shows (#45): Photo V-carve's
 /// grooves span the canvas's shown height, not the picture's own proportions — the picture's rows
 /// follow the canvas — and the cut leaves the canvas's entered sizes as the user set them.

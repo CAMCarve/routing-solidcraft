@@ -1,0 +1,32 @@
+{
+  "en": {
+    "routing.3d.dir_angle": "At an angle",
+    "routing.3d.line_angle": "Line angle",
+    "routing.3d.cross_hatch": "Cross-hatch"
+  },
+  "ar": {
+    "routing.3d.dir_angle": "بزاوية",
+    "routing.3d.line_angle": "زاوية الخطوط",
+    "routing.3d.cross_hatch": "تهشير متقاطع"
+  },
+  "he": {
+    "routing.3d.dir_angle": "בזווית",
+    "routing.3d.line_angle": "זווית הקווים",
+    "routing.3d.cross_hatch": "קווקוו מוצלב"
+  },
+  "ja": {
+    "routing.3d.dir_angle": "角度指定",
+    "routing.3d.line_angle": "線の角度",
+    "routing.3d.cross_hatch": "クロスハッチ"
+  },
+  "vi": {
+    "routing.3d.dir_angle": "Theo góc",
+    "routing.3d.line_angle": "Góc đường",
+    "routing.3d.cross_hatch": "Gạch chéo"
+  },
+  "zh": {
+    "routing.3d.dir_angle": "按角度",
+    "routing.3d.line_angle": "线条角度",
+    "routing.3d.cross_hatch": "交叉线"
+  }
+}

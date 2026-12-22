@@ -3559,6 +3559,10 @@ pub enum RoutingLineDir {
     X,
     /// Grooves along Y.
     Y,
+    /// Grooves at `line_angle_deg` from X.
+    Angle,
+    /// Grooves alongside a drawn line: give its `curves` as sources beside the canvas.
+    Follow,
 }
 
 /// Parameters for `routing.toolpath.photo_vcarve`: a Photo V-carve toolpath created or updated,
@@ -3617,6 +3621,12 @@ pub struct ToolpathPhotoVcarveParams {
     /// Which way the grooves run.
     #[serde(default)]
     pub direction: Option<RoutingLineDir>,
+    /// The grooves' angle from X, degrees, counter-clockwise, with `direction` `angle` (default 0).
+    #[serde(default)]
+    pub line_angle_deg: Option<f64>,
+    /// A second set of grooves at 90 degrees to the first (default false; not with `follow`).
+    #[serde(default)]
+    pub cross_hatch: Option<bool>,
     /// The tool lifts over white stretches at least this long, mm (0 or more).
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]

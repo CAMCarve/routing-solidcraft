@@ -334,7 +334,9 @@ pub static COMMANDS: &[CommandSpec] = &[
     .params(
         "a Photo V-carve toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); one `canvas` source; a \
          V-bit; kind fields: width? (mm > 0), x?, y? (the picture's lower-left corner, mm), invert?, line_spacing? (mm > 0), \
-         max_depth? (mm >= 0; 0: where grooves meet), min_depth? (mm >= 0), direction? (x|y), lift_length? (mm >= 0), start_depth? (mm >= 0)",
+         max_depth? (mm >= 0; 0: where grooves meet), min_depth? (mm >= 0), direction? (x|y|angle|follow; follow: grooves alongside a \
+         drawn line, its `curves` given as sources beside the canvas, joining end to end), line_angle_deg? (degrees from X, with \
+         angle), cross_hatch? (bool: a second set at 90 degrees; not with follow), lift_length? (mm >= 0), start_depth? (mm >= 0)",
     ),
     CommandSpec::new(toolpaths::PRISM, "Prism", solidcraft_engine::checked!("routing.toolpath.prism", toolpaths::run_prism))
         .icon("routing_prism")

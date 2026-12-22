@@ -281,8 +281,20 @@ const FINISHING_3D_KEYS: &[&str] = &[
     "least_detail",
     "rest_offset",
 ];
-const PHOTO_VCARVE_KEYS: &[&str] =
-    &["width", "x", "y", "invert", "line_spacing", "max_depth", "min_depth", "direction", "lift_length", "start_depth"];
+const PHOTO_VCARVE_KEYS: &[&str] = &[
+    "width",
+    "x",
+    "y",
+    "invert",
+    "line_spacing",
+    "max_depth",
+    "min_depth",
+    "direction",
+    "lift_length",
+    "start_depth",
+    "line_angle_deg",
+    "cross_hatch",
+];
 /// Above the body's top, each sampling ray starts this far up, mm: clear of the body.
 const RAY_START_MM: f64 = 1.0;
 /// The most radial passes one thread may ask for.
@@ -501,10 +513,15 @@ fn photo_vcarve_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
         params.direction = match v {
             RoutingLineDir::X => LineDir::X,
             RoutingLineDir::Y => LineDir::Y,
+            RoutingLineDir::Angle => LineDir::Angle,
+            RoutingLineDir::Follow => LineDir::Follow,
         };
     }
     set_num(p, "start_depth", cmd, &mut params.start_depth)?;
-    set_num(p, "lift_length", cmd, &mut params.lift_length)
+    set_num(p, "lift_length", cmd, &mut params.lift_length)?;
+    // At an angle, cross-hatched (#79).
+    set_num(p, "line_angle_deg", cmd, &mut params.line_angle_deg)?;
+    set_bool(p, "cross_hatch", cmd, &mut params.cross_hatch)
 }
 
 /// A 3D toolpath's picture placement as the call gives it, written over the toolpath's own (a
@@ -619,6 +636,21 @@ fn sources_fit(kind: &Kind, sources: &[SourceRef], cmd: &str) -> Result<()> {
     match needs(kind) {
         Needs::Model if bodies != 1 || sources.len() != 1 => {
             Err(bad(cmd, format!("a {} cuts one body: give one `body` source, by the body's name", kind.label())))
+        }
+        // Grooves that follow a drawn line (#79): the canvas, and the line's curves beside it.
+        Needs::Image if follows_line(kind) => {
+            let curves = sources.iter().filter(|s| matches!(s, SourceRef::Curves { .. })).count();
+            if canvases != 1 || curves == 0 || canvases + curves != sources.len() {
+                Err(bad(
+                    cmd,
+                    format!(
+                        "a {} whose grooves follow a line cuts one canvas: give one `canvas` source and the line's `curves` beside it",
+                        kind.label()
+                    ),
+                ))
+            } else {
+                Ok(())
+            }
         }
         Needs::Image if canvases != 1 || sources.len() != 1 => {
             Err(bad(cmd, format!("a {} made from a picture cuts one canvas: give one `canvas` source, by the canvas's id", kind.label())))
@@ -1404,15 +1436,51 @@ pub(crate) fn computed_in(model: &ModelState, canvases: &[Canvas], setup: &Setup
                 shown_height(&mut kind, ratio);
             }
             let shape = boundary_shape(model, tp, turn, cmd)?;
+            let guide = guide_line(model, tp, cmd)?;
             match turn {
-                None => compute(&kind, &tp.name, &Geometry::Image { gray: &gray, setup, shape: &shape }),
+                None => compute(&kind, &tp.name, &Geometry::Image { gray: &gray, setup, shape: &shape, guide: &guide }),
                 Some(t) => {
                     let (kind, gray) = turned_picture(&kind, &gray, t);
-                    compute(&kind, &tp.name, &Geometry::Image { gray: &gray, setup, shape: &shape })
+                    let guide: Vec<cad_values::Vec2> = guide.iter().map(|&q| t.point(q)).collect();
+                    compute(&kind, &tp.name, &Geometry::Image { gray: &gray, setup, shape: &shape, guide: &guide })
                 }
             }
             .map_err(|e| bad(cmd, e.0))
         }
+    }
+}
+
+/// Whether a Photo V-carve's grooves follow a drawn line (#79).
+fn follows_line(kind: &Kind) -> bool {
+    matches!(kind, Kind::PhotoVcarve(p) if p.direction == LineDir::Follow)
+}
+
+/// The drawn line a Photo V-carve's grooves follow (#79), on the material's top: the picked
+/// curves chained end to end into one line. None when the grooves follow no line.
+fn guide_line(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<cad_values::Vec2>> {
+    if !follows_line(&tp.kind) {
+        return Ok(Vec::new());
+    }
+    let mut lines = Vec::new();
+    for source in tp.sources.iter().filter(|s| matches!(s, SourceRef::Curves { .. })) {
+        let ss = sketch_of(model, tp, source, cmd)?;
+        let top = on_top(ss, tp, cmd)?;
+        let segs: Vec<cad_values::Seg2> = picked_curves(ss, source).into_iter().flat_map(|ci| ss.sketch.segs(ci)).collect();
+        lines.extend(chain_paths(&segs, SOURCE_STEP).into_iter().map(|path| top.path(&path)));
+    }
+    match lines.as_slice() {
+        // A closed line comes back to its first point, so the grooves go round it.
+        [line] => {
+            let mut points = line.points.clone();
+            if let (true, Some(&first)) = (line.closed, points.first())
+                && points.last() != Some(&first)
+            {
+                points.push(first);
+            }
+            Ok(points)
+        }
+        [] => Err(bad(cmd, format!("{}: the grooves follow a line and none is picked: pick its curves", tp.name))),
+        _ => Err(bad(cmd, format!("{}: the grooves follow one line: pick curves that join end to end", tp.name))),
     }
 }
 

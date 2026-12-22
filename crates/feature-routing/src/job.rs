@@ -355,6 +355,8 @@ impl Kind {
                 ("", "clear_first", Before::Off),
             ],
             Kind::Roughing3d(_) => &[("", "pattern", Before::Word("offset")), ("", "raster_angle_deg", Before::Number(0.0))],
+            // Grooves one way, at no angle (#79).
+            Kind::PhotoVcarve(_) => &[("", "line_angle_deg", Before::Number(0.0)), ("", "cross_hatch", Before::Off)],
             Kind::Finishing3d(_) => &[("", "pattern", Before::Word("raster")), ("", "raster_angle_deg", Before::Number(0.0))],
             _ => &[],
         };
@@ -370,6 +372,8 @@ impl Kind {
             // The ramp's size not read (#77).
             Kind::Fluting(f) if f.ramp_by == crate::RampBy::Percent => &["ramp_length"],
             Kind::Fluting(_) => &["ramp_pct"],
+            // The line angle, read only by grooves at an angle (#79).
+            Kind::PhotoVcarve(p) if p.direction != crate::LineDir::Angle => &["line_angle_deg"],
             // The size the chamfer is not given by, and the face angle a V-bit sets itself (#73).
             Kind::Chamfer(c) => match (c.size_by, c.tool.kind == ToolKind::BallNose) {
                 (ChamferSize::Width, false) => &["depth", "angle_deg"],

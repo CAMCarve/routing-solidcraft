@@ -110,6 +110,15 @@ impl TurnOver {
         out
     }
 
+    /// A direction's angle from X, degrees, as turning over mirrors it (CAMCarve/routing#79):
+    /// side over side `180 - a`, end over end `-a`.
+    pub fn angle_deg(self, a: f64) -> f64 {
+        match self {
+            TurnOver::SideOverSide { .. } => 180.0 - a,
+            TurnOver::EndOverEnd { .. } => -a,
+        }
+    }
+
     /// A picture placed on the stock, turned over: the picture mirrored (its columns or its rows
     /// reversed) and its place moved so it covers the turned-over rectangle.
     pub fn picture(self, g: &Gray, place: &ImagePlace) -> (Gray, ImagePlace) {

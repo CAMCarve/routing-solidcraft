@@ -35,7 +35,9 @@ pub fn canvas_options(app: &SolveApp) -> Vec<(CanvasId, String)> {
 const RASTER_DIRS: &[(&str, &str)] =
     &[("x", "routing.3d.dir_x"), ("y", "routing.3d.dir_y"), ("xy", "routing.3d.dir_xy"), ("angle", "routing.3d.dir_angle")];
 /// Which way Photo V-Carve's grooves run, the engine's `LineDir`.
-const LINE_DIRS: &[(&str, &str)] = &[("x", "routing.3d.dir_x"), ("y", "routing.3d.dir_y")];
+/// Grooves along X, along Y or at an angle (#79). Following a drawn line is the command's for
+/// now: the form's source is the canvas alone, and picking the line beside it waits on the form.
+const LINE_DIRS: &[(&str, &str)] = &[("x", "routing.3d.dir_x"), ("y", "routing.3d.dir_y"), ("angle", "routing.3d.dir_angle")];
 
 /// Where the tool may go, the engine's `Boundary`.
 const BOUNDARIES: &[(&str, &str)] = &[
@@ -126,6 +128,8 @@ const PHOTO_SECTIONS: &[Section] = &[
         row("max_depth", "routing.vcarve.max_depth", Input::Length(0.0, 500.0)),
         row("min_depth", "routing.3d.min_depth", Input::Length(0.0, 500.0)),
         row("direction", "ui.direction", Input::Choice(LINE_DIRS)),
+        Row { shown: Shown::WhenIs("direction", "angle"), ..row("line_angle_deg", "routing.3d.line_angle", Input::Angle(0.0, 180.0)) },
+        row("cross_hatch", "routing.3d.cross_hatch", Input::Toggle),
         START_DEPTH_ROW,
         row("lift_length", "routing.3d.lift_length", Input::Length(0.0, 500.0)),
     ]),

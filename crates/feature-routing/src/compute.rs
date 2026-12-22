@@ -83,6 +83,8 @@ pub enum Geometry<'a> {
         setup: &'a Setup,
         /// The shapes the boundary follows, when it follows any.
         shape: &'a [Region],
+        /// The drawn line Photo V-carve's grooves follow, when they follow one (#79).
+        guide: &'a [Vec2],
     },
 }
 
@@ -149,7 +151,7 @@ pub fn needs(kind: &Kind) -> Needs {
 impl Geometry<'_> {
     fn image(&self, what: &str) -> Result<(&Gray, &Setup, &[Region]), RoutingError> {
         match self {
-            Geometry::Image { gray, setup, shape } => Ok((gray, setup, shape)),
+            Geometry::Image { gray, setup, shape, .. } => Ok((gray, setup, shape)),
             _ => err(format!("{what} cuts a canvas's picture")),
         }
     }
@@ -555,6 +557,8 @@ fn spec_photo(p: &PhotoParams) -> PhotoSpec {
     let direction = match p.direction {
         LineDir::X => SpecLineDir::X,
         LineDir::Y => SpecLineDir::Y,
+        LineDir::Angle => SpecLineDir::Angle,
+        LineDir::Follow => SpecLineDir::Follow,
     };
     PhotoSpec {
         angle_deg: p.tool.angle_deg,
@@ -564,6 +568,9 @@ fn spec_photo(p: &PhotoParams) -> PhotoSpec {
         min_depth: p.min_depth,
         direction,
         lift_length: p.lift_length,
+        line_angle_deg: p.line_angle_deg,
+        cross_hatch: p.cross_hatch,
+        guide: Vec::new(),
     }
 }
 
@@ -574,7 +581,11 @@ pub fn turned_picture(kind: &Kind, gray: &Gray, turn: TurnOver) -> (Kind, Gray) 
     let mut kind = kind.clone();
     let place = match &mut kind {
         Kind::Roughing3d(RoughParams { image: Some(img), .. }) | Kind::Finishing3d(FinishParams { image: Some(img), .. }) => &mut img.place,
-        Kind::PhotoVcarve(p) => &mut p.place,
+        Kind::PhotoVcarve(p) => {
+            // Grooves at an angle are mirrored with the picture (#79).
+            p.line_angle_deg = turn.angle_deg(p.line_angle_deg);
+            &mut p.place
+        }
         _ => return (kind, gray.clone()),
     };
     let (turned, at) = turn.picture(gray, &spec_place(place));
@@ -1034,7 +1045,11 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
         }
         Kind::PhotoVcarve(p) => {
             let (gray, _, _) = geometry.image(kind.label())?;
-            let toolpath = photo_vcarve(gray, &spec_photo(p)).map_err(|e| RoutingError(e.to_string()))?;
+            let guide = match geometry {
+                Geometry::Image { guide, .. } => guide.to_vec(),
+                _ => Vec::new(),
+            };
+            let toolpath = photo_vcarve(gray, &PhotoSpec { guide, ..spec_photo(p) }).map_err(|e| RoutingError(e.to_string()))?;
             result_within(&toolpath)?;
             from_depth(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }], p.start_depth)
         }
@@ -1759,7 +1774,7 @@ mod image_tests {
             p.source.top_offset = top_offset;
             let kind = Kind::Finishing3d(p);
             check(&kind).unwrap();
-            zs(&compute(&kind, "F", &Geometry::Image { gray: &gray, setup: &setup, shape: &[] }).unwrap())
+            zs(&compute(&kind, "F", &Geometry::Image { gray: &gray, setup: &setup, shape: &[], guide: &[] }).unwrap())
         };
         let at = |pts: &[[f64; 3]], x0: f64, x1: f64| -> Vec<f64> {
             pts.iter().filter(|p| (x0..x1).contains(&p[0]) && (4.0..16.0).contains(&p[1])).map(|p| p[2]).collect()
@@ -1785,7 +1800,7 @@ mod image_tests {
         p.tool.angle_deg = 60.0;
         let kind = Kind::PhotoVcarve(p);
         check(&kind).unwrap();
-        let pts = zs(&compute(&kind, "P", &Geometry::Image { gray: &gray, setup: &setup, shape: &[] }).unwrap());
+        let pts = zs(&compute(&kind, "P", &Geometry::Image { gray: &gray, setup: &setup, shape: &[], guide: &[] }).unwrap());
         // tan 30° = 1 / √3, so the grooves meet √3 / 2 mm down.
         let meet = 3.0_f64.sqrt() / 2.0;
         let lowest = pts.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
@@ -1796,7 +1811,7 @@ mod image_tests {
         assert_eq!(ys.len(), 20);
         // White throughout: nothing to carve, said.
         let white = Gray { w: 4, h: 4, px: vec![u16::MAX; 16] };
-        assert!(compute(&kind, "P", &Geometry::Image { gray: &white, setup: &setup, shape: &[] }).is_err());
+        assert!(compute(&kind, "P", &Geometry::Image { gray: &white, setup: &setup, shape: &[], guide: &[] }).is_err());
     }
 
     /// The numbers are checked before the picture is read, with the operations' messages; a
@@ -1843,7 +1858,9 @@ mod image_tests {
         let gray = half_black();
         let setup = Setup::default();
         let bodied = Kind::Finishing3d(FinishParams::default());
-        assert!(compute(&bodied, "F", &Geometry::Image { gray: &gray, setup: &setup, shape: &[] }).unwrap_err().0.contains("cuts a body"));
+        assert!(
+            compute(&bodied, "F", &Geometry::Image { gray: &gray, setup: &setup, shape: &[], guide: &[] }).unwrap_err().0.contains("cuts a body")
+        );
     }
 
     fn plate() -> Vec<Region> {
