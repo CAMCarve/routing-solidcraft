@@ -12,7 +12,8 @@ script can drive the same flow the tabs do.
   refusal leaves the design unchanged.
 - [**Machine Setup**](../reference/commands.md#command-routing.machine_setup): safe Z, plunge gap,
   home and return-home, tool change (pause or M6), spindle start and delay, and the controller's
-  dialect — `grbl`, `mach`, `masso`, `linux_cnc` or `marlin`.
+  dialect — `grbl`, `mach`, `masso`, `linux_cnc` or `marlin`. A job can pick one of your machines and take its
+  settings: see [Machines](routing-machines.md).
 - **Tools**: the Tool Database panel lists the design's tools and edits them (`routing.tool.add`,
   `.edit`, `.copy`, `.delete`); tool libraries keep sets of tools in your data folder
   (`routing.library.new`, `.open`, `.save`, `.import`) and copy them into the design.

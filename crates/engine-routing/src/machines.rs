@@ -18,7 +18,9 @@ use serde_json::Value;
 
 use solidcraft_engine::io::vfs;
 use solidcraft_engine::params::bad;
-use solidcraft_engine::schema::routing::{MachineListed, MachineResult, MachineSkipped, MachineState, MachinesRestored};
+use solidcraft_engine::schema::routing::{
+    MachineListed, MachineResult, MachineSkipped, MachineState, MachinesExported, MachinesImported, MachinesRestored,
+};
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::{Dialect, LaserSetup, MACHINES_FILE, Machine, Machines, SpindleStart, ToolChange, Units, starter_machines};
 
@@ -30,6 +32,8 @@ pub(crate) const EDIT: &str = "routing.machine.edit";
 pub(crate) const COPY: &str = "routing.machine.copy";
 pub(crate) const DELETE: &str = "routing.machine.delete";
 pub(crate) const RESTORE: &str = "routing.machine.restore_starters";
+pub(crate) const IMPORT: &str = "routing.machine.import";
+pub(crate) const EXPORT: &str = "routing.machine.export";
 
 /// The largest library file read: the starter set is a couple of KB.
 const MAX_BYTES: usize = 8 << 20;
@@ -386,6 +390,98 @@ fn new_id(db: &Machines, cmd: &str) -> Result<String> {
         }
     }
     Err(EngineError::Internal(cmd.to_string(), "no machine id free".into()))
+}
+
+pub(crate) fn run_import(s: &mut Session, p: &Value) -> Result<Value> {
+    let dir = folder_or_refuse(IMPORT)?;
+    import_in(s, p, &dir)
+}
+
+/// The `.json` file `key` names in the call, required.
+fn json_path(p: &Value, cmd: &str, what: &str) -> Result<String> {
+    let path = opt_str(p, "path", cmd)?.filter(|x| !x.trim().is_empty()).ok_or_else(|| bad(cmd, format!("`path` is required: {what}")))?;
+    let ext = Path::new(&path).extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    if ext != "json" {
+        return Err(bad(cmd, format!("{path} isn't a machines file: give a .json file")));
+    }
+    Ok(path)
+}
+
+/// `routing.machine.import` into the library in `dir` (#95): the file's machines are added, or,
+/// when the library has one by the same id, update it; one whose name another machine has is left
+/// out and reported. A newer or broken file is refused, and so is an import that would leave the
+/// library failing its checks: nothing is written.
+pub fn import_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
+    reject_unknown_fields(p, IMPORT, &["path"])?;
+    let path = json_path(p, IMPORT, "the machines file to import")?;
+    let bytes = vfs::read(&path, MAX_BYTES).map_err(|e| bad(IMPORT, format!("{path} can't be read: {e}")))?;
+    let from = parse(&bytes, &path, IMPORT)?;
+    if from.machines.is_empty() {
+        return Err(bad(IMPORT, format!("{path} holds no machines")));
+    }
+    let mut db = read(dir, IMPORT)?;
+    let (mut added, mut updated, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
+    for m in from.machines {
+        if let Some(held) = db.machines.iter_mut().find(|h| h.id == m.id) {
+            if *held != m {
+                updated.push(m.name.clone());
+                *held = m;
+            }
+        } else if let Some(held) = db.machines.iter().find(|h| folded_eq(&h.name, &m.name)) {
+            skipped.push(MachineSkipped { name: m.name.clone(), held_by: held.name.clone() });
+        } else {
+            added.push(m.name.clone());
+            db.machines.push(m);
+        }
+    }
+    if !added.is_empty() || !updated.is_empty() || !vfs::exists(&file_in(dir)) {
+        write(dir, &db, IMPORT)?;
+    }
+    value_of(&MachinesImported { added, updated, skipped, machines: states(&db) }, IMPORT)
+}
+
+pub(crate) fn run_export(s: &mut Session, p: &Value) -> Result<Value> {
+    let dir = folder_or_refuse(EXPORT)?;
+    export_in(s, p, &dir)
+}
+
+/// `routing.machine.export` from the library in `dir` (#95): the machines named (all, when none
+/// are) written to `path` as a machines file `routing.machine.import` reads back.
+pub fn export_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
+    reject_unknown_fields(p, EXPORT, &["path", "machines"])?;
+    let path = json_path(p, EXPORT, "the .json file to write the machines to")?;
+    let db = read(dir, EXPORT)?;
+    let wanted: Option<Vec<String>> = match p.get("machines") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(items)) => Some(
+            items
+                .iter()
+                .map(|v| v.as_str().map(str::to_string).ok_or_else(|| bad(EXPORT, "`machines` lists machines by id or name: strings")))
+                .collect::<Result<_>>()?,
+        ),
+        Some(_) => return Err(bad(EXPORT, "`machines` lists machines by id or name")),
+    };
+    let chosen: Vec<Machine> = match &wanted {
+        None => db.machines.clone(),
+        Some(keys) => {
+            let mut ids = Vec::new();
+            for key in keys {
+                let m = db.find(key).ok_or_else(|| bad(EXPORT, format!("the machine library has no `{key}` (routing.machine.list lists it)")))?;
+                if !ids.contains(&m.id) {
+                    ids.push(m.id.clone());
+                }
+            }
+            db.machines.iter().filter(|m| ids.contains(&m.id)).cloned().collect()
+        }
+    };
+    if chosen.is_empty() {
+        return Err(bad(EXPORT, "no machines to write: the machine library is empty"));
+    }
+    let out = Machines { machines: chosen, ..db };
+    out.check().map_err(|e| bad(EXPORT, e.0))?;
+    solidcraft_engine::io::safe_write::write_atomic(Path::new(&path), out.to_text().as_bytes(), false)
+        .map_err(|e| bad(EXPORT, format!("{path} can't be written: {e}")))?;
+    value_of(&MachinesExported { path, machines: out.machines.iter().map(|m| m.name.clone()).collect() }, EXPORT)
 }
 
 /// Whether two machine names are the same, in any case (the library's rule).

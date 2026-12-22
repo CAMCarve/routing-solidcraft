@@ -358,6 +358,8 @@ routing_machine_add	false
 routing_machine_copy	false
 routing_machine_delete	false
 routing_machine_edit	false
+routing_machine_export	false
+routing_machine_import	false
 routing_machine_list	false
 routing_machine_restore	false
 routing_machine_setup	false
