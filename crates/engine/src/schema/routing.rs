@@ -1336,6 +1336,11 @@ pub struct MachineListParams {}
 pub struct MachineAddParams {
     /// Its name (1 to 64 characters; no other machine's, in any case).
     pub name: String,
+    /// The id to keep (#93): a machine a design holds, put back in the library under the id the
+    /// design links to it by. Refused when another machine has it. Left out, the machine gets a
+    /// new one.
+    #[serde(default)]
+    pub id: Option<String>,
     /// Notes kept with it.
     #[serde(default)]
     pub notes: Option<String>,

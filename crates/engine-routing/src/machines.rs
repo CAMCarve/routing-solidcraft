@@ -250,11 +250,22 @@ pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// `routing.machine.add` to the library in `dir`.
 pub fn add_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, ADD, FIELD_KEYS)?;
+    let keys: Vec<&str> = std::iter::once("id").chain(FIELD_KEYS.iter().copied()).collect();
+    reject_unknown_fields(p, ADD, &keys)?;
     let mut db = read(dir, ADD)?;
     // The name is required; `apply_fields` writes it.
     opt_str(p, "name", ADD)?.filter(|n| !n.trim().is_empty()).ok_or_else(|| bad(ADD, "`name` is required: the new machine's name"))?;
-    let mut m = Machine { id: new_id(&db, ADD)?, ..Machine::default() };
+    let id = match opt_str(p, "id", ADD)?.map(|i| i.trim().to_string()).filter(|i| !i.is_empty()) {
+        Some(id) if id.chars().count() > 64 || id.chars().any(char::is_control) => {
+            return Err(bad(ADD, "`id` must be a machine's id: at most 64 characters, none of them control characters"));
+        }
+        Some(id) => match db.machines.iter().find(|m| m.id == id) {
+            Some(other) => return Err(bad(ADD, format!("the machine library already has {} under that id", other.name))),
+            None => id,
+        },
+        None => new_id(&db, ADD)?,
+    };
+    let mut m = Machine { id, ..Machine::default() };
     apply_fields(&mut m, p, ADD)?;
     let id = m.id.clone();
     db.machines.push(m);

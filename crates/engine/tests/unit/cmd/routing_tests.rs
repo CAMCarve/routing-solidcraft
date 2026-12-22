@@ -5711,4 +5711,15 @@ fn the_machines_page_examples_run() {
         ran += 1;
     }
     assert!(ran >= 6, "the page's examples were found: {ran}");
+/// #93: a machine a design holds goes back in the library under the id the design links it by;
+/// an id another machine has is refused.
+#[test]
+fn a_machine_put_back_keeps_its_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    let r = machines::add_in(&mut s, &json!({"name": "Back again", "id": "0123456789abcdefghjkmnpqrs", "spindle": true}), dir.path()).unwrap();
+    assert_eq!(r["machine"], "0123456789abcdefghjkmnpqrs");
+    let why =
+        machines::add_in(&mut s, &json!({"name": "Other", "id": "0123456789abcdefghjkmnpqrs", "spindle": true}), dir.path()).unwrap_err().to_string();
+    assert!(why.contains("Back again"), "{why}");
 }
