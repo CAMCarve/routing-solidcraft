@@ -6,7 +6,8 @@
 //! never made again, so a starter material the user deletes stays deleted until
 //! `routing.material.restore_starters`; one that can't be read is reported and never written over.
 //!
-//! The commands change the user's database, not the design: they keep no undo step. The design has
+//! The commands change the user's database, and an edit that drops a name links the design's
+//! cutting rows by the material's id (#96): they keep no undo step. The design has
 //! its own copy of the material its job was given ([`for_job`]). Each command is also given the
 //! folder (`*_in`), so a test runs it on a temporary one.
 
