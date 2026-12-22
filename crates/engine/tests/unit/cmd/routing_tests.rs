@@ -464,6 +464,12 @@ fn folder_files(dir: &std::path::Path) -> Vec<(String, Vec<u8>)> {
 }
 
 fn read_library(dir: &std::path::Path, name: &str) -> Library {
+    // The file's hidden id (#98) is SolidCraft's own, given when it writes the file: the tests
+    // compare what the library holds.
+    Library { id: String::new(), ..read_library_with_id(dir, name) }
+}
+
+fn read_library_with_id(dir: &std::path::Path, name: &str) -> Library {
     let text = std::fs::read_to_string(dir.join(format!("{name}.json"))).unwrap();
     Library::parse(&text).unwrap()
 }
@@ -5876,4 +5882,43 @@ fn a_renamed_tool_keeps_its_toolpaths() {
     run(&mut s, "routing.tool.edit", with("Bit", json!({"feed": 4444.0, "pass_depth": 1.0})));
     let gcode = run(&mut s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
     assert!(gcode.contains("F1555") && !gcode.contains("F4444"), "{gcode}");
+}
+
+/// CAMCarve/routing#98: a design and a machine link to their tool library by its hidden id, so a
+/// library file renamed on disk is still theirs; an older file gains the id when it is opened.
+#[test]
+fn a_renamed_tool_library_file_keeps_its_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let tools = dir.path().join("tools");
+    let mdir = dir.path().join("machines");
+    let mut s = crate::session();
+    libraries::new_in(&mut s, &json!({"name": "Shop"}), &tools).unwrap();
+    let lib = read_library_with_id(&tools, "Shop");
+    assert_eq!(lib.id.len(), 26, "a new library has an id");
+    let setup = &s.doc.routing.as_ref().unwrap().setup;
+    assert_eq!(setup.library_id.as_deref(), Some(lib.id.as_str()));
+
+    // A machine pointing at the library holds its id too.
+    let r = machines::edit_at(&mut s, &json!({"machine": "generic-grbl-router", "library": "Shop"}), &mdir, Some(&tools)).unwrap();
+    assert!(r["machines"].as_array().unwrap().iter().any(|m| m["library"] == "Shop"));
+    let file: String = std::fs::read_dir(&mdir).unwrap().filter_map(|f| std::fs::read_to_string(f.unwrap().path()).ok()).collect();
+    assert!(file.contains(&format!("\"library_id\": \"{}\"", lib.id)), "{file}");
+
+    // The file is renamed on disk: the design's open and save still find it by its id.
+    std::fs::rename(tools.join("Shop.json"), tools.join("Workshop.json")).unwrap();
+    let r = libraries::open_in(&mut s, &json!({}), &tools).unwrap();
+    assert_eq!(r["library"], "Workshop");
+    assert_eq!(s.doc.routing.as_ref().unwrap().setup.library.as_deref(), Some("Workshop"), "the name shown follows the file");
+    let r = libraries::save_in(&mut s, &json!({}), &tools).unwrap();
+    assert_eq!(r["library"], "Workshop");
+    assert!(!tools.join("Shop.json").exists(), "no new library under the old name");
+
+    // An older file without an id gains one when it is opened, keeping its tools.
+    let mut old = read_library_with_id(&tools, "Workshop");
+    old.id.clear();
+    std::fs::write(tools.join("Old.json"), old.to_text()).unwrap();
+    libraries::open_in(&mut s, &json!({"name": "Old"}), &tools).unwrap();
+    let stamped = read_library_with_id(&tools, "Old");
+    assert!(stamped.id.len() == 26 && stamped.id != lib.id, "its own id");
+    assert_eq!(stamped.tools().count(), old.tools().count());
 }

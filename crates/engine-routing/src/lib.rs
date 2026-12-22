@@ -1423,7 +1423,7 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
     // library the folder lacks refuses the pick and changes nothing.
     let tool_library = match (&picked, held.and_then(|setup| setup.library.as_ref())) {
         (Some(m), None) => match (m.library.as_deref(), tools) {
-            (Some(name), Some(folder)) => Some(libraries::for_machine(s, &m.name, name, folder, MACHINE_SETUP)?),
+            (Some(name), Some(folder)) => Some(libraries::for_machine(s, &m.name, (m.library_id.as_deref(), name), folder, MACHINE_SETUP)?),
             (Some(_), None) => return Err(bad(MACHINE_SETUP, "this system has no tool library folder for the machine's tool library")),
             (None, _) => None,
         },
@@ -1435,10 +1435,11 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
     if machine_fields_given(p) || machine_name.is_some() || laser_given.is_some_and(|l| l.is_some()) || s.doc.routing.is_some() {
         let doc = Arc::make_mut(&mut s.doc);
         let job = doc.routing.get_or_insert_with(RoutingJob::default);
-        if let Some((library, tools)) = tool_library {
+        if let Some((library, library_id, tools)) = tool_library {
             job.tools.tools = tools;
             job.tools.library = Some(library.clone());
             job.setup.library = Some(library);
+            job.setup.library_id = library_id;
         }
         let setup = &mut job.setup;
         if machine_fields_given(p) {

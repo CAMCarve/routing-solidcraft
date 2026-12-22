@@ -268,10 +268,24 @@ pub fn add_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     };
     let mut m = Machine { id, ..Machine::default() };
     apply_fields(&mut m, p, ADD)?;
+    link_library(&mut m, p, crate::libraries::folder().as_deref(), ADD)?;
     let id = m.id.clone();
     db.machines.push(m);
     write(dir, &db, ADD)?;
     result(&db, Some(id), ADD)
+}
+
+/// A machine given a tool library links to it by the library's hidden id too (#98), so renaming the
+/// library's file keeps the link; one the folder lacks, or an older file without an id, is linked
+/// by its name alone until it has one. Cleared with the library.
+fn link_library(m: &mut Machine, p: &Value, tools: Option<&Path>, cmd: &str) -> Result<()> {
+    if opt_str(p, "library", cmd)?.is_some() {
+        m.library_id = match (&m.library, tools) {
+            (Some(name), Some(folder)) => crate::libraries::id_of(folder, name, cmd),
+            _ => None,
+        };
+    }
+    Ok(())
 }
 
 pub(crate) fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
@@ -300,11 +314,14 @@ pub fn edit_at(s: &mut Session, p: &Value, dir: &Path, tools: Option<&Path>) -> 
     let Some(m) = db.machines.get_mut(at) else { return Err(missing(EDIT)) };
     let old = m.name.clone();
     apply_fields(m, p, EDIT)?;
-    let (id, new, library) = (m.id.clone(), m.name.clone(), m.library.clone());
+    link_library(m, p, tools, EDIT)?;
+    let (id, new, library, library_id) = (m.id.clone(), m.name.clone(), m.library.clone(), m.library_id.clone());
     let renamed = !folded_eq(&old, &new);
     // The tool libraries first: a library that can't be written leaves the machine's name too.
     let others = match (renamed, tools) {
-        (true, Some(folder)) => crate::libraries::rename_machine(folder, library.as_deref(), &id, &old, &new, EDIT)?,
+        (true, Some(folder)) => {
+            crate::libraries::rename_machine(folder, library.as_deref().map(|l| (library_id.as_deref(), l)), &id, &old, &new, EDIT)?
+        }
         _ => Vec::new(),
     };
     if db != held {

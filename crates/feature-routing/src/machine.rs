@@ -89,6 +89,10 @@ pub struct Machine {
     /// `.json`. Several machines may share one. `None`: the design's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library: Option<String>,
+    /// That library's hidden id (#98), which the machine links to it by; `library` is its name,
+    /// shown, and the fallback when the folder holds no library with the id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_id: Option<String>,
 }
 
 impl Default for Machine {
@@ -120,6 +124,7 @@ impl Default for Machine {
             max_rpm: None,
             max_feed: None,
             library: None,
+            library_id: None,
         }
     }
 }

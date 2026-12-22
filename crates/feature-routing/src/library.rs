@@ -448,6 +448,11 @@ pub struct Group {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Library {
+    /// The library's hidden id (#98): what a design and a machine link to it by, so its file can
+    /// be renamed. Written by SolidCraft; empty in an older file until SolidCraft next writes it.
+    /// Carvepath and tooldb read past it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub id: String,
     pub version: u32,
     pub materials: Vec<String>,
     pub machines: Vec<String>,
@@ -456,7 +461,7 @@ pub struct Library {
 
 impl Default for Library {
     fn default() -> Self {
-        Library { version: VERSION, materials: Vec::new(), machines: Vec::new(), groups: Vec::new() }
+        Library { id: String::new(), version: VERSION, materials: Vec::new(), machines: Vec::new(), groups: Vec::new() }
     }
 }
 
@@ -828,6 +833,7 @@ fn first_starter() -> Library {
             .collect()
     };
     let mut lib = Library {
+        id: String::new(),
         version: VERSION,
         materials: MATERIALS.iter().map(|m| m.to_string()).collect(),
         machines: vec![MACHINE.to_string()],
