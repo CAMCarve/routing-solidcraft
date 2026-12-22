@@ -10,6 +10,7 @@ use std::sync::Arc;
 use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
 use solidcraft_doc::routing_fingerprint::fingerprint;
 use solidcraft_engine_app::routing_libraries as libraries;
+use solidcraft_engine_app::routing_machines as machines;
 use solidcraft_engine_app::routing_materials as materials;
 use solidcraft_feature_routing::{CanvasId, Kind, LibTool, Library, Number, ProfileParams, Setup, SourceRef, ToolpathDef, ToolpathId, starter};
 
@@ -1009,6 +1010,10 @@ fn material_names(r: &Value) -> Vec<String> {
     r["materials"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap().to_string()).collect()
 }
 
+fn machine_names(r: &Value) -> Vec<String> {
+    r["machines"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap().to_string()).collect()
+}
+
 /// A starter library from before the newer materials gets their cutting data once, on the next
 /// library command, after a copy of it as it was. The user's own changes stay, an entry deleted
 /// later stays deleted, and a library that can't be read is left alone.
@@ -1283,6 +1288,191 @@ fn a_job_keeps_its_own_copy_of_its_material() {
     run(&mut s, "routing.job_setup", json!({"material_name": "MDF"}));
     let r = run(&mut s, "routing.job_setup", json!({"material_name": ""}));
     assert_eq!((&r["material_name"], &r["material"]), (&Value::Null, &Value::Null));
+}
+
+/// CAMCarve/routing#89: the machine library is one file in the user's data folder, made on the
+/// first command with the starter machines, and the design is not touched.
+#[test]
+fn the_machine_library_is_made_once_with_the_starter_machines() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("machines.json");
+    let mut s = crate::session();
+    let r = machines::list_in(&mut s, &json!({}), dir.path()).unwrap();
+    assert!(file.is_file(), "the first command makes it");
+    assert_eq!((&r["starter_error"], &r["design_machine"]), (&Value::Null, &Value::Null));
+    let mut names = machine_names(&r);
+    names.sort();
+    assert_eq!(names, ["Generic GRBL router", "xTool D1 Pro"]);
+    // A starter machine deleted stays deleted, until the starters are asked for again.
+    machines::delete_in(&mut s, &json!({"machine": "Generic GRBL router"}), dir.path()).unwrap();
+    let r = machines::list_in(&mut s, &json!({}), dir.path()).unwrap();
+    assert_eq!(machine_names(&r), ["xTool D1 Pro"]);
+    let r = machines::restore_in(&mut s, &json!({}), dir.path()).unwrap();
+    assert_eq!((&r["added"], machine_names(&r).len()), (&json!(["Generic GRBL router"]), 2));
+    assert!(s.doc.routing.is_none(), "the design is not touched");
+}
+
+/// The file that is there is never made again: a machine missing from it stays missing, and
+/// listing rewrites nothing.
+#[test]
+fn the_machine_library_file_is_never_rewritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("machines.json");
+    let mut s = crate::session();
+    let mut old = solidcraft_feature_routing::starter_machines();
+    old.machines.remove(0);
+    std::fs::write(&file, old.to_text()).unwrap();
+    let before = std::fs::read(&file).unwrap();
+    machines::list_in(&mut s, &json!({}), dir.path()).unwrap();
+    machines::list_in(&mut s, &json!({}), dir.path()).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), before, "listing makes nothing again");
+    let r = machines::list_in(&mut s, &json!({}), dir.path()).unwrap();
+    assert_eq!(machine_names(&r), ["xTool D1 Pro"]);
+}
+
+#[test]
+fn machines_are_added_edited_copied_and_deleted() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    let of = |r: &Value, id: &str| r["machines"].as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap();
+    let r = machines::add_in(
+        &mut s,
+        &json!({"name": " Shop Bot ", "spindle": true, "dialect": "marlin", "safe_z": 3.0, "plunge_gap": 1.0, "home_z": 25.0,
+                "laser_setup": {"s_max": 500.0, "air_assist_codes": true}, "travel_x": 400.0, "max_rpm": 12000.0,
+                "library": "Starter tools"}),
+        dir.path(),
+    )
+    .unwrap();
+    assert_eq!(r["machine"], "shop-bot");
+    let m = of(&r, "shop-bot");
+    assert_eq!(
+        (&m["name"], &m["spindle"], &m["dialect"], &m["safe_z"], &m["laser_setup"]["s_max"], &m["travel_x"], &m["library"]),
+        (&json!("Shop Bot"), &json!(true), &json!("marlin"), &json!(3.0), &json!(500.0), &json!(400.0), &json!("Starter tools"))
+    );
+    // One field changes; the rest stay.
+    let r = machines::edit_in(&mut s, &json!({"machine": "SHOP BOT", "notes": "Z probe"}), dir.path()).unwrap();
+    let m = of(&r, "shop-bot");
+    assert_eq!((&m["notes"], &m["safe_z"], &m["library"]), (&json!("Z probe"), &json!(3.0), &json!("Starter tools")));
+    // The copy keeps the machine's settings, including the tool library it points at.
+    let r = machines::copy_in(&mut s, &json!({"machine": "shop-bot"}), dir.path()).unwrap();
+    assert_eq!(r["machine"], "shop-bot-copy");
+    let m = of(&r, "shop-bot-copy");
+    assert_eq!(
+        (&m["name"], &m["notes"], &m["dialect"], &m["library"]),
+        (&json!("Shop Bot copy"), &json!("Z probe"), &json!("marlin"), &json!("Starter tools"))
+    );
+    // `laser_setup: null` puts the defaults back and an empty notes clears, on the machine given;
+    // the copy keeps what it was copied with.
+    let r = machines::edit_in(&mut s, &json!({"machine": "shop-bot", "laser_setup": null, "notes": ""}), dir.path()).unwrap();
+    assert_eq!(
+        (&of(&r, "shop-bot")["laser_setup"]["s_max"], &of(&r, "shop-bot")["notes"], &of(&r, "shop-bot-copy")["laser_setup"]["s_max"]),
+        (&json!(1000.0), &json!(""), &json!(500.0))
+    );
+    let r = machines::delete_in(&mut s, &json!({"machine": "Generic GRBL router"}), dir.path()).unwrap();
+    assert_eq!(r["machine"], Value::Null);
+    assert_eq!(machine_names(&r), ["xTool D1 Pro", "Shop Bot", "Shop Bot copy"]);
+}
+
+/// Review of #107, finding 2: a field that may be unset takes `null` back to unset — the units,
+/// the spindle start, the plunge gap, the travels and the two limits — and the file, read back,
+/// holds the unset state.
+#[test]
+fn a_set_field_goes_back_to_unset_when_null_clears_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("machines.json");
+    let mut s = crate::session();
+    let of = |r: &Value, id: &str| r["machines"].as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap();
+    let r = machines::add_in(
+        &mut s,
+        &json!({"name": "Shop Bot", "spindle": true, "units": "inch", "spindle_start": "wait", "plunge_gap": 1.0,
+                "travel_x": 400.0, "travel_y": 300.0, "travel_z": 150.0, "max_rpm": 12000.0, "max_feed": 900.0}),
+        dir.path(),
+    )
+    .unwrap();
+    let m = of(&r, "shop-bot");
+    assert_eq!(
+        (&m["units"], &m["spindle_start"], &m["plunge_gap"], &m["travel_x"], &m["max_rpm"], &m["max_feed"]),
+        (&json!("inch"), &json!("wait"), &json!(1.0), &json!(400.0), &json!(12000.0), &json!(900.0))
+    );
+    // One edit clears them all; the file, read back, holds the unset state, so the limits warn on
+    // no export until the user sets them again.
+    let r = machines::edit_in(
+        &mut s,
+        &json!({"machine": "shop-bot", "units": null, "spindle_start": null, "plunge_gap": null, "travel_x": null,
+                "travel_y": null, "travel_z": null, "max_rpm": null, "max_feed": null}),
+        dir.path(),
+    )
+    .unwrap();
+    let m = of(&r, "shop-bot");
+    assert_eq!(
+        (&m["units"], &m["spindle_start"], &m["plunge_gap"], &m["travel_x"], &m["travel_y"], &m["travel_z"], &m["max_rpm"], &m["max_feed"]),
+        (&Value::Null, &Value::Null, &Value::Null, &Value::Null, &Value::Null, &Value::Null, &Value::Null, &Value::Null)
+    );
+    let db = solidcraft_feature_routing::Machines::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let m = db.find("shop-bot").unwrap();
+    assert_eq!(
+        (&m.units, &m.spindle_start, &m.plunge_gap, &m.travel_x, &m.travel_y, &m.travel_z, &m.max_rpm, &m.max_feed),
+        (&None, &None, &None, &None, &None, &None, &None, &None)
+    );
+    // A field not given stays as it is, and the machine's own settings are never touched by a
+    // clearing call: one limit set again leaves the rest unset.
+    let r = machines::edit_in(&mut s, &json!({"machine": "shop-bot", "travel_x": 500.0}), dir.path()).unwrap();
+    let m = of(&r, "shop-bot");
+    assert_eq!(
+        (&m["travel_x"], &m["travel_y"], &m["max_rpm"], &m["units"], &m["safe_z"]),
+        (&json!(500.0), &Value::Null, &Value::Null, &Value::Null, &json!(5.0))
+    );
+}
+
+#[test]
+fn a_bad_machine_call_is_refused_and_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    machines::list_in(&mut s, &json!({}), dir.path()).unwrap();
+    for p in [
+        json!({}),
+        json!({"name": ""}),
+        json!({"name": 5}),
+        json!({"name": "xTool D1 Pro"}),
+        json!({"name": "XTOOL D1 PRO"}),
+        json!({"name": "n".repeat(65)}),
+        json!({"name": "X"}),
+        json!({"name": "X", "spindle": false, "laser": false}),
+        json!({"name": "X", "spindle": true, "safe_z": 0.0}),
+        json!({"name": "X", "spindle": true, "plunge_gap": -1.0}),
+        json!({"name": "X", "spindle": true, "home_z": 0.0}),
+        json!({"name": "X", "spindle": true, "dialect": "marlin", "tool_change": "m6"}),
+        json!({"name": "X", "spindle": true, "spindle_delay_s": 601.0}),
+        json!({"name": "X", "spindle": true, "laser_setup": {"s_max": 0.5}}),
+        json!({"name": "X", "spindle": true, "travel_x": 0.0}),
+        json!({"name": "X", "spindle": true, "max_rpm": -5.0}),
+        json!({"name": "X", "spindle": true, "library": "a/b"}),
+        json!({"name": "X", "spindle": true, "library": "x.json"}),
+        json!({"name": "X", "spindle": "yes"}),
+        json!({"name": "X", "spindle": true, "bogus": 1}),
+    ] {
+        refuse_in(&mut s, machines::add_in, p, dir.path());
+    }
+    for p in [
+        json!({"name": "X"}),
+        json!({"machine": "gone"}),
+        json!({"machine": "Generic GRBL router", "name": "xTool D1 Pro"}),
+        json!({"machine": "Generic GRBL router", "spindle": false}),
+    ] {
+        refuse_in(&mut s, machines::edit_in, p, dir.path());
+    }
+    refuse_in(&mut s, machines::copy_in, json!({"machine": "xTool D1 Pro", "name": "Generic GRBL router"}), dir.path());
+    refuse_in(&mut s, machines::delete_in, json!({"machine": ""}), dir.path());
+    // A file that can't be read, or is newer than this build reads, is the user's only copy:
+    // every command refuses and none writes.
+    let file = dir.path().join("machines.json");
+    for broken in ["", "{", "{\"version\": 99}"] {
+        std::fs::write(&file, broken).unwrap();
+        refuse_in(&mut s, machines::list_in, json!({}), dir.path());
+        refuse_in(&mut s, machines::add_in, json!({"name": "X", "spindle": true}), dir.path());
+        refuse_in(&mut s, machines::restore_in, json!({}), dir.path());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
+    }
 }
 
 #[test]

@@ -1187,6 +1187,317 @@ pub struct MaterialsRestored {
     pub materials: Vec<MaterialState>,
 }
 
+/// Parameters for `routing.machine.list` and `.restore_starters`: none. Any key is refused.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct MachineListParams {}
+
+/// Parameters for `routing.machine.add`: the new machine's fields. A machine has a spindle, a
+/// laser or both; the G-code fields are the Machine Setup's, and the toolpath-list summary and the
+/// model position stay with the job.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct MachineAddParams {
+    /// Its name (1 to 64 characters; no other machine's, in any case).
+    pub name: String,
+    /// Notes kept with it.
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// Whether it has a spindle (a router).
+    #[serde(default)]
+    pub spindle: Option<bool>,
+    /// Whether it has a laser.
+    #[serde(default)]
+    pub laser: Option<bool>,
+    /// The controller the G-code is written for.
+    #[serde(default)]
+    pub dialect: Option<RoutingDialect>,
+    /// The units the program is written in (`mm` or `inch`); `null` follows the job's units again.
+    #[serde(default)]
+    pub units: Option<RoutingGcodeUnits>,
+    /// How a tool change is written (`pause` or `m6`).
+    #[serde(default)]
+    pub tool_change: Option<RoutingToolChange>,
+    /// After starting the spindle: pause (`pause`), wait (`wait`) or go on (`none`); `null`
+    /// follows the wait again.
+    #[serde(default)]
+    pub spindle_start: Option<RoutingSpindleStart>,
+    /// Wait after starting the spindle, seconds (0 to 600).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_seconds_schema")]
+    pub spindle_delay_s: Option<f64>,
+    /// Clearance (Z1): rapid moves happen this far above the material top (mm, more than 0).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub safe_z: Option<f64>,
+    /// Plunge (Z2): rapid down to this far above the material, then plunge at the plunge feed
+    /// (mm, 0 or more, not above the clearance); `null` plunges from the clearance height again.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub plunge_gap: Option<f64>,
+    /// Home X from X0 Y0 (mm).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_mm_schema")]
+    pub home_x: Option<f64>,
+    /// Home Y from X0 Y0 (mm).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_mm_schema")]
+    pub home_y: Option<f64>,
+    /// Home Z above the material top (mm, more than 0).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub home_z: Option<f64>,
+    /// End the program at the home position.
+    #[serde(default)]
+    pub return_home: Option<bool>,
+    /// The laser's output settings, each written only when given, over the defaults (the xTool D1
+    /// Pro's); `null` puts the defaults back.
+    #[serde(default)]
+    pub laser_setup: Option<RoutingLaserSetupParams>,
+    /// The machine's X travel (mm, more than 0); `null` clears it.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub travel_x: Option<f64>,
+    /// The machine's Y travel (mm, more than 0); `null` clears it.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub travel_y: Option<f64>,
+    /// The machine's Z travel (mm, more than 0); `null` clears it.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub travel_z: Option<f64>,
+    /// The fastest the spindle turns (rpm, more than 0); `null` clears it.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_rpm_schema")]
+    pub max_rpm: Option<f64>,
+    /// The fastest the machine feeds (mm/min, more than 0); `null` clears it.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_feed_schema")]
+    pub max_feed: Option<f64>,
+    /// The default tool database: a tool library's file name in the tool library folder, without
+    /// `.json`, which several machines may share; an empty string clears it.
+    #[serde(default)]
+    pub library: Option<String>,
+}
+
+fn optional_positive_rpm_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "Revolutions per minute, more than 0.",
+        "type": ["number", "null"],
+        "exclusiveMinimum": 0
+    })
+}
+
+fn optional_positive_feed_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "Millimetres per minute, more than 0.",
+        "type": ["number", "null"],
+        "exclusiveMinimum": 0
+    })
+}
+
+/// Parameters for `routing.machine.edit`: the machine, and the fields to change.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct MachineEditParams {
+    /// The machine: its id or its name (any case).
+    pub machine: String,
+    /// Its new name.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Notes kept with it.
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// Whether it has a spindle (a router).
+    #[serde(default)]
+    pub spindle: Option<bool>,
+    /// Whether it has a laser.
+    #[serde(default)]
+    pub laser: Option<bool>,
+    /// The controller the G-code is written for.
+    #[serde(default)]
+    pub dialect: Option<RoutingDialect>,
+    /// The units the program is written in (`mm` or `inch`); `null` follows the job's units again.
+    #[serde(default)]
+    pub units: Option<RoutingGcodeUnits>,
+    /// How a tool change is written (`pause` or `m6`).
+    #[serde(default)]
+    pub tool_change: Option<RoutingToolChange>,
+    /// After starting the spindle: pause (`pause`), wait (`wait`) or go on (`none`); `null`
+    /// follows the wait again.
+    #[serde(default)]
+    pub spindle_start: Option<RoutingSpindleStart>,
+    /// Wait after starting the spindle, seconds (0 to 600).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_seconds_schema")]
+    pub spindle_delay_s: Option<f64>,
+    /// Clearance (Z1) (mm, more than 0).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub safe_z: Option<f64>,
+    /// Plunge (Z2) (mm, 0 or more, not above the clearance); `null` plunges from the clearance
+    /// height again.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub plunge_gap: Option<f64>,
+    /// Home X from X0 Y0 (mm).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_mm_schema")]
+    pub home_x: Option<f64>,
+    /// Home Y from X0 Y0 (mm).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_mm_schema")]
+    pub home_y: Option<f64>,
+    /// Home Z above the material top (mm, more than 0).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub home_z: Option<f64>,
+    /// End the program at the home position.
+    #[serde(default)]
+    pub return_home: Option<bool>,
+    /// The laser's output settings, each written only when given, over what the machine holds;
+    /// `null` puts the defaults (the xTool D1 Pro's) back.
+    #[serde(default)]
+    pub laser_setup: Option<RoutingLaserSetupParams>,
+    /// The machine's X travel (mm, more than 0); `null` clears it.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub travel_x: Option<f64>,
+    /// The machine's Y travel (mm, more than 0); `null` clears it.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub travel_y: Option<f64>,
+    /// The machine's Z travel (mm, more than 0); `null` clears it.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub travel_z: Option<f64>,
+    /// The fastest the spindle turns (rpm, more than 0); `null` clears it.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_rpm_schema")]
+    pub max_rpm: Option<f64>,
+    /// The fastest the machine feeds (mm/min, more than 0); `null` clears it.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_feed_schema")]
+    pub max_feed: Option<f64>,
+    /// The default tool database: a tool library's file name in the tool library folder, without
+    /// `.json`, which several machines may share; an empty string clears it.
+    #[serde(default)]
+    pub library: Option<String>,
+}
+
+/// Parameters for `routing.machine.copy`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct MachineCopyParams {
+    /// The machine: its id or its name (any case).
+    pub machine: String,
+    /// The copy's name (default: the machine's name with "copy" after it).
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// Parameters for `routing.machine.delete`. Designs keep the settings they picked.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct MachineDeleteParams {
+    /// The machine: its id or its name (any case).
+    pub machine: String,
+}
+
+/// One machine of the user's library.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MachineState {
+    /// Its stable id.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// Notes kept with it.
+    pub notes: String,
+    /// Whether it has a spindle (a router).
+    pub spindle: bool,
+    /// Whether it has a laser.
+    pub laser: bool,
+    /// The controller the G-code is written for.
+    pub dialect: RoutingDialect,
+    /// The units the program is written in, or `null` when the machine follows the job's units.
+    pub units: Option<RoutingGcodeUnits>,
+    /// How a tool change is written.
+    pub tool_change: RoutingToolChange,
+    /// After starting the spindle: pause, wait or go on, or `null` when none was set (wait when a
+    /// wait was set, else pause).
+    pub spindle_start: Option<RoutingSpindleStart>,
+    /// Wait after starting the spindle, seconds.
+    pub spindle_delay_s: f64,
+    /// Clearance (Z1) (mm).
+    pub safe_z: f64,
+    /// Plunge (Z2) (mm), or `null` for a plunge from the clearance height.
+    pub plunge_gap: Option<f64>,
+    /// Home X from X0 Y0 (mm).
+    pub home_x: f64,
+    /// Home Y from X0 Y0 (mm).
+    pub home_y: f64,
+    /// Home Z above the material top (mm).
+    pub home_z: f64,
+    /// End the program at the home position.
+    pub return_home: bool,
+    /// The laser's output settings.
+    pub laser_setup: RoutingLaserSetupState,
+    /// The machine's X travel (mm), or `null` when not known.
+    pub travel_x: Option<f64>,
+    /// The machine's Y travel (mm), or `null` when not known.
+    pub travel_y: Option<f64>,
+    /// The machine's Z travel (mm), or `null` when not known.
+    pub travel_z: Option<f64>,
+    /// The fastest the spindle turns (rpm), or `null` when not known.
+    pub max_rpm: Option<f64>,
+    /// The fastest the machine feeds (mm/min), or `null` when not known.
+    pub max_feed: Option<f64>,
+    /// The default tool database: a tool library's file name, or `null` for the design's own.
+    pub library: Option<String>,
+}
+
+/// The result of `routing.machine.list`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MachineListed {
+    /// The machine library's file.
+    pub file: String,
+    /// Its machines, in its order.
+    pub machines: Vec<MachineState>,
+    /// The machine name the design's job is cut on, or `null`.
+    pub design_machine: Option<String>,
+    /// Why the file could not be made with the starter machines, or `null`.
+    pub starter_error: Option<String>,
+}
+
+/// The result of `routing.machine.add`, `.edit`, `.copy` and `.delete`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MachineResult {
+    /// The id of the machine added, changed or copied to; `null` for a delete.
+    pub machine: Option<String>,
+    /// The library's machines after the call.
+    pub machines: Vec<MachineState>,
+}
+
+/// A starter machine not restored, as another machine has its name.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MachineSkipped {
+    /// The name of the machine left out.
+    pub name: String,
+    /// The machine that has its name.
+    pub held_by: String,
+}
+
+/// The result of `routing.machine.restore_starters`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MachinesRestored {
+    /// The names of the starter machines added.
+    pub added: Vec<String>,
+    /// The ones left out.
+    pub skipped: Vec<MachineSkipped>,
+    /// The library's machines after the call.
+    pub machines: Vec<MachineState>,
+}
+
 fn optional_angle_schema(_: &mut SchemaGenerator) -> Schema {
     json_schema!({
         "description": "Degrees, more than 0 and less than 180.",

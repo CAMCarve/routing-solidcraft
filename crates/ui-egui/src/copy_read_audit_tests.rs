@@ -103,6 +103,7 @@ const ON_THE_WINDOW: &[(&str, &str)] = &[
     ("route.list", "lists records"),
     ("routing.library.list", "lists the tool libraries"),
     ("routing.list", "lists the job's toolpaths, tools and setup, and whether each toolpath is up to date"),
+    ("routing.machine.list", "lists the machine library"),
     ("routing.material.list", "lists the material library"),
     ("settings.profile.list", "lists the settings profiles"),
     ("storage.list", "lists a plugin's storage"),

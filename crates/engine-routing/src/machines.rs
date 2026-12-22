@@ -1,0 +1,394 @@
+//! `routing.machine.*`: the machine library, one file in SolidCraft's per-user data folder
+//! (`machines.json`, beside `materials.json` and `tool-libraries`), in the format
+//! `solidcraft_feature_routing::Machines` reads and writes.
+//!
+//! The first command to run makes the file with the starter machines. A file that is there is
+//! never made again, so a starter machine the user deletes stays deleted until
+//! `routing.machine.restore_starters`; one that can't be read, or that is newer than this build
+//! reads, is reported and never written over.
+//!
+//! The commands change the user's library, not the design: they keep no undo step. A machine is
+//! found by its id or its name in any case. Each command is also given the folder (`*_in`), so a
+//! test runs it on a temporary one.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use solidcraft_engine::io::vfs;
+use solidcraft_engine::params::bad;
+use solidcraft_engine::schema::routing::{MachineListed, MachineResult, MachineSkipped, MachineState, MachinesRestored};
+use solidcraft_engine::{EngineError, Result, Session};
+use solidcraft_feature_routing::{Dialect, LaserSetup, MACHINES_FILE, Machine, Machines, SpindleStart, ToolChange, Units, starter_machines};
+
+use crate::{clearable_enum, clearable_num, opt_bool, opt_enum, opt_num, opt_str, reject_unknown_fields, value_of};
+
+pub(crate) const LIST: &str = "routing.machine.list";
+pub(crate) const ADD: &str = "routing.machine.add";
+pub(crate) const EDIT: &str = "routing.machine.edit";
+pub(crate) const COPY: &str = "routing.machine.copy";
+pub(crate) const DELETE: &str = "routing.machine.delete";
+pub(crate) const RESTORE: &str = "routing.machine.restore_starters";
+
+/// The largest library file read: the starter set is a couple of KB.
+const MAX_BYTES: usize = 8 << 20;
+
+/// Every key `routing.machine.add` and `.edit` knows besides the machine itself.
+const FIELD_KEYS: &[&str] = &[
+    "name",
+    "notes",
+    "spindle",
+    "laser",
+    "dialect",
+    "units",
+    "tool_change",
+    "spindle_start",
+    "spindle_delay_s",
+    "safe_z",
+    "plunge_gap",
+    "home_x",
+    "home_y",
+    "home_z",
+    "return_home",
+    "laser_setup",
+    "travel_x",
+    "travel_y",
+    "travel_z",
+    "max_rpm",
+    "max_feed",
+    "library",
+];
+
+/// The folder the library is kept in, or `None` where the system has no per-user data folder.
+fn folder() -> Option<PathBuf> {
+    solidcraft_engine::recovery::data_dir()
+}
+
+fn folder_or_refuse(cmd: &str) -> Result<PathBuf> {
+    folder().ok_or_else(|| bad(cmd, "this system has no per-user data folder to keep machines in"))
+}
+
+fn file_in(dir: &Path) -> String {
+    dir.join(MACHINES_FILE).to_string_lossy().into_owned()
+}
+
+/// The library in `dir`; the starter machines when there is no file yet.
+fn read(dir: &Path, cmd: &str) -> Result<Machines> {
+    let file = file_in(dir);
+    if !vfs::exists(&file) {
+        return Ok(starter_machines());
+    }
+    let bytes = vfs::read(&file, MAX_BYTES).map_err(|e| bad(cmd, format!("{file} can't be read: {e}")))?;
+    parse(&bytes, &file, cmd)
+}
+
+/// The library in the file `file`, whose content is `bytes`.
+fn parse(bytes: &[u8], file: &str, cmd: &str) -> Result<Machines> {
+    let text = std::str::from_utf8(bytes).map_err(|_| bad(cmd, format!("{file} isn't UTF-8 text")))?;
+    Machines::parse(text).map_err(|e| bad(cmd, format!("{file}: {}", e.0)))
+}
+
+/// Check `db` and write it whole or not at all, as the material database is.
+fn write(dir: &Path, db: &Machines, cmd: &str) -> Result<()> {
+    db.check().map_err(|e| bad(cmd, e.0))?;
+    vfs::create_dir_all(&dir.to_string_lossy()).map_err(|e| bad(cmd, format!("the machine library's folder can't be made: {e}")))?;
+    solidcraft_engine::io::safe_write::write_atomic(Path::new(&file_in(dir)), db.to_text().as_bytes(), false)
+        .map_err(|e| bad(cmd, format!("the machine library can't be written: {e}")))
+}
+
+/// Run `f`, which lists what the app keeps in its own folder `dir`, for a caller kept to some
+/// folders too (a plugin, or an agent): `f` takes no path from the caller. Such a caller is not
+/// told where the folder is.
+pub fn app_files(dir: &Path, cmd: &str, f: impl FnOnce() -> Result<Value>) -> Result<Value> {
+    if vfs::current_scope().is_none() {
+        return f();
+    }
+    let mut reply = vfs::scoped(None, f).map_err(|_| bad(cmd, "SolidCraft's own file for it can't be read"))?;
+    hide_folder(&mut reply, &dir.to_string_lossy());
+    Ok(reply)
+}
+
+fn hide_folder(v: &mut Value, dir: &str) {
+    match v {
+        Value::String(s) if s.contains(dir) => *s = s.replace(dir, "SolidCraft"),
+        Value::Array(items) => items.iter_mut().for_each(|i| hide_folder(i, dir)),
+        Value::Object(fields) => fields.values_mut().for_each(|i| hide_folder(i, dir)),
+        _ => {}
+    }
+}
+
+/// The machine `machine` names, read from the call: its place in `db`.
+fn index_of(db: &Machines, p: &Value, cmd: &str) -> Result<usize> {
+    let key =
+        opt_str(p, "machine", cmd)?.filter(|k| !k.trim().is_empty()).ok_or_else(|| bad(cmd, "`machine` is required: a machine's id or its name"))?;
+    let id = db.find(&key).map(|m| m.id.clone());
+    id.and_then(|id| db.machines.iter().position(|m| m.id == id))
+        .ok_or_else(|| bad(cmd, format!("the machine library has no `{key}` (routing.machine.list lists it)")))
+}
+
+/// Write the fields the call gives into `m`; the library's checks run on the whole after.
+fn apply_fields(m: &mut Machine, p: &Value, cmd: &str) -> Result<()> {
+    if let Some(name) = opt_str(p, "name", cmd)? {
+        m.name = name.trim().to_string();
+    }
+    if let Some(v) = opt_str(p, "notes", cmd)? {
+        m.notes = v;
+    }
+    if let Some(v) = opt_bool(p, "spindle", cmd)? {
+        m.spindle = v;
+    }
+    if let Some(v) = opt_bool(p, "laser", cmd)? {
+        m.laser = v;
+    }
+    if let Some(v) = opt_enum::<Dialect>(p, "dialect", cmd)? {
+        m.dialect = v;
+    }
+    // The fields that may be unset read their `null` as "clear it" (review of #107, finding 2):
+    // the units follow the job again, the spindle start follows the wait again, the plunge starts
+    // from the clearance height again, and the limits go back to unset, so #94 checks none of
+    // them. The rest keep `null` as "not given".
+    if let Some(v) = clearable_enum::<Units>(p, "units", cmd)? {
+        m.units = v;
+    }
+    if let Some(v) = opt_enum::<ToolChange>(p, "tool_change", cmd)? {
+        m.tool_change = v;
+    }
+    if let Some(v) = clearable_enum::<SpindleStart>(p, "spindle_start", cmd)? {
+        m.spindle_start = v;
+    }
+    if let Some(v) = opt_num(p, "spindle_delay_s", cmd)? {
+        m.spindle_delay_s = v;
+    }
+    if let Some(v) = opt_num(p, "safe_z", cmd)? {
+        m.safe_z = v;
+    }
+    if let Some(v) = clearable_num(p, "plunge_gap", cmd)? {
+        m.plunge_gap = v;
+    }
+    if let Some(v) = opt_num(p, "home_x", cmd)? {
+        m.home_x = v;
+    }
+    if let Some(v) = opt_num(p, "home_y", cmd)? {
+        m.home_y = v;
+    }
+    if let Some(v) = opt_num(p, "home_z", cmd)? {
+        m.home_z = v;
+    }
+    if let Some(v) = opt_bool(p, "return_home", cmd)? {
+        m.return_home = v;
+    }
+    // The laser's settings: `null` puts the defaults back, the fields given go over what the
+    // machine holds, as `routing.machine_setup` writes its laser.
+    match p.get("laser_setup") {
+        None => {}
+        Some(Value::Null) => m.laser_setup = LaserSetup::default(),
+        Some(v) => {
+            let given = serde_json::from_value::<solidcraft_engine::schema::routing::RoutingLaserSetupParams>(v.clone())
+                .map_err(|e| bad(cmd, format!("`laser_setup`: {e}")))?;
+            if let Some(x) = given.s_max {
+                m.laser_setup.s_max = x;
+            }
+            if let Some(x) = given.dynamic_power {
+                m.laser_setup.dynamic_power = x;
+            }
+            if let Some(x) = given.enable_steppers {
+                m.laser_setup.enable_steppers = x;
+            }
+            if let Some(x) = given.air_assist_codes {
+                m.laser_setup.air_assist_codes = x;
+            }
+            if let Some(x) = given.return_home {
+                m.laser_setup.return_home = x;
+            }
+        }
+    }
+    if let Some(v) = clearable_num(p, "travel_x", cmd)? {
+        m.travel_x = v;
+    }
+    if let Some(v) = clearable_num(p, "travel_y", cmd)? {
+        m.travel_y = v;
+    }
+    if let Some(v) = clearable_num(p, "travel_z", cmd)? {
+        m.travel_z = v;
+    }
+    if let Some(v) = clearable_num(p, "max_rpm", cmd)? {
+        m.max_rpm = v;
+    }
+    if let Some(v) = clearable_num(p, "max_feed", cmd)? {
+        m.max_feed = v;
+    }
+    if let Some(key) = opt_str(p, "library", cmd)? {
+        m.library = if key.trim().is_empty() { None } else { Some(key.trim().to_string()) };
+    }
+    Ok(())
+}
+
+pub(crate) fn run_list(s: &mut Session, p: &Value) -> Result<Value> {
+    let dir = folder_or_refuse(LIST)?;
+    app_files(&dir, LIST, || list_in(s, p, &dir))
+}
+
+/// `routing.machine.list` of the library in `dir`, made with the starter machines when there is
+/// none yet.
+pub fn list_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
+    reject_unknown_fields(p, LIST, &[])?;
+    let db = read(dir, LIST)?;
+    // A folder that can't be written still lists the starter machines, with the reason.
+    let starter_error = if vfs::exists(&file_in(dir)) { None } else { write(dir, &db, LIST).err().map(|e| e.to_string()) };
+    let design_machine = s.doc.routing.as_ref().and_then(|r| r.setup.machine_name.clone());
+    value_of(&MachineListed { file: file_in(dir), machines: states(&db), design_machine, starter_error }, LIST)
+}
+
+pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
+    let dir = folder_or_refuse(ADD)?;
+    add_in(s, p, &dir)
+}
+
+/// `routing.machine.add` to the library in `dir`.
+pub fn add_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
+    reject_unknown_fields(p, ADD, FIELD_KEYS)?;
+    let mut db = read(dir, ADD)?;
+    let name = opt_str(p, "name", ADD)?.filter(|n| !n.trim().is_empty()).ok_or_else(|| bad(ADD, "`name` is required: the new machine's name"))?;
+    let mut m = Machine { id: db.fresh_id(&name), ..Machine::default() };
+    apply_fields(&mut m, p, ADD)?;
+    let id = m.id.clone();
+    db.machines.push(m);
+    write(dir, &db, ADD)?;
+    result(&db, Some(id), ADD)
+}
+
+pub(crate) fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
+    let dir = folder_or_refuse(EDIT)?;
+    edit_in(s, p, &dir)
+}
+
+/// `routing.machine.edit` in the library in `dir`.
+pub fn edit_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
+    let keys: Vec<&str> = std::iter::once("machine").chain(FIELD_KEYS.iter().copied()).collect();
+    reject_unknown_fields(p, EDIT, &keys)?;
+    let held = read(dir, EDIT)?;
+    let at = index_of(&held, p, EDIT)?;
+    let mut db = held.clone();
+    let Some(m) = db.machines.get_mut(at) else { return Err(missing(EDIT)) };
+    apply_fields(m, p, EDIT)?;
+    let id = m.id.clone();
+    if db != held {
+        write(dir, &db, EDIT)?;
+    }
+    result(&db, Some(id), EDIT)
+}
+
+pub(crate) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
+    let dir = folder_or_refuse(COPY)?;
+    copy_in(s, p, &dir)
+}
+
+/// `routing.machine.copy` in the library in `dir`. The copy keeps the tool library it points at:
+/// several machines may share one.
+pub fn copy_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
+    reject_unknown_fields(p, COPY, &["machine", "name"])?;
+    let mut db = read(dir, COPY)?;
+    let at = index_of(&db, p, COPY)?;
+    let Some(from) = db.machines.get(at) else { return Err(missing(COPY)) };
+    let name = match opt_str(p, "name", COPY)? {
+        Some(n) => n.trim().to_string(),
+        None => {
+            let base = format!("{} copy", from.name.trim());
+            let taken = |n: &str| db.machines.iter().any(|m| folded_eq(&m.name, n));
+            if taken(&base) { (2..).map(|k| format!("{base} {k}")).find(|n| !taken(n)).unwrap_or(base) } else { base }
+        }
+    };
+    let copy = Machine { id: db.fresh_id(&name), name, ..from.clone() };
+    let id = copy.id.clone();
+    db.machines.insert(at + 1, copy);
+    write(dir, &db, COPY)?;
+    result(&db, Some(id), COPY)
+}
+
+/// Whether two machine names are the same, in any case (the library's rule).
+fn folded_eq(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+pub(crate) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
+    let dir = folder_or_refuse(DELETE)?;
+    delete_in(s, p, &dir)
+}
+
+/// `routing.machine.delete` from the library in `dir`.
+pub fn delete_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
+    reject_unknown_fields(p, DELETE, &["machine"])?;
+    let mut db = read(dir, DELETE)?;
+    let at = index_of(&db, p, DELETE)?;
+    let Some(id) = db.machines.get(at).map(|m| m.id.clone()) else { return Err(missing(DELETE)) };
+    db.remove(&id);
+    write(dir, &db, DELETE)?;
+    result(&db, None, DELETE)
+}
+
+pub(crate) fn run_restore(s: &mut Session, p: &Value) -> Result<Value> {
+    let dir = folder_or_refuse(RESTORE)?;
+    restore_in(s, p, &dir)
+}
+
+/// `routing.machine.restore_starters` in the library in `dir`.
+pub fn restore_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
+    reject_unknown_fields(p, RESTORE, &[])?;
+    let mut db = read(dir, RESTORE)?;
+    let (added, skipped) = db.restore_starters();
+    if !added.is_empty() || !vfs::exists(&file_in(dir)) {
+        write(dir, &db, RESTORE)?;
+    }
+    value_of(&MachinesRestored { added, skipped: left_out(skipped), machines: states(&db) }, RESTORE)
+}
+
+fn left_out(skipped: Vec<(String, String)>) -> Vec<MachineSkipped> {
+    skipped.into_iter().map(|(name, held_by)| MachineSkipped { name, held_by }).collect()
+}
+
+fn missing(cmd: &str) -> EngineError {
+    EngineError::Internal(cmd.to_string(), "the machine found is missing".into())
+}
+
+fn result(db: &Machines, machine: Option<String>, cmd: &str) -> Result<Value> {
+    value_of(&MachineResult { machine, machines: states(db) }, cmd)
+}
+
+fn states(db: &Machines) -> Vec<MachineState> {
+    db.machines.iter().map(state).collect()
+}
+
+pub(crate) fn state(m: &Machine) -> MachineState {
+    use solidcraft_engine::schema::routing::RoutingLaserSetupState;
+    MachineState {
+        id: m.id.clone(),
+        name: m.name.clone(),
+        notes: m.notes.clone(),
+        spindle: m.spindle,
+        laser: m.laser,
+        dialect: crate::dialect_out(m.dialect),
+        units: m.units.map(crate::gcode_units_out),
+        tool_change: crate::tool_change_out(m.tool_change),
+        spindle_start: m.spindle_start.map(crate::spindle_start_out),
+        spindle_delay_s: m.spindle_delay_s,
+        safe_z: m.safe_z,
+        plunge_gap: m.plunge_gap,
+        home_x: m.home_x,
+        home_y: m.home_y,
+        home_z: m.home_z,
+        return_home: m.return_home,
+        laser_setup: RoutingLaserSetupState {
+            s_max: m.laser_setup.s_max,
+            dynamic_power: m.laser_setup.dynamic_power,
+            enable_steppers: m.laser_setup.enable_steppers,
+            air_assist_codes: m.laser_setup.air_assist_codes,
+            return_home: m.laser_setup.return_home,
+        },
+        travel_x: m.travel_x,
+        travel_y: m.travel_y,
+        travel_z: m.travel_z,
+        max_rpm: m.max_rpm,
+        max_feed: m.max_feed,
+        library: m.library.clone(),
+    }
+}
