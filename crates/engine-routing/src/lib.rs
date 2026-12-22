@@ -39,14 +39,14 @@ use solidcraft_engine::schema::routing::{
     ImportCarvepathParams, ImportCarvepathResult, JobSetupParams, JobSetupResult, JobSetupState, LibraryImportParams, LibraryListParams,
     LibraryListed, LibraryNewParams, LibraryOpenParams, LibraryOpened, LibrarySaveParams, LibrarySaved, ListParams, ListResult, MachineAddParams,
     MachineCopyParams, MachineDeleteParams, MachineEditParams, MachineListParams, MachineListed, MachineResult, MachineSetupParams,
-    MachineSetupResult, MachineSetupState, MachinesRestored, MaterialAddParams, MaterialCopyParams, MaterialDeleteParams,
-    MaterialEditParams, MaterialImportParams, MaterialListParams, MaterialListed, MaterialResult, MaterialsImported, MaterialsRestored,
-    RoutingDatum, RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingJobType, RoutingJobUnits, RoutingLaserSetupParams,
-    RoutingLaserSetupState, RoutingModelPosition, RoutingResolution, RoutingSpindleStart, RoutingToolChange, RoutingToolKind,
-    RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams, ToolResult, ToolpathChamferParams,
-    ToolpathDrillParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams, ToolpathLaserProfileParams,
-    ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams, ToolpathPrismParams, ToolpathProfileParams,
-    ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathThreadMillParams, ToolpathVcarveParams,
+    MachineSetupResult, MachineSetupState, MachinesRestored, MaterialAddParams, MaterialCopyParams, MaterialDeleteParams, MaterialEditParams,
+    MaterialImportParams, MaterialListParams, MaterialListed, MaterialResult, MaterialsImported, MaterialsRestored, RoutingDatum, RoutingDialect,
+    RoutingFlip, RoutingGcodeUnits, RoutingJobType, RoutingJobUnits, RoutingLaserSetupParams, RoutingLaserSetupState, RoutingModelPosition,
+    RoutingResolution, RoutingSpindleStart, RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams,
+    ToolDeleteParams, ToolEditParams, ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry, ToolpathFinishing3dParams,
+    ToolpathFlutingParams, ToolpathInlayParams, ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams,
+    ToolpathPocketParams, ToolpathPrismParams, ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved,
+    ToolpathThreadMillParams, ToolpathVcarveParams,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
 use solidcraft_engine::{EngineError, Result, Session};
@@ -569,7 +569,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("routing_machine_add")
         .contract(&MACHINE_ADD_CONTRACT)
         .output(output_schema_for::<MachineResult>)
-        .params("name (no other machine's), notes?, spindle? (bool: it has a router's spindle), laser? (bool: it has a laser — a machine has one, the other or both), dialect? (grbl|mach|masso|linux_cnc|marlin), units? (mm|inch), tool_change? (pause|m6), spindle_start? (pause|wait|none), spindle_delay_s? (0..600), safe_z? (the clearance Z1, mm > 0), plunge_gap? (the plunge Z2, mm >= 0, not above Z1), home_x?, home_y?, home_z? (mm > 0), return_home?, laser_setup? (the laser's settings: s_max 1..100000, dynamic_power, enable_steppers, air_assist_codes, return_home; null: the defaults), travel_x?, travel_y?, travel_z? (mm > 0), max_rpm?, max_feed? (above 0), library? (a tool library's file name, which several machines may share; empty clears) -> machine (its id), machines; adds it to the user's machine library, not the design")
+        .params("name (no other machine's), notes?, spindle? (bool: it has a router's spindle), laser? (bool: it has a laser — a machine has one, the other or both), dialect? (grbl|mach|masso|linux_cnc|marlin), units? (mm|inch; null: the job's units), tool_change? (pause|m6), spindle_start? (pause|wait|none; null: follows the wait), spindle_delay_s? (0..600), safe_z? (the clearance Z1, mm > 0), plunge_gap? (the plunge Z2, mm >= 0, not above Z1; null: plunges from the clearance), home_x?, home_y?, home_z? (mm > 0), return_home?, laser_setup? (the laser's settings: s_max 1..100000, dynamic_power, enable_steppers, air_assist_codes, return_home; null: the defaults), travel_x?, travel_y?, travel_z? (mm > 0; null: no limit), max_rpm?, max_feed? (above 0; null: no limit), library? (a tool library's file name, which several machines may share; empty clears) -> machine (its id), machines; adds it to the user's machine library, not the design")
         .noundo(),
     CommandSpec::new(machines::EDIT, "Edit Machine", solidcraft_engine::checked!("routing.machine.edit", machines::run_edit))
         .icon("routing_machine_edit")
@@ -764,6 +764,30 @@ fn opt_enum<T: serde::de::DeserializeOwned>(p: &Value, key: &str, cmd: &str) -> 
     match p.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(v) => serde_json::from_value(v.clone()).map(Some).map_err(|e| bad(cmd, format!("`{key}`: {e}"))),
+    }
+}
+
+/// A parameter of a field that may be unset, read like [`opt_num`] but telling the three states
+/// apart: absent is "not given" (`None`), an explicit `null` is "clear it" (`Some(None)`), and a
+/// value is the value (`Some(Some(x))`). A machine's unsettable fields — the travel limits,
+/// `max_rpm`, `max_feed`, `plunge_gap`, `spindle_start` and `units` — read it, so a value typed
+/// once can be put back to unset: `laser_setup: null` already put the laser's settings back this
+/// way, and a wrong limit left set would warn on every export for good (review of #107, finding
+/// 2). The value case refuses a value the plain readers would refuse, with the same words.
+fn clearable_num(p: &Value, key: &str, cmd: &str) -> Result<Option<Option<f64>>> {
+    match p.get(key) {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(_) => opt_num(p, key, cmd).map(Some),
+    }
+}
+
+/// A parameter of a field that may be unset, read like [`clearable_num`].
+fn clearable_enum<T: serde::de::DeserializeOwned>(p: &Value, key: &str, cmd: &str) -> Result<Option<Option<T>>> {
+    match p.get(key) {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(_) => opt_enum::<T>(p, key, cmd).map(Some),
     }
 }
 

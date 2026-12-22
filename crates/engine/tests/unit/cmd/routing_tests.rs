@@ -1357,7 +1357,10 @@ fn machines_are_added_edited_copied_and_deleted() {
     let r = machines::copy_in(&mut s, &json!({"machine": "shop-bot"}), dir.path()).unwrap();
     assert_eq!(r["machine"], "shop-bot-copy");
     let m = of(&r, "shop-bot-copy");
-    assert_eq!((&m["name"], &m["notes"], &m["dialect"], &m["library"]), (&json!("Shop Bot copy"), &json!("Z probe"), &json!("marlin"), &json!("Starter tools")));
+    assert_eq!(
+        (&m["name"], &m["notes"], &m["dialect"], &m["library"]),
+        (&json!("Shop Bot copy"), &json!("Z probe"), &json!("marlin"), &json!("Starter tools"))
+    );
     // `laser_setup: null` puts the defaults back and an empty notes clears, on the machine given;
     // the copy keeps what it was copied with.
     let r = machines::edit_in(&mut s, &json!({"machine": "shop-bot", "laser_setup": null, "notes": ""}), dir.path()).unwrap();
@@ -1368,6 +1371,57 @@ fn machines_are_added_edited_copied_and_deleted() {
     let r = machines::delete_in(&mut s, &json!({"machine": "Generic GRBL router"}), dir.path()).unwrap();
     assert_eq!(r["machine"], Value::Null);
     assert_eq!(machine_names(&r), ["xTool D1 Pro", "Shop Bot", "Shop Bot copy"]);
+}
+
+/// Review of #107, finding 2: a field that may be unset takes `null` back to unset — the units,
+/// the spindle start, the plunge gap, the travels and the two limits — and the file, read back,
+/// holds the unset state.
+#[test]
+fn a_set_field_goes_back_to_unset_when_null_clears_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("machines.json");
+    let mut s = crate::session();
+    let of = |r: &Value, id: &str| r["machines"].as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap();
+    let r = machines::add_in(
+        &mut s,
+        &json!({"name": "Shop Bot", "spindle": true, "units": "inch", "spindle_start": "wait", "plunge_gap": 1.0,
+                "travel_x": 400.0, "travel_y": 300.0, "travel_z": 150.0, "max_rpm": 12000.0, "max_feed": 900.0}),
+        dir.path(),
+    )
+    .unwrap();
+    let m = of(&r, "shop-bot");
+    assert_eq!(
+        (&m["units"], &m["spindle_start"], &m["plunge_gap"], &m["travel_x"], &m["max_rpm"], &m["max_feed"]),
+        (&json!("inch"), &json!("wait"), &json!(1.0), &json!(400.0), &json!(12000.0), &json!(900.0))
+    );
+    // One edit clears them all; the file, read back, holds the unset state, so the limits warn on
+    // no export until the user sets them again.
+    let r = machines::edit_in(
+        &mut s,
+        &json!({"machine": "shop-bot", "units": null, "spindle_start": null, "plunge_gap": null, "travel_x": null,
+                "travel_y": null, "travel_z": null, "max_rpm": null, "max_feed": null}),
+        dir.path(),
+    )
+    .unwrap();
+    let m = of(&r, "shop-bot");
+    assert_eq!(
+        (&m["units"], &m["spindle_start"], &m["plunge_gap"], &m["travel_x"], &m["travel_y"], &m["travel_z"], &m["max_rpm"], &m["max_feed"]),
+        (&Value::Null, &Value::Null, &Value::Null, &Value::Null, &Value::Null, &Value::Null, &Value::Null, &Value::Null)
+    );
+    let db = solidcraft_feature_routing::Machines::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let m = db.find("shop-bot").unwrap();
+    assert_eq!(
+        (&m.units, &m.spindle_start, &m.plunge_gap, &m.travel_x, &m.travel_y, &m.travel_z, &m.max_rpm, &m.max_feed),
+        (&None, &None, &None, &None, &None, &None, &None, &None)
+    );
+    // A field not given stays as it is, and the machine's own settings are never touched by a
+    // clearing call: one limit set again leaves the rest unset.
+    let r = machines::edit_in(&mut s, &json!({"machine": "shop-bot", "travel_x": 500.0}), dir.path()).unwrap();
+    let m = of(&r, "shop-bot");
+    assert_eq!(
+        (&m["travel_x"], &m["travel_y"], &m["max_rpm"], &m["units"], &m["safe_z"]),
+        (&json!(500.0), &Value::Null, &Value::Null, &Value::Null, &json!(5.0))
+    );
 }
 
 #[test]

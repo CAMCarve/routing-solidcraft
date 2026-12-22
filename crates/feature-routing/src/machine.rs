@@ -44,8 +44,9 @@ pub struct Machine {
     pub laser: bool,
     /// The controller the G-code is written for.
     pub dialect: Dialect,
-    /// The units the program is written in.
-    pub units: Units,
+    /// The units the program is written in. `None`: the job's units, as a design with no Machine
+    /// Setup writes them today — a machine need not pin them.
+    pub units: Option<Units>,
     /// How a tool change is written.
     pub tool_change: ToolChange,
     /// After starting the spindle: pause, wait or go on. `None`: wait when a wait was set, else
@@ -102,7 +103,7 @@ impl Default for Machine {
             spindle: false,
             laser: false,
             dialect: m.dialect,
-            units: m.units,
+            units: None,
             tool_change: m.tool_change,
             spindle_start: m.spindle_start,
             spindle_delay_s: m.spindle_delay_s,
@@ -126,7 +127,9 @@ impl Default for Machine {
 impl Machine {
     /// The G-code half as the design's Machine Setup, for the design's own checks and for a job
     /// that picks the machine. The toolpath-list summary and the model position stay with the
-    /// job, so they are not the machine's to copy.
+    /// job, so they are not the machine's to copy. A machine that follows the job's units reads
+    /// `mm` here: the checks never read the units, and a job gives its own when it copies the
+    /// machine.
     pub fn machine_setup(&self) -> MachineSetup {
         MachineSetup {
             safe_z: self.safe_z,
@@ -138,7 +141,7 @@ impl Machine {
             home_y: self.home_y,
             home_z: self.home_z,
             return_home: self.return_home,
-            units: self.units,
+            units: self.units.unwrap_or_default(),
             tool_change: self.tool_change,
             spindle_delay_s: self.spindle_delay_s,
             spindle_start: self.spindle_start,
@@ -263,8 +266,9 @@ fn check_machine(m: &Machine) -> Result<(), RoutingError> {
     if !m.spindle && !m.laser {
         return err(format!("{}: a machine has a spindle, a laser or both", m.name));
     }
-    // The G-code half, checked as the design's Machine Setup is checked.
-    m.machine_setup().check()?;
+    // The G-code half, checked as the design's Machine Setup is checked. The machine's name goes
+    // in front, so a library of several machines says which one is wrong.
+    m.machine_setup().check().map_err(|e| RoutingError(format!("{}: {}", m.name, e.0)))?;
     // The laser's settings, checked as the design's LaserSetup is checked.
     m.laser_setup.check().map_err(|e| RoutingError(format!("{}: {e}", m.name)))?;
     for (v, what) in [
@@ -274,10 +278,10 @@ fn check_machine(m: &Machine) -> Result<(), RoutingError> {
         (m.max_rpm, "the maximum spindle speed must be above 0 and at most 100000 rpm"),
         (m.max_feed, "the maximum feed must be above 0 and at most 100000 mm/min"),
     ] {
-        if let Some(v) = v {
-            if !(v.is_finite() && v > 0.0 && v <= MAX_LIMIT) {
-                return err(format!("{}: {what}", m.name));
-            }
+        if let Some(v) = v
+            && !(v.is_finite() && v > 0.0 && v <= MAX_LIMIT)
+        {
+            return err(format!("{}: {what}", m.name));
         }
     }
     if let Some(lib) = &m.library {
@@ -310,7 +314,7 @@ pub fn starter_machines() -> Machines {
         ..Machine::default()
     };
     let d1 = Machine {
-        id: "xttool-d1-pro".into(),
+        id: "xtool-d1-pro".into(),
         name: "xTool D1 Pro".into(),
         notes: "The diode laser at its defaults: S 1000 at full power, M4, M17, back home at the end. Any GRBL-family controller in laser \
                 mode ($32=1) reads the same settings."
@@ -336,8 +340,11 @@ mod tests {
         let router = db.find("Generic GRBL router").unwrap();
         assert_eq!(router.machine_setup(), MachineSetup::default());
         assert_eq!(router.laser_setup, LaserSetup::default());
-        let d1 = db.find("xttool-d1-pro").unwrap();
+        // Both starters follow the job's units, as a design with no Machine Setup does today.
+        assert!(router.units.is_none(), "the starter holds today's built-in defaults");
+        let d1 = db.find("xtool-d1-pro").unwrap();
         assert!((d1.spindle, d1.laser) == (false, true));
+        assert!(d1.units.is_none());
         assert_eq!(d1.laser_setup.s_max, 1000.0);
     }
 
@@ -345,8 +352,8 @@ mod tests {
     fn a_machine_is_found_by_its_id_and_name_in_any_case() {
         let db = starter_machines();
         for (key, id) in [
-            ("xttool-d1-pro", "xttool-d1-pro"),
-            (" XTOOL D1 PRO ", "xttool-d1-pro"),
+            ("xtool-d1-pro", "xtool-d1-pro"),
+            (" XTOOL D1 PRO ", "xtool-d1-pro"),
             ("generic-grbl-router", "generic-grbl-router"),
             ("Generic GRBL ROUTER", "generic-grbl-router"),
         ] {
@@ -364,18 +371,23 @@ mod tests {
         };
         assert!(refused(&|d| d.machines[1].name = "generic grbl router".into()).contains("used twice"));
         assert!(refused(&|d| d.machines[1].id = "generic-grbl-router".into()).contains("share the id"));
-        assert!(refused(&|d| {
-            d.machines[0].spindle = false;
-        })
-        .contains("spindle, a laser or both"));
-        assert!(refused(&|d| d.machines[0].safe_z = 0.0).contains("safe Z"));
+        assert!(
+            refused(&|d| {
+                d.machines[0].spindle = false;
+            })
+            .contains("spindle, a laser or both")
+        );
+        // The machine's name goes in front of the design's own check's words too (review of #107).
+        assert!(refused(&|d| d.machines[0].safe_z = 0.0).contains("Generic GRBL router: safe Z"));
         assert!(refused(&|d| d.machines[0].plunge_gap = Some(-1.0)).contains("plunge gap"));
         assert!(refused(&|d| d.machines[0].home_z = 0.0).contains("home Z"));
-        assert!(refused(&|d| {
-            d.machines[0].dialect = Dialect::Marlin;
-            d.machines[0].tool_change = ToolChange::M6;
-        })
-        .contains("no tool change command"));
+        assert!(
+            refused(&|d| {
+                d.machines[0].dialect = Dialect::Marlin;
+                d.machines[0].tool_change = ToolChange::M6;
+            })
+            .contains("no tool change command")
+        );
         assert!(refused(&|d| d.machines[0].spindle_delay_s = 601.0).contains("spindle wait"));
         assert!(refused(&|d| d.machines[1].laser_setup.s_max = 0.5).contains("full-power S"));
         assert!(refused(&|d| d.machines[0].travel_x = Some(0.0)).contains("X travel"));
@@ -393,14 +405,8 @@ mod tests {
     fn restoring_adds_only_what_is_missing_and_changes_nothing_else() {
         let mut db = starter_machines();
         db.remove("generic-grbl-router");
-        db.remove("xttool-d1-pro");
-        db.machines.push(Machine {
-            id: "shop-d1".into(),
-            name: "xTool D1 Pro".into(),
-            laser: true,
-            notes: "mine".into(),
-            ..Machine::default()
-        });
+        db.remove("xtool-d1-pro");
+        db.machines.push(Machine { id: "shop-d1".into(), name: "xTool D1 Pro".into(), laser: true, notes: "mine".into(), ..Machine::default() });
         let (added, skipped) = db.restore_starters();
         assert_eq!(added, ["Generic GRBL router"]);
         assert_eq!(skipped, [("xTool D1 Pro".to_string(), "xTool D1 Pro".to_string())], "its name is the user's machine's");
@@ -410,7 +416,8 @@ mod tests {
     }
 
     /// The G-code half of a machine is the design's Machine Setup field for field, so a job that
-    /// picks a machine copies one into the other.
+    /// picks a machine copies one into the other. A machine that follows the job's units reads
+    /// `mm` in the setup, which the checks never read.
     #[test]
     fn a_machines_setup_carries_every_g_code_field() {
         let m = Machine {
@@ -420,7 +427,7 @@ mod tests {
             home_y: 10.0,
             home_z: 25.0,
             return_home: false,
-            units: Units::Inch,
+            units: Some(Units::Inch),
             tool_change: ToolChange::M6,
             spindle_delay_s: 2.5,
             spindle_start: Some(SpindleStart::Wait),
@@ -428,19 +435,23 @@ mod tests {
             ..Machine::default()
         };
         let s = m.machine_setup();
-        assert_eq!(s, MachineSetup {
-            safe_z: 3.0,
-            plunge_gap: Some(1.0),
-            home_x: -5.0,
-            home_y: 10.0,
-            home_z: 25.0,
-            return_home: false,
-            units: Units::Inch,
-            tool_change: ToolChange::M6,
-            spindle_delay_s: 2.5,
-            spindle_start: Some(SpindleStart::Wait),
-            dialect: Dialect::LinuxCnc,
-            ..MachineSetup::default()
-        });
+        assert_eq!(
+            s,
+            MachineSetup {
+                safe_z: 3.0,
+                plunge_gap: Some(1.0),
+                home_x: -5.0,
+                home_y: 10.0,
+                home_z: 25.0,
+                return_home: false,
+                units: Units::Inch,
+                tool_change: ToolChange::M6,
+                spindle_delay_s: 2.5,
+                spindle_start: Some(SpindleStart::Wait),
+                dialect: Dialect::LinuxCnc,
+                ..MachineSetup::default()
+            }
+        );
+        assert_eq!(Machine { units: None, ..Machine::default() }.machine_setup().units, Units::Mm);
     }
 }

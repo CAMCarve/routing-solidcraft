@@ -1212,13 +1212,14 @@ pub struct MachineAddParams {
     /// The controller the G-code is written for.
     #[serde(default)]
     pub dialect: Option<RoutingDialect>,
-    /// The units the program is written in (`mm` or `inch`).
+    /// The units the program is written in (`mm` or `inch`); `null` follows the job's units again.
     #[serde(default)]
     pub units: Option<RoutingGcodeUnits>,
     /// How a tool change is written (`pause` or `m6`).
     #[serde(default)]
     pub tool_change: Option<RoutingToolChange>,
-    /// After starting the spindle: pause (`pause`), wait (`wait`) or go on (`none`).
+    /// After starting the spindle: pause (`pause`), wait (`wait`) or go on (`none`); `null`
+    /// follows the wait again.
     #[serde(default)]
     pub spindle_start: Option<RoutingSpindleStart>,
     /// Wait after starting the spindle, seconds (0 to 600).
@@ -1230,7 +1231,7 @@ pub struct MachineAddParams {
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub safe_z: Option<f64>,
     /// Plunge (Z2): rapid down to this far above the material, then plunge at the plunge feed
-    /// (mm, 0 or more, not above the clearance).
+    /// (mm, 0 or more, not above the clearance); `null` plunges from the clearance height again.
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub plunge_gap: Option<f64>,
@@ -1253,23 +1254,23 @@ pub struct MachineAddParams {
     /// Pro's); `null` puts the defaults back.
     #[serde(default)]
     pub laser_setup: Option<RoutingLaserSetupParams>,
-    /// The machine's X travel (mm, more than 0).
+    /// The machine's X travel (mm, more than 0); `null` clears it.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub travel_x: Option<f64>,
-    /// The machine's Y travel (mm, more than 0).
+    /// The machine's Y travel (mm, more than 0); `null` clears it.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub travel_y: Option<f64>,
-    /// The machine's Z travel (mm, more than 0).
+    /// The machine's Z travel (mm, more than 0); `null` clears it.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub travel_z: Option<f64>,
-    /// The fastest the spindle turns (rpm, more than 0).
+    /// The fastest the spindle turns (rpm, more than 0); `null` clears it.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_rpm_schema")]
     pub max_rpm: Option<f64>,
-    /// The fastest the machine feeds (mm/min, more than 0).
+    /// The fastest the machine feeds (mm/min, more than 0); `null` clears it.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_feed_schema")]
     pub max_feed: Option<f64>,
@@ -1316,13 +1317,14 @@ pub struct MachineEditParams {
     /// The controller the G-code is written for.
     #[serde(default)]
     pub dialect: Option<RoutingDialect>,
-    /// The units the program is written in (`mm` or `inch`).
+    /// The units the program is written in (`mm` or `inch`); `null` follows the job's units again.
     #[serde(default)]
     pub units: Option<RoutingGcodeUnits>,
     /// How a tool change is written (`pause` or `m6`).
     #[serde(default)]
     pub tool_change: Option<RoutingToolChange>,
-    /// After starting the spindle: pause (`pause`), wait (`wait`) or go on (`none`).
+    /// After starting the spindle: pause (`pause`), wait (`wait`) or go on (`none`); `null`
+    /// follows the wait again.
     #[serde(default)]
     pub spindle_start: Option<RoutingSpindleStart>,
     /// Wait after starting the spindle, seconds (0 to 600).
@@ -1333,7 +1335,8 @@ pub struct MachineEditParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub safe_z: Option<f64>,
-    /// Plunge (Z2) (mm, 0 or more, not above the clearance).
+    /// Plunge (Z2) (mm, 0 or more, not above the clearance); `null` plunges from the clearance
+    /// height again.
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub plunge_gap: Option<f64>,
@@ -1356,23 +1359,23 @@ pub struct MachineEditParams {
     /// `null` puts the defaults (the xTool D1 Pro's) back.
     #[serde(default)]
     pub laser_setup: Option<RoutingLaserSetupParams>,
-    /// The machine's X travel (mm, more than 0).
+    /// The machine's X travel (mm, more than 0); `null` clears it.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub travel_x: Option<f64>,
-    /// The machine's Y travel (mm, more than 0).
+    /// The machine's Y travel (mm, more than 0); `null` clears it.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub travel_y: Option<f64>,
-    /// The machine's Z travel (mm, more than 0).
+    /// The machine's Z travel (mm, more than 0); `null` clears it.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub travel_z: Option<f64>,
-    /// The fastest the spindle turns (rpm, more than 0).
+    /// The fastest the spindle turns (rpm, more than 0); `null` clears it.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_rpm_schema")]
     pub max_rpm: Option<f64>,
-    /// The fastest the machine feeds (mm/min, more than 0).
+    /// The fastest the machine feeds (mm/min, more than 0); `null` clears it.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_feed_schema")]
     pub max_feed: Option<f64>,
@@ -1416,8 +1419,8 @@ pub struct MachineState {
     pub laser: bool,
     /// The controller the G-code is written for.
     pub dialect: RoutingDialect,
-    /// The units the program is written in.
-    pub units: RoutingGcodeUnits,
+    /// The units the program is written in, or `null` when the machine follows the job's units.
+    pub units: Option<RoutingGcodeUnits>,
     /// How a tool change is written.
     pub tool_change: RoutingToolChange,
     /// After starting the spindle: pause, wait or go on, or `null` when none was set (wait when a

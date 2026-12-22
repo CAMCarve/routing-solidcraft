@@ -21,7 +21,7 @@ use solidcraft_engine::schema::routing::{MachineListed, MachineResult, MachineSk
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::{Dialect, LaserSetup, MACHINES_FILE, Machine, Machines, SpindleStart, ToolChange, Units, starter_machines};
 
-use crate::{opt_bool, opt_enum, opt_num, opt_str, reject_unknown_fields, value_of};
+use crate::{clearable_enum, clearable_num, opt_bool, opt_enum, opt_num, opt_str, reject_unknown_fields, value_of};
 
 pub(crate) const LIST: &str = "routing.machine.list";
 pub(crate) const ADD: &str = "routing.machine.add";
@@ -119,9 +119,8 @@ fn hide_folder(v: &mut Value, dir: &str) {
 
 /// The machine `machine` names, read from the call: its place in `db`.
 fn index_of(db: &Machines, p: &Value, cmd: &str) -> Result<usize> {
-    let key = opt_str(p, "machine", cmd)?
-        .filter(|k| !k.trim().is_empty())
-        .ok_or_else(|| bad(cmd, "`machine` is required: a machine's id or its name"))?;
+    let key =
+        opt_str(p, "machine", cmd)?.filter(|k| !k.trim().is_empty()).ok_or_else(|| bad(cmd, "`machine` is required: a machine's id or its name"))?;
     let id = db.find(&key).map(|m| m.id.clone());
     id.and_then(|id| db.machines.iter().position(|m| m.id == id))
         .ok_or_else(|| bad(cmd, format!("the machine library has no `{key}` (routing.machine.list lists it)")))
@@ -144,14 +143,18 @@ fn apply_fields(m: &mut Machine, p: &Value, cmd: &str) -> Result<()> {
     if let Some(v) = opt_enum::<Dialect>(p, "dialect", cmd)? {
         m.dialect = v;
     }
-    if let Some(v) = opt_enum::<Units>(p, "units", cmd)? {
+    // The fields that may be unset read their `null` as "clear it" (review of #107, finding 2):
+    // the units follow the job again, the spindle start follows the wait again, the plunge starts
+    // from the clearance height again, and the limits go back to unset, so #94 checks none of
+    // them. The rest keep `null` as "not given".
+    if let Some(v) = clearable_enum::<Units>(p, "units", cmd)? {
         m.units = v;
     }
     if let Some(v) = opt_enum::<ToolChange>(p, "tool_change", cmd)? {
         m.tool_change = v;
     }
-    if let Some(v) = opt_enum::<SpindleStart>(p, "spindle_start", cmd)? {
-        m.spindle_start = Some(v);
+    if let Some(v) = clearable_enum::<SpindleStart>(p, "spindle_start", cmd)? {
+        m.spindle_start = v;
     }
     if let Some(v) = opt_num(p, "spindle_delay_s", cmd)? {
         m.spindle_delay_s = v;
@@ -159,8 +162,8 @@ fn apply_fields(m: &mut Machine, p: &Value, cmd: &str) -> Result<()> {
     if let Some(v) = opt_num(p, "safe_z", cmd)? {
         m.safe_z = v;
     }
-    if let Some(v) = opt_num(p, "plunge_gap", cmd)? {
-        m.plunge_gap = Some(v);
+    if let Some(v) = clearable_num(p, "plunge_gap", cmd)? {
+        m.plunge_gap = v;
     }
     if let Some(v) = opt_num(p, "home_x", cmd)? {
         m.home_x = v;
@@ -199,20 +202,20 @@ fn apply_fields(m: &mut Machine, p: &Value, cmd: &str) -> Result<()> {
             }
         }
     }
-    if let Some(v) = opt_num(p, "travel_x", cmd)? {
-        m.travel_x = Some(v);
+    if let Some(v) = clearable_num(p, "travel_x", cmd)? {
+        m.travel_x = v;
     }
-    if let Some(v) = opt_num(p, "travel_y", cmd)? {
-        m.travel_y = Some(v);
+    if let Some(v) = clearable_num(p, "travel_y", cmd)? {
+        m.travel_y = v;
     }
-    if let Some(v) = opt_num(p, "travel_z", cmd)? {
-        m.travel_z = Some(v);
+    if let Some(v) = clearable_num(p, "travel_z", cmd)? {
+        m.travel_z = v;
     }
-    if let Some(v) = opt_num(p, "max_rpm", cmd)? {
-        m.max_rpm = Some(v);
+    if let Some(v) = clearable_num(p, "max_rpm", cmd)? {
+        m.max_rpm = v;
     }
-    if let Some(v) = opt_num(p, "max_feed", cmd)? {
-        m.max_feed = Some(v);
+    if let Some(v) = clearable_num(p, "max_feed", cmd)? {
+        m.max_feed = v;
     }
     if let Some(key) = opt_str(p, "library", cmd)? {
         m.library = if key.trim().is_empty() { None } else { Some(key.trim().to_string()) };
@@ -245,8 +248,7 @@ pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
 pub fn add_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     reject_unknown_fields(p, ADD, FIELD_KEYS)?;
     let mut db = read(dir, ADD)?;
-    let name =
-        opt_str(p, "name", ADD)?.filter(|n| !n.trim().is_empty()).ok_or_else(|| bad(ADD, "`name` is required: the new machine's name"))?;
+    let name = opt_str(p, "name", ADD)?.filter(|n| !n.trim().is_empty()).ok_or_else(|| bad(ADD, "`name` is required: the new machine's name"))?;
     let mut m = Machine { id: db.fresh_id(&name), ..Machine::default() };
     apply_fields(&mut m, p, ADD)?;
     let id = m.id.clone();
@@ -365,7 +367,7 @@ pub(crate) fn state(m: &Machine) -> MachineState {
         spindle: m.spindle,
         laser: m.laser,
         dialect: crate::dialect_out(m.dialect),
-        units: crate::gcode_units_out(m.units),
+        units: m.units.map(crate::gcode_units_out),
         tool_change: crate::tool_change_out(m.tool_change),
         spindle_start: m.spindle_start.map(crate::spindle_start_out),
         spindle_delay_s: m.spindle_delay_s,
