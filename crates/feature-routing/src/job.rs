@@ -399,6 +399,7 @@ impl Kind {
         }
         t.number = lib.number;
         t.library_name = lib.library_name.clone();
+        t.tool_id = lib.tool_id.clone();
         t.material = lib.material.clone();
         t.material_id = lib.material_id.clone();
         // The machine its feeds are for (#93), with the material.

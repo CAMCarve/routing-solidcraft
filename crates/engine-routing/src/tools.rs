@@ -158,6 +158,18 @@ fn checked_name(name: &str, tools: &ToolSnapshot, except: Option<&str>, cmd: &st
     Ok(name.to_string())
 }
 
+/// A new design tool's hidden id (#97): a GUID, never shown, which toolpaths follow the tool by,
+/// so a tool is renamed freely. (Tools from a tool library keep the ids they came with.)
+fn new_id(tools: &ToolSnapshot, cmd: &str) -> Result<String> {
+    for _ in 0..4 {
+        let id = solidcraft_doc::ids::new_object_id().map_err(|e| EngineError::Internal(cmd.to_string(), e.to_string()))?.encode();
+        if !tools.tools.iter().any(|t| t.id == id) {
+            return Ok(id);
+        }
+    }
+    Err(EngineError::Internal(cmd.to_string(), "no tool id free".into()))
+}
+
 /// The number after the highest any design tool has on `machine`, else the lowest free one, within
 /// the range `number` takes (1 to 9999, review P4.2, nit 1); refused when every one is taken.
 fn next_number(tools: &ToolSnapshot, machine: MachineKey<'_>, cmd: &str) -> Result<u32> {
@@ -383,7 +395,7 @@ pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
         None => tools.fresh_name("New tool"),
     };
     let mut t = LibTool {
-        id: tools.fresh_id(&name),
+        id: new_id(&tools, ADD)?,
         name,
         // None until the call gives some: defaults here would read as the material's own data, and
         // an export would cut with them (CAMCarve/routing#34).
@@ -455,7 +467,7 @@ pub(crate) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
     // The copy is the same cutter with its own id, name and number on the job's machine. Its
     // numbers on other machines are the original's, so they are not copied: two tools sharing a
     // number would be one tool to the machine (review P4.2, nit 5).
-    let copy = LibTool { id: tools.fresh_id(&name), name, numbers: vec![pair.number(next_number(&tools, pair.key(), COPY)?)], ..from.clone() };
+    let copy = LibTool { id: new_id(&tools, COPY)?, name, numbers: vec![pair.number(next_number(&tools, pair.key(), COPY)?)], ..from.clone() };
     let id = copy.id.clone();
     let mut all = tools.tools;
     all.insert(at + 1, copy);

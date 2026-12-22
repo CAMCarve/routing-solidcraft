@@ -425,6 +425,7 @@ impl LibTool {
             stepover: c.stepover,
             number: self.number_on(machine),
             library_name: Some(self.name.clone()),
+            tool_id: Some(self.id.clone()).filter(|i| !i.is_empty()),
             material: Some(made_for),
             material_id: if fit == CuttingFit::Own { material.id().map(str::to_string) } else { c.material_id.clone() },
             machine: Some(machine.name.to_string()).filter(|n| !n.trim().is_empty()),
@@ -1085,8 +1086,13 @@ fn feeds_from<'a>(tool: &mut Tool, material: &CutMaterial, machine: MachineKey<'
     if material.is_unnamed() {
         return CuttingFit::Own;
     }
-    let key = tool.library_name.clone().or_else(|| tool.number.map(|n| format!("T{n}")));
-    let Some(lt) = key.and_then(|k| find(&k)) else {
+    // By the design tool's id when the toolpath has it (#97): a renamed tool is still its tool,
+    // and another tool given the old name is not. Older toolpaths go by the name, else the number.
+    let found = match &tool.tool_id {
+        Some(id) => find(id).filter(|lt| lt.id == *id),
+        None => tool.library_name.clone().or_else(|| tool.number.map(|n| format!("T{n}"))).and_then(|k| find(&k)),
+    };
+    let Some(lt) = found else {
         // The tool is gone: the toolpath's own copy is all there is, for the material it names.
         return if made_for.trim().is_empty() || material.is_named(&made_for) {
             CuttingFit::Own

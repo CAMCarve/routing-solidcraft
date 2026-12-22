@@ -472,8 +472,11 @@ fn read_library(dir: &std::path::Path, name: &str) -> Library {
 fn a_new_tool_takes_defaults_a_free_name_and_the_next_number() {
     let mut s = crate::session();
     let r = run(&mut s, "routing.tool.add", json!({}));
-    assert_eq!(r["tool"], "new-tool");
+    // A new tool's id is a hidden GUID, not made from its name (#97).
+    let first = r["tool"].as_str().unwrap().to_string();
+    assert!(first.len() == 26 && !first.contains("new"), "{first}");
     let t = &r["tools"][0];
+    assert_eq!(t["id"], first.as_str());
     assert_eq!(t["name"], "New tool");
     assert_eq!(t["kind"], "end_mill");
     // The model's default cutter, 1/4 in, with no cutting data: none was given.
@@ -483,7 +486,7 @@ fn a_new_tool_takes_defaults_a_free_name_and_the_next_number() {
     assert_eq!(t["cutting"], json!([]));
 
     let r = run(&mut s, "routing.tool.add", json!({"diameter": 3.175, "flutes": 1, "kind": "ball_nose"}));
-    assert_eq!(r["tool"], "new-tool-2");
+    assert!(r["tool"].as_str().is_some_and(|id| id != first && id.len() == 26), "its own id");
     let t = &r["tools"][1];
     assert_eq!(t["name"], "New tool 2");
     assert_eq!(t["kind"], "ball_nose");
@@ -511,6 +514,7 @@ fn cutting_data_is_the_job_materials_on_the_job_machine() {
     // Through #90's seam: naming the job's machine reads the machine library.
     setup_in(&mut s, json!({"machine_name": "Router"}), dir.path());
     let r = run(&mut s, "routing.tool.add", json!({"name": "Bit", "feed": 1500.0, "pass_depth": 3.0, "plunge_feed": 300.0, "rpm": 18000.0}));
+    let bit = r["tool"].clone();
     let t = &r["tools"][0];
     assert_eq!(
         t["cutting"],
@@ -543,7 +547,7 @@ fn cutting_data_is_the_job_materials_on_the_job_machine() {
 
     // A size is the tool's, whatever the material.
     let r = run(&mut s, "routing.tool.edit", json!({"tool": "T1", "diameter": 6.0, "notes": "spiral upcut"}));
-    assert_eq!(r["tool"], "bit");
+    assert_eq!(r["tool"], bit);
     assert_eq!(r["tools"][0]["diameter"], 6.0);
     assert_eq!(r["tools"][0]["notes"], "spiral upcut");
 }
@@ -606,7 +610,8 @@ fn a_copy_is_the_same_cutter_with_its_own_name_id_and_number() {
     run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 6.0, "feed": 1400.0}));
     run(&mut s, "routing.tool.add", json!({"name": "Drill", "kind": "drill"}));
     let r = run(&mut s, "routing.tool.copy", json!({"tool": "Bit"}));
-    assert_eq!(r["tool"], "bit-copy");
+    assert_eq!(r["tool"], r["tools"][1]["id"], "the copy's own id");
+    assert_ne!(r["tools"][1]["id"], r["tools"][0]["id"]);
     let names: Vec<&str> = r["tools"].as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
     assert_eq!(names, ["Bit", "Bit copy", "Drill"], "placed after the tool it copies");
     let copy = &r["tools"][1];
@@ -616,7 +621,8 @@ fn a_copy_is_the_same_cutter_with_its_own_name_id_and_number() {
     let r = run(&mut s, "routing.tool.copy", json!({"tool": "bit"}));
     assert_eq!(r["tools"][1]["name"], "Bit copy 2", "a copy's name is free too");
     let r = run(&mut s, "routing.tool.copy", json!({"tool": "Drill", "name": "Drill 2"}));
-    assert_eq!(r["tool"], "drill-2");
+    let copied = r["tools"].as_array().unwrap().iter().find(|t| t["name"] == "Drill 2").unwrap()["id"].clone();
+    assert_eq!(r["tool"], copied);
 
     // Delete takes the tool out; undo puts it back where it was.
     let before = tools(&mut s);
@@ -5809,4 +5815,44 @@ fn renaming_a_material_keeps_its_cutting_data() {
     let r = materials::edit_at(&mut s, &json!({"material": "Workshop board", "notes": "Pine"}), mdir.path(), Some(tdir.path())).unwrap();
     assert!(r.get("warnings").is_none(), "{r}");
     assert_eq!(s.doc.to_json(), before);
+}
+
+/// CAMCarve/routing#97: a toolpath follows its tool by the design tool's id, so renaming the tool
+/// leaves the toolpath on it, cutting with its data; another tool given the old name is not the
+/// toolpath's.
+#[test]
+fn a_renamed_tool_keeps_its_toolpaths() {
+    let mut s = export_session();
+    let data = json!({"feed": 1234.0, "plunge_feed": 300.0, "rpm": 18000.0, "pass_depth": 3.0});
+    let with = |tool: &str, extra: Value| {
+        let mut p = data.clone();
+        p["tool"] = json!(tool);
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        p
+    };
+    run(&mut s, "routing.job_setup", json!({"material_name": "Hardwood"}));
+    for tool in ["Bit", "Drill3"] {
+        run(&mut s, "routing.tool.edit", with(tool, json!({})));
+    }
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    let tool_id = s
+        .doc
+        .routing
+        .as_ref()
+        .unwrap()
+        .job
+        .toolpaths
+        .iter()
+        .find_map(|tp| tp.kind.tools().into_iter().find(|t| t.name() == "Bit").and_then(|t| t.tool_id.clone()));
+    assert!(tool_id.is_some(), "the toolpath holds its tool's id");
+    run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "name": "Spiral"}));
+    // Another tool takes the old name, with other data: it is not the toolpath's tool.
+    run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 3.0, "feed": 4321.0, "plunge_feed": 300.0, "rpm": 18000.0, "pass_depth": 1.0}));
+    // The material changes, so the toolpath's tool is fed again, from its own tool's data.
+    run(&mut s, "routing.job_setup", json!({"material_name": "MDF"}));
+    run(&mut s, "routing.tool.edit", with("Spiral", json!({"feed": 1555.0})));
+    run(&mut s, "routing.tool.edit", with("Drill3", json!({})));
+    run(&mut s, "routing.tool.edit", with("Bit", json!({"feed": 4444.0, "pass_depth": 1.0})));
+    let gcode = run(&mut s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    assert!(gcode.contains("F1555") && !gcode.contains("F4444"), "{gcode}");
 }

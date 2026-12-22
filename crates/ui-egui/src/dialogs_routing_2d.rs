@@ -1056,8 +1056,19 @@ fn units_per_mm(units: solidcraft_engine::feature_routing::JobUnits) -> f64 {
 
 /// One tool of the picker: the design's tool, as the dropdown shows it.
 pub(crate) struct ToolOpt {
+    /// The design tool's hidden id, which a toolpath holds it by (#97).
+    pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) label: String,
+}
+
+/// Whether the picker's option `t` is the tool a toolpath holds: by the design tool's id when the
+/// toolpath has one (#97), else by its library name, in any case.
+fn holds(t: &ToolOpt, id: Option<&str>, name: Option<&str>) -> bool {
+    match id {
+        Some(id) => t.id == id,
+        None => name.is_some_and(|n| t.name.eq_ignore_ascii_case(n)),
+    }
 }
 
 /// The design's tools that suit the kind, in the job's order. The kinds come from the engine's
@@ -1106,7 +1117,7 @@ fn tools_where(app: &SolveApp, accepts: &[ToolKind]) -> Vec<ToolOpt> {
             {
                 label.push_str(&format!(" — F{} {}/min", number(c.feed / units.mm()), unit_name(units)));
             }
-            ToolOpt { name: t.name.clone(), label }
+            ToolOpt { id: t.id.clone(), name: t.name.clone(), label }
         })
         .collect()
 }
@@ -1161,13 +1172,14 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
         obj.insert("material_side".into(), json!(if tp.side.is_one() { 1u64 } else { 2u64 }));
     }
     let mut s = RoutingToolpath::from_def(def, &held, tp.id.0, &tp.name, job_units(app));
-    // The toolpath holds the tool it cut with, by the library name it came from: the picker
-    // opens on that tool when the design still has it. When it does not (the tool was deleted or
-    // renamed), the picker leads with the toolpath's own tool, chosen, and OK keeps it — it never
-    // falls back on another tool.
+    // The toolpath holds the tool it cut with by the design tool's id (#97; an older one by the
+    // library name it came from): the picker opens on that tool when the design still has it.
+    // When it does not (the tool was deleted), the picker leads with the toolpath's own tool,
+    // chosen, and OK keeps it — it never falls back on another tool.
     let own = tp.kind.tool();
     let held_name = own.library_name.as_deref();
-    match tool_options(app, def).iter().position(|t| held_name.is_some_and(|n| t.name.eq_ignore_ascii_case(n))) {
+    let held_id = own.tool_id.as_deref();
+    match tool_options(app, def).iter().position(|t| holds(t, held_id, held_name)) {
         Some(i) => s.tool = i,
         None => {
             s.kept_tool = Some(held_name.map_or_else(|| own.name(), str::to_string));
@@ -1181,7 +1193,8 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
         let held_clear = held.get("clear_tool").filter(|c| c.is_object());
         let held_clear_name =
             held_clear.and_then(|c| c.get("library_name").and_then(Value::as_str).or_else(|| c.get("name").and_then(Value::as_str)));
-        match (held_clear, clear_tool_options(app).iter().position(|t| held_clear_name.is_some_and(|n| t.name.eq_ignore_ascii_case(n)))) {
+        let held_clear_id = held_clear.and_then(|c| c.get("tool_id").and_then(Value::as_str));
+        match (held_clear, clear_tool_options(app).iter().position(|t| holds(t, held_clear_id, held_clear_name))) {
             (None, _) => s.clear = 0,
             (Some(_), Some(i)) => s.clear = i + 1,
             (Some(_), None) => {
@@ -1203,13 +1216,20 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
     // The further tools open the same way, each kept when the design no longer has it.
     if let Some(m) = def.more {
         let list = held.get(m.key).or_else(|| held.get("params").and_then(|p| p.get(m.key))).and_then(Value::as_array).cloned().unwrap_or_default();
-        let names: Vec<String> = list
+        // Each further tool by its id when it has one (#97), else its name.
+        let held: Vec<(Option<String>, String)> = list
             .iter()
-            .filter_map(|t| t.get("library_name").and_then(Value::as_str).or_else(|| t.get("name").and_then(Value::as_str)))
-            .map(str::to_string)
+            .filter_map(|t| {
+                let name = t.get("library_name").and_then(Value::as_str).or_else(|| t.get("name").and_then(Value::as_str))?;
+                Some((t.get("tool_id").and_then(Value::as_str).map(str::to_string), name.to_string()))
+            })
             .collect();
+        let names: Vec<String> = held.iter().map(|(_, n)| n.clone()).collect();
         let options = more_options(app, def);
-        let place = |n: &String| options.iter().position(|t| t.name.eq_ignore_ascii_case(n));
+        let place = |n: &String| {
+            let id = held.iter().find(|(_, h)| h == n).and_then(|(id, _)| id.as_deref());
+            options.iter().position(|t| holds(t, id, Some(n)))
+        };
         s.kept_more = names.iter().filter(|n| place(n).is_none()).cloned().collect();
         let kept = s.kept_more.len();
         let mut gone = 0;
