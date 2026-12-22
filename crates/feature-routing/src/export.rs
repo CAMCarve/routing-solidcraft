@@ -363,12 +363,13 @@ fn machine_limits(ops: &[&Op], job: &JobSetup, clearance: f64, m: &crate::Machin
             && !t.is_laser()
             && t.rpm > max + 1e-6
         {
-            out.push(format!("{tool} turns at {} rpm, faster than machine {name}'s spindle goes ({max} rpm)", t.rpm));
+            out.push(format!("{tool} turns at {:.0} rpm, faster than machine {name}'s spindle goes ({max:.0} rpm)", t.rpm));
         }
         if let Some(max) = m.max_feed.filter(|f| *f > 0.0) {
             let fastest = t.feed.max(t.plunge_feed);
             if fastest > max + 1e-6 {
-                out.push(format!("{tool} feeds at {fastest} mm/min, faster than machine {name} moves ({max} mm/min)"));
+                // Whole millimetres a minute: a feed converted from an inch job has a long tail.
+                out.push(format!("{tool} feeds at {fastest:.0} mm/min, faster than machine {name} moves ({max:.0} mm/min)"));
             }
         }
     }
