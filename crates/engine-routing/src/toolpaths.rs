@@ -229,7 +229,8 @@ const CARVE_KEYS: &[&str] = &[
     "step",
 ];
 const PRISM_KEYS: &[&str] = &["height", "direction", "step", "start_depth", "order"];
-const QUICK_ENGRAVE_KEYS: &[&str] = &["depth", "fill", "fill_stepover", "raster_angle_deg", "step", "start_depth", "order"];
+const QUICK_ENGRAVE_KEYS: &[&str] =
+    &["depth", "fill", "fill_stepover", "raster_angle_deg", "pass_count", "nose_cone", "step", "start_depth", "order"];
 const FLUTING_KEYS: &[&str] = &["depth", "ramp", "ramp_length", "smooth", "step", "start_depth", "order"];
 const ROUGHING_3D_KEYS: &[&str] = &[
     "image",
@@ -745,6 +746,12 @@ fn quick_engrave_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     }
     set_num(p, "fill_stepover", cmd, &mut params.fill_stepover)?;
     set_num(p, "raster_angle_deg", cmd, &mut params.raster_angle_deg)?;
+    // Over the pattern more than once, and the nose cone (#76).
+    if let Some(n) = p.get("pass_count").filter(|v| !v.is_null()) {
+        params.pass_count =
+            n.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| bad(cmd, "`pass_count` must be a whole number from 1 to 50"))?;
+    }
+    set_bool(p, "nose_cone", cmd, &mut params.nose_cone)?;
     set_num(p, "step", cmd, &mut params.step)
 }
 
@@ -1950,6 +1957,7 @@ fn fill(v: RoutingFill) -> Fill {
         RoutingFill::None => Fill::None,
         RoutingFill::Offset => Fill::Offset,
         RoutingFill::Raster => Fill::Raster,
+        RoutingFill::CrossHatch => Fill::CrossHatch,
     }
 }
 

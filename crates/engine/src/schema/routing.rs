@@ -1790,6 +1790,8 @@ pub enum RoutingFill {
     Offset,
     /// Back-and-forth lines at `raster_angle_deg`.
     Raster,
+    /// Back-and-forth lines at `raster_angle_deg`, then a second set at 90° to them.
+    CrossHatch,
 }
 
 /// Which ends of a fluted line ramp.
@@ -2914,6 +2916,14 @@ pub struct ToolpathQuickEngraveParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_finite_degrees_schema")]
     pub raster_angle_deg: Option<f64>,
+    /// How many times the tool goes over the whole pattern, each time at the same depth, 1 to 50
+    /// (default 1).
+    #[serde(default)]
+    pub pass_count: Option<u32>,
+    /// The cutter runs in a spring-loaded nose cone riding the top, standing `depth` out of it
+    /// (default false); the toolpath says to set it so.
+    #[serde(default)]
+    pub nose_cone: Option<bool>,
     /// The fill's flattening step, mm, at least 0.01.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]

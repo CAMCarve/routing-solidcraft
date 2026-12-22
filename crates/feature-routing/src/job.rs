@@ -336,7 +336,11 @@ impl Kind {
                 ("", "overcut", Before::Number(0.0)),
                 ("", "line_at", Before::Word("bottom")),
             ],
-            Kind::QuickEngrave(_) | Kind::Fluting(_) | Kind::Prism(_) | Kind::ThreadMill(_) => &[("", "order", Before::Word("as_selected"))],
+            // Once over the pattern, no nose cone (#76).
+            Kind::QuickEngrave(_) => {
+                &[("", "order", Before::Word("as_selected")), ("", "pass_count", Before::Number(1.0)), ("", "nose_cone", Before::Off)]
+            }
+            Kind::Fluting(_) | Kind::Prism(_) | Kind::ThreadMill(_) => &[("", "order", Before::Word("as_selected"))],
             Kind::Roughing3d(_) => &[("", "pattern", Before::Word("offset")), ("", "raster_angle_deg", Before::Number(0.0))],
             Kind::Finishing3d(_) => &[("", "pattern", Before::Word("raster")), ("", "raster_angle_deg", Before::Number(0.0))],
             _ => &[],

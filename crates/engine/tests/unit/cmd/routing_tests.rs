@@ -3500,6 +3500,51 @@ fn chamfer_and_prism_cut_as_deep_as_the_v_bit_reaches() {
     assert!((z0 + 5.0).abs() < 1e-9, "the prism's depth: {z0}");
 }
 
+/// CAMCarve/routing#76: a cross-hatch fill, a number of passes and a nose cone, through the
+/// command.
+#[test]
+fn quick_engrave_cross_hatches_goes_over_again_and_notes_a_nose_cone() {
+    let (mut s, _, rect, _) = shapes_session();
+    let engrave = |s: &mut Session, extra: Value| {
+        let mut p = json!({"tool": "V90", "sources": all_profiles(rect), "depth": 0.3});
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let made = run(s, "routing.toolpath.quick_engrave", p);
+        run(s, "routing.toolpath.paths", json!({"toolpath": made["toolpath"]["id"]}))["ops"][0].clone()
+    };
+    // Cross-hatch: the raster's rows along X, and rows along Y as well.
+    let runs = |op: &Value, along_x: bool| {
+        // Pass by pass: the jump from one pass's end to the next's start is not a cut.
+        let each: Vec<Value> = op["passes"].as_array().unwrap().iter().map(|pass| json!({"passes": [pass]})).collect();
+        each.iter()
+            .map(cut_points)
+            .flat_map(|pts| pts.windows(2).map(|w| [w[0], w[1]]).collect::<Vec<_>>())
+            .filter(|w| {
+                let (dx, dy) = ((w[1][0] - w[0][0]).abs(), (w[1][1] - w[0][1]).abs());
+                let inside = |p: &[f64; 3]| p[0] > 0.2 && p[0] < 19.8 && p[1] > 0.2 && p[1] < 9.8;
+                inside(&w[0]) && inside(&w[1]) && if along_x { dx > 1.0 && dy < 1e-9 } else { dy > 1.0 && dx < 1e-9 }
+            })
+            .count()
+    };
+    let raster = engrave(&mut s, json!({"fill": "raster", "name": "Raster"}));
+    let hatch = engrave(&mut s, json!({"fill": "cross_hatch", "name": "Hatch"}));
+    assert!(runs(&raster, true) > 0 && runs(&raster, false) == 0, "raster: {} along X, {} along Y", runs(&raster, true), runs(&raster, false));
+    assert!(runs(&hatch, true) > 0 && runs(&hatch, false) > 0, "rows both ways");
+    // Three passes: the outline three times over, every cut at the one depth.
+    let once = engrave(&mut s, json!({"name": "Once"}));
+    let thrice = engrave(&mut s, json!({"pass_count": 3, "name": "Thrice"}));
+    assert_eq!(cut_points(&thrice).len(), 3 * cut_points(&once).len());
+    assert!(cut_points(&thrice).iter().all(|p| (p[2] + 0.3).abs() < 1e-9));
+    for bad in [json!(0), json!(51), json!(1.5), json!("two")] {
+        let p = json!({"tool": "V90", "sources": all_profiles(rect), "depth": 0.3, "pass_count": bad});
+        assert!(s.execute("routing.toolpath.quick_engrave", &p).is_err(), "pass_count {bad} refused");
+    }
+    // A nose cone: the same cut, and a note to set the cutter's reach.
+    let nose = engrave(&mut s, json!({"nose_cone": true, "name": "Nose"}));
+    assert_eq!(cut_points(&nose), cut_points(&once));
+    let notes = nose["warnings"].to_string();
+    assert!(notes.contains("nose cone") && notes.contains("0.3 mm"), "{nose}");
+}
+
 #[test]
 fn quick_engrave_and_fluting_follow_the_lines() {
     let (mut s, _, rect, line) = shapes_session();

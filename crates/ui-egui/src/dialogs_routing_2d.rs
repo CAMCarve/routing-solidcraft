@@ -90,6 +90,8 @@ pub(crate) enum Shown {
     DoubleSided,
     WhenIs(&'static str, &'static str),
     WhenIsNot(&'static str, &'static str),
+    /// Only while another row is one of these.
+    WhenIsOneOf(&'static str, &'static [&'static str]),
     BodySource,
     CanvasSource,
     /// Only while another row is above zero.
@@ -235,7 +237,12 @@ const SIDES_3: &[(&str, &str)] = &[("outside", "routing.2d.outside"), ("inside",
 const SIDES_2: &[(&str, &str)] = &[("outside", "routing.2d.outside"), ("inside", "routing.2d.inside")];
 pub(crate) const DIRECTIONS: &[(&str, &str)] = &[("climb", "routing.2d.climb"), ("conventional", "routing.2d.conventional")];
 pub(crate) const POCKET_STYLES: &[(&str, &str)] = &[("offset", "routing.2d.offset"), ("raster", "routing.2d.raster")];
-const FILLS: &[(&str, &str)] = &[("none", "routing.2d.no_fill"), ("offset", "routing.2d.offset_fill"), ("raster", "routing.2d.raster_fill")];
+const FILLS: &[(&str, &str)] = &[
+    ("none", "routing.2d.no_fill"),
+    ("offset", "routing.2d.offset_fill"),
+    ("raster", "routing.2d.raster_fill"),
+    ("cross_hatch", "routing.2d.cross_hatch_fill"),
+];
 const TAB_SHAPES: &[(&str, &str)] = &[("flat", "routing.2d.flat"), ("ramped", "routing.2d.ramped")];
 /// Fluting's ramp ends, the engine's `FluteRamp`.
 const RAMP_ENDS: &[(&str, &str)] =
@@ -439,7 +446,12 @@ const QUICK_ENGRAVE_SECTIONS: &[Section] = &[
         START_DEPTH_ROW,
         row("fill", "routing.2d.fill", Input::Choice(FILLS)),
         Row { shown: Shown::WhenIsNot("fill", "none"), ..row("fill_stepover", "routing.2d.fill_stepover", Input::Ratio(0.05, 1.0)) },
-        Row { shown: Shown::WhenIs("fill", "raster"), ..row("raster_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 360.0)) },
+        Row {
+            shown: Shown::WhenIsOneOf("fill", &["raster", "cross_hatch"]),
+            ..row("raster_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 360.0))
+        },
+        row("pass_count", "routing.2d.engrave_passes", Input::Count(1, 50)),
+        row("nose_cone", "routing.2d.nose_cone", Input::Toggle),
         ORDER_ROW,
     ]),
     side_section(),
@@ -852,6 +864,9 @@ impl RoutingToolpath {
             Shown::DoubleSided => double_sided(app),
             Shown::WhenIs(key, value) => self.row_shown(app, key) && self.value_of(key).as_ref().and_then(Value::as_str) == Some(value),
             Shown::WhenIsNot(key, value) => self.value_of(key).as_ref().and_then(Value::as_str) != Some(value),
+            Shown::WhenIsOneOf(key, values) => {
+                self.row_shown(app, key) && self.value_of(key).as_ref().and_then(Value::as_str).is_some_and(|v| values.contains(&v))
+            }
             // The 3D kinds' Model and Picture sections: the source is one body or one canvas, so
             // the two sections never show together.
             Shown::BodySource => !self.def.source.is_canvas(self.canvas),

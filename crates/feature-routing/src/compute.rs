@@ -338,7 +338,7 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
             spec.validate().map_err(|e| RoutingError(e.to_string()))?;
             if p.fill != Fill::None {
                 step_within(p.step)?;
-                let spacing = p.fill_stepover * solidcore_toolpath::cut_width(&spec.tool, spec.v.as_ref(), p.depth);
+                let spacing = p.fill_stepover * solidcore_toolpath::cut_width(&spec.tool, spec.v.as_ref(), spec.depth);
                 if !(spacing >= MIN_FILL_SPACING_MM) {
                     return err(format!(
                         "the fill's rows would be {spacing} mm apart, closer than {MIN_FILL_SPACING_MM} mm; engrave deeper, with a wider tool, or a wider fill step-over"
@@ -916,7 +916,17 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
             // The fill reads the regions only when one is asked for, as upstream's `compute` did.
             let regions: &[Region] = if p.fill == Fill::None { &[] } else { regions };
             let (paths, regions) = (in_order(paths, p.order, order_paths), in_order(regions, p.order, order_regions));
-            let ops = single(name, &p.tool, quick_engrave(&paths, &regions, &spec_engrave(p)).map_err(|e| RoutingError(e.to_string()))?)?;
+            let mut ops = single(name, &p.tool, quick_engrave(&paths, &regions, &spec_engrave(p)).map_err(|e| RoutingError(e.to_string()))?)?;
+            // In a nose cone the cutter's reach past the nose sets the depth (#76): say so where
+            // the toolpath's notes are read.
+            if p.nose_cone {
+                for op in &mut ops {
+                    op.toolpath.warnings.push(format!(
+                        "nose cone: set the cutter to stand {} mm out of the nose; the nose rides the top",
+                        crate::tool::fmt_num(p.depth)
+                    ));
+                }
+            }
             from_depth(ops, p.start_depth)
         }
         Kind::Fluting(p) => {
@@ -1505,10 +1515,12 @@ fn spec_engrave(p: &EngraveParams) -> EngraveSpec {
             Fill::None => solidcore_toolpath::Fill::None,
             Fill::Offset => solidcore_toolpath::Fill::Offset,
             Fill::Raster => solidcore_toolpath::Fill::Raster,
+            Fill::CrossHatch => solidcore_toolpath::Fill::CrossHatch,
         },
         fill_stepover: p.fill_stepover,
         raster_angle_deg: p.raster_angle_deg,
         step: p.step,
+        pass_count: p.pass_count,
     }
 }
 

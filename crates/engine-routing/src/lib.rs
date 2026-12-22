@@ -352,9 +352,10 @@ pub static COMMANDS: &[CommandSpec] = &[
     .params(
         "a quick-engrave toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); sources picking the \
              lines to follow (a `profiles` source with no loops: every line of the sketch; loops or a `curves` source: those \
-             curves), a V-bit or end mill; kind fields: depth? (mm > 0), fill? (none|offset|raster: fills the closed shapes \
-             among the lines), fill_stepover? (0.05..1 of the cut's width; rows at least 0.01 mm apart), raster_angle_deg?, \
-             step? (mm >= 0.01), start_depth? (mm >= 0), order?",
+             curves), a V-bit or end mill; kind fields: depth? (mm > 0), fill? (none|offset|raster|cross_hatch: fills the closed \
+             shapes among the lines; cross_hatch adds a second set of lines at 90 degrees), fill_stepover? (0.05..1 of the cut's \
+             width; rows at least 0.01 mm apart), raster_angle_deg?, pass_count? (1..50: over the whole pattern that many times, \
+             at the same depth), nose_cone? (bool: the cutter in a nose cone, standing `depth` out of it), step? (mm >= 0.01), start_depth? (mm >= 0), order?",
     ),
     CommandSpec::new(toolpaths::FLUTING, "Fluting", solidcraft_engine::checked!("routing.toolpath.fluting", toolpaths::run_fluting))
         .icon("routing_fluting")

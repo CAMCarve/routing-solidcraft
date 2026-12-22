@@ -512,6 +512,8 @@ pub enum Fill {
     Offset,
     /// Closed shapes filled with back-and-forth lines.
     Raster,
+    /// Closed shapes filled with back-and-forth lines and a second set at 90° to them (#76).
+    CrossHatch,
 }
 
 /// Quick engrave: the sketch's lines and filled shapes, carved at a depth.
@@ -521,6 +523,11 @@ pub struct EngraveParams {
     /// A V-bit (or engraving cutter) or an end mill.
     pub tool: Tool,
     pub depth: f64,
+    /// How many times the tool goes over the whole pattern, each time at the same depth (#76).
+    pub pass_count: u32,
+    /// The cutter runs in a spring-loaded nose cone riding the top, standing `depth` out of it
+    /// (#76): the depth is set on the cutter, and the toolpath says so.
+    pub nose_cone: bool,
     pub fill: Fill,
     /// Fill line spacing as a fraction of the cut's width at depth.
     pub fill_stepover: f64,
@@ -537,6 +544,8 @@ impl Default for EngraveParams {
         EngraveParams {
             tool: Tool { kind: ToolKind::VBit, angle_deg: 30.0, tip_diameter: 0.2, pass_depth: 1.0, ..Tool::default() },
             depth: 0.3,
+            pass_count: 1,
+            nose_cone: false,
             fill: Fill::None,
             fill_stepover: 0.5,
             raster_angle_deg: 0.0,

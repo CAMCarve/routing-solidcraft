@@ -50,7 +50,13 @@ pub enum Fill {
     Offset,
     /// Closed shapes filled with back-and-forth lines.
     Raster,
+    /// Closed shapes filled with back-and-forth lines, then a second set at 90° to them
+    /// (CAMCarve/routing#76).
+    CrossHatch,
 }
+
+/// The most times one engraving may go over its pattern ([`EngraveSpec::pass_count`]).
+pub const MAX_ENGRAVE_PASSES: u32 = 50;
 
 /// The engraving operation's parameters: upstream's `EngraveParams` with the V-bit spec split
 /// out of the tool (`None`: an end mill or other cutter). The defaults are upstream's.
@@ -70,6 +76,9 @@ pub struct EngraveSpec {
     pub raster_angle_deg: f64,
     /// The offset's flattening step, mm.
     pub step: f64,
+    /// How many times the tool goes over the whole pattern, each time at the same depth
+    /// (CAMCarve/routing#76; 1: once, upstream's).
+    pub pass_count: u32,
 }
 
 impl Default for EngraveSpec {
@@ -86,6 +95,7 @@ impl Default for EngraveSpec {
             fill_stepover: 0.5,
             raster_angle_deg: 0.0,
             step: 0.15,
+            pass_count: 1,
         }
     }
 }
@@ -118,6 +128,8 @@ pub enum EngraveError {
     NoCutWidth,
     /// The sketch has no lines to engrave.
     NoLines,
+    /// The number of passes is not 1 to [`MAX_ENGRAVE_PASSES`] (CAMCarve/routing#76).
+    PassCountOutOfRange,
 }
 
 impl std::fmt::Display for EngraveError {
@@ -143,6 +155,10 @@ impl std::fmt::Display for EngraveError {
             EngraveError::NoLines => {
                 f.write_str("quick engrave: the sketch has no lines to engrave")
             }
+            EngraveError::PassCountOutOfRange => write!(
+                f,
+                "quick engrave: the number of passes must be 1 to {MAX_ENGRAVE_PASSES}"
+            ),
         }
     }
 }
@@ -192,6 +208,9 @@ impl EngraveSpec {
         // L-shape's reflex corner); it is read only when a fill is set.
         if self.fill != Fill::None && !(self.step > 0.0 && self.step.is_finite()) {
             return Err(EngraveError::StepNotPositive);
+        }
+        if !(1..=MAX_ENGRAVE_PASSES).contains(&self.pass_count) {
+            return Err(EngraveError::PassCountOutOfRange);
         }
         Ok(())
     }
@@ -244,10 +263,18 @@ pub fn quick_engrave(
                         passes.push(Pass::cut(simplify(&pts, 0.002)));
                     }
                 }
-                Fill::Raster => {
+                Fill::Raster | Fill::CrossHatch => {
                     let edge = inset(&region.outer, &region.holes, w / 2.0, p.step);
-                    for path in raster_paths(&edge, p.raster_angle_deg, spacing) {
-                        passes.push(Pass::cut(path.iter().map(|q| Vec3::new(q.x, q.y, z))));
+                    // Cross-hatch: the same lines again, turned a quarter turn (#76).
+                    let angles: &[f64] = if p.fill == Fill::CrossHatch {
+                        &[p.raster_angle_deg, p.raster_angle_deg + 90.0]
+                    } else {
+                        &[p.raster_angle_deg]
+                    };
+                    for &angle in angles {
+                        for path in raster_paths(&edge, angle, spacing) {
+                            passes.push(Pass::cut(path.iter().map(|q| Vec3::new(q.x, q.y, z))));
+                        }
                     }
                 }
                 Fill::None => {}
@@ -256,6 +283,11 @@ pub fn quick_engrave(
     }
     if passes.is_empty() {
         return Err(EngraveError::NoLines);
+    }
+    // Over the whole pattern again, as many times as asked, at the same depth (#76).
+    let once = passes.len();
+    for _ in 1..p.pass_count {
+        passes.extend_from_within(..once);
     }
     Ok(Toolpath {
         passes,
@@ -515,5 +547,100 @@ mod tests {
                 .to_string(),
             "quick engrave: the sketch has no lines to engrave"
         );
+    }
+
+    /// CAMCarve/routing#76: a cross-hatch is the raster's lines and the same again a quarter
+    /// turn round; a number of passes goes over the whole pattern that many times, each at the
+    /// same depth; out of range it is refused.
+    #[test]
+    fn cross_hatch_and_a_number_of_passes() {
+        let region = Region {
+            outer: rect(0.0, 0.0, 20.0, 10.0),
+            holes: vec![],
+        };
+        let line = vec![Path {
+            points: vec![Vec2::ZERO, Vec2::new(5.0, 0.0)],
+            closed: false,
+        }];
+        let base = EngraveSpec {
+            v: Some(VBitSpec {
+                angle_deg: 90.0,
+                tip_diameter: 0.0,
+                pass_depth: 3.0,
+            }),
+            depth: 0.5,
+            ..EngraveSpec::default()
+        };
+        let raster = quick_engrave(
+            &[],
+            std::slice::from_ref(&region),
+            &EngraveSpec {
+                fill: Fill::Raster,
+                ..base.clone()
+            },
+        )
+        .unwrap();
+        let hatch = quick_engrave(
+            &[],
+            std::slice::from_ref(&region),
+            &EngraveSpec {
+                fill: Fill::CrossHatch,
+                ..base.clone()
+            },
+        )
+        .unwrap();
+        // The raster's lines run along X (angle 0); the cross-hatch adds lines along Y.
+        let along = |op: &crate::Toolpath, x: bool| {
+            op.passes
+                .iter()
+                .flat_map(|p| p.moves.windows(2))
+                .filter(|w| {
+                    let (dx, dy) = ((w[1].to.x - w[0].to.x).abs(), (w[1].to.y - w[0].to.y).abs());
+                    if x {
+                        dx > 1.0 && dy < 1e-9
+                    } else {
+                        dy > 1.0 && dx < 1e-9
+                    }
+                })
+                .count()
+        };
+        assert!(along(&raster, true) > 0 && along(&raster, false) == 0);
+        assert_eq!(along(&hatch, true), along(&raster, true));
+        assert!(
+            along(&hatch, false) > 0,
+            "the second set, a quarter turn round"
+        );
+        // Three passes: the pattern three times over, in order, at the one depth.
+        let once = quick_engrave(&line, &[], &base).unwrap();
+        let thrice = quick_engrave(
+            &line,
+            &[],
+            &EngraveSpec {
+                pass_count: 3,
+                ..base.clone()
+            },
+        )
+        .unwrap();
+        assert_eq!(thrice.passes.len(), 3 * once.passes.len());
+        for k in 0..3 {
+            assert_eq!(
+                thrice.passes[k * once.passes.len()..(k + 1) * once.passes.len()],
+                once.passes[..]
+            );
+        }
+        for pass_count in [0, 51] {
+            assert_eq!(
+                quick_engrave(
+                    &line,
+                    &[],
+                    &EngraveSpec {
+                        pass_count,
+                        ..base.clone()
+                    }
+                )
+                .err(),
+                Some(super::EngraveError::PassCountOutOfRange)
+            );
+        }
     }
 }
