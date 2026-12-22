@@ -2921,12 +2921,8 @@ fn a_tool_number_clash_in_the_design_is_refused() {
     let sketch = made["sketch"].as_u64().unwrap();
     run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [10, 10]}));
     run(&mut s, "sketch.finish", json!({}));
-    let clashing = |name: &str| LibTool {
-        id: name.into(),
-        name: name.into(),
-        numbers: vec![Number { machine: String::new(), number: 1 }],
-        ..LibTool::default()
-    };
+    let clashing =
+        |name: &str| LibTool { id: name.into(), name: name.into(), numbers: vec![Number { number: 1, ..Number::default() }], ..LibTool::default() };
     let mut routing = RoutingJob::default();
     routing.tools.tools = vec![clashing("One"), clashing("Two")];
     {
