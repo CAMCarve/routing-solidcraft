@@ -68,6 +68,10 @@ pub struct Toolpath {
     /// writer's dwell line (P2.3) and the time estimate's dwell integration (P1.7) read it. Every
     /// operation but drilling leaves it at 0.
     pub dwell_s: f64,
+    /// Pause after every peck of a drilled hole, not only at its bottom (CAMCarve/routing#72):
+    /// the writer's dwell line follows each peck's feed down. Every operation but drilling
+    /// leaves it off.
+    pub dwell_each_peck: bool,
     /// What the parameters could not give, as the caller's messages (upstream's `Operation`
     /// warnings, verbatim).
     pub warnings: Vec<String>,
@@ -203,6 +207,7 @@ mod tests {
                 },
             ],
             dwell_s: 0.0,
+            dwell_each_peck: false,
             warnings: Vec::new(),
         };
         assert!((tp.deepest() - 4.0).abs() < 1e-12);

@@ -234,7 +234,8 @@ pub static COMMANDS: &[CommandSpec] = &[
             "a drilling toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); the same create/update \
              shape, sources picking circles (a `profiles` source with no loops: every circle of the sketch; loops or a `curves` \
              source: the circles among those curves), a drill or end mill; kind fields: depth? (mm > 0), peck? (mm >= 0; 0: one \
-             go; at most 1,000 pecks a hole), full_retract?, dwell_s? (0..600), min_diameter?/max_diameter? (mm >= 0; 0: no limit), \
+             go; at most 1,000 pecks a hole), full_retract?, retract_gap? (mm, above 0 to 10; default 0.5: the short retract's lift and \
+             the gap above the last peck), dwell_s? (0..600), dwell_each_peck? (bool: pause after every peck, not only at the bottom), min_diameter?/max_diameter? (mm >= 0; 0: no limit), \
              start_depth? (mm >= 0), order? (as routing.toolpath.profile's)",
         ),
     CommandSpec::new(

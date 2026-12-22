@@ -286,6 +286,7 @@ pub fn chamfer(regions: &[Region], p: &ChamferSpec) -> Result<Toolpath, ChamferE
     Ok(Toolpath {
         passes,
         dwell_s: 0.0,
+        dwell_each_peck: false,
         warnings: Vec::new(),
     })
 }

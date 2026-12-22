@@ -260,6 +260,7 @@ pub fn quick_engrave(
     Ok(Toolpath {
         passes,
         dwell_s: 0.0,
+        dwell_each_peck: false,
         warnings: Vec::new(),
     })
 }

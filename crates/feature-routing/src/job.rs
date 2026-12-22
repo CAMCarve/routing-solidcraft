@@ -317,7 +317,12 @@ impl Kind {
         let mut all = serde_json::to_value(self)?;
         let own: &[(&str, &str, Before)] = match self {
             Kind::Pocket(_) => &[("", "direction", Before::Word("climb")), ("", "order", Before::Word("as_selected"))],
-            Kind::Drill(_) => &[("", "order", Before::Word("optimized"))],
+            // The retract gap and the dwell after every peck (#72): as drilling always was.
+            Kind::Drill(_) => &[
+                ("", "order", Before::Word("optimized")),
+                ("", "retract_gap", Before::Number(solidcore_toolpath::RETRACT_GAP)),
+                ("", "dwell_each_peck", Before::Off),
+            ],
             Kind::Chamfer(_) | Kind::QuickEngrave(_) | Kind::Fluting(_) | Kind::Prism(_) | Kind::ThreadMill(_) => {
                 &[("", "order", Before::Word("as_selected"))]
             }

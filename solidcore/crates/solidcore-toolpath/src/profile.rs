@@ -631,6 +631,7 @@ pub fn profile_lines(
             .map(|pts| Pass::cut(simplify(pts, 0.002)))
             .collect(),
         dwell_s: 0.0,
+        dwell_each_peck: false,
         warnings: job.missed.warnings(job.span),
     })
 }

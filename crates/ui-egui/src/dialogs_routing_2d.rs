@@ -393,7 +393,10 @@ const DRILL_SECTIONS: &[Section] = &[
         START_DEPTH_ROW,
         row("peck", "routing.2d.peck", Input::Length(0.0, 500.0)),
         row("full_retract", "routing.2d.full_retract", Input::Toggle),
+        // The short retract's lift and the re-entry gap (#72): only pecks have them.
+        Row { shown: Shown::WhenAbove("peck"), ..row("retract_gap", "routing.2d.retract_gap", Input::Length(0.01, 10.0)) },
         row("dwell_s", "routing.2d.dwell", Input::Seconds),
+        Row { shown: Shown::WhenAbove("dwell_s"), ..row("dwell_each_peck", "routing.2d.dwell_each_peck", Input::Toggle) },
         ORDER_ROW,
     ]),
     section(

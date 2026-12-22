@@ -213,6 +213,7 @@ pub fn flute(paths: &[Path], p: &FluteSpec) -> Result<Toolpath, FluteError> {
     Ok(Toolpath {
         passes,
         dwell_s: 0.0,
+        dwell_each_peck: false,
         warnings: Vec::new(),
     })
 }

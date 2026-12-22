@@ -298,6 +298,7 @@ pub fn thread_mill(circles: &[(Vec2, f64)], p: &ThreadSpec) -> Result<Toolpath, 
     Ok(Toolpath {
         passes,
         dwell_s: 0.0,
+        dwell_each_peck: false,
         warnings: Vec::new(),
     })
 }

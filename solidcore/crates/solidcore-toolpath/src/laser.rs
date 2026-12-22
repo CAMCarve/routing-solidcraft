@@ -568,6 +568,7 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
     Ok(Toolpath {
         passes,
         dwell_s: 0.0,
+        dwell_each_peck: false,
         warnings,
     })
 }

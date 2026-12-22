@@ -365,8 +365,9 @@ pub fn job_gcode_notes(ops: &[Op], title: &str, post: &Post, only_tool: Option<&
                     let f = if vertical_down { o.tool.plunge_feed } else { o.tool.feed };
                     out.line(&format!("G1 X{:.4} Y{:.4} Z{:.4} F{}", u(q.x), u(q.y), u(q.z), feed(f)));
                     if let (Some(s), true) = (dwell, vertical_down && o.tool.kind == ToolKind::Drill) {
+                        // At the bottom of the hole, or after every peck when asked (#72).
                         let deepest_of_pass = pass.moves.iter().map(|m| m.to.z).fold(f64::MAX, f64::min);
-                        if (q.z - deepest_of_pass).abs() < 1e-9 {
+                        if o.toolpath.dwell_each_peck || (q.z - deepest_of_pass).abs() < 1e-9 {
                             out.dwell(s, 2);
                         }
                     }
@@ -703,6 +704,24 @@ mod tests {
             assert_eq!(d.syntax().m6, d.has_m6(), "{}", d.name());
         }
         assert!(Dialect::Grbl.has_m6() && !Dialect::Marlin.has_m6());
+    }
+
+    /// CAMCarve/routing#72: a drill dwells at the bottom of each hole, and after every peck when
+    /// asked; the time the program takes counts each dwell.
+    #[test]
+    fn a_drill_dwells_after_every_peck_when_asked() {
+        let drill = Tool { kind: ToolKind::Drill, diameter: 3.0, ..Tool::default() };
+        let pecks =
+            vec![m(5.0, 5.0, 1.0, true), m(5.0, 5.0, -1.0, false), m(5.0, 5.0, -0.5, true), m(5.0, 5.0, -0.5, true), m(5.0, 5.0, -2.0, false)];
+        let mut ops = vec![op("Drill 1", drill, pecks)];
+        ops[0].toolpath.dwell_s = 0.5;
+        let dwells = |ops: &[Op]| job_gcode(ops, "t", 5.0, None).unwrap().matches("G4 ").count();
+        assert_eq!(dwells(&ops), 1, "at the bottom alone");
+        ops[0].toolpath.dwell_each_peck = true;
+        assert_eq!(dwells(&ops), 2, "after each of the two pecks");
+        // No dwell time, no dwell, whichever way.
+        ops[0].toolpath.dwell_s = 0.0;
+        assert_eq!(dwells(&ops), 0);
     }
 
     #[test]

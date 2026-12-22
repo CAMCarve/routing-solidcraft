@@ -87,7 +87,7 @@ pub use curve::{
 pub use cutter::{Cutter, CutterError, CutterShape};
 pub use depth::{depths_of, pass_depths, Passes, PassesError};
 pub use display::{display_segments, Segment, Stroke};
-pub use drill::{drill, DrillError, DrillSpec};
+pub use drill::{drill, DrillError, DrillSpec, MAX_RETRACT_GAP, RETRACT_GAP};
 pub use engrave::{cut_width, quick_engrave, EngraveError, EngraveSpec, Fill};
 pub use estimate::{duration_text, estimate, DwellWord, Estimate, EstimateError, RAPID};
 pub use flute::{flute, FluteError, FluteRamp, FluteSpec};

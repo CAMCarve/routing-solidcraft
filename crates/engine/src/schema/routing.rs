@@ -2416,13 +2416,21 @@ pub struct ToolpathDrillParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub peck: Option<f64>,
-    /// After each peck: true lifts clear of the hole, false lifts 0.5 mm to break the chip.
+    /// After each peck: true lifts clear of the hole, false lifts `retract_gap` to break the chip.
     #[serde(default)]
     pub full_retract: Option<bool>,
+    /// The short retract's lift, and the gap above the last peck the tool comes back down to
+    /// quickly, mm: above 0, at most 10 (default 0.5).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub retract_gap: Option<f64>,
     /// Pause at the bottom of each hole, seconds.
     #[serde(default)]
     #[schemars(schema_with = "optional_seconds_schema")]
     pub dwell_s: Option<f64>,
+    /// Pause after every peck too, not only at the bottom (default false).
+    #[serde(default)]
+    pub dwell_each_peck: Option<bool>,
     /// Only circles at least this diameter, mm (0: no limit).
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
@@ -3186,6 +3194,9 @@ pub struct ComputedOp {
     pub passes: Vec<ComputedPass>,
     /// Pause at the bottom of each drilled hole, seconds (0 for the kinds computed so far).
     pub dwell_s: f64,
+    /// The same pause after every peck too, not only at the bottom (#72); left out when not.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dwell_each_peck: bool,
     /// What the operation could not do as asked, for the user and the G-code's comments.
     pub warnings: Vec<String>,
 }

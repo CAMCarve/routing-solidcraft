@@ -192,7 +192,8 @@ const PATHS_KEYS: &[&str] = &["toolpath"];
 /// The keys every create-or-update command knows, before its kind's own.
 const COMMON_KEYS: &[&str] = &["id", "name", "tool", "sources", "material_side"];
 /// Each kind's own keys.
-const DRILL_KEYS: &[&str] = &["depth", "peck", "full_retract", "dwell_s", "min_diameter", "max_diameter", "start_depth", "order"];
+const DRILL_KEYS: &[&str] =
+    &["depth", "peck", "full_retract", "retract_gap", "dwell_s", "dwell_each_peck", "min_diameter", "max_diameter", "start_depth", "order"];
 const THREAD_MILL_KEYS: &[&str] = &[
     "pitch",
     "length",
@@ -614,7 +615,9 @@ fn drill_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     set_num(p, "depth", cmd, &mut params.depth)?;
     set_num(p, "peck", cmd, &mut params.peck)?;
     set_bool(p, "full_retract", cmd, &mut params.full_retract)?;
+    set_num(p, "retract_gap", cmd, &mut params.retract_gap)?;
     set_num(p, "dwell_s", cmd, &mut params.dwell_s)?;
+    set_bool(p, "dwell_each_peck", cmd, &mut params.dwell_each_peck)?;
     set_num(p, "start_depth", cmd, &mut params.start_depth)?;
     set_enum(p, "order", cmd, &mut params.order, cut_order)?;
     set_num(p, "min_diameter", cmd, &mut params.min_diameter)?;
@@ -1169,6 +1172,7 @@ pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
                 })
                 .collect(),
             dwell_s: o.toolpath.dwell_s,
+            dwell_each_peck: o.toolpath.dwell_each_peck,
             warnings: o.toolpath.warnings.clone(),
         })
         .collect();

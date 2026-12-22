@@ -382,10 +382,15 @@ pub struct DrillParams {
     pub depth: f64,
     /// Depth of each peck, mm (0: drill in one go).
     pub peck: f64,
-    /// After each peck: true lifts clear of the hole, false lifts 0.5 mm to break the chip.
+    /// After each peck: true lifts clear of the hole, false lifts `retract_gap` to break the chip.
     pub full_retract: bool,
+    /// The short retract's lift, and the gap above the last peck the tool comes back down to
+    /// quickly, mm (#72; it was a fixed 0.5).
+    pub retract_gap: f64,
     /// Pause at the bottom, seconds.
     pub dwell_s: f64,
+    /// Pause after every peck as well, not only at the bottom (#72).
+    pub dwell_each_peck: bool,
     /// Only circles with a diameter in this range, mm (0: no limit).
     pub min_diameter: f64,
     pub max_diameter: f64,
@@ -402,7 +407,9 @@ impl Default for DrillParams {
             depth: 6.0,
             peck: 2.0,
             full_retract: true,
+            retract_gap: solidcore_toolpath::RETRACT_GAP,
             dwell_s: 0.0,
+            dwell_each_peck: false,
             min_diameter: 0.0,
             max_diameter: 0.0,
             start_depth: 0.0,

@@ -3402,6 +3402,36 @@ fn drilling_pecks_each_circle_to_depth() {
     assert!(cut_points(&op).iter().all(|p| (p[0] - 10.0).abs() < 1e-9), "only the Ø6 circle is drilled");
 }
 
+/// CAMCarve/routing#72: the retract gap and the dwell after every peck, through the command.
+#[test]
+fn drilling_takes_a_retract_gap_and_a_dwell_after_every_peck() {
+    let (mut s, holes, _, _) = shapes_session();
+    let p = json!({"tool": "Drill3", "sources": all_profiles(holes), "depth": 4.0, "peck": 2.0, "full_retract": false,
+        "retract_gap": 0.3, "max_diameter": 8.0});
+    let op = computed_op(&mut s, "routing.toolpath.drill", p.clone());
+    let rapids: Vec<f64> =
+        op["passes"][0]["moves"].as_array().unwrap().iter().filter(|m| m["rapid"] == true).map(|m| m["to"][2].as_f64().unwrap()).collect();
+    // The chip break lifts 0.3 from -2, and the tool comes back down to 0.3 above it.
+    assert!(rapids.iter().filter(|z| (**z + 1.7).abs() < 1e-9).count() == 2, "{rapids:?}");
+    for gap in [0.0, 10.5] {
+        let mut bad = p.clone();
+        bad["retract_gap"] = json!(gap);
+        let why = s.execute("routing.toolpath.drill", &bad).unwrap_err().to_string();
+        assert!(why.contains("retract gap"), "{why}");
+    }
+    run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0}));
+    let mut dwelt = p.clone();
+    dwelt["dwell_s"] = json!(0.5);
+    let id = run(&mut s, "routing.toolpath.drill", dwelt.clone())["toolpath"]["id"].clone();
+    let g4 = |s: &mut Session| {
+        let r = run(s, "routing.export_gcode", json!({"files": "job"}));
+        r["files"][0]["gcode"].as_str().unwrap().matches("G4 ").count()
+    };
+    let at_bottom = g4(&mut s);
+    run(&mut s, "routing.toolpath.drill", json!({"id": id, "dwell_each_peck": true}));
+    assert_eq!(g4(&mut s), at_bottom + 1, "one more dwell: after the first of the hole's two pecks");
+}
+
 #[test]
 fn thread_milling_follows_the_hole_at_its_cutting_radius() {
     let (mut s, holes, _, _) = shapes_session();
