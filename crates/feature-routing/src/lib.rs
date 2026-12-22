@@ -43,7 +43,7 @@ pub use fingerprint::{FINGERPRINT_HEX_LEN, Fingerprint, is_fingerprint};
 pub use gcode::{Op, check_against, check_tools, estimate_ops, job_gcode, job_gcode_notes, job_gcode_post, laser_gcode};
 pub use image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
 pub use job::{InlayPart, Job, Kind, ToolpathDef, ToolpathId, job_tools};
-pub use laser::{LaserParams, LaserSetup, PassOrder, laser_tool};
+pub use laser::{LaserFill, LaserParams, LaserSetup, PassOrder, laser_tool};
 pub use library::{
     CutMaterial, Cutting, CuttingFit, FILE_NAME, Geometry, Group, LibTool, Library, Number, NumberClash, ToolSnapshot, VERSION, check_tool,
     feeds_for_job, job_context, number_clash, starter,

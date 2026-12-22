@@ -1,0 +1,50 @@
+{
+  "en": {
+    "routing.laser.fill_section": "Fill",
+    "routing.laser.fill_hatch": "Hatch",
+    "routing.laser.fill_spacing": "Line spacing",
+    "routing.laser.overscan": "Overscan",
+    "routing.laser.fill_only": "Fill only, no outline",
+    "routing.laser.repeats": "Repeats"
+  },
+  "ar": {
+    "routing.laser.fill_section": "التعبئة",
+    "routing.laser.fill_hatch": "تهشير",
+    "routing.laser.fill_spacing": "المسافة بين الخطوط",
+    "routing.laser.overscan": "تجاوز المسح",
+    "routing.laser.fill_only": "التعبئة فقط، بلا محيط",
+    "routing.laser.repeats": "التكرارات"
+  },
+  "he": {
+    "routing.laser.fill_section": "מילוי",
+    "routing.laser.fill_hatch": "קווקוו",
+    "routing.laser.fill_spacing": "מרווח בין קווים",
+    "routing.laser.overscan": "חריגת סריקה",
+    "routing.laser.fill_only": "מילוי בלבד, ללא קו מתאר",
+    "routing.laser.repeats": "חזרות"
+  },
+  "ja": {
+    "routing.laser.fill_section": "塗りつぶし",
+    "routing.laser.fill_hatch": "ハッチング",
+    "routing.laser.fill_spacing": "線の間隔",
+    "routing.laser.overscan": "オーバースキャン",
+    "routing.laser.fill_only": "塗りつぶしのみ（輪郭なし）",
+    "routing.laser.repeats": "繰り返し回数"
+  },
+  "vi": {
+    "routing.laser.fill_section": "Tô",
+    "routing.laser.fill_hatch": "Gạch song song",
+    "routing.laser.fill_spacing": "Khoảng cách đường",
+    "routing.laser.overscan": "Quét vượt",
+    "routing.laser.fill_only": "Chỉ tô, không cắt viền",
+    "routing.laser.repeats": "Số lần lặp"
+  },
+  "zh": {
+    "routing.laser.fill_section": "填充",
+    "routing.laser.fill_hatch": "平行线",
+    "routing.laser.fill_spacing": "线间距",
+    "routing.laser.overscan": "过扫描",
+    "routing.laser.fill_only": "仅填充，不切轮廓",
+    "routing.laser.repeats": "重复次数"
+  }
+}

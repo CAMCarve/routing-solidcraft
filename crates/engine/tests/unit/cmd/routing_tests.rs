@@ -2219,6 +2219,41 @@ fn laser_profile_toolpath_computes_through_paths() {
     assert!((ymax - 50.05).abs() < 1e-6, "{ymax}");
 }
 
+/// CAMCarve/routing#80: a Laser Profile hatch-fills its shape, runs on past each line's ends
+/// with the laser off, and goes over the whole toolpath again, through the command and into the
+/// laser's program.
+#[test]
+fn a_laser_profile_hatch_fills_overscans_and_repeats() {
+    let (mut s, sketch) = routed_session();
+    run(&mut s, "routing.job_setup", json!({"thickness": 3.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1, "feed": 300.0, "power_pct": 80.0, "passes": 1}));
+    let made = run(
+        &mut s,
+        "routing.toolpath.laser_profile",
+        json!({"tool": "Diode", "sources": all_profiles(sketch), "bridges": 0, "fill": "hatch", "fill_spacing": 5.0, "overscan": 2.0, "repeats": 2}),
+    );
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": made["toolpath"]["id"].to_string()}));
+    let passes = paths["ops"][0]["passes"].as_array().unwrap();
+    // 49.9 mm across inside the kerf at 5 mm: 10 lines, then the outline; twice over.
+    assert_eq!(passes.len(), 22, "{}", passes.len());
+    let first = passes[0]["moves"].as_array().unwrap();
+    assert_eq!(first.len(), 4, "dark, dark, lit, dark: {first:?}");
+    assert!(first[0]["to"][2].as_f64().unwrap() > 0.0 && first[2]["to"][2].as_f64().unwrap() == 0.0);
+    let program = run(&mut s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    // The overscan's runs at no power, the line at the laser's, the program never moving Z.
+    let dark_lines = program.lines().filter(|l| l.starts_with("G1 ") && l.contains(" S0")).count();
+    // Each line: the G0 to its overscan's start, then dark onto it and dark off its end.
+    assert_eq!(dark_lines, 2 * 10 * 2, "two dark runs a line, ten lines, twice:\n{program}");
+    assert!(program.contains(" S800"), "the power back on the lines");
+    assert!(!program.lines().any(|l| l.starts_with('G') && l.contains(" Z")), "no Z");
+    // Refusals: a fill of no spacing, no fill and no outline, repeats out of range.
+    for bad in [json!({"fill": "hatch", "fill_spacing": 0.0}), json!({"fill_only": true}), json!({"repeats": 0}), json!({"repeats": 101})] {
+        let mut p = json!({"tool": "Diode", "sources": all_profiles(sketch), "bridges": 0});
+        p.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+        assert!(s.execute("routing.toolpath.laser_profile", &p).is_err(), "{bad} refused");
+    }
+}
+
 /// CAMCarve/routing#67: the laser's settings are saved in the Machine Setup, apart from the
 /// machine's own fields, and its files are written with them: full power at S255 and M3 here,
 /// in one undo step, saved with the design; `null` puts back the defaults; a full-power S out of

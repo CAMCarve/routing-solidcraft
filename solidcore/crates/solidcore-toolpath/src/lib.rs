@@ -102,7 +102,10 @@ pub use inlay::{
     inlay, inlay_male_regions, inlay_male_regions_to, inlay_plug_shift, InlayError, InlaySpec,
     INLAY_PLUG_GAP,
 };
-pub use laser::{laser_profile, LaserError, LaserSpec, PassOrder};
+pub use laser::{
+    laser_dark, laser_profile, LaserError, LaserFill, LaserSpec, PassOrder, LASER_DARK_Z,
+    MAX_REPEATS,
+};
 pub use lead::{LeadShape, LeadSpec};
 pub use medial::{max_inscribed_radius, TriangulationError};
 pub use offset::{concentric_loops, inset, side_loops, Side, ToolSpec};

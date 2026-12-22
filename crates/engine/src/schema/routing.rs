@@ -1794,6 +1794,18 @@ pub enum RoutingFill {
     CrossHatch,
 }
 
+/// How a Laser Profile fills its shapes' insides.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingLaserFill {
+    /// No fill: the outline alone.
+    None,
+    /// Parallel lines at `fill_angle_deg`, `fill_spacing` apart.
+    Hatch,
+    /// Those lines, then a second set at 90° to them.
+    CrossHatch,
+}
+
 /// How a flute's ramps are sized.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -2318,6 +2330,26 @@ pub struct ToolpathLaserProfileParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_override_feed_schema")]
     pub feed: Option<f64>,
+    /// Lines filling each shape's inside (default none).
+    #[serde(default)]
+    pub fill: Option<RoutingLaserFill>,
+    /// The fill's lines this far apart, mm (above 0; default 0.1).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub fill_spacing: Option<f64>,
+    /// The fill's lines at this angle from X, degrees (default 0).
+    #[serde(default)]
+    pub fill_angle_deg: Option<f64>,
+    /// The fill alone, the outline not cut (default false; needs a fill).
+    #[serde(default)]
+    pub fill_only: Option<bool>,
+    /// The head runs on this far, the laser off, before and after each fill line, mm (default 0).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub overscan: Option<f64>,
+    /// How many times the whole toolpath is gone over, 1 to 100 (default 1).
+    #[serde(default)]
+    pub repeats: Option<u32>,
 }
 
 /// Parameters for `routing.toolpath.pocket`: a pocket toolpath, created or updated. The same

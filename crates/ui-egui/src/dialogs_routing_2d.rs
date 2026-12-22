@@ -519,6 +519,10 @@ const PRISM_SECTIONS: &[Section] = &[
 /// the maths' own, and the command still takes it.
 const BRIDGES: &str = "routing_laser:bridges";
 const POWER: &str = "routing_laser:power";
+const LASER_FILL: &str = "routing_laser:fill";
+/// A Laser Profile's fills (#80).
+const LASER_FILLS: &[(&str, &str)] =
+    &[("none", "routing.2d.no_fill"), ("hatch", "routing.laser.fill_hatch"), ("cross_hatch", "routing.2d.cross_hatch_fill")];
 
 const LASER_SECTIONS: &[Section] = &[
     cut(&[
@@ -552,11 +556,23 @@ const LASER_SECTIONS: &[Section] = &[
         ],
     ),
     section(
+        LASER_FILL,
+        "routing.laser.fill_section",
+        &[
+            row("fill", "routing.2d.fill", Input::Choice(LASER_FILLS)),
+            Row { shown: Shown::WhenIsNot("fill", "none"), ..row("fill_spacing", "routing.laser.fill_spacing", Input::Length(0.0, 50.0)) },
+            Row { shown: Shown::WhenIsNot("fill", "none"), ..row("fill_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 180.0)) },
+            Row { shown: Shown::WhenIsNot("fill", "none"), ..row("overscan", "routing.laser.overscan", Input::Length(0.0, 100.0)) },
+            Row { shown: Shown::WhenIsNot("fill", "none"), ..row("fill_only", "routing.laser.fill_only", Input::Toggle) },
+        ],
+    ),
+    section(
         POWER,
         "routing.laser.power_section",
         &[
             Row { help: Some("routing.laser.power_help"), ..row("power_pct", "routing.laser.power", Input::Percent) },
             Row { help: Some("routing.laser.feed_help"), ..row("feed", "routing.laser.feed", Input::Feed) },
+            row("repeats", "routing.laser.repeats", Input::Count(1, 100)),
         ],
     ),
     side_section(),

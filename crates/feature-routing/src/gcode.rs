@@ -497,16 +497,38 @@ pub fn laser_gcode(ops: &[Op], title: &str, ls: &LaserSetup, notes: &[String]) -
             out.line(&format!("G0 X{} Y{}", n4(first.x), n4(first.y)));
             let mut at = Vec3 { x: first.x, y: first.y, z: 0.0 };
             let mut set = false;
+            // Whether the power was last set to 0 for an overscan's run (#80): the next burning
+            // move sets it again.
+            let mut dark = false;
             let mut k = 1;
             while k < pass.moves.len() {
+                // An overscan's run: the head on at the cut's speed, the laser at no power.
+                if solidcore_toolpath::laser_dark(&pass.moves[k]) {
+                    let q = pass.moves[k].to;
+                    let f = if set { String::new() } else { format!(" F{}", n4(t.feed)) };
+                    out.line(&format!("G1 X{} Y{} S0{f}", n4(q.x), n4(q.y)));
+                    (set, dark) = (true, true);
+                    at = Vec3 { x: q.x, y: q.y, z: 0.0 };
+                    k += 1;
+                    continue;
+                }
                 // Power and speed on the first cut of each pass: G0 between passes leaves them
-                // as they were, but a reader starting mid-file sees them.
-                let sf = if set { String::new() } else { format!(" S{s:.0} F{}", n4(t.feed)) };
+                // as they were, but a reader starting mid-file sees them. The power again after
+                // an overscan's run.
+                let sf = match (set, dark) {
+                    (false, _) => format!(" S{s:.0} F{}", n4(t.feed)),
+                    (true, true) => format!(" S{s:.0}"),
+                    (true, false) => String::new(),
+                };
                 // A run of cutting moves on one circle is one arc (G2/G3), the run capped as
                 // [`job_gcode_notes`]'s is (the module header); Z is dropped whole, the laser
-                // never moves it.
+                // never moves it. An overscan's move ends the run.
                 let run: Vec<Vec3> = std::iter::once(at)
-                    .chain(pass.moves[k..].iter().take_while(|m| !m.rapid).take(ARC_MAX_POINTS).map(|m| Vec3 { x: m.to.x, y: m.to.y, z: 0.0 }))
+                    .chain(pass.moves[k..].iter().take_while(|m| !m.rapid && !solidcore_toolpath::laser_dark(m)).take(ARC_MAX_POINTS).map(|m| Vec3 {
+                        x: m.to.x,
+                        y: m.to.y,
+                        z: 0.0,
+                    }))
                     .collect();
                 if let Some((e, c, ccw)) = fit_arc(&run, ARC_TOLERANCE_MM, ARC_MIN_STEPS, ARC_MAX_RADIUS_MM) {
                     let end = run[e];
@@ -525,7 +547,7 @@ pub fn laser_gcode(ops: &[Op], title: &str, ls: &LaserSetup, notes: &[String]) -
                         continue;
                     }
                 }
-                set = true;
+                (set, dark) = (true, false);
             }
         }
     }

@@ -35,9 +35,9 @@ use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{
     ComputedMove, ComputedOp, ComputedPass, PlacesResult, RoutingBoundary, RoutingCanvasId, RoutingChamferLine, RoutingChamferSize,
     RoutingCurvePoint, RoutingCutOrder, RoutingCuttingData, RoutingDepthOrder, RoutingDirection, RoutingEdgePass, RoutingFill, RoutingFinishPattern,
-    RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart, RoutingLead, RoutingLineDir, RoutingOpenSide, RoutingPassOrder, RoutingPasses,
-    RoutingPlace, RoutingPocketStyle, RoutingRampBy, RoutingRampStyle, RoutingRasterDir, RoutingRoughPattern, RoutingSide, RoutingSourceRef,
-    RoutingStartAt, RoutingTabShape, RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
+    RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart, RoutingLaserFill, RoutingLead, RoutingLineDir, RoutingOpenSide, RoutingPassOrder,
+    RoutingPasses, RoutingPlace, RoutingPocketStyle, RoutingRampBy, RoutingRampStyle, RoutingRasterDir, RoutingRoughPattern, RoutingSide,
+    RoutingSourceRef, RoutingStartAt, RoutingTabShape, RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{
@@ -47,9 +47,9 @@ use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
     Boundary, CanvasId, ChamferLine, ChamferSize, CurvePoint, CutOrder, CuttingFit, DepthOrder, Direction, EdgePass, Fill, FinishParams,
-    FinishPattern, FluteRamp, ImageRelief, InlayPart, Job, Kind, Lead, LineDir, MAX_POINTS, Op, OpenSide, PassOrder, PassesBy, PhotoParams,
-    PocketStyle, ProfileParams, RampBy, RampStyle, RasterDir, ReliefSource, RoughParams, RoughPattern, Side, SourceRef, StartAt, TabShape, Tool,
-    ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
+    FinishPattern, FluteRamp, ImageRelief, InlayPart, Job, Kind, LaserFill, Lead, LineDir, MAX_POINTS, Op, OpenSide, PassOrder, PassesBy,
+    PhotoParams, PocketStyle, ProfileParams, RampBy, RampStyle, RasterDir, ReliefSource, RoughParams, RoughPattern, Side, SourceRef, StartAt,
+    TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
 };
 use solidcraft_kernel::{BoolOp, planar_regions_boolean};
 use solidcraft_sketch::profile_by_curves;
@@ -160,6 +160,12 @@ const LASER_KEYS: &[&str] = &[
     "overcut",
     "power_pct",
     "feed",
+    "fill",
+    "fill_spacing",
+    "fill_angle_deg",
+    "fill_only",
+    "overscan",
+    "repeats",
 ];
 /// Every key `routing.toolpath.pocket` knows.
 const POCKET_KEYS: &[&str] = &[
@@ -950,8 +956,24 @@ fn laser_profile_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     set_num(p, "overcut", cmd, &mut params.overcut)?;
     set_num(p, "power_pct", cmd, &mut params.power_pct)?;
     set_num(p, "feed", cmd, &mut params.feed)?;
+    // A hatch or cross-hatch fill, its overscan, and the repeats (#80).
+    set_enum(p, "fill", cmd, &mut params.fill, |v: RoutingLaserFill| match v {
+        RoutingLaserFill::None => LaserFill::None,
+        RoutingLaserFill::Hatch => LaserFill::Hatch,
+        RoutingLaserFill::CrossHatch => LaserFill::CrossHatch,
+    })?;
+    set_num(p, "fill_spacing", cmd, &mut params.fill_spacing)?;
+    set_num(p, "fill_angle_deg", cmd, &mut params.fill_angle_deg)?;
+    set_bool(p, "fill_only", cmd, &mut params.fill_only)?;
+    set_num(p, "overscan", cmd, &mut params.overscan)?;
+    if let Some(v) = opt_count(p, "repeats", cmd, 1, MAX_LASER_REPEATS)? {
+        params.repeats = v;
+    }
     Ok(())
 }
+
+/// The most times a laser toolpath may be gone over (solidcore's `MAX_REPEATS`, #80).
+const MAX_LASER_REPEATS: u32 = 100;
 
 /// The pocket parameters a call gives, written over the kind's.
 fn pocket_fields(kind: &mut Kind, p: &Value, cmd: &str, more: Option<Vec<Tool>>) -> Result<()> {

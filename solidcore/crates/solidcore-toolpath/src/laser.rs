@@ -28,18 +28,19 @@
 //!
 //! Experimental: not yet tried on a real laser.
 
+use cad_geom::det;
 use cad_geom::ring::Ring;
 use cad_geom::vec_geom::Vec2Geom;
 use cad_values::{Vec2, Vec3};
 
 use super::corners::right_of;
 use super::lead::{fitted, Fitted, Keep, LeadShape, LeadSpec};
-use super::offset::{side_loops, Side, ToolError, ToolSpec};
+use super::offset::{inset, side_loops, Side, ToolError, ToolSpec};
 use super::profile::{orient, stretch, Direction};
 use super::ramp::ramp_closed;
 use super::region::Region;
 use super::tabs::{apply_tabs, point_at, ring_length, tab_centres, tab_intervals};
-use super::{Pass, Toolpath};
+use super::{Move, Pass, Toolpath};
 
 /// The order passes go in when a shape is cut more than once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -80,6 +81,48 @@ pub struct LaserSpec {
     pub lead: LeadSpec,
     /// How far the cut runs on past where it started, mm (0: no overcut).
     pub overcut: f64,
+    /// Lines filling each shape's inside (CAMCarve/routing#80).
+    pub fill: LaserFill,
+    /// The fill's lines this far apart, mm.
+    pub fill_spacing: f64,
+    /// The fill's lines at this angle from X, degrees; a cross-hatch's second set a quarter turn on.
+    pub fill_angle_deg: f64,
+    /// The outline cut as well as the fill; off, a fill only (#80). Without a fill, the outline
+    /// is always cut.
+    pub outline: bool,
+    /// How far the head runs on, the laser off, before and after each fill line, mm, so it
+    /// burns the line at an even speed (#80).
+    pub overscan: f64,
+    /// How many times the whole toolpath is gone over, 1 to [`MAX_REPEATS`] (#80).
+    pub repeats: u32,
+}
+
+/// Lines filling a laser profile's shapes (CAMCarve/routing#80).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LaserFill {
+    /// No fill: the outline alone.
+    #[default]
+    None,
+    /// Parallel lines at the fill angle.
+    Hatch,
+    /// Those lines and a second set a quarter turn on.
+    CrossHatch,
+}
+
+/// The height a laser's move is given while the laser is off and the head still moves at the
+/// cut's speed, mm (#80's overscan): the laser's program never moves Z, and writes these moves
+/// at no power; a preview shows them clear of the work.
+pub const LASER_DARK_Z: f64 = 1.0;
+
+/// The most times a laser toolpath may be gone over ([`LaserSpec::repeats`]).
+pub const MAX_REPEATS: u32 = 100;
+
+/// The most fill lines one shape's fill may have.
+pub const MAX_FILL_LINES: usize = 200_000;
+
+/// Whether a laser's move is made with the laser off at the cut's speed ([`LASER_DARK_Z`]).
+pub fn laser_dark(m: &Move) -> bool {
+    !m.rapid && m.to.z > LASER_DARK_Z / 2.0
 }
 
 impl Default for LaserSpec {
@@ -98,6 +141,12 @@ impl Default for LaserSpec {
             step: 0.15,
             lead: LeadSpec::default(),
             overcut: 0.0,
+            fill: LaserFill::None,
+            fill_spacing: 0.1,
+            fill_angle_deg: 0.0,
+            outline: true,
+            overscan: 0.0,
+            repeats: 1,
         }
     }
 }
@@ -125,6 +174,16 @@ pub enum LaserError {
     OvercutInvalid,
     /// Nothing to cut: every shape came out smaller than the kerf.
     NothingToCut,
+    /// The fill's spacing is not positive and finite, or its angle not finite (#80).
+    FillInvalid,
+    /// The overscan is negative or not finite (#80).
+    OverscanInvalid,
+    /// The repeats are not 1 to [`MAX_REPEATS`] (#80).
+    RepeatsInvalid,
+    /// Neither the outline nor a fill: nothing asked to be cut (#80).
+    NothingAsked,
+    /// A fill needs more lines than [`MAX_FILL_LINES`]: the spacing is too fine for the shape.
+    FillTooFine,
 }
 
 impl std::fmt::Display for LaserError {
@@ -135,6 +194,22 @@ impl std::fmt::Display for LaserError {
                 f.write_str("laser profile: the bridge spacing can't be negative")
             }
             LaserError::BridgesNeedLength => f.write_str("laser profile: bridges need a length"),
+            LaserError::FillInvalid => f.write_str(
+                "laser profile: the fill's spacing must be a finite number above 0, and its angle finite",
+            ),
+            LaserError::OverscanInvalid => {
+                f.write_str("laser profile: the overscan must be a finite number, 0 or more")
+            }
+            LaserError::RepeatsInvalid => write!(
+                f,
+                "laser profile: the repeats must be 1 to {MAX_REPEATS}"
+            ),
+            LaserError::NothingAsked => f.write_str(
+                "laser profile: with the outline off, pick a fill: otherwise nothing is cut",
+            ),
+            LaserError::FillTooFine => f.write_str(
+                "laser profile: the fill needs too many lines: widen its spacing",
+            ),
             LaserError::AllowanceNotFinite => {
                 f.write_str("laser profile: the allowance must be finite")
             }
@@ -185,6 +260,22 @@ impl LaserSpec {
         }
         if !(self.overcut >= 0.0 && self.overcut.is_finite()) {
             return Err(LaserError::OvercutInvalid);
+        }
+        if self.fill != LaserFill::None
+            && !(self.fill_spacing > 0.0
+                && self.fill_spacing.is_finite()
+                && self.fill_angle_deg.is_finite())
+        {
+            return Err(LaserError::FillInvalid);
+        }
+        if !(self.overscan >= 0.0 && self.overscan.is_finite()) {
+            return Err(LaserError::OverscanInvalid);
+        }
+        if !(1..=MAX_REPEATS).contains(&self.repeats) {
+            return Err(LaserError::RepeatsInvalid);
+        }
+        if !self.outline && self.fill == LaserFill::None {
+            return Err(LaserError::NothingAsked);
         }
         Ok(())
     }
@@ -519,7 +610,12 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
     }
 
     let n = p.passes.max(1) as usize;
-    let mut passes = Vec::new();
+    // The fill first, so the outline is burnt last and clean (#80); without the outline, the
+    // fill alone.
+    let mut passes = fill_passes(regions, p)?;
+    if !p.outline {
+        shapes.clear();
+    }
     match p.order {
         PassOrder::EachPass => {
             for _ in 0..n {
@@ -565,12 +661,124 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
             "there is no room for a lead on {on}: the tool goes in on the cut there"
         ));
     }
+    if passes.is_empty() {
+        return Err(LaserError::NothingToCut);
+    }
+    // The whole toolpath gone over again, as many times as asked (#80).
+    let once = passes.len();
+    for _ in 1..p.repeats {
+        passes.extend_from_within(..once);
+    }
     Ok(Toolpath {
         passes,
         dwell_s: 0.0,
         dwell_each_peck: false,
         warnings,
     })
+}
+
+/// The fill's lines over every shape (#80): inside the shape, kept half the kerf in from its
+/// edges and holes, at the fill angle and spacing (a cross-hatch's second set a quarter turn on),
+/// every other line run back the other way. Each line is a pass of its own, with the overscan's
+/// runs, the laser off, before and after it.
+fn fill_passes(regions: &[Region], p: &LaserSpec) -> Result<Vec<Pass>, LaserError> {
+    let angles: &[f64] = match p.fill {
+        LaserFill::None => return Ok(Vec::new()),
+        LaserFill::Hatch => &[p.fill_angle_deg],
+        LaserFill::CrossHatch => &[p.fill_angle_deg, p.fill_angle_deg + 90.0],
+    };
+    let mut passes = Vec::new();
+    for region in regions {
+        let edge = inset(&region.outer, &region.holes, p.tool.radius(), p.step);
+        for &angle in angles {
+            for (k, (a, b)) in hatch_lines(&edge, angle, p.fill_spacing)?
+                .into_iter()
+                .enumerate()
+            {
+                let (a, b) = if k % 2 == 0 { (a, b) } else { (b, a) };
+                let d = b - a;
+                let len = det::hypot(d.x, d.y);
+                if len <= 1e-9 {
+                    continue;
+                }
+                let u = Vec2::new(d.x / len, d.y / len);
+                let mut moves = Vec::new();
+                let lit = |q: Vec2| Move {
+                    to: Vec3::new(q.x, q.y, 0.0),
+                    rapid: false,
+                };
+                let dark = |q: Vec2| Move {
+                    to: Vec3::new(q.x, q.y, LASER_DARK_Z),
+                    rapid: false,
+                };
+                if p.overscan > 0.0 {
+                    moves.push(dark(a - u * p.overscan));
+                    moves.push(dark(a));
+                    moves.push(lit(b));
+                    moves.push(dark(b + u * p.overscan));
+                } else {
+                    moves.push(lit(a));
+                    moves.push(lit(b));
+                }
+                passes.push(Pass { moves });
+            }
+        }
+    }
+    Ok(passes)
+}
+
+/// The fill's lines over the area inside `loops` (even-odd), at `angle_deg`, `spacing` apart:
+/// each line's stretches inside the area, in order along the lines and across them.
+fn hatch_lines(
+    loops: &[Ring<Vec2>],
+    angle_deg: f64,
+    spacing: f64,
+) -> Result<Vec<(Vec2, Vec2)>, LaserError> {
+    let (c, s) = (
+        det::cos(angle_deg.to_radians()),
+        det::sin(angle_deg.to_radians()),
+    );
+    // Into the lines' frame (the lines along its X) and back.
+    let rot = |q: Vec2| Vec2::new(q.x * c + q.y * s, -q.x * s + q.y * c);
+    let unrot = |q: Vec2| Vec2::new(q.x * c - q.y * s, q.x * s + q.y * c);
+    let rl: Vec<Vec<Vec2>> = loops
+        .iter()
+        .map(|l| l.iter().map(|&q| rot(q)).collect())
+        .collect();
+    let (ymin, ymax) = rl
+        .iter()
+        .flatten()
+        .fold((f64::MAX, f64::MIN), |(a, b), q| (a.min(q.y), b.max(q.y)));
+    if ymin >= ymax {
+        return Ok(Vec::new());
+    }
+    let count = ((ymax - ymin) / spacing).floor();
+    if count + 1.0 > MAX_FILL_LINES as f64 {
+        return Err(LaserError::FillTooFine);
+    }
+    // The lines centred across the area.
+    let first = ymin + ((ymax - ymin) - count * spacing) / 2.0;
+    let mut out = Vec::new();
+    for k in 0..=(count as usize) {
+        let y = (first + k as f64 * spacing).clamp(ymin + 1e-6, ymax - 1e-6);
+        let mut xs = Vec::new();
+        for l in &rl {
+            for (a, b) in l.iter().zip(l.iter().cycle().skip(1)) {
+                if (a.y > y) != (b.y > y) {
+                    xs.push(a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x));
+                }
+            }
+        }
+        xs.sort_by(f64::total_cmp);
+        for pair in xs.chunks(2) {
+            if let [x0, x1] = pair {
+                if x1 - x0 > 1e-6 {
+                    out.push((unrot(Vec2::new(*x0, y)), unrot(Vec2::new(*x1, y))));
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -981,5 +1189,121 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(e, LaserError::OvercutInvalid);
+    }
+
+    /// CAMCarve/routing#80: a hatch fills a square's inside, its lines a spacing apart and half
+    /// the kerf in from the edge; a cross-hatch adds the second set; the overscan runs on past
+    /// each line's ends with the laser off; repeats go over the whole toolpath again; the fill
+    /// alone leaves the outline out.
+    #[test]
+    fn a_hatch_fill_with_overscan_and_repeats() {
+        use super::{laser_dark, LaserFill, LASER_DARK_Z};
+        let region = Region {
+            outer: square(0.0, 0.0, 10.0),
+            holes: vec![],
+        };
+        let base = LaserSpec {
+            passes: 1,
+            fill: LaserFill::Hatch,
+            fill_spacing: 0.5,
+            side: Side::Inside,
+            ..params(1)
+        };
+        let lit = |op: &crate::Toolpath| -> Vec<(Vec2, Vec2)> {
+            op.passes
+                .iter()
+                .filter(|pass| pass.moves.len() == 2)
+                .map(|pass| {
+                    let (a, b) = (pass.moves[0].to, pass.moves[1].to);
+                    (Vec2::new(a.x, a.y), Vec2::new(b.x, b.y))
+                })
+                .collect()
+        };
+        let op = laser_profile(std::slice::from_ref(&region), &base).unwrap();
+        // 9.8 mm across inside the kerf: 20 lines, plus the outline's pass.
+        let lines = lit(&op);
+        assert_eq!(lines.len(), 20);
+        assert_eq!(op.passes.len(), 21);
+        for (k, (a, b)) in lines.iter().enumerate() {
+            assert!((a.y - b.y).abs() < 1e-9, "along X");
+            assert!((a.x.min(b.x) - 0.1).abs() < 1e-6 && (a.x.max(b.x) - 9.9).abs() < 1e-6);
+            // Back and forth.
+            assert_eq!(a.x < b.x, k % 2 == 0);
+            if k > 0 {
+                assert!((a.y - lines[k - 1].0.y - 0.5).abs() < 1e-9);
+            }
+        }
+        // Cross-hatched: 20 more along Y.
+        let p = LaserSpec {
+            fill: LaserFill::CrossHatch,
+            ..base.clone()
+        };
+        let crossed = lit(&laser_profile(std::slice::from_ref(&region), &p).unwrap());
+        let along_y = crossed
+            .iter()
+            .filter(|(a, b)| (a.x - b.x).abs() < 1e-9)
+            .count();
+        assert_eq!((crossed.len(), along_y), (40, 20));
+        // Overscan 2: each line dark from 2 mm before to its start, lit across, dark 2 mm after.
+        let p = LaserSpec {
+            overscan: 2.0,
+            outline: false,
+            ..base.clone()
+        };
+        let op = laser_profile(std::slice::from_ref(&region), &p).unwrap();
+        assert_eq!(op.passes.len(), 20, "the fill alone");
+        for pass in &op.passes {
+            let m = &pass.moves;
+            assert_eq!(m.len(), 4);
+            assert!(
+                laser_dark(&m[0]) && laser_dark(&m[1]) && !laser_dark(&m[2]) && laser_dark(&m[3])
+            );
+            assert!((m[1].to.x - m[0].to.x).abs() - 2.0 < 1e-9 && m[2].to.z == 0.0);
+            assert!((m[0].to.z - LASER_DARK_Z).abs() < 1e-12);
+            assert!(((m[3].to.x - m[2].to.x).abs() - 2.0).abs() < 1e-9);
+        }
+        // Three repeats: the whole toolpath three times over.
+        let p = LaserSpec {
+            repeats: 3,
+            ..base.clone()
+        };
+        let op = laser_profile(std::slice::from_ref(&region), &p).unwrap();
+        assert_eq!(op.passes.len(), 63);
+        assert_eq!(op.passes[0], op.passes[21]);
+        // Refusals.
+        for bad in [
+            LaserSpec {
+                fill_spacing: 0.0,
+                ..base.clone()
+            },
+            LaserSpec {
+                overscan: -1.0,
+                ..base.clone()
+            },
+            LaserSpec {
+                repeats: 0,
+                ..base.clone()
+            },
+            LaserSpec {
+                repeats: 101,
+                ..base.clone()
+            },
+            LaserSpec {
+                fill: LaserFill::None,
+                outline: false,
+                ..base.clone()
+            },
+        ] {
+            assert!(laser_profile(std::slice::from_ref(&region), &bad).is_err());
+        }
+        let neither = LaserSpec {
+            fill: LaserFill::None,
+            outline: false,
+            ..base
+        };
+        assert_eq!(
+            laser_profile(std::slice::from_ref(&region), &neither).err(),
+            Some(LaserError::NothingAsked)
+        );
     }
 }

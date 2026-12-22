@@ -26,7 +26,7 @@ use solidcore_toolpath::{
 
 use crate::image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
 use crate::job::InlayPart;
-use crate::laser::{LaserParams, PassOrder};
+use crate::laser::{LaserFill, LaserParams, PassOrder};
 use crate::ops::{
     ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, InlayParams,
     Lead, OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, TabShape, ThreadParams, VCarveParams,
@@ -1282,6 +1282,16 @@ fn spec_laser(p: &LaserParams) -> LaserSpec {
             out: p.lead_out,
         },
         overcut: p.overcut,
+        fill: match p.fill {
+            LaserFill::None => solidcore_toolpath::LaserFill::None,
+            LaserFill::Hatch => solidcore_toolpath::LaserFill::Hatch,
+            LaserFill::CrossHatch => solidcore_toolpath::LaserFill::CrossHatch,
+        },
+        fill_spacing: p.fill_spacing,
+        fill_angle_deg: p.fill_angle_deg,
+        outline: !p.fill_only,
+        overscan: p.overscan,
+        repeats: p.repeats,
     }
 }
 
