@@ -94,14 +94,19 @@ fn new_id(cmd: &str) -> Result<String> {
 /// its file is called now, else the one named `name`, as the folder spells it. A library that
 /// can't be read is no library the id could find.
 pub(crate) fn locate(dir: &Path, id: Option<&str>, name: &str, cmd: &str) -> Result<String> {
+    let named = spelled(dir, name, cmd)?;
     if let Some(id) = id.filter(|i| !i.is_empty()) {
+        // The file of that name first, which holds it unless the file was renamed: one read.
+        if read_named(dir, &named, cmd).ok().flatten().is_some_and(|lib| lib.id == id) {
+            return Ok(named);
+        }
         for have in names_in(dir, cmd)? {
             if read_named(dir, &have, cmd).ok().flatten().is_some_and(|lib| lib.id == id) {
                 return Ok(have);
             }
         }
     }
-    spelled(dir, name, cmd)
+    Ok(named)
 }
 
 /// The hidden id of the library `name` in `dir`, when the folder has it and it has one (#98).
