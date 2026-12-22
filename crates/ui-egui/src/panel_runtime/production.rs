@@ -38,6 +38,7 @@ pub(super) enum Product {
     Toolpaths,
     Tools,
     Materials,
+    Machines,
 }
 impl Product {
     const ALL: &[Self] = &[
@@ -57,6 +58,7 @@ impl Product {
         Self::Toolpaths,
         Self::Tools,
         Self::Materials,
+        Self::Machines,
     ];
     const NEW_RENDER: [Self; 3] = [Self::RenderLibrary, Self::RenderInspector, Self::RenderShots];
 
@@ -83,6 +85,7 @@ impl Product {
             Self::Toolpaths => 13,
             Self::Tools => 14,
             Self::Materials => 15,
+            Self::Machines => 16,
         }
     }
     fn visible(self, app: &crate::SolveApp) -> bool {
@@ -103,6 +106,7 @@ impl Product {
             Self::Toolpaths => crate::routing_panel::available(app),
             Self::Tools => crate::routing_tools_panel::available(app),
             Self::Materials => crate::routing_materials_panel::available(app),
+            Self::Machines => crate::routing_machines_panel::available(app),
         }
     }
     fn set_visible(self, app: &mut crate::SolveApp, open: bool) {
@@ -124,8 +128,9 @@ impl Product {
             Self::Toolpaths if !open => app.routing_panel = None,
             Self::Tools if !open => app.routing_tools_panel = None,
             Self::Materials if !open => app.routing_materials_panel = None,
+            Self::Machines if !open => app.routing_machines_panel = None,
             Self::PartsLibrary => app.preferences.library_open = open,
-            Self::Bom | Self::SketchOptions | Self::Toolpaths | Self::Tools | Self::Materials => {}
+            Self::Bom | Self::SketchOptions | Self::Toolpaths | Self::Tools | Self::Materials | Self::Machines => {}
         }
     }
 
@@ -147,6 +152,7 @@ impl Product {
             Self::Toolpaths => "toolpaths",
             Self::Tools => "tools",
             Self::Materials => "materials",
+            Self::Machines => "machines",
         }
     }
     fn kind(self) -> &'static str {
@@ -167,6 +173,7 @@ impl Product {
             Self::Toolpaths => "solidcraft.toolpaths",
             Self::Tools => "solidcraft.tools",
             Self::Materials => "solidcraft.materials",
+            Self::Machines => "solidcraft.machines",
         }
     }
     fn title_key(self) -> &'static str {
@@ -186,6 +193,7 @@ impl Product {
             Self::Toolpaths => crate::routing_panel::TITLE_KEY,
             Self::Tools => crate::routing_tools_panel::TITLE_KEY,
             Self::Materials => crate::routing_materials_panel::TITLE_KEY,
+            Self::Machines => crate::routing_machines_panel::TITLE_KEY,
         }
     }
     fn icon(self) -> &'static str {
@@ -198,6 +206,7 @@ impl Product {
             Self::Toolpaths => "routing_list",
             Self::Tools => "routing_library_list",
             Self::Materials => "routing_material_list",
+            Self::Machines => "routing_machine_list",
             _ => "list",
         }
     }
@@ -234,6 +243,7 @@ impl Product {
             Self::Toolpaths => crate::routing_panel::available(app),
             Self::Tools => crate::routing_tools_panel::available(app),
             Self::Materials => crate::routing_materials_panel::available(app),
+            Self::Machines => crate::routing_machines_panel::available(app),
         }
     }
     fn default_zone(self, placement: &crate::prefs::Prefs) -> Zone {
@@ -243,7 +253,7 @@ impl Product {
             Self::RenderBrowser | Self::RenderLibrary if placement.render_browser_side == "right" => Zone::Right,
             Self::RenderShots | Self::Timeline2d => Zone::Bottom,
             Self::RenderInspector if placement.render_inspector_side != "left" => Zone::Right,
-            Self::SketchOptions | Self::Bom | Self::Toolpaths | Self::Tools | Self::Materials => Zone::Right,
+            Self::SketchOptions | Self::Bom | Self::Toolpaths | Self::Tools | Self::Materials | Self::Machines => Zone::Right,
             Self::DrawingInspector if placement.drawing_panel_side != "left" => Zone::Right,
             _ => Zone::Left,
         }
@@ -302,9 +312,14 @@ impl Product {
                 ("choose-folder", "parts_library.choose_another", "folder"),
                 ("design-folder", "parts_library.design_folder", "open"),
             ],
-            Self::RenderShots | Self::SketchOptions | Self::Bom | Self::DrawingInspector | Self::Toolpaths | Self::Tools | Self::Materials => {
-                Vec::new()
-            }
+            Self::RenderShots
+            | Self::SketchOptions
+            | Self::Bom
+            | Self::DrawingInspector
+            | Self::Toolpaths
+            | Self::Tools
+            | Self::Materials
+            | Self::Machines => Vec::new(),
         };
         entries.into_iter().map(|(id, key, icon)| HeaderActionSpec { id: ControlId(id.into()), label_key: key.into(), icon: icon.into() }).collect()
     }
@@ -489,9 +504,14 @@ impl Product {
                     })
                     .collect()
             }
-            Self::RenderShots | Self::SketchOptions | Self::Bom | Self::DrawingInspector | Self::Toolpaths | Self::Tools | Self::Materials => {
-                Vec::new()
-            }
+            Self::RenderShots
+            | Self::SketchOptions
+            | Self::Bom
+            | Self::DrawingInspector
+            | Self::Toolpaths
+            | Self::Tools
+            | Self::Materials
+            | Self::Machines => Vec::new(),
         };
         presentation
     }
@@ -519,7 +539,13 @@ impl PanelVisibilitySnapshot {
         for (product, visible) in Product::ALL.iter().copied().zip(self.0) {
             if !matches!(
                 product,
-                Product::Bom | Product::SketchOptions | Product::RenderLibrary | Product::Toolpaths | Product::Tools | Product::Materials
+                Product::Bom
+                    | Product::SketchOptions
+                    | Product::RenderLibrary
+                    | Product::Toolpaths
+                    | Product::Tools
+                    | Product::Materials
+                    | Product::Machines
             ) {
                 product.set_visible(app, visible);
             }
@@ -564,6 +590,8 @@ struct ProductionSnapshot {
     /// The Tool Database panel's open-once-per-run edge, as [`toolpaths_focus_attempt`] is for it.
     tools_focus_attempt: Option<(u64, LogicalRect)>,
     materials_focus_attempt: Option<(u64, LogicalRect)>,
+    /// The Machines panel's open-once-per-run edge, as [`materials_focus_attempt`] is for it.
+    machines_focus_attempt: Option<(u64, LogicalRect)>,
     panel_addition_attempts: [Option<(u64, LogicalRect)>; Product::ALL.len()],
     visible: [bool; Product::ALL.len()],
     visibility: [Option<VisibilityIntent>; Product::ALL.len()],
@@ -598,6 +626,7 @@ impl ProductionState {
             toolpaths_focus_attempt: None,
             tools_focus_attempt: None,
             materials_focus_attempt: None,
+            machines_focus_attempt: None,
             visibility: Default::default(),
             panels: Product::all_map(|product| PanelSnapshot {
                 product,
@@ -729,6 +758,7 @@ pub(crate) fn refresh_production(app: &crate::SolveApp) -> PanelResult<()> {
         snapshot.toolpaths_focus_attempt = None;
         snapshot.tools_focus_attempt = None;
         snapshot.materials_focus_attempt = None;
+        snapshot.machines_focus_attempt = None;
         for panel in &mut snapshot.panels {
             panel.extent = None;
         }
@@ -737,7 +767,7 @@ pub(crate) fn refresh_production(app: &crate::SolveApp) -> PanelResult<()> {
     // Keep an explicit view-toggle edge pending while its content context is
     // unavailable. Ordinary workspace changes do not create a new toggle edge.
     for product in Product::ALL.iter().copied() {
-        if matches!(product, Product::Bom | Product::Toolpaths | Product::Tools | Product::Materials) {
+        if matches!(product, Product::Bom | Product::Toolpaths | Product::Tools | Product::Materials | Product::Machines) {
             continue;
         }
         let visible = product.visible(app);
@@ -841,7 +871,8 @@ pub(crate) fn drain_production_actions(app: &mut crate::SolveApp) -> PanelResult
             | Product::DrawingInspector
             | Product::Toolpaths
             | Product::Tools
-            | Product::Materials => {}
+            | Product::Materials
+            | Product::Machines => {}
         }
     }
     Ok(())
@@ -1087,7 +1118,7 @@ pub(crate) fn sync_production_visibility(app: &mut crate::SolveApp) -> PanelResu
     let addition = app.universal_panel_frame().map(|frame| (revision, frame.layout.capacity));
     let mut adding = None;
     for product in Product::ALL.iter().copied() {
-        if matches!(product, Product::Bom | Product::Toolpaths | Product::Tools | Product::Materials) {
+        if matches!(product, Product::Bom | Product::Toolpaths | Product::Tools | Product::Materials | Product::Machines) {
             continue;
         }
         let visible = product.visible(app);
@@ -1205,7 +1236,8 @@ pub(crate) fn sync_production_visibility(app: &mut crate::SolveApp) -> PanelResu
     sync_toolpaths(app)?;
     sync_tools(app)?;
     crate::routing_material_pick::tick(app);
-    sync_materials(app)
+    sync_materials(app)?;
+    sync_machines(app)
 }
 
 fn sync_bom(app: &mut crate::SolveApp) -> PanelResult<()> {
@@ -1372,6 +1404,50 @@ fn sync_materials(app: &mut crate::SolveApp) -> PanelResult<()> {
     }
     if focused {
         crate::routing_materials_panel::set_focus_pending(app, false);
+    }
+    Ok(())
+}
+
+/// The Machines panel's open-once edge, as [`sync_materials`]'s, from the `routing.machine.list`
+/// start.
+fn sync_machines(app: &mut crate::SolveApp) -> PanelResult<()> {
+    if !crate::plugin_workspaces::builtin_available(app, Product::Machines.id()) {
+        return Ok(());
+    }
+    let Some(integration) = app.panel_runtime.as_ref() else { return Ok(()) };
+    let Some(state) = integration.production.clone() else { return Ok(()) };
+    let mut snapshot = state.0.try_borrow_mut().map_err(|_| error(Rule::Lifecycle, "Machines focus is borrowed"))?;
+    let layout = integration.runtime().layout().layout();
+    let revision = integration.runtime().layout().inspect().revision;
+    let mut mutations = Vec::new();
+    let mut focused = false;
+    let mut attempt = None;
+    if crate::routing_machines_panel::focus_pending(app) {
+        let id = InstanceId::new(Product::Machines.id())?;
+        if layout.containing(&id).is_ok_and(|section| !section.collapsed && section.active == id) {
+            focused = true;
+        } else if let Some(now) = app.universal_panel_frame().map(|frame| (revision, frame.layout.capacity))
+            && Some(now) != snapshot.machines_focus_attempt
+        {
+            let mutation = if layout.instance(&id).is_ok() {
+                Mutation::Focus { instance: id }
+            } else {
+                open_docked(integration, layout, Product::Machines, id)?
+            };
+            mutations.push(mutation);
+            attempt = Some(now);
+            focused = true;
+        }
+    }
+    if let Some(now) = attempt {
+        snapshot.machines_focus_attempt = Some(now);
+    }
+    drop(snapshot);
+    if !mutations.is_empty() {
+        app.dispatch_panel_layout(LayoutAction::Apply { expected_revision: Some(revision), mutations })?;
+    }
+    if focused {
+        crate::routing_machines_panel::set_focus_pending(app, false);
     }
     Ok(())
 }
@@ -1616,6 +1692,7 @@ fn registry() -> PanelResult<PanelRegistry> {
         let toolpaths = product == Product::Toolpaths;
         let tools = product == Product::Tools;
         let materials = product == Product::Materials;
+        let machines = product == Product::Machines;
         let mut allowed_zones = [Zone::Left, Zone::Right, Zone::Floating].into_iter().collect::<std::collections::BTreeSet<_>>();
         let shots = product == Product::RenderShots;
         let two_d = product == Product::Timeline2d;
@@ -1640,14 +1717,15 @@ fn registry() -> PanelResult<PanelRegistry> {
                 | Product::DrawingInspector
                 | Product::Toolpaths
                 | Product::Tools
-                | Product::Materials => Zone::Right,
+                | Product::Materials
+                | Product::Machines => Zone::Right,
                 _ => Zone::Left,
             },
             min_size: Size {
                 width: if history { crate::ui_kit::history_width(false) } else { 240.0 },
                 height: match product {
                     Product::RenderLibrary => 180.0,
-                    Product::Bom | Product::Toolpaths | Product::Tools | Product::Materials => 200.0,
+                    Product::Bom | Product::Toolpaths | Product::Tools | Product::Materials | Product::Machines => 200.0,
                     Product::PartsLibrary => 180.0,
                     Product::SketchOptions => 150.0,
                     Product::RenderInspector => 160.0,
@@ -1658,12 +1736,12 @@ fn registry() -> PanelResult<PanelRegistry> {
                 },
             },
             default_size: Size {
-                // The Toolpaths, Tool Database and Materials panels are two-line rows under a toolbar
-                // (Toolpaths carries a summary strip below the rows too): 250 × 320 leaves them
-                // cramped, and the approved wireframes' panels are 470 wide.
+                // The Toolpaths, Tool Database, Materials and Machines panels are two-line rows
+                // under a toolbar (Toolpaths carries a summary strip below the rows too): 250 × 320
+                // leaves them cramped, and the approved wireframes' panels are 470 wide.
                 width: if product == Product::PartsLibrary {
                     crate::parts_library::CARD_WIDTH
-                } else if toolpaths || tools || materials {
+                } else if toolpaths || tools || materials || machines {
                     470.0
                 } else {
                     crate::prefs::DEFAULT_BROWSER_WIDTH
@@ -1672,7 +1750,7 @@ fn registry() -> PanelResult<PanelRegistry> {
                     DOCK_TOTAL_HEIGHT + chrome_2d
                 } else if history || shots {
                     bottom_height
-                } else if toolpaths || tools || materials {
+                } else if toolpaths || tools || materials || machines {
                     560.0
                 } else {
                     320.0
@@ -1684,7 +1762,7 @@ fn registry() -> PanelResult<PanelRegistry> {
             // The 2D Timeline needs the full width and its own height; a tab beside the Browser cramps it.
             features: PanelFeatures {
                 popout: !library,
-                hot_closable: assistant || bom || library || toolpaths || tools || materials || product == Product::DrawingInspector,
+                hot_closable: assistant || bom || library || toolpaths || tools || materials || machines || product == Product::DrawingInspector,
                 closable: !sketch,
                 tabbable: !two_d,
                 collapse_keeps_bottom: two_d,
@@ -1694,7 +1772,7 @@ fn registry() -> PanelResult<PanelRegistry> {
             fixed_bottom_height: shots.then_some(bottom_height),
             bottom_always_open: history,
             header_actions: product.header_actions(),
-            text_heavy: assistant || bom || sketch || toolpaths || tools || materials,
+            text_heavy: assistant || bom || sketch || toolpaths || tools || materials || machines,
         })?;
         if history {
             let strip = crate::ui_kit::history_width(false);
@@ -1726,7 +1804,7 @@ fn default_layout(
         let requested_open = if builtin {
             match product {
                 Product::Browser | Product::History => true,
-                Product::Bom | Product::Toolpaths | Product::Tools | Product::Materials => false,
+                Product::Bom | Product::Toolpaths | Product::Tools | Product::Materials | Product::Machines => false,
                 _ => product.visible(app),
             }
         } else {
@@ -2260,6 +2338,7 @@ impl FramePanelContent for ProductionFrame<'_> {
             Product::Toolpaths => crate::routing_panel::shared_content(self.app, ui),
             Product::Tools => crate::routing_tools_panel::shared_content(self.app, ui),
             Product::Materials => crate::routing_materials_panel::shared_content(self.app, ui),
+            Product::Machines => crate::routing_machines_panel::shared_content(self.app, ui),
             Product::RenderLibrary => crate::render_workspace::library::shared_library(self.app, ui),
             Product::RenderInspector => crate::render_workspace::inspector_panel::shared_body(self.app, ui),
             Product::RenderShots => crate::render_workspace::shots::shared_shots(self.app, ui, context.flow, slot == ContentSlot::Inline),

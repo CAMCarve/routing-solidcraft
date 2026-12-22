@@ -1140,12 +1140,13 @@ pub const SECTIONS: &[Section] = &[
     },
     Section { tab: "WELDMENTS", panel: "MODIFY", promoted: 1, ids: &["frame.rotate_member", "frame.trim"] },
     Section { tab: "WELDMENTS", panel: "CONFIGURE", promoted: 2, ids: CONFIGURE },
-    // CNC routing: the job's material and machine, the tool database, the toolpaths that cut it, and the G-code.
+    // CNC routing: the job's material and machine, the machine library, the tool database, the
+    // toolpaths that cut it, and the G-code.
     Section {
         tab: "ROUTING",
         panel: "SETUP",
-        promoted: 4,
-        ids: &["routing.job_setup", "routing.machine_setup", "routing.library.list", "routing.material.list"],
+        promoted: 5,
+        ids: &["routing.job_setup", "routing.machine_setup", "routing.machine.list", "routing.library.list", "routing.material.list"],
     },
     Section {
         tab: "ROUTING",
@@ -2731,7 +2732,10 @@ mod tests {
                 n <= 4
                     || (s.tab == "SKETCH" && ((s.panel == "CONSTRAIN" && n == 7) || (s.panel == "CREATE" && n == 5)))
                     // The Toolpaths panel's own button leads the section (§8.3), beside the four kinds.
-                    || (s.tab == "ROUTING" && s.panel == "TOOLPATHS" && n == 5),
+                    || (s.tab == "ROUTING" && s.panel == "TOOLPATHS" && n == 5)
+                    // The Machines panel's button joins the setup commands (#92), as the Material
+                    // panel's does: the job's machine and the machine library are set up together.
+                    || (s.tab == "ROUTING" && s.panel == "SETUP" && n == 5),
                 "{}/{} promotes {n} commands",
                 s.tab,
                 s.panel
@@ -3208,7 +3212,7 @@ mod tests {
         let (setup, n) = layout("ROUTING", "SETUP", &specs).unwrap();
         assert_eq!(
             setup.iter().take(n).map(|c| c.id).collect::<Vec<_>>(),
-            ["routing.job_setup", "routing.machine_setup", "routing.library.list", "routing.material.list"]
+            ["routing.job_setup", "routing.machine_setup", "routing.machine.list", "routing.library.list", "routing.material.list"]
         );
         let (toolpaths, n) = layout("ROUTING", "TOOLPATHS", &specs).unwrap();
         assert_eq!(
@@ -3230,6 +3234,7 @@ mod tests {
         for id in [
             "routing.job_setup",
             "routing.machine_setup",
+            "routing.machine.list",
             "routing.library.list",
             "routing.material.list",
             "routing.list",

@@ -160,6 +160,54 @@ fn widget_near_centres(nodes: &[(egui::accesskit::NodeId, egui::accesskit::Node)
     })
 }
 
+/// A per-user file a test changes, held as it was and put back when this drops — on a panic
+/// too. A copy sits beside it (`<name>.test-held`) while held, so a test run killed outright still
+/// leaves the user's file to put back by hand; the next hold puts that copy back first. For the
+/// libraries SolidCraft keeps in the user's data folder (the machine library), which a test run
+/// without a private `HOME` would otherwise change for good.
+pub struct HeldFile {
+    path: PathBuf,
+    held: Option<Vec<u8>>,
+}
+
+impl HeldFile {
+    pub fn hold(path: PathBuf) -> std::io::Result<HeldFile> {
+        let copy = Self::copy_of(&path);
+        // A copy left by a run that never dropped its hold is the user's file: put it back first.
+        if copy.exists() {
+            std::fs::rename(&copy, &path)?;
+        }
+        let held = match std::fs::read(&path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e),
+        };
+        if let Some(bytes) = &held {
+            std::fs::write(&copy, bytes)?;
+        }
+        Ok(HeldFile { path, held })
+    }
+
+    fn copy_of(path: &std::path::Path) -> PathBuf {
+        let mut name = path.file_name().map(std::ffi::OsStr::to_os_string).unwrap_or_default();
+        name.push(".test-held");
+        path.with_file_name(name)
+    }
+}
+
+impl Drop for HeldFile {
+    fn drop(&mut self) {
+        let put_back = match &self.held {
+            Some(bytes) => std::fs::write(&self.path, bytes),
+            None => std::fs::remove_file(&self.path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
+        };
+        // Only a file put back lets its copy go.
+        if put_back.is_ok() {
+            let _ = std::fs::remove_file(Self::copy_of(&self.path));
+        }
+    }
+}
+
 /// The app in a headless egui context. The app is boxed: it is hundreds of kilobytes, and a
 /// helper that returns or holds a harness would keep a copy of it in its stack frame (#21642).
 pub struct Harness {

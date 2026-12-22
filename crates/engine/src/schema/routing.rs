@@ -460,7 +460,7 @@ fn optional_s_max_schema(_: &mut SchemaGenerator) -> Schema {
 }
 
 /// The laser's output settings a design holds.
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Clone, PartialEq, Debug, Deserialize, Serialize, JsonSchema)]
 pub struct RoutingLaserSetupState {
     /// The S value for full power.
     pub s_max: f64,
@@ -1537,7 +1537,7 @@ pub struct MachineDeleteParams {
 }
 
 /// One machine of the user's library.
-#[derive(Debug, Serialize, JsonSchema)]
+#[derive(Clone, PartialEq, Debug, Deserialize, Serialize, JsonSchema)]
 pub struct MachineState {
     /// Its stable id.
     pub id: String,
