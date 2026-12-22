@@ -157,6 +157,7 @@ mod finish_field;
 mod font_literals_tests;
 pub mod fonts;
 pub mod forms_prototype;
+pub mod routing_machine_pick;
 pub mod routing_machines_panel;
 pub mod routing_material_pick;
 pub mod routing_materials_panel;
@@ -1159,8 +1160,12 @@ pub struct SolveApp {
     pub routing_materials: Vec<solidcraft_engine::feature_routing::Material>,
     /// The Materials panel, while it is open.
     pub routing_materials_panel: Option<routing_materials_panel::MaterialsPanel>,
-    /// The user's machine library as last read, and the Machines panel while it is open.
+    /// The Machines panel, while it is open.
     pub routing_machines_panel: Option<routing_machines_panel::MachinesPanel>,
+    /// The user's machines as the Machine Setup's picker last read them (#91).
+    pub routing_machines: Vec<solidcraft_engine::schema::routing::MachineState>,
+    /// The job's machine against that list, as `routing.machine_setup` last reported it.
+    pub(crate) routing_machine_link: Option<routing_machine_pick::Link>,
     material_card_review: Option<material_card_review::ReviewWindow>,
     /// Context menus, rename box and Properties window.
     pub menu: context_menu::MenuState,
@@ -1744,6 +1749,8 @@ impl SolveApp {
             routing_materials: Vec::new(),
             routing_materials_panel: None,
             routing_machines_panel: None,
+            routing_machines: Vec::new(),
+            routing_machine_link: None,
             material_card_review: None,
             menu: context_menu::MenuState::default(),
             gesture: mouse_gesture::State::default(),
@@ -4274,6 +4281,10 @@ impl SolveApp {
         }
         if id == "routing.job_setup" {
             routing_material_pick::refresh(self);
+        }
+        // The Machine Setup's picker: the user's machines and the job's link to them (#91).
+        if id == "routing.machine_setup" {
+            routing_machine_pick::refresh(self);
         }
         // The ribbon's Toolpaths button: the Toolpaths panel, not a reply nobody sees (§8.3).
         if id == "routing.list" {

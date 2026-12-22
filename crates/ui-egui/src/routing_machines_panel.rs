@@ -93,11 +93,12 @@ pub(crate) fn set_focus_pending(app: &mut SolveApp, pending: bool) {
 /// which the row's "this job" chip follows, is read from the design each frame instead, so a pick,
 /// an undo or a plugin's change moves the chip whatever ran it.
 pub(crate) fn command_ran(app: &mut SolveApp, id: &str) {
-    if id.starts_with("routing.machine.")
-        && id != "routing.machine.list"
-        && let Some(d) = &mut app.routing_machines_panel
-    {
-        d.stale = true;
+    if id.starts_with("routing.machine.") && id != "routing.machine.list" {
+        if let Some(d) = &mut app.routing_machines_panel {
+            d.stale = true;
+        }
+        // The open Machine Setup's picker reads the list again (#91).
+        crate::routing_machine_pick::changed(app);
     }
 }
 
