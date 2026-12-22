@@ -101,6 +101,13 @@ pub fn fingerprint(state: &ModelState, canvases: &[Canvas], setup: &Setup, toolp
         "kind": kind,
         "sources": sources,
     });
+    // The job's machine: its cutting data is looked up by its name, so a change of machine feeds
+    // the toolpath again (#93), as a change of material does. Folded, so the same machine spelled
+    // in another case is no change; a job with no machine adds nothing, so its toolpaths fingerprinted
+    // before machines had names stay up to date.
+    if let Some(name) = setup.machine_name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+        value["setup"]["machine_name"] = json!(name.to_lowercase());
+    }
     // A side-2 toolpath is computed turned over: its side is an input. Side 1 adds nothing, so a
     // toolpath fingerprinted before sides existed is still up to date.
     if toolpath.side == Side::Two {

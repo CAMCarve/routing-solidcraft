@@ -148,7 +148,8 @@ pub static COMMANDS: &[CommandSpec] = &[
              name is what the job's cutting data and tool numbers are looked up by, so it never sits on another machine's settings), \
              machine? (a machine of the user's list by name or id, any case: copies every setting the machine holds into the job's \
              Machine Setup and laser settings and sets machine_name; fields given in the same call override the copied ones; the design \
-             keeps its own copy and nothing is written back to the machine; a machine_name given in the same call must be the machine's \
+             keeps its own copy and nothing is written back to the machine; a job with no tool library yet takes the machine's \
+             default one, as routing.library.open would, and one that chose a library keeps it; a machine_name given in the same call must be the machine's \
              own name or id, and a different one is refused; a machine that pins no units takes the job's units, and reset and update \
              reset puts them back — G-code units that differ from the job's read as an override, which update keeps like any other), \
              reset? (\"all\", or a list of the settings to put back to the machine's values: safe_z, plunge_gap, home_x, home_y, home_z, \
@@ -1162,6 +1163,12 @@ fn run_machine_setup(s: &mut Session, p: &Value) -> Result<Value> {
 /// system has no per-user data folder — reads and plain writes still work, and a `machine` pick,
 /// `reset` or `update` is refused for want of the library.
 pub fn machine_setup_in(s: &mut Session, p: &Value, dir: Option<&Path>) -> Result<Value> {
+    machine_setup_at(s, p, dir, libraries::folder().as_deref())
+}
+
+/// `routing.machine_setup` with the machine library read from `dir` and the tool library folder
+/// `tools` (#93): the engine tests' seam for a pick that opens its machine's tool database.
+pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: Option<&Path>) -> Result<Value> {
     reject_unknown_fields(p, MACHINE_SETUP, MACHINE_KEYS)?;
     let pick = opt_str(p, "machine", MACHINE_SETUP)?;
     let name_given = opt_str(p, MACHINE_NAME_KEY, MACHINE_SETUP)?;
@@ -1395,12 +1402,29 @@ pub fn machine_setup_in(s: &mut Session, p: &Value, dir: Option<&Path>) -> Resul
     {
         entry = db.as_ref().and_then(|db| db.find(name)).cloned();
     }
+    // The machine's default tool database (#93): a pick gives the job the library its machine
+    // points at, unless the design already chose one, which it keeps. Read before the write, so a
+    // library the folder lacks refuses the pick and changes nothing.
+    let tool_library = match (&picked, held.and_then(|setup| setup.library.as_ref())) {
+        (Some(m), None) => match (m.library.as_deref(), tools) {
+            (Some(name), Some(folder)) => Some(libraries::for_machine(s, &m.name, name, folder, MACHINE_SETUP)?),
+            (Some(_), None) => return Err(bad(MACHINE_SETUP, "this system has no tool library folder for the machine's tool library")),
+            (None, _) => None,
+        },
+        _ => None,
+    };
     // A call that gives no Machine Setup field writes the name and the laser alone and leaves
     // `setup.machine` as it is, `None` included — the same rule as the Job Setup's (review P4.1,
     // finding 1) — and a call that changes nothing opens no section.
     if machine_fields_given(p) || machine_name.is_some() || laser_given.is_some_and(|l| l.is_some()) || s.doc.routing.is_some() {
         let doc = Arc::make_mut(&mut s.doc);
-        let setup = &mut doc.routing.get_or_insert_with(RoutingJob::default).setup;
+        let job = doc.routing.get_or_insert_with(RoutingJob::default);
+        if let Some((library, tools)) = tool_library {
+            job.tools.tools = tools;
+            job.tools.library = Some(library.clone());
+            job.setup.library = Some(library);
+        }
+        let setup = &mut job.setup;
         if machine_fields_given(p) {
             setup.machine = Some(machine);
         }

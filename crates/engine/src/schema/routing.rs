@@ -1608,6 +1608,10 @@ pub struct MachineResult {
     pub machine: Option<String>,
     /// The library's machines after the call.
     pub machines: Vec<MachineState>,
+    /// What the call could not do for you: a renamed machine's data left under its old name in
+    /// tool libraries other than its own, named (#93). Empty for most calls.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// A starter machine not restored, as another machine has its name.

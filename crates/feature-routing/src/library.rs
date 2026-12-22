@@ -210,6 +210,28 @@ pub struct LibTool {
 }
 
 impl LibTool {
+    /// The tool's cutting data and tool numbers under the machine `old` (in any case), put under
+    /// `new`: a machine renamed in the machine library keeps its data (#93). Whether any moved.
+    pub fn rename_machine(&mut self, old: &str, new: &str) -> bool {
+        let old = old.trim().to_lowercase();
+        let mut moved = false;
+        for c in self.cutting.iter_mut().filter(|c| c.machine.trim().to_lowercase() == old) {
+            c.machine = new.to_string();
+            moved = true;
+        }
+        for n in self.numbers.iter_mut().filter(|n| n.machine.trim().to_lowercase() == old) {
+            n.machine = new.to_string();
+            moved = true;
+        }
+        moved
+    }
+
+    /// Whether the tool has cutting data or a tool number under the machine `name`, in any case.
+    pub fn names_machine(&self, name: &str) -> bool {
+        let name = name.trim().to_lowercase();
+        self.cutting.iter().any(|c| c.machine.trim().to_lowercase() == name) || self.numbers.iter().any(|n| n.machine.trim().to_lowercase() == name)
+    }
+
     /// The units its sizes and feeds are shown in: its own, else inches when its name says so.
     pub fn units(&self) -> crate::setup::JobUnits {
         self.units.unwrap_or_else(|| {
@@ -318,6 +340,26 @@ fn find_tool<'a>(tools: impl Iterator<Item = &'a LibTool>, key: &str, machine: &
 }
 
 impl Library {
+    /// Every tool's data under the machine `old` put under `new`, and the library's machine list
+    /// with it (#93). Whether anything changed.
+    pub fn rename_machine(&mut self, old: &str, new: &str) -> bool {
+        let mut moved = false;
+        for t in self.groups.iter_mut().flat_map(|g| g.tools.iter_mut()) {
+            moved |= t.rename_machine(old, new);
+        }
+        let folded = old.trim().to_lowercase();
+        for m in self.machines.iter_mut().filter(|m| m.trim().to_lowercase() == folded) {
+            *m = new.to_string();
+            moved = true;
+        }
+        moved
+    }
+
+    /// Whether any tool has data or a number under the machine `name`, in any case.
+    pub fn names_machine(&self, name: &str) -> bool {
+        self.tools().any(|(_, t)| t.names_machine(name))
+    }
+
     pub fn tools(&self) -> impl Iterator<Item = (&Group, &LibTool)> {
         self.groups.iter().flat_map(|g| g.tools.iter().map(move |t| (g, t)))
     }

@@ -262,6 +262,53 @@ fn clash_message(c: &NumberClash, then: &str) -> String {
     format!("T{}{on} would be both {} and {}: {then}", c.number, c.first, c.second)
 }
 
+/// The machine's default tool database for a job that picks it (#93): the library `name` in
+/// `dir`, spelled as the folder has it, and the design's tools once it takes the library's — the
+/// same merge Open makes. Refused, changing nothing, when the folder lacks it or the tools would
+/// clash.
+pub(crate) fn for_machine(s: &Session, machine: &str, name: &str, dir: &Path, cmd: &str) -> Result<(String, Vec<LibTool>)> {
+    seed_quietly(dir, cmd);
+    let name = spelled(dir, name, cmd)?;
+    let Some(lib) = read_named(dir, &name, cmd)? else {
+        return Err(bad(
+            cmd,
+            format!(
+                "{machine}'s tool library {name} isn't in the tool library folder: pick the machine again once it is there, or give the machine another library (routing.machine.edit)"
+            ),
+        ));
+    };
+    let (tools, _) = merged(s, &lib, cmd)?;
+    Ok((name, tools))
+}
+
+/// A machine renamed from `old` to `new` (#93): its default tool database `own` (when it has one
+/// the folder holds) has its data moved to the new name and is written; the names of the folder's
+/// other libraries that still hold data under the old name come back, for the rename to warn of —
+/// they are not changed. Nothing is written when nothing in `own` moves.
+pub(crate) fn rename_machine(dir: &Path, own: Option<&str>, old: &str, new: &str, cmd: &str) -> Result<Vec<String>> {
+    let own = match own {
+        Some(name) => Some(spelled(dir, name, cmd)?),
+        None => None,
+    };
+    if let Some(name) = &own
+        && let Some(mut lib) = read_named(dir, name, cmd)?
+        && lib.rename_machine(old, new)
+    {
+        write_named(dir, name, &lib, cmd)?;
+    }
+    let mut others = Vec::new();
+    for name in names_in(dir, cmd)? {
+        if own.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(&name)) {
+            continue;
+        }
+        // A library that can't be read is no library this rename could have changed.
+        if read_named(dir, &name, cmd).ok().flatten().is_some_and(|lib| lib.names_machine(old)) {
+            others.push(name);
+        }
+    }
+    Ok(others)
+}
+
 fn design_library(s: &Session) -> Option<String> {
     s.doc.routing.as_ref().and_then(|r| r.setup.library.clone())
 }

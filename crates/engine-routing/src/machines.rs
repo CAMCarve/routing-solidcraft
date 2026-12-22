@@ -263,19 +263,70 @@ pub(crate) fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// `routing.machine.edit` in the library in `dir`.
-pub fn edit_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
+pub fn edit_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
+    edit_at(s, p, dir, crate::libraries::folder().as_deref())
+}
+
+/// `routing.machine.edit` in the library in `dir`, with the tool library folder `tools` (#93): a
+/// rename carries the machine's name along in the cutting data and tool numbers of the design's
+/// tools and of the machine's own tool library, and warns of the folder's other libraries that
+/// still hold the old name, which it leaves alone. The design's job on the machine follows the
+/// name too. One write to the design: one undo step.
+pub fn edit_at(s: &mut Session, p: &Value, dir: &Path, tools: Option<&Path>) -> Result<Value> {
     let keys: Vec<&str> = std::iter::once("machine").chain(FIELD_KEYS.iter().copied()).collect();
     reject_unknown_fields(p, EDIT, &keys)?;
     let held = read(dir, EDIT)?;
     let at = index_of(&held, p, EDIT)?;
     let mut db = held.clone();
     let Some(m) = db.machines.get_mut(at) else { return Err(missing(EDIT)) };
+    let old = m.name.clone();
     apply_fields(m, p, EDIT)?;
-    let id = m.id.clone();
+    let (id, new, library) = (m.id.clone(), m.name.clone(), m.library.clone());
+    let renamed = !folded_eq(&old, &new);
+    // The tool libraries first: a library that can't be written leaves the machine's name too.
+    let others = match (renamed, tools) {
+        (true, Some(folder)) => crate::libraries::rename_machine(folder, library.as_deref(), &old, &new, EDIT)?,
+        _ => Vec::new(),
+    };
     if db != held {
         write(dir, &db, EDIT)?;
     }
-    result(&db, Some(id), EDIT)
+    if renamed {
+        rename_in_design(s, &id, &old, &new);
+    }
+    let warnings = if others.is_empty() {
+        Vec::new()
+    } else {
+        vec![format!(
+            "{old} is now {new} in this design and in its own tool library; the tool libraries {} still hold data under {old}, and were not changed: open each and give its tools {new}'s data, or keep them for {old}",
+            others.join(", ")
+        )]
+    };
+    value_of(&MachineResult { machine: Some(id), machines: states(&db), warnings }, EDIT)
+}
+
+/// The design's tools' data and numbers under `old` put under `new`, and the job's machine with
+/// them when it is this one (by the copy's id, or by the old name): one write, only when
+/// something moves.
+fn rename_in_design(s: &mut Session, id: &str, old: &str, new: &str) {
+    let Some(routing) = s.doc.routing.as_ref() else { return };
+    let job_on_it =
+        routing.setup.machine_entry.as_ref().is_some_and(|m| m.id == id) || routing.setup.machine_name.as_deref().is_some_and(|n| folded_eq(n, old));
+    let tools_on_it = routing.tools.tools.iter().any(|t| t.names_machine(old));
+    if !job_on_it && !tools_on_it {
+        return;
+    }
+    let doc = std::sync::Arc::make_mut(&mut s.doc);
+    let Some(routing) = doc.routing.as_mut() else { return };
+    for t in &mut routing.tools.tools {
+        t.rename_machine(old, new);
+    }
+    if job_on_it {
+        routing.setup.machine_name = Some(new.to_string());
+        if let Some(copy) = routing.setup.machine_entry.as_mut() {
+            copy.name = new.to_string();
+        }
+    }
 }
 
 pub(crate) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
@@ -351,7 +402,7 @@ fn missing(cmd: &str) -> EngineError {
 }
 
 fn result(db: &Machines, machine: Option<String>, cmd: &str) -> Result<Value> {
-    value_of(&MachineResult { machine, machines: states(db) }, cmd)
+    value_of(&MachineResult { machine, machines: states(db), warnings: Vec::new() }, cmd)
 }
 
 fn states(db: &Machines) -> Vec<MachineState> {
