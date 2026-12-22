@@ -5594,6 +5594,27 @@ fn renaming_a_machine_keeps_its_links() {
     assert!(read("Other tools").names_machine("Shop router"), "another library is not changed");
 }
 
+/// A design whose copy is of another machine of the same name (made on another computer) is not
+/// on the machine renamed here: its job keeps its machine's name (#93).
+#[test]
+fn renaming_a_machine_leaves_a_design_on_another_of_its_name() {
+    let mdir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    let id =
+        machines::add_in(&mut s, &json!({"name": "Shop router", "spindle": true}), mdir.path()).unwrap()["machine"].as_str().unwrap().to_string();
+    let other = solidcraft_feature_routing::Machine { id: "made-elsewhere".into(), name: "Shop router".into(), ..Default::default() };
+    {
+        let doc = std::sync::Arc::make_mut(&mut s.doc);
+        let job = doc.routing.get_or_insert_with(Default::default);
+        job.setup.machine_name = Some("Shop router".into());
+        job.setup.machine_entry = Some(other);
+    }
+    machines::edit_at(&mut s, &json!({"machine": id, "name": "Big router"}), mdir.path(), None).unwrap();
+    let setup = &s.doc.routing.as_ref().unwrap().setup;
+    assert_eq!(setup.machine_name.as_deref(), Some("Shop router"));
+    assert_eq!(setup.machine_entry.as_ref().map(|m| m.name.as_str()), Some("Shop router"));
+}
+
 /// CAMCarve/routing#93: a row and a job that both carry a machine id match by id alone, whatever
 /// either is named; a row without one goes by the name, in any case.
 #[test]
