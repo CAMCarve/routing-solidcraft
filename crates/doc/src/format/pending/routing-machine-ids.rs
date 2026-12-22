@@ -9,3 +9,6 @@
 //! opens a design with ids with the newer-file warning and matches its rows by name as before; it
 //! does not keep the ids when it saves, so the rows go by the name again until the next write
 //! names the machine.
+//! A toolpath's tool also keeps `"machine"` and `"machine_id"`, the machine its feeds were for,
+//! beside `"material"`, so a job moved to another machine takes that machine's feeds. A tool
+//! without them (every older design) is any machine's, as before.
