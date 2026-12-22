@@ -682,6 +682,10 @@ pub struct ListResult {
     /// The job's machine against the user's list, as `routing.machine_setup` gives it, or `null`
     /// when the design has no machine.
     pub machine_link: Option<MachineLinkState>,
+    /// The design's copy of its machine as the job picked it (#95): its kind (`spindle`,
+    /// `laser`) and its declared settings and limits, as `routing.machine.list` gives a machine;
+    /// `null` when the job picked none from the library.
+    pub machine: Option<MachineState>,
 }
 
 /// The kinds of cutter a tool can be.
@@ -1621,6 +1625,48 @@ pub struct MachineSkipped {
     pub name: String,
     /// The machine that has its name.
     pub held_by: String,
+}
+
+/// Parameters for `routing.machine.import` (#95): add or update machines from a machines file.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct MachineImportParams {
+    /// The JSON machines file to read, as `routing.machine.export` writes one. It is not changed.
+    pub path: String,
+}
+
+/// The result of `routing.machine.import`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MachinesImported {
+    /// The names of the machines added.
+    pub added: Vec<String>,
+    /// The names of the machines the library had by id, now as the file has them.
+    pub updated: Vec<String>,
+    /// The ones left out: another machine has their name.
+    pub skipped: Vec<MachineSkipped>,
+    /// The library's machines after the call.
+    pub machines: Vec<MachineState>,
+}
+
+/// Parameters for `routing.machine.export` (#95): write machines to a file, to move them to
+/// another computer.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct MachineExportParams {
+    /// The `.json` file to write.
+    pub path: String,
+    /// The machines to write, by id or name (any case); every machine when left out.
+    #[serde(default)]
+    pub machines: Option<Vec<String>>,
+}
+
+/// The result of `routing.machine.export`.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MachinesExported {
+    /// The file written.
+    pub path: String,
+    /// The names of the machines in it, in the library's order.
+    pub machines: Vec<String>,
 }
 
 /// The result of `routing.machine.restore_starters`.

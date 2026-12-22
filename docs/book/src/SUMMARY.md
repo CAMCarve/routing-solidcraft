@@ -19,6 +19,7 @@
 - [Sheet metal](guide/sheet-metal.md)
 - [Plastic parts](guide/plastic.md)
 - [Routing](guide/routing.md)
+  - [Machines](guide/routing-machines.md)
 - [Import and export](guide/files.md)
 - [Keeping designs on a network share](guide/network-share.md)
 - [Keyboard shortcuts](guide/shortcuts.md)

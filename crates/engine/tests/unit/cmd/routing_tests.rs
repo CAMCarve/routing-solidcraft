@@ -1889,6 +1889,13 @@ fn library_and_export_commands_are_in_the_file_group_and_tool_commands_in_none()
         "routing.material.delete",
         "routing.material.import",
         "routing.material.restore_starters",
+        "routing.machine.add",
+        "routing.machine.edit",
+        "routing.machine.copy",
+        "routing.machine.delete",
+        "routing.machine.import",
+        "routing.machine.export",
+        "routing.machine.restore_starters",
         "routing.export_gcode",
     ] {
         assert_eq!(solidcraft_engine::plugin::command_group(id), Some("file"), "{id}");
@@ -1903,6 +1910,9 @@ fn library_and_export_commands_are_in_the_file_group_and_tool_commands_in_none()
         // grant: both only read.
         "routing.material.list",
         "routing.library.list",
+        // ...and the user's machines (#95), and the job's own machine through routing.list.
+        "routing.machine.list",
+        "routing.machine_setup",
         "routing.toolpath.drill",
         "routing.toolpath.paths",
     ] {
@@ -5586,4 +5596,123 @@ fn cutting_rows_match_the_machine_by_id_then_by_name() {
     assert_eq!(feed(Some("C"), "shop"), 222.0, "a row with no id goes by the name");
     assert_eq!(feed(Some("A"), "Twin"), 111.0, "another machine's row of the same name is not this one's");
     assert_eq!(feed(None, "twin"), 333.0, "a job with no id goes by the name");
+}
+
+/// CAMCarve/routing#95: a plugin, whose commands reach no folder, reads the job's machine — its
+/// kind and declared settings — through `routing.list`, and the user's machines through
+/// `routing.machine.list`, as #38's plugin reads the materials; neither tells it where the folder
+/// is. Everything that changes the machine library, or reads or writes a file it is told, needs
+/// the file grant.
+#[test]
+fn a_plugin_reads_the_jobs_machine_and_the_machine_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    machines::add_in(&mut s, &json!({"name": "Shop combo", "spindle": true, "laser": true, "max_rpm": 18000.0, "travel_x": 600.0}), dir.path())
+        .unwrap();
+    setup_in(&mut s, json!({"machine": "Shop combo"}), dir.path());
+    let plugins = solidcraft_engine::io::vfs::scoped(Some(Default::default()), || {
+        machines::app_files(dir.path(), "routing.list", || solidcraft_engine_app::routing_list(&mut s, &json!({}), Some(dir.path())))
+    })
+    .unwrap();
+    let m = &plugins["machine"];
+    assert_eq!(
+        (&m["name"], &m["spindle"], &m["laser"], &m["max_rpm"], &m["travel_x"]),
+        (&json!("Shop combo"), &json!(true), &json!(true), &json!(18000.0), &json!(600.0))
+    );
+    assert!(!plugins.to_string().contains(&*dir.path().to_string_lossy()), "{plugins}");
+    let listed = solidcraft_engine::io::vfs::scoped(Some(Default::default()), || {
+        machines::app_files(dir.path(), "routing.machine.list", || machines::list_in(&mut s, &json!({}), dir.path()))
+    })
+    .unwrap();
+    assert!(machine_names(&listed).contains(&"Shop combo".to_string()), "{listed}");
+    assert!(!listed.to_string().contains(&*dir.path().to_string_lossy()), "{listed}");
+    // A design with no machine picked gives none.
+    let bare = run(&mut crate::session(), "routing.list", json!({}));
+    assert_eq!(bare["machine"], Value::Null);
+    assert_eq!(solidcraft_engine::plugin::command_group("routing.machine.list"), None);
+    for id in ["routing.machine.import", "routing.machine.export", "routing.machine.add"] {
+        assert_eq!(solidcraft_engine::plugin::command_group(id), Some("file"), "{id}");
+    }
+}
+
+/// CAMCarve/routing#95: export, then import on an empty folder, gives the same machines back; a
+/// machine the library has by id is updated, one whose name another machine has is left out and
+/// reported; a newer or broken file is refused and nothing is written.
+#[test]
+fn machines_move_between_computers_by_export_and_import() {
+    let (here, there) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let file = here.path().join("moved.json").to_string_lossy().into_owned();
+    let mut s = crate::session();
+    machines::add_in(
+        &mut s,
+        &json!({"name": "Shop router", "spindle": true, "max_feed": 5000.0, "travel_z": 120.0, "library": "Shop tools"}),
+        here.path(),
+    )
+    .unwrap();
+    let all = machines::export_in(&mut s, &json!({"path": file}), here.path()).unwrap();
+    assert!(all["machines"].as_array().unwrap().iter().any(|n| n == "Shop router"), "{all}");
+    let r = machines::import_in(&mut s, &json!({"path": file}), there.path()).unwrap();
+    assert_eq!(r["added"], json!(["Shop router"]));
+    let mine = machines::list_in(&mut s, &json!({}), here.path()).unwrap();
+    let theirs = machines::list_in(&mut s, &json!({}), there.path()).unwrap();
+    assert_eq!(mine["machines"], theirs["machines"], "the same machines back, ids and all");
+
+    // Only the machines asked for; an edit made here updates the machine there by its id.
+    machines::edit_in(&mut s, &json!({"machine": "Shop router", "max_feed": 6000.0}), here.path()).unwrap();
+    let one = machines::export_in(&mut s, &json!({"path": file, "machines": ["shop ROUTER"]}), here.path()).unwrap();
+    assert_eq!(one["machines"], json!(["Shop router"]));
+    let r = machines::import_in(&mut s, &json!({"path": file}), there.path()).unwrap();
+    assert_eq!((&r["added"], &r["updated"]), (&json!([]), &json!(["Shop router"])));
+    // Another machine of that name, with its own id, is left out.
+    let elsewhere = tempfile::tempdir().unwrap();
+    machines::add_in(&mut s, &json!({"name": "Shop router", "spindle": true}), elsewhere.path()).unwrap();
+    let r = machines::import_in(&mut s, &json!({"path": file}), elsewhere.path()).unwrap();
+    assert_eq!((&r["skipped"][0]["name"], &r["skipped"][0]["held_by"]), (&json!("Shop router"), &json!("Shop router")));
+
+    // A newer file and a broken one are refused, and the empty folder stays empty.
+    let empty = tempfile::tempdir().unwrap();
+    let newer = here.path().join("newer.json");
+    std::fs::write(&newer, r#"{"version": 999, "machines": []}"#).unwrap();
+    let broken = here.path().join("broken.json");
+    std::fs::write(&broken, "{ not json").unwrap();
+    for bad in [&newer, &broken] {
+        let why = machines::import_in(&mut s, &json!({"path": bad.to_string_lossy()}), empty.path()).unwrap_err().to_string();
+        assert!(why.contains(&*bad.to_string_lossy()), "{why}");
+    }
+    assert!(std::fs::read_dir(empty.path()).unwrap().next().is_none(), "nothing written");
+    let why = machines::export_in(&mut s, &json!({"path": file, "machines": ["Nowhere"]}), here.path()).unwrap_err().to_string();
+    assert!(why.contains("Nowhere"), "{why}");
+}
+
+/// CAMCarve/routing#95: every example on the Machines page runs, in its order, on temporary
+/// machine and tool library folders; a file an example names is put in a temporary folder too.
+#[test]
+fn the_machines_page_examples_run() {
+    let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/book/src/guide/routing-machines.md")).unwrap();
+    let (mdir, tdir, files) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut s = crate::session();
+    let mut ran = 0;
+    let mut in_block = false;
+    for line in page.lines() {
+        if line.starts_with("```") {
+            in_block = line == "```text";
+            continue;
+        }
+        let Some((id, params)) = line.split_once(' ').filter(|_| in_block) else { continue };
+        let mut p: Value = serde_json::from_str(params).unwrap_or_else(|e| panic!("{line}: {e}"));
+        if let Some(path) = p.get("path").and_then(Value::as_str) {
+            p["path"] = json!(files.path().join(path).to_string_lossy());
+        }
+        let done = match id {
+            "routing.machine.add" => machines::add_in(&mut s, &p, mdir.path()),
+            "routing.machine.edit" => machines::edit_at(&mut s, &p, mdir.path(), Some(tdir.path())),
+            "routing.machine.export" => machines::export_in(&mut s, &p, mdir.path()),
+            "routing.machine.import" => machines::import_in(&mut s, &p, mdir.path()),
+            "routing.machine_setup" => setup_at(&mut s, p, mdir.path(), tdir.path()),
+            other => panic!("the page's example {other} has no seam here: add one"),
+        };
+        done.unwrap_or_else(|e| panic!("{line}: {e}"));
+        ran += 1;
+    }
+    assert!(ran >= 6, "the page's examples were found: {ran}");
 }

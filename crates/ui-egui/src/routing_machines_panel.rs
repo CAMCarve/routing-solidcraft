@@ -373,8 +373,69 @@ fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MachinesPanel) {
             {
                 d.note = Some(restored(&reply));
             }
+            let export = ui_kit::button(ui, tr!("routing_machines_panel.export"), ui_kit::Button::Ghost);
+            solidcraft_ui_registry::publish_target("routing-machines:export", export.rect);
+            if export.clicked() {
+                pick_export(app, d);
+            }
+            let import = ui_kit::button(ui, tr!("routing_machines_panel.import"), ui_kit::Button::Ghost);
+            solidcraft_ui_registry::publish_target("routing-machines:import", import.rect);
+            if import.clicked() {
+                pick_import(app, d);
+            }
         });
     });
+}
+
+/// Pick a machines file and add or update its machines in the user's library (#95).
+fn pick_import(app: &mut SolveApp, d: &MachinesPanel) {
+    let document = d.document.clone();
+    app.pick_file(tr!("cmd.routing.machine.import"), &["json"], move |app, path| {
+        let Some(path) = path else { return };
+        if app.session.document_id != document {
+            return;
+        }
+        with_panel(app, |app, d| {
+            if let Some(reply) = run(app, d, "routing.machine.import", json!({ "path": path })) {
+                d.note = Some(imported(&reply));
+            }
+        });
+    });
+}
+
+/// Pick where to write every machine, to move them to another computer (#95).
+fn pick_export(app: &mut SolveApp, d: &MachinesPanel) {
+    let document = d.document.clone();
+    app.pick_save("machines.json", &["json"], move |app, path| {
+        let Some(path) = path else { return };
+        if app.session.document_id != document {
+            return;
+        }
+        with_panel(app, |app, d| {
+            if let Some(reply) = run(app, d, "routing.machine.export", json!({ "path": path })) {
+                let count = reply["machines"].as_array().map_or(0, Vec::len);
+                d.note = Some(tr!("routing_machines_panel.exported", count = &count.to_string()));
+            }
+        });
+    });
+}
+
+/// What Import did: the machines added and updated, and the ones another machine's name kept out.
+fn imported(reply: &Value) -> String {
+    let names = |key: &str| -> Vec<&str> { reply[key].as_array().into_iter().flatten().filter_map(Value::as_str).collect() };
+    let (added, updated) = (names("added"), names("updated"));
+    let mut says: Vec<String> = Vec::new();
+    if !added.is_empty() {
+        says.push(tr!("routing_machines_panel.imported", names = &added.join(", ")));
+    }
+    if !updated.is_empty() {
+        says.push(tr!("routing_machines_panel.import_updated", names = &updated.join(", ")));
+    }
+    if says.is_empty() {
+        says.push(tr!("routing_machines_panel.nothing_to_import").to_string());
+    }
+    says.extend(skipped_lines(reply));
+    says.join("\n")
 }
 
 /// What Restore Starters did: the machines added, and the ones another machine's name kept out.
