@@ -670,6 +670,36 @@ fn relief_map(source: &ReliefSource, m: &ModelSamples) -> Result<Heightmap, Rout
     Ok(map)
 }
 
+/// Whether a kind may be laid onto a 3D model's surface (CAMCarve/routing#81): the 2D and
+/// V-carve kinds a sketch gives, which cut down from the top. Not an inlay's plug, glued in flat,
+/// a prism, a thread, the laser, or the kinds cut from a model or a picture already.
+pub fn projects(kind: &Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Profile(_) | Kind::Pocket(_) | Kind::Vcarve { .. } | Kind::Drill(_) | Kind::Chamfer(_) | Kind::QuickEngrave(_) | Kind::Fluting(_)
+    )
+}
+
+/// A 2D or V-carve toolpath's operations laid onto a body's surface (#81): each cutting move
+/// as far below the surface under it as it was below the material's top. The surface is the body
+/// as a 3D toolpath reads it (its top at the material's top, placed as the Job Setup places a
+/// model); where the body is not, it is the material's top, and the cut is as drawn there.
+pub fn projected(ops: Vec<Op>, m: &ModelSamples) -> Result<Vec<Op>, RoutingError> {
+    let mut surface = relief_map(&ReliefSource::default(), m)?;
+    for (z, sample) in surface.z.iter_mut().zip(&m.samples) {
+        if sample.is_none() {
+            *z = 0.0;
+        }
+    }
+    surface.floor = 0.0;
+    ops.into_iter()
+        .map(|op| match surface.project(&op.toolpath) {
+            Some(toolpath) => Ok(Op { toolpath, ..op }),
+            None => err(format!("{}: laid onto the model, the cut needs too many moves: use a coarser modelling resolution", op.name)),
+        })
+        .collect()
+}
+
 /// The source as the maths reads it, with the Job Setup's modelling resolution as its detail
 /// (upstream's `with_detail`: 1, 1.6 or 2.5 times the standard sampling; a toolpath with its own
 /// spacing keeps it). No Job Setup: the standard.

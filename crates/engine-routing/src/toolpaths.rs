@@ -41,7 +41,7 @@ use solidcraft_engine::schema::routing::{
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{
-    Geometry, MAX_MORE_TOOLS, ModelSamples, Needs, check, compute, model_grid, needs, renamed, turned_picture,
+    Geometry, MAX_MORE_TOOLS, ModelSamples, Needs, check, compute, model_grid, needs, projected, projects, renamed, turned_picture,
 };
 use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
@@ -625,7 +625,8 @@ fn source_fields(p: &Value, cmd: &str, source: &mut ReliefSource) -> Result<()> 
 /// A 3D toolpath cuts one body or one canvas's picture, Photo V-carve one picture, and only
 /// they cut those: the sources a write gives are refused here when they are not what the kind
 /// cuts, before anything is saved. A 3D toolpath whose boundary is a shape names that shape's
-/// profiles beside the model.
+/// profiles beside the model; a 2D or V-carve toolpath may name one body beside its sketch
+/// sources, the surface it is laid onto (#81).
 fn sources_fit(kind: &Kind, sources: &[SourceRef], cmd: &str) -> Result<()> {
     let bodies = sources.iter().filter(|s| matches!(s, SourceRef::Body { .. })).count();
     let canvases = sources.iter().filter(|s| matches!(s, SourceRef::Canvas { .. })).count();
@@ -662,6 +663,11 @@ fn sources_fit(kind: &Kind, sources: &[SourceRef], cmd: &str) -> Result<()> {
             Err(bad(cmd, format!("a {} made from a picture cuts one canvas: give one `canvas` source, by the canvas's id", kind.label())))
         }
         Needs::Model | Needs::Image => Ok(()),
+        // One body beside a 2D or V-carve toolpath's sketch: the surface it is laid onto (#81).
+        _ if bodies == 1 && projects(kind) && sources.len() > 1 => Ok(()),
+        _ if bodies > 0 && projects(kind) => {
+            Err(bad(cmd, format!("a {} is laid onto one body, given beside the sketch sources it cuts", kind.label())))
+        }
         _ if bodies > 0 => Err(bad(cmd, format!("a {} cuts sketch geometry; a `body` source is for the 3D toolpaths", kind.label()))),
         _ if canvases > 0 => Err(bad(cmd, format!("a {} cuts sketch geometry; a `canvas` source is for the picture toolpaths", kind.label()))),
         _ => Ok(()),
@@ -1389,6 +1395,26 @@ pub(crate) fn computed(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Vec<O
 /// clear climb and threads stay right-handed. Its operations are in that turned frame; [`shown`]
 /// turns them back for showing on the design.
 pub(crate) fn computed_in(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
+    // A 2D or V-carve toolpath with a body beside its sketch sources is laid onto the body's
+    // surface (#81): computed flat from the sketch, then each cut moved down onto it.
+    let is_body = |s: &SourceRef| matches!(s, SourceRef::Body { .. });
+    if projects(&tp.kind) && tp.sources.iter().any(is_body) {
+        let flat = ToolpathDef { sources: tp.sources.iter().filter(|s| !is_body(s)).cloned().collect(), ..tp.clone() };
+        let ops = computed_flat(model, canvases, setup, &flat, cmd)?;
+        // The body read as a finishing toolpath reads it, at its own resolution.
+        let stand_in = ToolpathDef {
+            kind: Kind::Finishing3d(FinishParams::default()),
+            sources: tp.sources.iter().filter(|s| is_body(s)).cloned().collect(),
+            ..tp.clone()
+        };
+        let samples = model_of(model, setup, &stand_in, turn_of(setup, tp), cmd)?;
+        return projected(ops, &samples).map_err(|e| bad(cmd, e.0));
+    }
+    computed_flat(model, canvases, setup, tp, cmd)
+}
+
+/// [`computed_in`] for a toolpath cut as drawn, from its own sources.
+fn computed_flat(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
     let turn = turn_of(setup, tp);
     match needs(&tp.kind) {
         Needs::Regions => {

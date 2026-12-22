@@ -4789,6 +4789,43 @@ fn block() -> Value {
     json!([{"type": "body", "name": "Block"}])
 }
 
+/// CAMCarve/routing#81: a profile with the block beside its sketch is laid onto the block's top:
+/// 1 mm deep where the top is, and 1 mm below the floor of the round pocket where its line
+/// crosses it. Without the body it cuts flat; a body alone, or two, is refused.
+#[test]
+fn a_profile_laid_onto_the_model_keeps_its_depth_below_the_surface() {
+    let mut s = block_session();
+    let made = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Lines"}));
+    let sketch = made["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [5, 12], "p1": [35, 18]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let profile = |s: &mut Session, sources: Value, name: &str| {
+        computed_op(
+            s,
+            "routing.toolpath.profile",
+            json!({"tool": "Flat", "sources": sources, "depth": 1.0, "side": "on", "ramp_angle_deg": 0.0, "name": name}),
+        )
+    };
+    let mut with_body = all_profiles(sketch);
+    with_body.as_array_mut().unwrap().extend(block().as_array().unwrap().clone());
+    let flat = cut_points(&profile(&mut s, all_profiles(sketch), "Flat"));
+    assert!(flat.iter().filter(|p| p[2] < 0.0).all(|p| (p[2] + 1.0).abs() < 1e-6), "flat: 1 mm down all round");
+    let laid = cut_points(&profile(&mut s, with_body, "Laid"));
+    // Along the bottom edge (y = 12): over the block's top at x < 10, over the pocket's floor
+    // (6 mm down) at x 18..22, where the circle of radius 5 about (20, 15) is 4 mm wide each side.
+    let at =
+        |x0: f64, x1: f64| -> Vec<f64> { laid.iter().filter(|p| (p[1] - 12.0).abs() < 1e-6 && (x0..x1).contains(&p[0])).map(|p| p[2]).collect() };
+    let (top, floor) = (at(6.0, 10.0), at(18.0, 22.0));
+    assert!(!top.is_empty() && top.iter().all(|z| (z + 1.0).abs() < 0.05), "1 mm below the top: {top:?}");
+    assert!(!floor.is_empty() && floor.iter().all(|z| (z + 7.0).abs() < 0.05), "1 mm below the pocket's floor: {floor:?}");
+    // Refused: a body alone, and two bodies.
+    let alone = s.execute("routing.toolpath.profile", &json!({"tool": "Flat", "sources": block(), "depth": 1.0}));
+    assert!(alone.is_err());
+    let mut two = all_profiles(sketch);
+    two.as_array_mut().unwrap().extend([json!({"type": "body", "name": "Block"}), json!({"type": "body", "name": "Block"})]);
+    assert!(s.execute("routing.toolpath.profile", &json!({"tool": "Flat", "sources": two, "depth": 1.0})).is_err());
+}
+
 /// Finishing reads the block's exact shape: the ball's tip rides the top at the material top,
 /// drops into the pocket to its floor 6 mm down, and comes down beside the block to its foot.
 /// Roughing clears in levels of the tool's pass depth, never below the foot, and leaves its

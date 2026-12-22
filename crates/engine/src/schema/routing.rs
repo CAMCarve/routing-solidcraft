@@ -2055,7 +2055,10 @@ pub enum RoutingSourceRef {
         /// The curve ids.
         curves: Vec<String>,
     },
-    /// A body, by its name in the model (the 3D kinds cut the model).
+    /// A body, by its name in the model (the 3D kinds cut the model). Beside a profile's,
+    /// pocket's, V-carve's, drilling's, chamfer's, Quick Engrave's or fluting's sketch sources, the
+    /// surface the cut is laid onto: its depths measured down from the body's top, not the
+    /// material's.
     Body {
         /// The body's name.
         name: String,

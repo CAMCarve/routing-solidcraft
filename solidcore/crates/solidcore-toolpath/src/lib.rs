@@ -94,7 +94,9 @@ pub use drill::{drill, DrillError, DrillSpec, MAX_RETRACT_GAP, RETRACT_GAP};
 pub use engrave::{cut_width, quick_engrave, EngraveError, EngraveSpec, Fill, MAX_ENGRAVE_PASSES};
 pub use estimate::{duration_text, estimate, DwellWord, Estimate, EstimateError, RAPID};
 pub use flute::{flute, FluteError, FluteRamp, FluteSpec};
-pub use heightmap::{GridSpec, Heightmap, MapError, ReliefError, ReliefSource, MAX_SAMPLES};
+pub use heightmap::{
+    GridSpec, Heightmap, MapError, ReliefError, ReliefSource, MAX_PROJECTED_MOVES, MAX_SAMPLES,
+};
 pub use image::{
     photo_vcarve, Gray, ImageError, ImagePlace, ImageRelief, LineDir, PhotoSpec, MAX_PHOTO_POINTS,
 };

@@ -46,10 +46,12 @@
 //! maths it uses. The formulas, the tiling, the kernel's sort and early exit, and the
 //! tolerances are upstream's otherwise.
 
-use cad_values::Vec2;
+use cad_geom::det;
+use cad_values::{Vec2, Vec3};
 
 use super::cutter::{Cutter, CutterShape};
 use super::turn::TurnOver;
+use super::{Move, Pass, Toolpath};
 
 /// The most samples a model is read at.
 pub const MAX_SAMPLES: usize = 1_500_000;
@@ -311,6 +313,9 @@ impl ReliefSource {
         })
     }
 }
+
+/// The most moves a projected toolpath may have ([`Heightmap::project`]).
+pub const MAX_PROJECTED_MOVES: usize = 1 << 24;
 
 /// Heights on a regular grid: `z[j * nx + i]` at `(x0 + i d, y0 + j d)`.
 #[derive(Debug, Clone, PartialEq)]
@@ -652,6 +657,59 @@ impl Heightmap {
         }
     }
 
+    /// A flat toolpath laid onto this surface (CAMCarve/routing#81): every cutting move as far
+    /// below the surface under it as it was below the material's top, its depths measured from
+    /// the surface. A cutting move is split at the map's spacing, so it follows the surface
+    /// between its ends; one that follows a rapid (a plunge) is shifted at its end alone. Rapids
+    /// are left as they were: they are above the material's top, and the surface is not above it.
+    /// `None` when the split moves would be more than [`MAX_PROJECTED_MOVES`].
+    pub fn project(&self, t: &Toolpath) -> Option<Toolpath> {
+        let step = self.d.max(1e-3);
+        let mut count = 0usize;
+        let mut passes = Vec::with_capacity(t.passes.len());
+        for pass in &t.passes {
+            let mut moves = Vec::with_capacity(pass.moves.len());
+            // The previous move as it was, and whether it was a rapid.
+            let mut prev: Option<(Vec3, bool)> = None;
+            for m in &pass.moves {
+                let on = |q: Vec3| Vec3::new(q.x, q.y, q.z + self.sample(q.x, q.y));
+                match (m.rapid, prev) {
+                    (true, _) => moves.push(*m),
+                    (false, Some((a, false))) => {
+                        let b = m.to;
+                        let len = det::hypot(b.x - a.x, b.y - a.y);
+                        let n = ((len / step).ceil() as usize).max(1);
+                        count = count.saturating_add(n);
+                        if count > MAX_PROJECTED_MOVES {
+                            return None;
+                        }
+                        for i in 1..=n {
+                            let f = i as f64 / n as f64;
+                            moves.push(Move {
+                                to: on(Vec3::new(
+                                    a.x + (b.x - a.x) * f,
+                                    a.y + (b.y - a.y) * f,
+                                    a.z + (b.z - a.z) * f,
+                                )),
+                                rapid: false,
+                            });
+                        }
+                    }
+                    (false, _) => moves.push(Move {
+                        to: on(m.to),
+                        rapid: false,
+                    }),
+                }
+                prev = Some((m.to, m.rapid));
+            }
+            passes.push(Pass { moves });
+        }
+        Some(Toolpath {
+            passes,
+            ..t.clone()
+        })
+    }
+
     /// Height at any point, interpolated (the floor outside the grid).
     pub fn sample(&self, x: f64, y: f64) -> f64 {
         let fx = (x - self.x0) / self.d;
@@ -964,6 +1022,42 @@ mod tests {
             },
         ] {
             assert!(bad.check().is_err(), "{bad:?}");
+        }
+    }
+
+    /// CAMCarve/routing#81: a flat cut laid onto a surface sloping down 1 mm in every 10 along
+    /// X keeps its depth below the surface all along, the cut split to follow it; the rapids
+    /// stay where they were.
+    #[test]
+    fn a_flat_toolpath_projected_onto_a_slope_keeps_its_depth_below_it() {
+        use crate::{Move, Pass, Toolpath};
+        use cad_values::Vec3;
+        let map = Heightmap::from_fn(21, 3, 0.0, 0.0, 1.0, |x, _| -x / 10.0);
+        let mv = |x: f64, z: f64, rapid: bool| Move {
+            to: Vec3::new(x, 1.0, z),
+            rapid,
+        };
+        let flat = Toolpath {
+            passes: vec![Pass {
+                moves: vec![
+                    mv(0.0, 5.0, true),
+                    mv(0.0, -2.0, false),
+                    mv(20.0, -2.0, false),
+                    mv(20.0, 5.0, true),
+                ],
+            }],
+            dwell_s: 0.0,
+            dwell_each_peck: false,
+            warnings: Vec::new(),
+        };
+        let laid = map.project(&flat).unwrap();
+        let moves = &laid.passes[0].moves;
+        // The rapid, the plunge, the cut split at the 1 mm spacing, the rapid.
+        assert_eq!(moves.len(), 1 + 1 + 20 + 1);
+        assert_eq!(moves[0], flat.passes[0].moves[0]);
+        assert_eq!(moves[22], flat.passes[0].moves[3]);
+        for m in &moves[1..22] {
+            assert!((m.to.z - (-2.0 - m.to.x / 10.0)).abs() < 1e-9, "{:?}", m.to);
         }
     }
 }
