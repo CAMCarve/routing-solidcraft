@@ -1292,19 +1292,19 @@ pub fn machine_setup_in(s: &mut Session, p: &Value, dir: Option<&Path>) -> Resul
         entry = Some(snap);
     }
     // `update`: the machine's current values for the settings the job does not override; the
-    // overrides stay, and the design's copy follows for the ones taken. The overrides are the ones
-    // the link reports (#90): G-code units that differ from the job's, on a machine that pins
-    // none, are one of them and stay; `reset` puts them back.
+    // overrides stay. The overrides are the ones the link reports (#90): G-code units that differ
+    // from the job's, on a machine that pins none, are one of them and stay; `reset` puts them
+    // back. The design's copy becomes the machine as it is now, whole, so the machine no longer
+    // reads as changed, and an override is still one against the machine's new value.
     if update == Some(true)
-        && let (Some(live), Some(mut snap)) = (target.as_ref(), entry.clone())
+        && let (Some(live), Some(snap)) = (target.as_ref(), entry.as_ref())
     {
         for setting in ALL_SETTINGS {
-            if !overridden(*setting, &machine, &laser, &snap, job_units) {
+            if !overridden(*setting, &machine, &laser, snap, job_units) {
                 copy_setting(&mut machine, &mut laser, live, *setting, job_units);
-                patch_snapshot(&mut snap, live, *setting);
             }
         }
-        entry = Some(snap);
+        entry = Some(live.clone());
     }
     // The fields given: the last word, over the pick's copy and over `reset` and `update`.
     if machine_fields_given(p) {
