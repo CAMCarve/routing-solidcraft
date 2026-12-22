@@ -12,6 +12,9 @@ use solidcraft_engine::{CommandSpec, Session};
 /// tests reach them here, since the engine may not name a family crate, even for its tests
 /// (`cargo xtask layers`), and its tests must never touch the user's tool library folder.
 pub use solidcraft_engine_routing::libraries as routing_libraries;
+/// `routing.machine_setup` run on a machine library folder given (`None`: the system's): the
+/// engine's tests pick, reset and update a machine without touching the user's library (#90).
+pub use solidcraft_engine_routing::machine_setup_in as routing_machine_setup;
 pub use solidcraft_engine_routing::machines as routing_machines;
 pub use solidcraft_engine_routing::materials as routing_materials;
 

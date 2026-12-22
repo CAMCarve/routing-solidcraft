@@ -60,7 +60,7 @@ const FIELD_KEYS: &[&str] = &[
 ];
 
 /// The folder the library is kept in, or `None` where the system has no per-user data folder.
-fn folder() -> Option<PathBuf> {
+pub(crate) fn folder() -> Option<PathBuf> {
     solidcraft_engine::recovery::data_dir()
 }
 
@@ -73,7 +73,7 @@ fn file_in(dir: &Path) -> String {
 }
 
 /// The library in `dir`; the starter machines when there is no file yet.
-fn read(dir: &Path, cmd: &str) -> Result<Machines> {
+pub(crate) fn read(dir: &Path, cmd: &str) -> Result<Machines> {
     let file = file_in(dir);
     if !vfs::exists(&file) {
         return Ok(starter_machines());

@@ -292,13 +292,139 @@ pub struct MachineSetupParams {
     /// The controller the G-code is written for.
     #[serde(default)]
     pub dialect: Option<RoutingDialect>,
-    /// The machine name the job is cut on. An empty string clears it.
+    /// The machine name the job is cut on. An empty string clears it, and with it the design's
+    /// copy of the machine (`machine_entry`): the job's settings stay, as its own.
     #[serde(default)]
     pub machine_name: Option<String>,
+    /// A machine of the user's list to pick, by its name or id (any case): the call copies every
+    /// setting the machine holds into the job's Machine Setup and laser settings and sets
+    /// `machine_name` to the machine's; fields given in the same call override the copied ones.
+    /// The design keeps its own copy of the machine, so it opens the same where the library lacks
+    /// it, and nothing is ever written back to the machine.
+    #[serde(default)]
+    pub machine: Option<String>,
+    /// Settings put back to the machine's values: every one the machine holds (`"all"`), or a
+    /// list of them. Needs the job on a machine in the user's list (a `machine` pick, or the
+    /// machine the design already links to).
+    #[serde(default)]
+    pub reset: Option<MachineReset>,
+    /// Bring over the machine's current values for the settings the job does not override, and
+    /// leave the overrides alone: for a machine edited after the job picked it.
+    #[serde(default)]
+    pub update: Option<bool>,
     /// The laser's output settings, each written only when given, over what the design holds (or
     /// the defaults); `null` puts back the defaults. Only the laser's file reads them.
     #[serde(default)]
     pub laser: Option<RoutingLaserSetupParams>,
+}
+
+/// `routing.machine_setup`'s `reset`: every setting the machine holds (`"all"`), or the settings
+/// named. Read by hand: an untagged enum would not take the named list — and `"all"` is a word the
+/// settings are not, which the untagged form reads as the null that never comes.
+#[derive(Debug)]
+pub enum MachineReset {
+    /// Every setting the machine holds.
+    All,
+    /// The settings named, each once.
+    Settings(Vec<MachineSetting>),
+}
+
+impl<'de> Deserialize<'de> for MachineReset {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        match serde_json::Value::deserialize(deserializer)? {
+            serde_json::Value::String(s) if s.trim().eq_ignore_ascii_case("all") => Ok(MachineReset::All),
+            serde_json::Value::Array(items) => {
+                let mut settings = Vec::with_capacity(items.len());
+                for item in items {
+                    let name = item.as_str().ok_or_else(|| serde::de::Error::custom("a setting is named by its string"))?;
+                    settings.push(
+                        serde_json::from_value::<MachineSetting>(serde_json::Value::String(name.to_owned()))
+                            .map_err(|_| serde::de::Error::custom(format!("`{name}` is not a setting to reset")))?,
+                    );
+                }
+                Ok(MachineReset::Settings(settings))
+            }
+            _ => Err(serde::de::Error::custom("`reset` is \"all\" or a list of the settings to put back")),
+        }
+    }
+}
+
+impl JsonSchema for MachineReset {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "MachineReset".into()
+    }
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "description": "Every setting the machine holds (\"all\"), or the settings to put back to its values, each once.",
+            "anyOf": [{"type": "string", "const": "all"}, {"type": "array", "items": generator.subschema_for::<MachineSetting>()}]
+        })
+    }
+}
+
+/// A setting `routing.machine_setup`'s `reset` names: one the machine holds. The laser's are named
+/// with a `laser_` prefix; the rest by the Machine Setup's field names. The job's own settings —
+/// the summary line, the model's position and gap — are not the machine's to give back.
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum MachineSetting {
+    /// Clearance (Z1).
+    SafeZ,
+    /// Plunge (Z2).
+    PlungeGap,
+    /// Home X.
+    HomeX,
+    /// Home Y.
+    HomeY,
+    /// Home Z.
+    HomeZ,
+    /// End the program at the home position.
+    ReturnHome,
+    /// The units the program is written in (a machine that follows the job's units has none to
+    /// give back; resetting it leaves the job's).
+    Units,
+    /// How a tool change is written.
+    ToolChange,
+    /// Wait after starting the spindle.
+    SpindleDelayS,
+    /// After starting the spindle: pause, wait or go on.
+    SpindleStart,
+    /// The controller the G-code is written for.
+    Dialect,
+    /// The laser's S value for full power.
+    LaserSMax,
+    /// The laser's M4 rather than M3.
+    LaserDynamicPower,
+    /// The laser's M17 first.
+    LaserEnableSteppers,
+    /// The laser's M8/M9 air-assist codes.
+    LaserAirAssistCodes,
+    /// The laser's end at X0 Y0.
+    LaserReturnHome,
+}
+
+/// The job's machine as it stands against the user's list: which machine the job is on, whether
+/// the list still has it, whether its definition has changed since the job picked it, and which
+/// of the job's settings differ from the machine's.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MachineLinkState {
+    /// The machine name the job holds, as `routing.machine_setup` gives it.
+    pub name: String,
+    /// The machine's id in the user's list when the design is linked to one — a `machine` pick,
+    /// or a name that matches — or `null` when it links to none (a free-text name, or a machine
+    /// the list no longer has and the design never picked).
+    pub id: Option<String>,
+    /// Whether the user's list still has the machine.
+    pub in_list: bool,
+    /// Whether the machine in the list differs from the design's copy of it. False while the
+    /// design links to none.
+    pub changed: bool,
+    /// The settings the job's Machine Setup and laser settings differ from the machine's, by the
+    /// names `reset` takes (`safe_z`, ..., `laser_s_max`, ...): its overrides. Empty while the
+    /// design links to none, and when every setting is the machine's.
+    pub overrides: Vec<String>,
 }
 
 /// The laser's output settings as `routing.machine_setup` takes them: each one optional.
@@ -483,13 +609,16 @@ pub struct MachineSetupState {
 }
 
 /// The result of `routing.machine_setup`: the Machine Setup the design now holds, or `null` when
-/// it has none yet, and the machine name beside it.
+/// it has none yet, and the machine name and link beside it.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct MachineSetupResult {
     /// The Machine Setup, or `null` when the design has none yet.
     pub machine: Option<MachineSetupState>,
     /// The machine name, or `null` when the design has none.
     pub machine_name: Option<String>,
+    /// The job's machine against the user's list — whether it is still there, whether its
+    /// definition has changed, and the job's overrides — or `null` when the design has no machine.
+    pub machine_link: Option<MachineLinkState>,
     /// The laser's output settings, or `null` while the design has none saved (its laser files
     /// take the defaults: S 1000 at full power, M4, M17, no air-assist codes, back home).
     pub laser: Option<RoutingLaserSetupState>,
@@ -550,6 +679,9 @@ pub struct ListResult {
     pub material: Option<MaterialState>,
     /// The job's machine name, as `routing.machine_setup` gives it, or `null`.
     pub machine_name: Option<String>,
+    /// The job's machine against the user's list, as `routing.machine_setup` gives it, or `null`
+    /// when the design has no machine.
+    pub machine_link: Option<MachineLinkState>,
 }
 
 /// The kinds of cutter a tool can be.

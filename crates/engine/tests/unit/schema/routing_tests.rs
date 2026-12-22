@@ -45,10 +45,12 @@ fn schemas_and_the_key_check_agree() {
             "home_y",
             "home_z",
             "laser",
+            "machine",
             "machine_name",
             "model_gap",
             "model_position",
             "plunge_gap",
+            "reset",
             "return_home",
             "safe_z",
             "spindle_delay_s",
@@ -56,6 +58,7 @@ fn schemas_and_the_key_check_agree() {
             "summary",
             "tool_change",
             "units",
+            "update",
         ],
     );
     assert_keys(input_schema_for::<ListParams>(), &[]);

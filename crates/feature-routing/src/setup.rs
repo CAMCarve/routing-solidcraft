@@ -570,6 +570,13 @@ pub struct Setup {
     pub material: Option<crate::JobMaterial>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub machine_name: Option<String>,
+    /// The machine library's entry for the job's machine, as it was when the job picked it — the
+    /// design's own copy, the way the `material` field keeps the material database's: the design
+    /// opens the same on a computer whose library lacks the machine, and the engine can say which
+    /// of the job's settings differ from the machine's (its overrides). None in designs from
+    /// before the pick: `machine_name` alone, linked where it matches a machine in the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine_entry: Option<crate::Machine>,
     /// The tool database the job's tools come from: a file's name in the tool library folder,
     /// without `.json`. None until one is loaded for the design.
     #[serde(default, skip_serializing_if = "Option::is_none")]
