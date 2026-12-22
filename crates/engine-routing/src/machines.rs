@@ -248,7 +248,8 @@ pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
 pub fn add_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     reject_unknown_fields(p, ADD, FIELD_KEYS)?;
     let mut db = read(dir, ADD)?;
-    let name = opt_str(p, "name", ADD)?.filter(|n| !n.trim().is_empty()).ok_or_else(|| bad(ADD, "`name` is required: the new machine's name"))?;
+    // The name is required; `apply_fields` writes it.
+    opt_str(p, "name", ADD)?.filter(|n| !n.trim().is_empty()).ok_or_else(|| bad(ADD, "`name` is required: the new machine's name"))?;
     let mut m = Machine { id: new_id(&db, ADD)?, ..Machine::default() };
     apply_fields(&mut m, p, ADD)?;
     let id = m.id.clone();
