@@ -5711,6 +5711,8 @@ fn the_machines_page_examples_run() {
         ran += 1;
     }
     assert!(ran >= 6, "the page's examples were found: {ran}");
+}
+
 /// #93: a machine a design holds goes back in the library under the id the design links it by;
 /// an id another machine has is refused.
 #[test]
