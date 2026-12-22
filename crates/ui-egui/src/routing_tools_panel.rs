@@ -29,7 +29,7 @@ use crate::SolveApp;
 use crate::routing_panel::SEPARATOR;
 use crate::routing_shared::{Row, RowEvents, chip, group_header, menu_row, two_line_row};
 use crate::ui_kit;
-use solidcraft_engine::feature_routing::{CutMaterial, CuttingFit, JobUnits, LibTool, ToolKind};
+use solidcraft_engine::feature_routing::{CutMaterial, CuttingFit, JobUnits, LibTool, MachineKey, ToolKind};
 use solidcraft_theme::Tokens;
 
 /// The panel's title: the `routing.library.list` command's own name, so the ribbon's Tool Libraries
@@ -620,7 +620,7 @@ struct RowData {
 
 fn rows_of(app: &SolveApp, find: &str) -> Vec<RowData> {
     let Some(routing) = app.session.doc.routing.as_ref() else { return Vec::new() };
-    let machine = routing.setup.machine_name.clone().unwrap_or_default();
+    let machine = routing.setup.machine_key();
     let material = routing.setup.cut_material();
     let find = find.to_lowercase();
     routing
@@ -630,13 +630,13 @@ fn rows_of(app: &SolveApp, find: &str) -> Vec<RowData> {
         .filter(|t| find.is_empty() || t.name.to_lowercase().contains(&find))
         .map(|t| {
             let units = t.units();
-            let (cutting, has_cutting) = cutting_line(t, units, &material, &machine);
+            let (cutting, has_cutting) = cutting_line(t, units, &material, machine);
             RowData {
                 id: t.id.clone(),
                 name: t.name.clone(),
                 kind: t.geometry.kind,
                 diameter: format!("Ø {}", number(t.geometry.diameter / units.mm())),
-                number: t.number_on(&machine),
+                number: t.number_on(machine),
                 cutting,
                 has_cutting,
             }
@@ -646,7 +646,7 @@ fn rows_of(app: &SolveApp, find: &str) -> Vec<RowData> {
 
 /// The row's second line: the tool's cutting data for the job's material, in the tool's own units,
 /// with a note when it is the data of the one it cuts like; or the hint that the tool has none.
-fn cutting_line(tool: &LibTool, units: JobUnits, material: &CutMaterial, machine: &str) -> (String, bool) {
+fn cutting_line(tool: &LibTool, units: JobUnits, material: &CutMaterial, machine: MachineKey<'_>) -> (String, bool) {
     let (cut, fit) = tool.cutting_for(material, machine);
     if material.is_unnamed() && tool.cutting.iter().all(|c| !c.material.is_empty()) {
         return (tr!("routing_tools_panel.no_cutting").to_string(), false);
@@ -1203,7 +1203,7 @@ mod tests {
         h.app.session.execute("routing.tool.add", &json!({"name": "Quarter inch", "kind": "end_mill", "diameter": 6.35, "feed": 1000.0, "plunge_feed": 300.0, "rpm": 18000.0, "pass_depth": 1.5})).unwrap();
         let routing = h.app.session.doc.routing.as_ref().unwrap();
         let tool = &routing.tools.tools[0];
-        let (line, has) = super::cutting_line(tool, tool.units(), &super::CutMaterial::named("MDF"), "Shop");
+        let (line, has) = super::cutting_line(tool, tool.units(), &super::CutMaterial::named("MDF"), "Shop".into());
         assert!(has, "the tool has cutting data for the job's material");
         assert!(line.contains("39.37 in/min"), "the feed in inches a minute: {line}");
         assert!(line.contains("0.059 in/pass"), "the pass depth in inches, not millimetres: {line}");

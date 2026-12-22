@@ -16,7 +16,9 @@ use solidcraft_doc::routing::RoutingJob;
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{RoutingToolKind, ToolCuttingState, ToolNumberState, ToolResult, ToolState};
 use solidcraft_engine::{EngineError, Result, Session};
-use solidcraft_feature_routing::{CutMaterial, Cutting, CuttingFit, LibTool, MAX_STEPOVER, MIN_STEPOVER, Number, ToolKind, ToolSnapshot, check_tool};
+use solidcraft_feature_routing::{
+    CutMaterial, Cutting, CuttingFit, LibTool, MAX_STEPOVER, MIN_STEPOVER, MachineKey, Number, ToolKind, ToolSnapshot, check_tool,
+};
 
 use crate::{opt_bool, opt_count, opt_enum, opt_num, opt_str, reject_unknown_fields, value_of};
 
@@ -70,6 +72,8 @@ const DELETE_KEYS: &[&str] = &["tool"];
 pub(crate) struct JobPair {
     pub(crate) material: Option<String>,
     pub(crate) machine: Option<String>,
+    /// The hidden id of the job's machine, when it was picked from the machine library (#93).
+    pub(crate) machine_id: Option<String>,
     /// The material as cutting data is looked up for it.
     pub(crate) cut: CutMaterial,
 }
@@ -80,6 +84,7 @@ impl JobPair {
         JobPair {
             material: setup.and_then(|s| s.material_name.clone()),
             machine: setup.and_then(|s| s.machine_name.clone()),
+            machine_id: setup.and_then(|s| s.machine_key().id_owned()),
             cut: setup.map(|s| s.cut_material()).unwrap_or_default(),
         }
     }
@@ -102,6 +107,14 @@ impl JobPair {
     pub(crate) fn machine(&self) -> &str {
         self.machine.as_deref().unwrap_or_default()
     }
+    /// The job's machine as data is looked up for it: by id when it has one, else by name.
+    pub(crate) fn key(&self) -> MachineKey<'_> {
+        MachineKey { id: self.machine_id.as_deref(), name: self.machine() }
+    }
+    /// A tool number on the job's machine, with its id.
+    fn number(&self, number: u32) -> Number {
+        Number { machine: self.machine().to_string(), machine_id: self.machine_id.clone(), number }
+    }
 }
 
 pub(crate) fn snapshot(s: &Session) -> ToolSnapshot {
@@ -110,7 +123,7 @@ pub(crate) fn snapshot(s: &Session) -> ToolSnapshot {
 
 /// The design's tool `key` names: by id, by name (any case), or by its number on the job's machine.
 pub(crate) fn index_of(tools: &ToolSnapshot, key: &str, pair: &JobPair, cmd: &str) -> Result<usize> {
-    let found = tools.find(key, pair.machine()).map(|t| t.id.clone());
+    let found = tools.find(key, pair.key()).map(|t| t.id.clone());
     found.and_then(|id| tools.tools.iter().position(|t| t.id == id)).ok_or_else(|| {
         let names: Vec<&str> = tools.tools.iter().map(|t| t.name.as_str()).collect();
         if names.is_empty() {
@@ -147,13 +160,15 @@ fn checked_name(name: &str, tools: &ToolSnapshot, except: Option<&str>, cmd: &st
 
 /// The number after the highest any design tool has on `machine`, else the lowest free one, within
 /// the range `number` takes (1 to 9999, review P4.2, nit 1); refused when every one is taken.
-fn next_number(tools: &ToolSnapshot, machine: &str, cmd: &str) -> Result<u32> {
+fn next_number(tools: &ToolSnapshot, machine: MachineKey<'_>, cmd: &str) -> Result<u32> {
     let taken = |n: u32| tools.tools.iter().any(|t| t.number_on(machine) == Some(n));
     let after = tools.tools.iter().filter_map(|t| t.number_on(machine)).max().unwrap_or(0).saturating_add(1);
     if after <= MAX_NUMBER {
         return Ok(after);
     }
-    (1..=MAX_NUMBER).find(|n| !taken(*n)).ok_or_else(|| bad(cmd, format!("every tool number from 1 to {MAX_NUMBER}{} is taken", on_machine(machine))))
+    (1..=MAX_NUMBER)
+        .find(|n| !taken(*n))
+        .ok_or_else(|| bad(cmd, format!("every tool number from 1 to {MAX_NUMBER}{} is taken", on_machine(machine.name))))
 }
 
 /// The cutting entry a call writes: the pair's material and machine's. With neither named it is the
@@ -162,16 +177,17 @@ fn next_number(tools: &ToolSnapshot, machine: &str, cmd: &str) -> Result<u32> {
 /// the toolpaths read. When it reads none, the call must give the whole set (`given`): the rest
 /// would be another material's.
 fn cutting_entry<'a>(t: &'a mut LibTool, pair: &JobPair, given: &[(&str, bool)], cmd: &str) -> Result<&'a mut Cutting> {
-    let eq = |a: &str, b: &Option<String>| b.as_deref().is_none_or(|b| a.eq_ignore_ascii_case(b));
+    let key = pair.key();
+    let on = |c: &Cutting| pair.machine.is_none() || key.matches(c.machine_id.as_deref(), &c.machine);
     let at = if pair.material.is_none() && pair.machine.is_none() {
         (!t.cutting.is_empty()).then_some(0)
     } else if pair.cut.is_unnamed() {
-        t.cutting.iter().position(|c| eq(&c.machine, &pair.machine))
+        t.cutting.iter().position(on)
     } else {
         // In the lookup's own order of names, so the entry written is the one the toolpaths read.
         pair.cut.names().find_map(|n| {
             let named = CutMaterial::named(n);
-            t.cutting.iter().position(|c| named.is_named(&c.material) && eq(&c.machine, &pair.machine))
+            t.cutting.iter().position(|c| named.is_named(&c.material) && on(c))
         })
     };
     let at = match at {
@@ -179,12 +195,12 @@ fn cutting_entry<'a>(t: &'a mut LibTool, pair: &JobPair, given: &[(&str, bool)],
         None => {
             let material = pair.material.clone().unwrap_or_default();
             let machine = pair.machine.clone().unwrap_or_default();
-            let (from, fit) = t.cutting_for(&pair.cut, &machine);
+            let (from, fit) = t.cutting_for(&pair.cut, key);
             let lacking: Vec<&str> = given.iter().filter(|(_, given)| !given).map(|(key, _)| *key).collect();
             if fit == CuttingFit::Missing && !lacking.is_empty() {
                 return Err(bad(cmd, format!("{} has no cutting data for {material} yet: give `{}` too", t.name, lacking.join("`, `"))));
             }
-            t.cutting.push(Cutting { material, machine, ..from });
+            t.cutting.push(Cutting { material, machine, machine_id: pair.machine_id.clone(), ..from });
             t.cutting.len() - 1
         }
     };
@@ -246,13 +262,16 @@ fn apply_fields(t: &mut LibTool, p: &Value, tools: &ToolSnapshot, pair: &JobPair
         t.geometry.flute_length = v;
     }
     if let Some(n) = opt_count(p, "number", cmd, 1, MAX_NUMBER)? {
-        let machine = pair.machine();
+        let machine = pair.key();
         if let Some(other) = tools.tools.iter().find(|o| o.id != t.id && o.number_on(machine) == Some(n)) {
-            return Err(bad(cmd, format!("T{n} is already {}'s number{}", other.name, on_machine(machine))));
+            return Err(bad(cmd, format!("T{n} is already {}'s number{}", other.name, on_machine(machine.name))));
         }
-        match t.numbers.iter_mut().find(|x| x.machine.eq_ignore_ascii_case(machine)) {
-            Some(x) => x.number = n,
-            None => t.numbers.push(Number { machine: machine.to_string(), number: n }),
+        match t.numbers.iter_mut().find(|x| machine.matches(x.machine_id.as_deref(), &x.machine)) {
+            Some(x) => {
+                x.number = n;
+                x.machine_id = x.machine_id.take().or_else(|| pair.machine_id.clone());
+            }
+            None => t.numbers.push(pair.number(n)),
         }
     }
     let pass_depth = positive("pass_depth")?;
@@ -350,14 +369,13 @@ pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
         Some(n) => checked_name(&n, &tools, None, ADD)?,
         None => tools.fresh_name("New tool"),
     };
-    let machine = pair.machine().to_string();
     let mut t = LibTool {
         id: tools.fresh_id(&name),
         name,
         // None until the call gives some: defaults here would read as the material's own data, and
         // an export would cut with them (CAMCarve/routing#34).
         cutting: Vec::new(),
-        numbers: vec![Number { machine: machine.clone(), number: next_number(&tools, &machine, ADD)? }],
+        numbers: vec![pair.number(next_number(&tools, pair.key(), ADD)?)],
         ..LibTool::default()
     };
     apply_fields(&mut t, p, &tools, &pair, ADD)?;
@@ -424,13 +442,7 @@ pub(crate) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
     // The copy is the same cutter with its own id, name and number on the job's machine. Its
     // numbers on other machines are the original's, so they are not copied: two tools sharing a
     // number would be one tool to the machine (review P4.2, nit 5).
-    let machine = pair.machine().to_string();
-    let copy = LibTool {
-        id: tools.fresh_id(&name),
-        name,
-        numbers: vec![Number { machine: machine.clone(), number: next_number(&tools, &machine, COPY)? }],
-        ..from.clone()
-    };
+    let copy = LibTool { id: tools.fresh_id(&name), name, numbers: vec![pair.number(next_number(&tools, pair.key(), COPY)?)], ..from.clone() };
     let id = copy.id.clone();
     let mut all = tools.tools;
     all.insert(at + 1, copy);

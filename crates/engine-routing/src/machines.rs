@@ -249,7 +249,7 @@ pub fn add_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     reject_unknown_fields(p, ADD, FIELD_KEYS)?;
     let mut db = read(dir, ADD)?;
     let name = opt_str(p, "name", ADD)?.filter(|n| !n.trim().is_empty()).ok_or_else(|| bad(ADD, "`name` is required: the new machine's name"))?;
-    let mut m = Machine { id: db.fresh_id(&name), ..Machine::default() };
+    let mut m = Machine { id: new_id(&db, ADD)?, ..Machine::default() };
     apply_fields(&mut m, p, ADD)?;
     let id = m.id.clone();
     db.machines.push(m);
@@ -267,11 +267,12 @@ pub fn edit_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     edit_at(s, p, dir, crate::libraries::folder().as_deref())
 }
 
-/// `routing.machine.edit` in the library in `dir`, with the tool library folder `tools` (#93): a
-/// rename carries the machine's name along in the cutting data and tool numbers of the design's
-/// tools and of the machine's own tool library, and warns of the folder's other libraries that
-/// still hold the old name, which it leaves alone. The design's job on the machine follows the
-/// name too. One write to the design: one undo step.
+/// `routing.machine.edit` in the library in `dir`, with the tool library folder `tools` (#93).
+/// Designs and tool data link to a machine by its hidden id, so a rename needs no relinking; it
+/// only refreshes the name shown, and gives the id to older rows that went by the name alone, in
+/// the design's tools and the machine's own tool library. The folder's other libraries are left
+/// alone; those still holding rows by the old name alone are named in a warning. One write to the
+/// design: one undo step.
 pub fn edit_at(s: &mut Session, p: &Value, dir: &Path, tools: Option<&Path>) -> Result<Value> {
     let keys: Vec<&str> = std::iter::once("machine").chain(FIELD_KEYS.iter().copied()).collect();
     reject_unknown_fields(p, EDIT, &keys)?;
@@ -285,7 +286,7 @@ pub fn edit_at(s: &mut Session, p: &Value, dir: &Path, tools: Option<&Path>) -> 
     let renamed = !folded_eq(&old, &new);
     // The tool libraries first: a library that can't be written leaves the machine's name too.
     let others = match (renamed, tools) {
-        (true, Some(folder)) => crate::libraries::rename_machine(folder, library.as_deref(), &old, &new, EDIT)?,
+        (true, Some(folder)) => crate::libraries::rename_machine(folder, library.as_deref(), &id, &old, &new, EDIT)?,
         _ => Vec::new(),
     };
     if db != held {
@@ -305,21 +306,21 @@ pub fn edit_at(s: &mut Session, p: &Value, dir: &Path, tools: Option<&Path>) -> 
     value_of(&MachineResult { machine: Some(id), machines: states(&db), warnings }, EDIT)
 }
 
-/// The design's tools' data and numbers under `old` put under `new`, and the job's machine with
-/// them when it is this one (by the copy's id, or by the old name): one write, only when
-/// something moves.
+/// The design's tools' rows for the machine `id` (or, without an id, named `old`) labelled `new`
+/// and given the id, and the job's machine name shown when the job is on it: one write, only when
+/// something changes.
 fn rename_in_design(s: &mut Session, id: &str, old: &str, new: &str) {
     let Some(routing) = s.doc.routing.as_ref() else { return };
     let job_on_it =
         routing.setup.machine_entry.as_ref().is_some_and(|m| m.id == id) || routing.setup.machine_name.as_deref().is_some_and(|n| folded_eq(n, old));
-    let tools_on_it = routing.tools.tools.iter().any(|t| t.names_machine(old));
+    let tools_on_it = routing.tools.tools.iter().any(|t| t.clone().rename_machine(id, old, new));
     if !job_on_it && !tools_on_it {
         return;
     }
     let doc = std::sync::Arc::make_mut(&mut s.doc);
     let Some(routing) = doc.routing.as_mut() else { return };
     for t in &mut routing.tools.tools {
-        t.rename_machine(old, new);
+        t.rename_machine(id, old, new);
     }
     if job_on_it {
         routing.setup.machine_name = Some(new.to_string());
@@ -349,11 +350,24 @@ pub fn copy_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
             if taken(&base) { (2..).map(|k| format!("{base} {k}")).find(|n| !taken(n)).unwrap_or(base) } else { base }
         }
     };
-    let copy = Machine { id: db.fresh_id(&name), name, ..from.clone() };
+    let copy = Machine { id: new_id(&db, COPY)?, name, ..from.clone() };
     let id = copy.id.clone();
     db.machines.insert(at + 1, copy);
     write(dir, &db, COPY)?;
     result(&db, Some(id), COPY)
+}
+
+/// A new machine's hidden id (#93): a GUID, never shown, which designs and tool data link to, so
+/// a machine is renamed freely. (The starter machines keep the fixed ids they ship with.) Drawn
+/// again in the unlikely case that the library holds it already.
+fn new_id(db: &Machines, cmd: &str) -> Result<String> {
+    for _ in 0..4 {
+        let id = solidcraft_doc::ids::new_object_id().map_err(|e| EngineError::Internal(cmd.to_string(), e.to_string()))?.encode();
+        if !db.machines.iter().any(|m| m.id == id) {
+            return Ok(id);
+        }
+    }
+    Err(EngineError::Internal(cmd.to_string(), "no machine id free".into()))
 }
 
 /// Whether two machine names are the same, in any case (the library's rule).

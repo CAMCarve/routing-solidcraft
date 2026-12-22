@@ -1347,7 +1347,7 @@ fn the_machine_library_file_is_never_rewritten() {
 fn machines_are_added_edited_copied_and_deleted() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
-    let of = |r: &Value, id: &str| r["machines"].as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap();
+    let of = |r: &Value, name: &str| r["machines"].as_array().unwrap().iter().find(|m| m["name"] == name).cloned().unwrap();
     let r = machines::add_in(
         &mut s,
         &json!({"name": " Shop Bot ", "spindle": true, "dialect": "marlin", "safe_z": 3.0, "plunge_gap": 1.0, "home_z": 25.0,
@@ -1356,29 +1356,32 @@ fn machines_are_added_edited_copied_and_deleted() {
         dir.path(),
     )
     .unwrap();
-    assert_eq!(r["machine"], "shop-bot");
-    let m = of(&r, "shop-bot");
+    // A new machine's id is a hidden GUID, not made from its name (#93).
+    let id = r["machine"].as_str().unwrap().to_string();
+    assert!(id.len() == 26 && !id.contains("shop"), "{id}");
+    let m = of(&r, "Shop Bot");
+    assert_eq!(m["id"], id.as_str());
     assert_eq!(
         (&m["name"], &m["spindle"], &m["dialect"], &m["safe_z"], &m["laser_setup"]["s_max"], &m["travel_x"], &m["library"]),
         (&json!("Shop Bot"), &json!(true), &json!("marlin"), &json!(3.0), &json!(500.0), &json!(400.0), &json!("Starter tools"))
     );
     // One field changes; the rest stay.
     let r = machines::edit_in(&mut s, &json!({"machine": "SHOP BOT", "notes": "Z probe"}), dir.path()).unwrap();
-    let m = of(&r, "shop-bot");
+    let m = of(&r, "Shop Bot");
     assert_eq!((&m["notes"], &m["safe_z"], &m["library"]), (&json!("Z probe"), &json!(3.0), &json!("Starter tools")));
     // The copy keeps the machine's settings, including the tool library it points at.
-    let r = machines::copy_in(&mut s, &json!({"machine": "shop-bot"}), dir.path()).unwrap();
-    assert_eq!(r["machine"], "shop-bot-copy");
-    let m = of(&r, "shop-bot-copy");
+    let r = machines::copy_in(&mut s, &json!({"machine": "Shop Bot"}), dir.path()).unwrap();
+    assert!(r["machine"].as_str().is_some_and(|c| c != id && c.len() == 26), "the copy has its own id");
+    let m = of(&r, "Shop Bot copy");
     assert_eq!(
         (&m["name"], &m["notes"], &m["dialect"], &m["library"]),
         (&json!("Shop Bot copy"), &json!("Z probe"), &json!("marlin"), &json!("Starter tools"))
     );
     // `laser_setup: null` puts the defaults back and an empty notes clears, on the machine given;
     // the copy keeps what it was copied with.
-    let r = machines::edit_in(&mut s, &json!({"machine": "shop-bot", "laser_setup": null, "notes": ""}), dir.path()).unwrap();
+    let r = machines::edit_in(&mut s, &json!({"machine": "Shop Bot", "laser_setup": null, "notes": ""}), dir.path()).unwrap();
     assert_eq!(
-        (&of(&r, "shop-bot")["laser_setup"]["s_max"], &of(&r, "shop-bot")["notes"], &of(&r, "shop-bot-copy")["laser_setup"]["s_max"]),
+        (&of(&r, "Shop Bot")["laser_setup"]["s_max"], &of(&r, "Shop Bot")["notes"], &of(&r, "Shop Bot copy")["laser_setup"]["s_max"]),
         (&json!(1000.0), &json!(""), &json!(500.0))
     );
     let r = machines::delete_in(&mut s, &json!({"machine": "Generic GRBL router"}), dir.path()).unwrap();
@@ -1394,7 +1397,7 @@ fn a_set_field_goes_back_to_unset_when_null_clears_it() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("machines.json");
     let mut s = crate::session();
-    let of = |r: &Value, id: &str| r["machines"].as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap();
+    let of = |r: &Value, name: &str| r["machines"].as_array().unwrap().iter().find(|m| m["name"] == name).cloned().unwrap();
     let r = machines::add_in(
         &mut s,
         &json!({"name": "Shop Bot", "spindle": true, "units": "inch", "spindle_start": "wait", "plunge_gap": 1.0,
@@ -1402,7 +1405,7 @@ fn a_set_field_goes_back_to_unset_when_null_clears_it() {
         dir.path(),
     )
     .unwrap();
-    let m = of(&r, "shop-bot");
+    let m = of(&r, "Shop Bot");
     assert_eq!(
         (&m["units"], &m["spindle_start"], &m["plunge_gap"], &m["travel_x"], &m["max_rpm"], &m["max_feed"]),
         (&json!("inch"), &json!("wait"), &json!(1.0), &json!(400.0), &json!(12000.0), &json!(900.0))
@@ -1411,26 +1414,26 @@ fn a_set_field_goes_back_to_unset_when_null_clears_it() {
     // no export until the user sets them again.
     let r = machines::edit_in(
         &mut s,
-        &json!({"machine": "shop-bot", "units": null, "spindle_start": null, "plunge_gap": null, "travel_x": null,
+        &json!({"machine": "Shop Bot", "units": null, "spindle_start": null, "plunge_gap": null, "travel_x": null,
                 "travel_y": null, "travel_z": null, "max_rpm": null, "max_feed": null}),
         dir.path(),
     )
     .unwrap();
-    let m = of(&r, "shop-bot");
+    let m = of(&r, "Shop Bot");
     assert_eq!(
         (&m["units"], &m["spindle_start"], &m["plunge_gap"], &m["travel_x"], &m["travel_y"], &m["travel_z"], &m["max_rpm"], &m["max_feed"]),
         (&Value::Null, &Value::Null, &Value::Null, &Value::Null, &Value::Null, &Value::Null, &Value::Null, &Value::Null)
     );
     let db = solidcraft_feature_routing::Machines::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
-    let m = db.find("shop-bot").unwrap();
+    let m = db.find("Shop Bot").unwrap();
     assert_eq!(
         (&m.units, &m.spindle_start, &m.plunge_gap, &m.travel_x, &m.travel_y, &m.travel_z, &m.max_rpm, &m.max_feed),
         (&None, &None, &None, &None, &None, &None, &None, &None)
     );
     // A field not given stays as it is, and the machine's own settings are never touched by a
     // clearing call: one limit set again leaves the rest unset.
-    let r = machines::edit_in(&mut s, &json!({"machine": "shop-bot", "travel_x": 500.0}), dir.path()).unwrap();
-    let m = of(&r, "shop-bot");
+    let r = machines::edit_in(&mut s, &json!({"machine": "Shop Bot", "travel_x": 500.0}), dir.path()).unwrap();
+    let m = of(&r, "Shop Bot");
     assert_eq!(
         (&m["travel_x"], &m["travel_y"], &m["max_rpm"], &m["units"], &m["safe_z"]),
         (&json!(500.0), &Value::Null, &Value::Null, &Value::Null, &json!(5.0))
@@ -5510,30 +5513,77 @@ fn changing_the_jobs_machine_feeds_its_toolpaths_again() {
     assert!(fed.contains("F1777") && !fed.contains("F1111"), "the new machine's feed");
 }
 
-/// CAMCarve/routing#93: renaming a machine carries its name along in the design's cutting data and
-/// tool numbers, in the job's machine and in the machine's own tool library; another library that
-/// still holds the old name is left alone and named in a warning.
+/// CAMCarve/routing#93: cutting data and tool numbers link to the job's machine by its hidden id,
+/// so a rename needs no relinking: the toolpaths stay up to date and cut with the same data. The
+/// rename only refreshes the name shown, and gives the id to older rows that went by the name in
+/// the design and the machine's own library; another library holding such rows is left alone and
+/// named in a warning.
 #[test]
-fn renaming_a_machine_carries_its_data_along() {
+fn renaming_a_machine_keeps_its_links() {
     let (mdir, tdir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let mut s = crate::session();
     libraries::new_in(&mut s, &json!({"name": "Shop tools", "starter": false}), tdir.path()).unwrap();
-    machines::add_in(&mut s, &json!({"name": "Shop router", "spindle": true, "library": "Shop tools"}), mdir.path()).unwrap();
-    run(&mut s, "routing.job_setup", json!({"material_name": "MDF"}));
+    let id = machines::add_in(&mut s, &json!({"name": "Shop router", "spindle": true, "library": "Shop tools"}), mdir.path()).unwrap()["machine"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "material_name": "MDF"}));
     setup_at(&mut s, json!({"machine": "Shop router"}), mdir.path(), tdir.path()).unwrap();
-    run(&mut s, "routing.tool.add", json!({"name": "Bit", "feed": 1500.0, "pass_depth": 3.0, "plunge_feed": 300.0, "rpm": 18000.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 6.0, "feed": 1500.0, "pass_depth": 3.0, "plunge_feed": 300.0, "rpm": 18000.0}));
+    let tool = s.doc.routing.as_ref().unwrap().tools.tools[0].clone();
+    assert!(!tool.cutting.is_empty() && tool.cutting.iter().all(|c| c.machine_id.as_deref() == Some(id.as_str())), "{tool:?}");
+    assert!(tool.numbers.iter().all(|n| n.machine_id.as_deref() == Some(id.as_str())), "{tool:?}");
+    let part = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Part"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [10, 10], "p1": [50, 30]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "routing.toolpath.pocket", json!({"name": "P", "tool": "Bit", "sources": all_profiles(part), "depth": 6.0, "ramp_angle_deg": 0.0}));
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
     libraries::save_in(&mut s, &json!({}), tdir.path()).unwrap();
-    libraries::save_in(&mut s, &json!({"name": "Other tools"}), tdir.path()).unwrap();
+    // An older library: its rows go by the machine's name alone.
+    let mut old = s.doc.routing.as_ref().unwrap().tools.clone();
+    for t in &mut old.tools {
+        t.cutting.iter_mut().for_each(|c| c.machine_id = None);
+        t.numbers.iter_mut().for_each(|n| n.machine_id = None);
+    }
+    let older = Library { groups: vec![solidcraft_feature_routing::Group { name: "Bits".into(), tools: old.tools }], ..Library::default() };
+    std::fs::write(tdir.path().join("Other tools.json"), serde_json::to_string(&older).unwrap()).unwrap();
 
-    let r = machines::edit_at(&mut s, &json!({"machine": "Shop router", "name": "Big router"}), mdir.path(), Some(tdir.path())).unwrap();
+    let r = machines::edit_at(&mut s, &json!({"machine": id, "name": "Big router"}), mdir.path(), Some(tdir.path())).unwrap();
     let warned = r["warnings"].to_string();
     assert!(warned.contains("Other tools") && !warned.contains("Shop tools"), "{warned}");
+    let state = run(&mut s, "routing.list", json!({}))["toolpaths"][0]["state"].clone();
+    assert_eq!(state, "up_to_date", "a rename changes nothing a toolpath reads");
+    let gcode = run(&mut s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    assert!(gcode.contains("F1500"), "the same data after the rename");
     let routing = s.doc.routing.as_ref().unwrap();
-    assert_eq!(routing.setup.machine_name.as_deref(), Some("Big router"), "the job follows its machine's name");
+    assert_eq!(routing.setup.machine_name.as_deref(), Some("Big router"), "the name shown follows");
     let tool = &routing.tools.tools[0];
     assert!(tool.cutting.iter().all(|c| c.machine == "Big router") && tool.numbers.iter().all(|n| n.machine == "Big router"), "{tool:?}");
     let read = |name: &str| Library::parse(&std::fs::read_to_string(tdir.path().join(format!("{name}.json"))).unwrap()).unwrap();
-    assert!(!read("Shop tools").names_machine("Shop router"), "no cutting row or number under the old name in its own library");
-    assert!(read("Shop tools").names_machine("Big router"));
+    assert!(
+        read("Shop tools").tools().all(|(_, t)| t.cutting.iter().all(|c| c.machine == "Big router" && c.machine_id.as_deref() == Some(id.as_str())))
+    );
     assert!(read("Other tools").names_machine("Shop router"), "another library is not changed");
+}
+
+/// CAMCarve/routing#93: a row and a job that both carry a machine id match by id alone, whatever
+/// either is named; a row without one goes by the name, in any case.
+#[test]
+fn cutting_rows_match_the_machine_by_id_then_by_name() {
+    use solidcraft_feature_routing::{CutMaterial, Cutting, MachineKey};
+    let row = |machine: &str, id: Option<&str>, feed: f64| Cutting {
+        material: "MDF".into(),
+        machine: machine.into(),
+        machine_id: id.map(str::to_string),
+        feed,
+        ..Cutting::default()
+    };
+    let tool =
+        LibTool { cutting: vec![row("Old name", Some("A"), 111.0), row("Shop", None, 222.0), row("Twin", Some("B"), 333.0)], ..LibTool::default() };
+    let mdf = CutMaterial::named("MDF");
+    let feed = |id: Option<&str>, name: &str| tool.cutting_for(&mdf, MachineKey { id, name }).0.feed;
+    assert_eq!(feed(Some("A"), "New name"), 111.0, "by id, whatever the name");
+    assert_eq!(feed(Some("C"), "shop"), 222.0, "a row with no id goes by the name");
+    assert_eq!(feed(Some("A"), "Twin"), 111.0, "another machine's row of the same name is not this one's");
+    assert_eq!(feed(None, "twin"), 333.0, "a job with no id goes by the name");
 }

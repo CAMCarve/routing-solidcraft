@@ -285,14 +285,14 @@ pub(crate) fn for_machine(s: &Session, machine: &str, name: &str, dir: &Path, cm
 /// the folder holds) has its data moved to the new name and is written; the names of the folder's
 /// other libraries that still hold data under the old name come back, for the rename to warn of —
 /// they are not changed. Nothing is written when nothing in `own` moves.
-pub(crate) fn rename_machine(dir: &Path, own: Option<&str>, old: &str, new: &str, cmd: &str) -> Result<Vec<String>> {
+pub(crate) fn rename_machine(dir: &Path, own: Option<&str>, id: &str, old: &str, new: &str, cmd: &str) -> Result<Vec<String>> {
     let own = match own {
         Some(name) => Some(spelled(dir, name, cmd)?),
         None => None,
     };
     if let Some(name) = &own
         && let Some(mut lib) = read_named(dir, name, cmd)?
-        && lib.rename_machine(old, new)
+        && lib.rename_machine(id, old, new)
     {
         write_named(dir, name, &lib, cmd)?;
     }
