@@ -5495,9 +5495,10 @@ fn a_pick_gives_the_job_its_machines_tool_database() {
 }
 
 /// CAMCarve/routing#93: changing the job's machine feeds its toolpaths again from the new
-/// machine's cutting data and marks them out of date; a tool with no data for the new machine
-/// makes up nothing; back on the first machine the toolpath is as it was made. (The pick is one
-/// document write, so one undo step through the session, as every `routing.machine_setup` call.)
+/// machine's cutting data and marks them out of date; a tool with no data of the new machine's
+/// own takes the material's data from another machine, as before; back on the first machine the
+/// toolpath is as it was made. (The pick is one document write, so one undo step through the
+/// session, as every `routing.machine_setup` call.)
 #[test]
 fn changing_the_jobs_machine_feeds_its_toolpaths_again() {
     let dir = tempfile::tempdir().unwrap();
@@ -5518,8 +5519,9 @@ fn changing_the_jobs_machine_feeds_its_toolpaths_again() {
 
     setup_in(&mut s, json!({"machine": "Second router"}), dir.path());
     assert_eq!(state(&mut s), "stale", "a change of machine marks the toolpath out of date");
-    let why = refuse(&mut s, "routing.export_gcode", json!({"files": "job"}));
-    assert!(why.contains("Bit"), "no data for the new machine: nothing is made up: {why}");
+    // No data of the new machine's own yet: the material's data from another machine serves, as
+    // a tool's cutting data always has (that machine's, else any machine's).
+    assert!(program(&mut s).contains("F1111"), "the material's data from the other machine");
     setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
     assert_eq!(state(&mut s), "up_to_date", "back on the router, the toolpath is as it was made");
 
