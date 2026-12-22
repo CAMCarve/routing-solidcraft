@@ -5583,3 +5583,16 @@ fn cutting_rows_match_the_machine_by_id_then_by_name() {
     assert_eq!(feed(Some("A"), "Twin"), 111.0, "another machine's row of the same name is not this one's");
     assert_eq!(feed(None, "twin"), 333.0, "a job with no id goes by the name");
 }
+
+/// #93: a machine a design holds goes back in the library under the id the design links it by;
+/// an id another machine has is refused.
+#[test]
+fn a_machine_put_back_keeps_its_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    let r = machines::add_in(&mut s, &json!({"name": "Back again", "id": "0123456789abcdefghjkmnpqrs", "spindle": true}), dir.path()).unwrap();
+    assert_eq!(r["machine"], "0123456789abcdefghjkmnpqrs");
+    let why =
+        machines::add_in(&mut s, &json!({"name": "Other", "id": "0123456789abcdefghjkmnpqrs", "spindle": true}), dir.path()).unwrap_err().to_string();
+    assert!(why.contains("Back again"), "{why}");
+}
