@@ -252,6 +252,8 @@ impl RoutingSetup {
     /// Pick `id` from the list: every row filled from the machine — the G-code units the job's
     /// (`job_units`, `mm` or `inch`) where the machine pins none — and its name.
     pub(crate) fn pick(&mut self, id: &str, job_units: &str) {
+        // An ask waiting was about the machine shown before.
+        self.machine_ui.ask = None;
         let Some(m) = self.machines.iter().find(|m| m.id == id).cloned() else { return };
         let Some(obj) = serde_json::to_value(&m).ok().and_then(|v| v.as_object().cloned()) else { return };
         for (r, at) in MACHINE_ROWS.iter().zip(self.slots.iter_mut()) {
@@ -582,6 +584,9 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
         fields.push(Field::action("machine_manage", tr("routing_machine_setup.manage"), true, manage).target("dialog:routing_machine:manage"));
         host.show(fields);
         if machine_picked != machine_opened {
+            // An ask was about the machine shown when it was asked: another pick (No machine too)
+            // drops it, so a single press never deletes or saves into a machine it did not ask about.
+            s.machine_ui.ask = None;
             match (machines.ids.get(machine_picked), machines.names.get(machine_picked)) {
                 (Some(Some(id)), _) => s.pick(id, job_gcode_units(app)),
                 (Some(None), Some(name)) => {
@@ -1056,6 +1061,19 @@ mod tests {
         click(&mut h, "dialog:routing_machine:save");
         let router = listed(&mut h).into_iter().find(|m| m.id == "generic-grbl-router").unwrap();
         assert_eq!(router.home_z, 51.0, "the second writes the machine");
+    }
+
+    /// An ask is about the machine shown when it was asked: picking another drops it, so the next
+    /// press asks again rather than deleting the machine picked since.
+    #[test]
+    fn picking_another_machine_drops_an_ask() {
+        let Some((mut h, _turn, _held)) = on_machines() else { return };
+        h.app.session.execute(MACHINE, &json!({"machine": "generic-grbl-router"})).unwrap();
+        open_machine(&mut h);
+        click(&mut h, "dialog:routing_machine:delete");
+        pick_in_form(&mut h, "xtool-d1-pro");
+        click(&mut h, "dialog:routing_machine:delete");
+        assert!(listed(&mut h).iter().any(|m| m.id == "xtool-d1-pro"), "the press after the pick only asks");
     }
 
     /// A laser-only machine hides the spindle's rows; a machine with no laser hides the laser's.
