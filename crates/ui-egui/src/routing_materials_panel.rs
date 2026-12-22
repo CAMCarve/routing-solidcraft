@@ -215,7 +215,11 @@ fn delete_asked(app: &mut SolveApp, d: &mut MaterialsPanel, id: &str) {
 /// The names of the design's tools that have cutting data for `m`, under any of its names.
 fn tools_with_data(app: &SolveApp, m: &Material) -> Vec<String> {
     let tools = app.session.doc.routing.as_ref().map_or(&[][..], |r| &r.tools.tools);
-    tools.iter().filter(|t| t.cutting.iter().any(|c| m.is_named(&c.material))).map(|t| t.name.clone()).collect()
+    let ours = |c: &solidcraft_engine::feature_routing::Cutting| match c.material_id.as_deref() {
+        Some(id) => id == m.id,
+        None => m.is_named(&c.material),
+    };
+    tools.iter().filter(|t| t.cutting.iter().any(ours)).map(|t| t.name.clone()).collect()
 }
 
 /// What the delete ask says.
@@ -522,7 +526,14 @@ fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel, events: &mut 
     }
     visible.sort_by_key(|m| m.name.to_lowercase());
     let units = job_units(app);
-    let job = app.session.doc.routing.as_ref().and_then(|r| r.setup.material_name.as_deref()).filter(|n| !n.trim().is_empty());
+    let setup = app.session.doc.routing.as_ref().map(|r| &r.setup);
+    let job = setup.and_then(|s| s.material_name.as_deref()).filter(|n| !n.trim().is_empty());
+    // The job's material by its id when the job picked it from the database (#96), else by name.
+    let job_id = setup.and_then(|s| s.material.as_ref()).map(|m| m.material.id.as_str()).filter(|i| !i.is_empty());
+    let in_job = |m: &Material| match job_id {
+        Some(id) => m.id == id,
+        None => job.is_some_and(|n| m.is_named(n)),
+    };
     let mut folded = d.folded.clone();
     for category in CATEGORIES {
         let group: Vec<&&Material> = visible.iter().filter(|m| m.category == *category).collect();
@@ -538,7 +549,7 @@ fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel, events: &mut 
             continue;
         }
         for m in group {
-            let right: Vec<String> = job.filter(|n| m.is_named(n)).map(|_| tr!("routing_materials_panel.in_job").to_string()).into_iter().collect();
+            let right: Vec<String> = in_job(m).then(|| tr!("routing_materials_panel.in_job").to_string()).into_iter().collect();
             let second = second_line(m, &d.materials, units);
             let row = Row {
                 id: &m.id,

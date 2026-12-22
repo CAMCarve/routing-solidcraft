@@ -83,6 +83,10 @@ pub struct Tool {
     /// Database: a G-code export for another material takes that material's instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub material: Option<String>,
+    /// That material's hidden id in the material database, when known (#96): a renamed material
+    /// is still the one the feeds were for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub material_id: Option<String>,
     /// The machine those feeds are for, by name, when known (#93): a job moved to another machine
     /// takes that machine's. `None` (older toolpaths): any machine's.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -127,6 +131,7 @@ impl Default for Tool {
             number: None,
             library_name: None,
             material: None,
+            material_id: None,
             machine: None,
             machine_id: None,
             power_pct: 0.0,

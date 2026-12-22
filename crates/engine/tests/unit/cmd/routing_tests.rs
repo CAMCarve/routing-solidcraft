@@ -1118,26 +1118,29 @@ fn a_plugin_sees_the_materials_the_user_added() {
 fn materials_are_added_edited_copied_and_deleted() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
-    let of = |r: &Value, id: &str| r["materials"].as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap();
+    let of = |r: &Value, name: &str| r["materials"].as_array().unwrap().iter().find(|m| m["name"] == name).cloned().unwrap();
     let r = materials::add_in(
         &mut s,
         &json!({"name": " Bamboo ", "category": "wood", "other_names": ["Bamboo ply"], "thicknesses": [6, 19.05], "cuts_like": "oak", "laser": "yes"}),
         dir.path(),
     )
     .unwrap();
-    assert_eq!(r["material"], "bamboo");
-    let m = of(&r, "bamboo");
+    // A new material's id is a hidden GUID, not made from its name (#96).
+    let id = r["material"].as_str().unwrap().to_string();
+    assert!(id.len() == 26 && !id.contains("bamboo"), "{id}");
+    let m = of(&r, "Bamboo");
+    assert_eq!(m["id"], id.as_str());
     assert_eq!(
         (&m["name"], &m["category"], &m["thicknesses"], &m["cuts_like"]),
         (&json!("Bamboo"), &json!("wood"), &json!([6.0, 19.05]), &json!("hardwood"))
     );
     // One field changes; the rest stay. An empty cuts_like clears it.
     let r = materials::edit_in(&mut s, &json!({"material": "bamboo PLY", "notes": "Splinters", "cuts_like": ""}), dir.path()).unwrap();
-    let m = of(&r, "bamboo");
+    let m = of(&r, "Bamboo");
     assert_eq!((&m["notes"], &m["cuts_like"], &m["other_names"]), (&json!("Splinters"), &Value::Null, &json!(["Bamboo ply"])));
     let r = materials::copy_in(&mut s, &json!({"material": "bamboo"}), dir.path()).unwrap();
-    assert_eq!(r["material"], "bamboo-copy");
-    assert_eq!((&of(&r, "bamboo-copy")["notes"], &of(&r, "bamboo-copy")["other_names"]), (&json!("Splinters"), &json!([])));
+    assert!(r["material"].as_str().is_some_and(|c| c != id && c.len() == 26), "the copy has its own id");
+    assert_eq!((&of(&r, "Bamboo copy")["notes"], &of(&r, "Bamboo copy")["other_names"]), (&json!("Splinters"), &json!([])));
     let r = materials::delete_in(&mut s, &json!({"material": "hardwood"}), dir.path()).unwrap();
     assert_eq!(r["unlinked"], json!(["Baltic birch plywood"]));
 }
@@ -3982,12 +3985,18 @@ fn an_edit_writes_the_entry_the_toolpaths_read() {
     run(&mut s, "routing.tool.add", json!({"name": "Bit", "feed": 1000.0, "pass_depth": 1.5, "plunge_feed": 300.0, "rpm": 18000.0}));
     let routing = std::sync::Arc::make_mut(&mut s.doc).routing.as_mut().unwrap();
     let first = routing.tools.tools[0].cutting[0].clone();
-    routing.tools.tools[0].cutting.push(solidcraft_feature_routing::Cutting { material: "Plexiglass".into(), ..first });
+    // An older row under another of the material's names, with no id.
+    routing.tools.tools[0].cutting.push(solidcraft_feature_routing::Cutting { material: "Plexiglass".into(), material_id: None, ..first });
     routing.setup.material_name = Some("Plexiglass".into());
     routing.setup.material = solidcraft_feature_routing::starter_materials().for_job("Plexiglass");
     let r = run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "feed": 1500.0}));
     let cutting = &r["tools"][0]["cutting"];
-    assert_eq!((&cutting[0]["feed"], &cutting[1]["feed"]), (&json!(1000.0), &json!(1500.0)));
+    // The row with the material's id is the material's own whatever it is named (#96): the edit
+    // writes it, and it is what the toolpaths read.
+    assert_eq!((&cutting[0]["feed"], &cutting[1]["feed"]), (&json!(1500.0), &json!(1000.0)));
+    let setup = s.doc.routing.as_ref().unwrap().setup.clone();
+    let read = s.doc.routing.as_ref().unwrap().tools.tools[0].cutting_for(&setup.cut_material(), setup.machine_key()).0;
+    assert_eq!(read.feed, 1500.0, "the entry written is the one the toolpaths read");
 }
 
 /// A material with no data of its own cuts with the one it cuts like, and says so in the list, the
@@ -5746,4 +5755,58 @@ fn a_machine_put_back_keeps_its_id() {
     let why =
         machines::add_in(&mut s, &json!({"name": "Other", "id": "0123456789abcdefghjkmnpqrs", "spindle": true}), dir.path()).unwrap_err().to_string();
     assert!(why.contains("Back again"), "{why}");
+}
+
+/// CAMCarve/routing#96: cutting data links to its material by the material's id, so a row stays
+/// the material's under any name; a row with another material's id is not this one's even when it
+/// shares a name; a row without an id goes by the names, as older files do.
+#[test]
+fn cutting_rows_match_the_material_by_id_then_by_name() {
+    use solidcraft_feature_routing::{CutMaterial, Cutting, JobMaterial, Material};
+    let row = |material: &str, id: Option<&str>, feed: f64| Cutting {
+        material: material.into(),
+        material_id: id.map(str::to_string),
+        feed,
+        ..Cutting::default()
+    };
+    let job = |id: &str, name: &str| {
+        CutMaterial::of(name, &JobMaterial { material: Material { id: id.into(), name: name.into(), ..Material::default() }, cuts_like: None })
+    };
+    let tool =
+        LibTool { cutting: vec![row("Old name", Some("A"), 111.0), row("Twin", Some("B"), 222.0), row("Plain", None, 333.0)], ..LibTool::default() };
+    let feed = |m: &CutMaterial| tool.cutting_for(m, "").0.feed;
+    assert_eq!(feed(&job("A", "New name")), 111.0, "by id, whatever the name");
+    assert_ne!(feed(&job("A", "Twin")), 222.0, "another material's row of the same name is not this one's");
+    assert_eq!(feed(&job("C", "plain")), 333.0, "a row with no id goes by the name");
+    assert_eq!(feed(&CutMaterial::named("twin")), 222.0, "a job with no id goes by the name");
+}
+
+/// CAMCarve/routing#96: renaming a material gives its id to the design's cutting rows that went by
+/// the old name alone, labelled with the new name, so they stay its data; a tool library holding
+/// such rows is left alone and named in a warning.
+#[test]
+fn renaming_a_material_keeps_its_cutting_data() {
+    let (mdir, tdir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut s = crate::session();
+    let id =
+        materials::add_in(&mut s, &json!({"name": "Shop board", "category": "wood"}), mdir.path()).unwrap()["material"].as_str().unwrap().to_string();
+    let old_row =
+        || solidcraft_feature_routing::Cutting { material: "Shop board".into(), feed: 1234.0, ..solidcraft_feature_routing::Cutting::default() };
+    let tool = LibTool { id: "bit".into(), name: "Bit".into(), cutting: vec![old_row()], ..LibTool::default() };
+    let routing = Arc::make_mut(&mut s.doc).routing.get_or_insert_with(RoutingJob::default);
+    routing.tools.tools.push(tool.clone());
+    let older = Library { groups: vec![solidcraft_feature_routing::Group { name: "Bits".into(), tools: vec![tool] }], ..Library::default() };
+    std::fs::write(tdir.path().join("Old shop.json"), serde_json::to_string(&older).unwrap()).unwrap();
+
+    let r = materials::edit_at(&mut s, &json!({"material": "Shop board", "name": "Workshop board"}), mdir.path(), Some(tdir.path())).unwrap();
+    assert!(r["warnings"].to_string().contains("Old shop"), "{r}");
+    let row = &s.doc.routing.as_ref().unwrap().tools.tools[0].cutting[0];
+    assert_eq!((row.material.as_str(), row.material_id.as_deref(), row.feed), ("Workshop board", Some(id.as_str()), 1234.0));
+    let lib = Library::parse(&std::fs::read_to_string(tdir.path().join("Old shop.json")).unwrap()).unwrap();
+    assert!(lib.names_material(&["Shop board".to_string()]), "another library is not changed");
+    // An edit that keeps every name changes nothing in the design and warns of nothing.
+    let before = s.doc.to_json();
+    let r = materials::edit_at(&mut s, &json!({"material": "Workshop board", "notes": "Pine"}), mdir.path(), Some(tdir.path())).unwrap();
+    assert!(r.get("warnings").is_none(), "{r}");
+    assert_eq!(s.doc.to_json(), before);
 }

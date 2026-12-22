@@ -185,8 +185,9 @@ pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
 pub fn add_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     reject_unknown_fields(p, ADD, FIELD_KEYS)?;
     let mut db = read(dir, ADD)?;
-    let name = opt_str(p, "name", ADD)?.filter(|n| !n.trim().is_empty()).ok_or_else(|| bad(ADD, "`name` is required: the new material's name"))?;
-    let mut m = Material { id: db.fresh_id(&name), ..Material::default() };
+    // The name is required; `apply_fields` writes it.
+    opt_str(p, "name", ADD)?.filter(|n| !n.trim().is_empty()).ok_or_else(|| bad(ADD, "`name` is required: the new material's name"))?;
+    let mut m = Material { id: new_id(&db, ADD)?, ..Material::default() };
     apply_fields(&mut m, &db, p, ADD)?;
     let id = m.id.clone();
     db.materials.push(m);
@@ -200,19 +201,70 @@ pub(crate) fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// `routing.material.edit` in the database in `dir`.
-pub fn edit_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
+pub fn edit_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
+    edit_at(s, p, dir, crate::libraries::folder().as_deref())
+}
+
+/// `routing.material.edit` in the database in `dir`, with the tool library folder `tools` (#96).
+/// Cutting data links to a material by its hidden id, so renaming one needs no relinking. A name
+/// the material no longer goes by is given, as its id, to the design's cutting rows that went by
+/// that name alone; tool libraries holding such rows are left alone and named in a warning.
+pub fn edit_at(s: &mut Session, p: &Value, dir: &Path, tools: Option<&Path>) -> Result<Value> {
     let keys: Vec<&str> = std::iter::once("material").chain(FIELD_KEYS.iter().copied()).collect();
     reject_unknown_fields(p, EDIT, &keys)?;
     let held = read(dir, EDIT)?;
     let at = index_of(&held, p, EDIT)?;
     let mut db = held.clone();
     let Some(m) = db.materials.get_mut(at) else { return Err(missing(EDIT)) };
+    let before: Vec<String> = m.names().map(str::to_string).collect();
     apply_fields(m, &held, p, EDIT)?;
-    let id = m.id.clone();
+    let (id, label) = (m.id.clone(), m.name.clone());
+    let lost: Vec<String> = before.into_iter().filter(|n| !m.is_named(n)).collect();
     if db != held {
         write(dir, &db, EDIT)?;
     }
-    result(&db, Some(id), Vec::new(), EDIT)
+    let mut warnings = Vec::new();
+    if !lost.is_empty() {
+        link_in_design(s, &id, &lost, &label);
+        let others = match tools {
+            Some(folder) => crate::libraries::names_material_in(folder, &lost, EDIT)?,
+            None => Vec::new(),
+        };
+        if !others.is_empty() {
+            warnings.push(format!(
+                "the tool libraries {} hold cutting data under {}, which {label} no longer goes by; they were not changed: open each and give its tools {label}'s data",
+                others.join(", "),
+                lost.join(", ")
+            ));
+        }
+    }
+    value_of(&MaterialResult { material: Some(id), unlinked: Vec::new(), materials: states(&db), warnings }, EDIT)
+}
+
+/// The design's cutting rows for the material `id`, or going by one of `lost` alone, given the id
+/// and labelled `label`: one write, only when something changes.
+fn link_in_design(s: &mut Session, id: &str, lost: &[String], label: &str) {
+    let Some(routing) = s.doc.routing.as_ref() else { return };
+    if !routing.tools.tools.iter().any(|t| t.clone().link_material(id, lost, label)) {
+        return;
+    }
+    let doc = std::sync::Arc::make_mut(&mut s.doc);
+    let Some(routing) = doc.routing.as_mut() else { return };
+    for t in &mut routing.tools.tools {
+        t.link_material(id, lost, label);
+    }
+}
+
+/// A new material's hidden id (#96): a GUID, never shown, which cutting data links to, so a
+/// material is renamed freely. (The starter materials keep the fixed ids they ship with.)
+fn new_id(db: &Materials, cmd: &str) -> Result<String> {
+    for _ in 0..4 {
+        let id = solidcraft_doc::ids::new_object_id().map_err(|e| EngineError::Internal(cmd.to_string(), e.to_string()))?.encode();
+        if !db.materials.iter().any(|m| m.id == id) {
+            return Ok(id);
+        }
+    }
+    Err(EngineError::Internal(cmd.to_string(), "no material id free".into()))
 }
 
 pub(crate) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
@@ -235,7 +287,7 @@ pub fn copy_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
             if taken(&base) { (2..).map(|k| format!("{base} {k}")).find(|n| !taken(n)).unwrap_or(base) } else { base }
         }
     };
-    let copy = Material { id: db.fresh_id(&name), name, other_names: Vec::new(), ..from.clone() };
+    let copy = Material { id: new_id(&db, COPY)?, name, other_names: Vec::new(), ..from.clone() };
     let id = copy.id.clone();
     db.materials.insert(at + 1, copy);
     write(dir, &db, COPY)?;
@@ -314,7 +366,7 @@ fn missing(cmd: &str) -> EngineError {
 }
 
 fn result(db: &Materials, material: Option<String>, unlinked: Vec<String>, cmd: &str) -> Result<Value> {
-    value_of(&MaterialResult { material, unlinked, materials: states(db) }, cmd)
+    value_of(&MaterialResult { material, unlinked, materials: states(db), warnings: Vec::new() }, cmd)
 }
 
 fn states(db: &Materials) -> Vec<MaterialState> {
