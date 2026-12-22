@@ -1720,7 +1720,11 @@ fn a_pick_with_a_different_name_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
     let before = s.doc.to_json();
-    let err = match solidcraft_engine_app::routing_machine_setup(&mut s, &json!({"machine": "generic-grbl-router", "machine_name": "Shop"}), Some(dir.path())) {
+    let err = match solidcraft_engine_app::routing_machine_setup(
+        &mut s,
+        &json!({"machine": "generic-grbl-router", "machine_name": "Shop"}),
+        Some(dir.path()),
+    ) {
         Err(e) => e.to_string(),
         Ok(r) => panic!("a pick with a different name should be refused: {r}"),
     };
@@ -1732,7 +1736,11 @@ fn a_pick_with_a_different_name_is_refused() {
     assert_eq!(machine_entry(&s).unwrap().id, "generic-grbl-router");
     // An empty name clears the link the pick just made: a different name too, and refused.
     let before = s.doc.to_json();
-    let err = match solidcraft_engine_app::routing_machine_setup(&mut s, &json!({"machine": "generic-grbl-router", "machine_name": ""}), Some(dir.path())) {
+    let err = match solidcraft_engine_app::routing_machine_setup(
+        &mut s,
+        &json!({"machine": "generic-grbl-router", "machine_name": ""}),
+        Some(dir.path()),
+    ) {
         Err(e) => e.to_string(),
         Ok(r) => panic!("a pick with an empty name should be refused: {r}"),
     };
@@ -1785,11 +1793,15 @@ fn a_machine_that_pins_no_units_follows_the_jobs_units() {
     let r = setup_in(&mut s, json!({}), dir.path());
     assert_eq!(r["machine_link"]["overrides"], json!(["units"]), "the job's units have moved since the pick");
     assert_eq!(r["machine_link"]["changed"], false, "the machine has not changed");
-    // `update` puts the job's units back, as it does every setting the job does not override.
+    // `update` keeps every override the link reports, units too: the job's mm G-code stays inch.
     let r = setup_in(&mut s, json!({"update": true}), dir.path());
+    assert_eq!(r["machine"]["units"], "inch", "update keeps the override");
+    assert_eq!(r["machine_link"]["overrides"], json!(["units"]));
+    // `reset` puts them back: the job's units.
+    let r = setup_in(&mut s, json!({"reset": ["units"]}), dir.path());
     assert_eq!(r["machine"]["units"], "mm");
     assert_eq!(setup_in(&mut s, json!({}), dir.path())["machine_link"]["overrides"], json!([]));
-    // `reset` puts them back too.
+    // `reset: "all"` too.
     run(&mut s, "routing.job_setup", json!({"units": "in"}));
     let r = setup_in(&mut s, json!({"reset": "all"}), dir.path());
     assert_eq!(r["machine"]["units"], "inch");
@@ -1798,6 +1810,30 @@ fn a_machine_that_pins_no_units_follows_the_jobs_units() {
 
 /// #90's finding 3's other side: a machine that pins units keeps them, whatever the job says — a
 /// Job Setup unit change after the pick does not carry over to it.
+#[test]
+fn update_keeps_a_units_override_on_a_machine_that_pins_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    run(&mut s, "routing.job_setup", json!({"units": "mm"}));
+    setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    // The job sets inch G-code on purpose: an override the link lists.
+    let r = setup_in(&mut s, json!({"units": "inch"}), dir.path());
+    assert_eq!(r["machine_link"]["overrides"], json!(["units"]));
+    // The machine is edited in the library; `update` takes the edit and keeps the override.
+    let mut live = solidcraft_feature_routing::starter_machines();
+    let router = live.machines.iter_mut().find(|m| m.id == "generic-grbl-router").unwrap();
+    assert!(router.units.is_none(), "the starter router follows the job's units");
+    router.safe_z += 3.0;
+    let safe_z = router.safe_z;
+    std::fs::write(dir.path().join("machines.json"), live.to_text()).unwrap();
+    assert_eq!(setup_in(&mut s, json!({}), dir.path())["machine_link"]["changed"], true);
+    let r = setup_in(&mut s, json!({"update": true}), dir.path());
+    assert_eq!(r["machine"]["safe_z"].as_f64(), Some(safe_z), "update takes the machine's edit");
+    assert_eq!(r["machine"]["units"], "inch", "and keeps the job's own units");
+    assert_eq!(r["machine_link"]["overrides"], json!(["units"]));
+    assert_eq!(r["machine_link"]["changed"], false);
+}
+
 #[test]
 fn a_machine_that_pins_units_keeps_them_whatever_the_job_says() {
     let dir = tempfile::tempdir().unwrap();

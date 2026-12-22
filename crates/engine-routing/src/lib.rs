@@ -150,7 +150,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              Machine Setup and laser settings and sets machine_name; fields given in the same call override the copied ones; the design \
              keeps its own copy and nothing is written back to the machine; a machine_name given in the same call must be the machine's \
              own name or id, and a different one is refused; a machine that pins no units takes the job's units, and reset and update \
-             put them back — a job whose G-code units have changed since the pick reads as overriding them until one runs), \
+             reset puts them back — G-code units that differ from the job's read as an override, which update keeps like any other), \
              reset? (\"all\", or a list of the settings to put back to the machine's values: safe_z, plunge_gap, home_x, home_y, home_z, \
              return_home, units, tool_change, spindle_delay_s, spindle_start, dialect, laser_s_max, laser_dynamic_power, \
              laser_enable_steppers, laser_air_assist_codes, laser_return_home; needs the job on a machine in the list), \
@@ -1022,8 +1022,8 @@ fn job_gcode_units(setup: Option<&solidcraft_feature_routing::Setup>) -> Units {
 }
 
 /// One setting to the machine's value: the G-code half into `machine`, the laser's into `laser`.
-/// A machine that does not pin the units takes the job's (`job_units`, #90): reset and update put
-/// them back rather than leave whatever the job holds.
+/// A machine that does not pin the units takes the job's (`job_units`, #90): a reset puts them
+/// back rather than leave whatever the job holds.
 fn copy_setting(machine: &mut MachineSetup, laser: &mut LaserSetup, live: &Machine, setting: MachineSetting, job_units: Units) {
     match setting {
         MachineSetting::SafeZ => machine.safe_z = live.safe_z,
@@ -1046,12 +1046,11 @@ fn copy_setting(machine: &mut MachineSetup, laser: &mut LaserSetup, live: &Machi
 }
 
 /// Whether a setting differs from the machine's value for it — the machine's own where it pins
-/// one, and for units, where `job_units` is given, the value a machine that pins none takes (#90):
-/// the G-code units follow the job's until the machine says otherwise, so a job whose units have
-/// moved since the pick reads as overriding them. `job_units` `None` asks for the machine's own
-/// value alone — what `update` weighs an override against: a machine that pins no units has no own
-/// units value for the job to override, so `update` puts the job's units back even where stale.
-fn overridden(setting: MachineSetting, machine: &MachineSetup, laser: &LaserSetup, snap: &Machine, job_units: Option<Units>) -> bool {
+/// one, and for units, the job's (`job_units`) where the machine pins none (#90): the G-code units
+/// follow the job's until the machine says otherwise, so a job whose units have moved since the
+/// pick, or that set its own, reads as overriding them. The link's report and `update` both ask
+/// this, so `update` keeps every override the report lists — units too; `reset` puts them back.
+fn overridden(setting: MachineSetting, machine: &MachineSetup, laser: &LaserSetup, snap: &Machine, job_units: Units) -> bool {
     match setting {
         MachineSetting::SafeZ => machine.safe_z != snap.safe_z,
         MachineSetting::PlungeGap => machine.plunge_gap != snap.plunge_gap,
@@ -1061,7 +1060,7 @@ fn overridden(setting: MachineSetting, machine: &MachineSetup, laser: &LaserSetu
         MachineSetting::ReturnHome => machine.return_home != snap.return_home,
         MachineSetting::Units => match snap.units {
             Some(u) => machine.units != u,
-            None => job_units.is_some_and(|j| machine.units != j),
+            None => machine.units != job_units,
         },
         MachineSetting::ToolChange => machine.tool_change != snap.tool_change,
         MachineSetting::SpindleDelayS => machine.spindle_delay_s != snap.spindle_delay_s,
@@ -1130,7 +1129,7 @@ fn machine_link_state(setup: &solidcraft_feature_routing::Setup, db: Option<&Mac
             // machine that follows the job's units never reads as changed by them (#90).
             machine.units = live.units.unwrap_or(job_units);
             let laser = live.laser_setup;
-            ALL_SETTINGS.iter().any(|s| overridden(*s, &machine, &laser, snap, Some(job_units)))
+            ALL_SETTINGS.iter().any(|s| overridden(*s, &machine, &laser, snap, job_units))
         }
         _ => false,
     };
@@ -1142,13 +1141,7 @@ fn machine_link_state(setup: &solidcraft_feature_routing::Setup, db: Option<&Mac
         Some((snap, _)) => {
             let machine = setup.machine_or_default();
             let laser = setup.laser_or_default();
-            ALL_SETTINGS
-                .iter()
-                .copied()
-                .filter(|s| overridden(*s, &machine, &laser, snap, Some(job_units)))
-                .map(setting_key)
-                .map(str::to_string)
-                .collect()
+            ALL_SETTINGS.iter().copied().filter(|s| overridden(*s, &machine, &laser, snap, job_units)).map(setting_key).map(str::to_string).collect()
         }
         None => Vec::new(),
     };
@@ -1212,6 +1205,17 @@ pub fn machine_setup_in(s: &mut Session, p: &Value, dir: Option<&Path>) -> Resul
     // A pick and a different name don't go together: the job's settings and its copy belong to the
     // machine picked, and the name is what its cutting data and tool numbers are looked up by
     // (#90). A name that is the machine picked — its name or id in any case — is the pick's own.
+    if let (Some(m), Some(name)) = (&picked, name_given.as_deref())
+        && name.trim().is_empty()
+    {
+        return Err(bad(
+            MACHINE_SETUP,
+            format!(
+                "a pick can't clear `machine_name`: picking {} sets it to the machine's name — leave `machine_name` out, or clear it on its own",
+                m.name
+            ),
+        ));
+    }
     if let (Some(m), Some(name)) = (&picked, name_given.as_deref())
         && !db.as_ref().is_some_and(|db| db.find(name).is_some_and(|found| found.id == m.id))
     {
@@ -1288,14 +1292,14 @@ pub fn machine_setup_in(s: &mut Session, p: &Value, dir: Option<&Path>) -> Resul
         entry = Some(snap);
     }
     // `update`: the machine's current values for the settings the job does not override; the
-    // overrides stay, and the design's copy follows for the ones taken. A machine that pins no
-    // units has no own units value for the job to override, so `update` puts the job's units back
-    // even where they are stale (#90).
+    // overrides stay, and the design's copy follows for the ones taken. The overrides are the ones
+    // the link reports (#90): G-code units that differ from the job's, on a machine that pins
+    // none, are one of them and stay; `reset` puts them back.
     if update == Some(true)
         && let (Some(live), Some(mut snap)) = (target.as_ref(), entry.clone())
     {
         for setting in ALL_SETTINGS {
-            if !overridden(*setting, &machine, &laser, &snap, None) {
+            if !overridden(*setting, &machine, &laser, &snap, job_units) {
                 copy_setting(&mut machine, &mut laser, live, *setting, job_units);
                 patch_snapshot(&mut snap, live, *setting);
             }
@@ -1409,12 +1413,12 @@ pub fn machine_setup_in(s: &mut Session, p: &Value, dir: Option<&Path>) -> Resul
     machine_setup_result(s, MACHINE_SETUP, dir)
 }
 
-fn run_list(s: &mut Session, _p: &Value) -> Result<Value> {
+fn run_list(s: &mut Session, p: &Value) -> Result<Value> {
     // SolidCraft's own library, read the way `routing.machine.list` reads it: a plugin's or an
     // agent's file scope must not tell this report the user's list is empty (#90).
     match machines::folder() {
-        Some(dir) => machines::app_files(&dir, LIST, || list_in(s, _p, Some(dir.as_path()))),
-        None => list_in(s, _p, None),
+        Some(dir) => machines::app_files(&dir, LIST, || list_in(s, p, Some(dir.as_path()))),
+        None => list_in(s, p, None),
     }
 }
 
