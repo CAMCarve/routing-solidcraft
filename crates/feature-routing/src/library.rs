@@ -567,23 +567,18 @@ pub struct NumberClash {
 
 /// The first [`NumberClash`] among `tools`, or `None` when every number is one tool's.
 pub fn number_clash<'a>(tools: impl Iterator<Item = &'a LibTool>) -> Option<NumberClash> {
-    let mut held: std::collections::BTreeMap<(String, u32), (&str, &str)> = std::collections::BTreeMap::new();
+    // Each pair by `MachineKey::matches` (#93): an older row that names the machine alone and a
+    // row with its id are on one machine when the names agree, so keying by the id or the name
+    // would let the two share a number unseen. A design holds dozens of numbers, not thousands.
+    let mut held: Vec<(&Number, &str)> = Vec::new();
     for t in tools {
         for n in &t.numbers {
-            let key = (n.machine_id.clone().unwrap_or_else(|| n.machine.trim().to_lowercase()), n.number);
-            match held.get(&key) {
-                Some((first, machine)) => {
-                    return Some(NumberClash {
-                        number: n.number,
-                        machine: (*machine).to_string(),
-                        first: (*first).to_string(),
-                        second: t.name.clone(),
-                    });
-                }
-                None => {
-                    held.insert(key, (t.name.as_str(), n.machine.as_str()));
-                }
+            let key = MachineKey { id: n.machine_id.as_deref(), name: &n.machine };
+            // The machine as the first tool spells it, as the clash has always been named.
+            if let Some((h, first)) = held.iter().find(|(h, _)| h.number == n.number && key.matches(h.machine_id.as_deref(), &h.machine)) {
+                return Some(NumberClash { number: n.number, machine: h.machine.clone(), first: (*first).to_string(), second: t.name.clone() });
             }
+            held.push((n, t.name.as_str()));
         }
     }
     None
@@ -1053,6 +1048,20 @@ mod tests {
 
     /// The starter set holds at least one tool of every kind, so a new user can start any toolpath
     /// from it, and both of the most common end mills.
+    /// A row by the machine's id and an older row by its name alone are on one machine: the two
+    /// sharing a number is a clash (#93).
+    #[test]
+    fn a_number_clash_is_seen_between_an_id_row_and_a_name_row() {
+        let tool = |name: &str, n: Number| LibTool { id: name.to_lowercase(), name: name.into(), numbers: vec![n], ..LibTool::default() };
+        let by_name = tool("Old", Number { machine: "Router".into(), number: 1, ..Number::default() });
+        let by_id = tool("New", Number { machine: "router".into(), number: 1, machine_id: Some("m1".into()) });
+        let c = number_clash([&by_name, &by_id].into_iter());
+        assert!(c.is_some_and(|c| c.first == "Old" && c.second == "New"));
+        // Two machines' ids keep apart, even under one name.
+        let other = tool("Other", Number { machine: "Router".into(), number: 1, machine_id: Some("m2".into()) });
+        assert!(number_clash([&by_id, &other].into_iter()).is_none());
+    }
+
     #[test]
     fn the_starter_set_has_a_tool_of_every_kind() {
         let every = [
