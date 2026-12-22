@@ -246,6 +246,8 @@ const FILLS: &[(&str, &str)] = &[
     ("cross_hatch", "routing.2d.cross_hatch_fill"),
 ];
 const TAB_SHAPES: &[(&str, &str)] = &[("flat", "routing.2d.flat"), ("ramped", "routing.2d.ramped")];
+/// How fluting's ramps are sized, the engine's `RampBy` (#77).
+const RAMP_BY: &[(&str, &str)] = &[("length", "routing.2d.ramp_by_length"), ("percent", "routing.2d.ramp_by_percent")];
 /// Fluting's ramp ends, the engine's `FluteRamp`.
 const RAMP_ENDS: &[(&str, &str)] =
     &[("full", "routing.2d.ramp_full"), ("start", "routing.2d.ramp_start"), ("end", "routing.2d.ramp_end"), ("both", "routing.2d.ramp_both")];
@@ -466,7 +468,9 @@ const FLUTING_SECTIONS: &[Section] = &[
         row("depth", "ui.depth", Input::Length(0.0, 500.0)),
         START_DEPTH_ROW,
         row("ramp", "routing.2d.ramp", Input::Choice(RAMP_ENDS)),
-        Row { shown: Shown::WhenIsNot("ramp", "full"), ..row("ramp_length", "routing.2d.ramp_length", Input::Length(0.0, 500.0)) },
+        Row { shown: Shown::WhenIsNot("ramp", "full"), ..row("ramp_by", "routing.2d.ramp_by", Input::Choice(RAMP_BY)) },
+        Row { shown: Shown::WhenIs("ramp_by", "length"), ..row("ramp_length", "routing.2d.ramp_length", Input::Length(0.0, 500.0)) },
+        Row { shown: Shown::WhenIs("ramp_by", "percent"), ..row("ramp_pct", "routing.2d.ramp_pct", Input::Percent) },
         row("smooth", "ui.smooth", Input::Toggle),
         ORDER_ROW,
     ]),

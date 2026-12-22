@@ -1794,6 +1794,16 @@ pub enum RoutingFill {
     CrossHatch,
 }
 
+/// How a flute's ramps are sized.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingRampBy {
+    /// By the ramp's length.
+    Length,
+    /// As a percentage of each line's length.
+    Percent,
+}
+
 /// Which ends of a fluted line ramp.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -2984,6 +2994,13 @@ pub struct ToolpathFlutingParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub ramp_length: Option<f64>,
+    /// Whether each ramp is given by `ramp_length` (the default) or as `ramp_pct` of its line.
+    #[serde(default)]
+    pub ramp_by: Option<RoutingRampBy>,
+    /// Each ramp as this percentage of its line's own length, more than 0 and at most 100
+    /// (default 25), when `ramp_by` is percent.
+    #[serde(default)]
+    pub ramp_pct: Option<f64>,
     /// Smooth (eased) ramps instead of straight ones.
     #[serde(default)]
     pub smooth: Option<bool>,

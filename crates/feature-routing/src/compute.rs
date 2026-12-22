@@ -1570,6 +1570,7 @@ fn spec_flute(p: &FluteParams) -> FluteSpec {
             FluteRamp::Both => solidcore_toolpath::FluteRamp::Both,
         },
         ramp_length: p.ramp_length,
+        ramp_pct: (p.ramp_by == crate::RampBy::Percent).then_some(p.ramp_pct),
         smooth: p.smooth,
         step: p.step,
     }

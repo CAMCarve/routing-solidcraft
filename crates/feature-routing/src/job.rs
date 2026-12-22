@@ -343,7 +343,9 @@ impl Kind {
                 ("", "nose_cone", Before::Off),
                 ("", "diamond_drag", Before::Off),
             ],
-            Kind::Fluting(_) | Kind::Prism(_) | Kind::ThreadMill(_) => &[("", "order", Before::Word("as_selected"))],
+            // Ramps by their length, as they always were (#77).
+            Kind::Fluting(_) => &[("", "order", Before::Word("as_selected")), ("", "ramp_by", Before::Word("length"))],
+            Kind::Prism(_) | Kind::ThreadMill(_) => &[("", "order", Before::Word("as_selected"))],
             Kind::Roughing3d(_) => &[("", "pattern", Before::Word("offset")), ("", "raster_angle_deg", Before::Number(0.0))],
             Kind::Finishing3d(_) => &[("", "pattern", Before::Word("raster")), ("", "raster_angle_deg", Before::Number(0.0))],
             _ => &[],
@@ -357,6 +359,9 @@ impl Kind {
                 PassesBy::Last => &["pass_count", "pass_depths"],
                 PassesBy::Each => &["pass_count", "last_pass"],
             },
+            // The ramp's size not read (#77).
+            Kind::Fluting(f) if f.ramp_by == crate::RampBy::Percent => &["ramp_length"],
+            Kind::Fluting(_) => &["ramp_pct"],
             // The size the chamfer is not given by, and the face angle a V-bit sets itself (#73).
             Kind::Chamfer(c) => match (c.size_by, c.tool.kind == ToolKind::BallNose) {
                 (ChamferSize::Width, false) => &["depth", "angle_deg"],

@@ -3579,6 +3579,26 @@ fn quick_engrave_drags_a_diamond_with_the_spindle_off() {
     }
 }
 
+/// CAMCarve/routing#77: fluting's ramps as a percentage of each line: the 50 mm line ramps over
+/// 10 mm at 20%; out of range it is refused.
+#[test]
+fn fluting_ramps_by_a_percentage_of_the_line() {
+    let (mut s, _, _, line) = shapes_session();
+    let op = computed_op(
+        &mut s,
+        "routing.toolpath.fluting",
+        json!({"tool": "Ball", "sources": all_profiles(line), "depth": 3.0, "ramp": "start", "ramp_by": "percent", "ramp_pct": 20.0, "smooth": false}),
+    );
+    for p in cut_points(&op) {
+        let want = if p[0] >= 10.0 { -3.0 } else { -3.0 * p[0] / 10.0 };
+        assert!((p[2] - want).abs() < 1e-9, "{p:?}: not {want}");
+    }
+    for bad in [json!(0.0), json!(150.0), json!("half")] {
+        let p = json!({"tool": "Ball", "sources": all_profiles(line), "depth": 3.0, "ramp_by": "percent", "ramp_pct": bad});
+        assert!(s.execute("routing.toolpath.fluting", &p).is_err(), "ramp_pct {bad} refused");
+    }
+}
+
 #[test]
 fn quick_engrave_and_fluting_follow_the_lines() {
     let (mut s, _, rect, line) = shapes_session();

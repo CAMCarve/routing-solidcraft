@@ -589,6 +589,10 @@ pub struct FluteParams {
     pub ramp: FluteRamp,
     /// Length of each ramp, mm (0: half the line, a full taper).
     pub ramp_length: f64,
+    /// Whether each ramp is given by its length or as a percentage of its line's length (#77).
+    pub ramp_by: RampBy,
+    /// Each ramp as this percentage of its line's length (#77), when `ramp_by` is percent.
+    pub ramp_pct: f64,
     /// Smooth (eased) ramps instead of straight ones.
     pub smooth: bool,
     pub step: f64,
@@ -598,6 +602,17 @@ pub struct FluteParams {
     pub order: CutOrder,
 }
 
+/// How a flute's ramps are sized (#77).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RampBy {
+    /// By `ramp_length`, the same for every line.
+    #[default]
+    Length,
+    /// By `ramp_pct` of each line's own length.
+    Percent,
+}
+
 impl Default for FluteParams {
     fn default() -> Self {
         FluteParams {
@@ -605,6 +620,8 @@ impl Default for FluteParams {
             depth: 3.0,
             ramp: FluteRamp::Both,
             ramp_length: 0.0,
+            ramp_by: RampBy::Length,
+            ramp_pct: 25.0,
             smooth: true,
             step: 0.15,
             start_depth: 0.0,

@@ -36,8 +36,8 @@ use solidcraft_engine::schema::routing::{
     ComputedMove, ComputedOp, ComputedPass, PlacesResult, RoutingBoundary, RoutingCanvasId, RoutingChamferLine, RoutingChamferSize,
     RoutingCurvePoint, RoutingCutOrder, RoutingCuttingData, RoutingDepthOrder, RoutingDirection, RoutingEdgePass, RoutingFill, RoutingFinishPattern,
     RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart, RoutingLead, RoutingLineDir, RoutingOpenSide, RoutingPassOrder, RoutingPasses,
-    RoutingPlace, RoutingPocketStyle, RoutingRampStyle, RoutingRasterDir, RoutingRoughPattern, RoutingSide, RoutingSourceRef, RoutingStartAt,
-    RoutingTabShape, RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
+    RoutingPlace, RoutingPocketStyle, RoutingRampBy, RoutingRampStyle, RoutingRasterDir, RoutingRoughPattern, RoutingSide, RoutingSourceRef,
+    RoutingStartAt, RoutingTabShape, RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{
@@ -48,8 +48,8 @@ use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
     Boundary, CanvasId, ChamferLine, ChamferSize, CurvePoint, CutOrder, CuttingFit, DepthOrder, Direction, EdgePass, Fill, FinishParams,
     FinishPattern, FluteRamp, ImageRelief, InlayPart, Job, Kind, Lead, LineDir, MAX_POINTS, Op, OpenSide, PassOrder, PassesBy, PhotoParams,
-    PocketStyle, ProfileParams, RampStyle, RasterDir, ReliefSource, RoughParams, RoughPattern, Side, SourceRef, StartAt, TabShape, Tool, ToolKind,
-    ToolSnapshot, ToolpathDef, ToolpathId,
+    PocketStyle, ProfileParams, RampBy, RampStyle, RasterDir, ReliefSource, RoughParams, RoughPattern, Side, SourceRef, StartAt, TabShape, Tool,
+    ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
 };
 use solidcraft_kernel::{BoolOp, planar_regions_boolean};
 use solidcraft_sketch::profile_by_curves;
@@ -242,7 +242,7 @@ const QUICK_ENGRAVE_KEYS: &[&str] = &[
     "start_depth",
     "order",
 ];
-const FLUTING_KEYS: &[&str] = &["depth", "ramp", "ramp_length", "smooth", "step", "start_depth", "order"];
+const FLUTING_KEYS: &[&str] = &["depth", "ramp", "ramp_length", "ramp_by", "ramp_pct", "smooth", "step", "start_depth", "order"];
 const ROUGHING_3D_KEYS: &[&str] = &[
     "image",
     "allowance",
@@ -778,6 +778,12 @@ fn fluting_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
         params.ramp = flute_ramp(v);
     }
     set_num(p, "ramp_length", cmd, &mut params.ramp_length)?;
+    // A ramp as a share of its line (#77).
+    set_enum(p, "ramp_by", cmd, &mut params.ramp_by, |v: RoutingRampBy| match v {
+        RoutingRampBy::Length => RampBy::Length,
+        RoutingRampBy::Percent => RampBy::Percent,
+    })?;
+    set_num(p, "ramp_pct", cmd, &mut params.ramp_pct)?;
     set_bool(p, "smooth", cmd, &mut params.smooth)?;
     set_num(p, "step", cmd, &mut params.step)
 }

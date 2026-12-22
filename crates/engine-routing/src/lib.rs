@@ -366,7 +366,9 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params(
             "a fluting toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); sources picking lines as \
              for quick engrave (only open lines are fluted), a ball nose, V-bit or end mill; kind fields: depth? (mm > 0), ramp? \
-             (full|start|end|both), ramp_length? (mm >= 0; 0: half the line), smooth?, step? (mm >= 0.01), start_depth? (mm >= 0), order?",
+             (full|start|end|both), ramp_length? (mm >= 0; 0: half the line), ramp_by? \
+             (length|percent; default length), ramp_pct? (0 < % <= 100 of each line's length, when ramp_by is percent; default \
+             25), smooth?, step? (mm >= 0.01), start_depth? (mm >= 0), order?",
         ),
     CommandSpec::new(export::EXPORT_GCODE, "Export G-code", solidcraft_engine::checked!("routing.export_gcode", export::run_export_gcode))
         .noundo()
