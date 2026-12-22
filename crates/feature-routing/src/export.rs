@@ -209,6 +209,12 @@ pub fn export_files(
     // Laser toolpaths must stay on the material, in the design's coordinates, before any of them
     // is placed (upstream's rule and refusal).
     lasers_within(ops.iter().map(|(n, o, _)| (o, n.as_str())), job)?;
+    // The job's machine (#94): what it cannot cut is refused; what passes its declared limits is
+    // a warning, and a limit not set is never checked.
+    let machine = setup.machine_entry.as_ref();
+    if let Some(m) = machine {
+        machine_can_cut(ops.iter().map(|(n, o, _)| (o, n.as_str())), m, machine_name(setup, m))?;
+    }
     let double = job.double_sided();
     if !double && let Some((name, ..)) = ops.iter().find(|(_, _, side)| *side == Side::Two) {
         return err(format!(
@@ -222,6 +228,10 @@ pub fn export_files(
     // The laser preflight (#68) is named once in the result however many laser files are written;
     // each laser file also carries it in its own head.
     let mut laser_preflight = false;
+    if let Some(m) = machine {
+        let all: Vec<&Op> = ops.iter().map(|(_, o, _)| o).collect();
+        warnings.extend(machine_limits(&all, job, setup.machine_or_default().safe_z, m, machine_name(setup, m)));
+    }
     for &side in sides {
         let (names, mut mine): (Vec<String>, Vec<Op>) = ops.iter().filter(|(_, _, s)| *s == side).map(|(n, o, _)| (n.clone(), o.clone())).unzip();
         let mut these = check_tools(&mine);
@@ -252,14 +262,26 @@ pub fn export_files(
                 let ls = setup.laser_or_default();
                 // The file's head carries the preflight (#68); the result names it once too, so a
                 // panel or sender reading only the warnings cannot miss the machine's settings.
+                // With the machine known (#94), its declared `$30` is what the job's full power
+                // must match: a mismatch is named with both numbers and the machine.
+                let declared = machine.filter(|m| m.laser).map(|m| (machine_name(setup, m), m.laser_setup.s_max));
                 if !laser_preflight {
                     laser_preflight = true;
-                    warnings.push(format!(
-                        "the laser file assumes a GRBL-family controller in laser mode, $32=1, with $30 set to S{} - its full power; GRBL clamps S at $30, so a different $30 makes every power percent come out wrong",
-                        ls.s_max
-                    ));
+                    warnings.push(match declared {
+                        Some((name, s30)) if (s30 - ls.s_max).abs() > 1e-9 => format!(
+                            "the job's full-power S ({}) disagrees with the `$30` ({}) of machine {name}: GRBL clamps S at $30, so every power percent would come out wrong. Set the job's full power to the machine's (Machine Setup), or correct the machine's $30",
+                            ls.s_max, s30
+                        ),
+                        _ => format!(
+                            "the laser file assumes a GRBL-family controller in laser mode, $32=1, with $30 set to S{} - its full power; GRBL clamps S at $30, so a different $30 makes every power percent come out wrong",
+                            ls.s_max
+                        ),
+                    });
                 }
                 let mut laser_notes: Vec<String> = notes.to_vec();
+                if let Some((name, s30)) = declared {
+                    laser_notes.push(format!("machine: {name}, declared $30 = S{s30}"));
+                }
                 laser_notes.push(material_note(job));
                 laser_gcode(&part, &title, &ls, &laser_notes)?
             } else {
@@ -270,6 +292,88 @@ pub fn export_files(
         warnings.extend(these);
     }
     Ok((files, warnings))
+}
+
+/// The job's machine as the export names it: the name the job holds, else the machine's own.
+fn machine_name<'a>(setup: &'a Setup, m: &'a crate::Machine) -> &'a str {
+    setup.machine_name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&m.name)
+}
+
+/// Refuses a router toolpath on a machine with no spindle and a laser toolpath on one with no
+/// laser (#94), naming the toolpath and the machine.
+fn machine_can_cut<'a>(ops: impl IntoIterator<Item = (&'a Op, &'a str)>, m: &crate::Machine, name: &str) -> Result<(), RoutingError> {
+    for (o, toolpath) in ops {
+        if o.tool.is_laser() && !m.laser {
+            return err(format!(
+                "{toolpath} is a laser toolpath, but the machine {name} has no laser: pick a machine with one (Machine Setup), or leave the toolpath out of the export"
+            ));
+        }
+        if !o.tool.is_laser() && !m.spindle {
+            return err(format!(
+                "{toolpath} is a router toolpath, but the machine {name} has no spindle: pick a machine with one (Machine Setup), or leave the toolpath out of the export"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Warnings for what goes past the machine's declared limits (#94): the material or the
+/// toolpaths' reach larger than its travel, a spindle speed above its maximum, a feed above its
+/// maximum. A limit the machine does not declare is never checked; each warning names the machine.
+fn machine_limits(ops: &[&Op], job: &JobSetup, clearance: f64, m: &crate::Machine, name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+    for o in ops {
+        for p in &o.toolpath.passes {
+            for mv in &p.moves {
+                for (i, v) in [mv.to.x, mv.to.y, mv.to.z].into_iter().enumerate() {
+                    if v.is_finite() {
+                        lo[i] = lo[i].min(v);
+                        hi[i] = hi[i].max(v);
+                    }
+                }
+            }
+        }
+    }
+    let reach = |i: usize| if lo[i] <= hi[i] { hi[i] - lo[i] } else { 0.0 };
+    let deepest = ops.iter().map(|o| o.toolpath.deepest()).fold(0.0_f64, f64::max);
+    let sized = job.fit_to_part != Some(true);
+    let axes = [
+        ("X", m.travel_x, if sized { job.width } else { 0.0 }, reach(0)),
+        ("Y", m.travel_y, if sized { job.height } else { 0.0 }, reach(1)),
+        ("Z", m.travel_z, job.thickness, reach(2).max(deepest + clearance)),
+    ];
+    for (axis, travel, material, toolpaths) in axes {
+        let Some(travel) = travel.filter(|t| *t > 0.0) else { continue };
+        if material > travel + 1e-6 {
+            out.push(format!("the material is {material:.1} mm in {axis}, more than the {travel:.1} mm travel of machine {name}"));
+        } else if toolpaths > travel + 1e-6 {
+            out.push(format!("the toolpaths reach {toolpaths:.1} mm in {axis}, more than the {travel:.1} mm travel of machine {name}"));
+        }
+    }
+    let mut named: Vec<String> = Vec::new();
+    for o in ops {
+        let t = &o.tool;
+        let tool = t.name();
+        if named.contains(&tool) {
+            continue;
+        }
+        named.push(tool.clone());
+        if let Some(max) = m.max_rpm.filter(|r| *r > 0.0)
+            && !t.is_laser()
+            && t.rpm > max + 1e-6
+        {
+            out.push(format!("{tool} turns at {:.0} rpm, faster than machine {name}'s spindle goes ({max:.0} rpm)", t.rpm));
+        }
+        if let Some(max) = m.max_feed.filter(|f| *f > 0.0) {
+            let fastest = t.feed.max(t.plunge_feed);
+            if fastest > max + 1e-6 {
+                // Whole millimetres a minute: a feed converted from an inch job has a long tail.
+                out.push(format!("{tool} feeds at {fastest:.0} mm/min, faster than machine {name} moves ({max:.0} mm/min)"));
+            }
+        }
+    }
+    out
 }
 
 /// Where the material lies in the program's coordinates, for a sender to show the job on it (a
@@ -408,6 +512,82 @@ mod tests {
         let (files, warnings) = export_files(vec![("Profile 1".to_string(), router, Side::One)], &setup(), Split::Toolpath, "Job", true).unwrap();
         assert!(!warnings.iter().any(|w| w.contains("$30")), "{warnings:?}");
         assert!(!files[0].gcode.contains("PREFLIGHT"), "{}", files[0].gcode);
+    }
+
+    /// A job on a machine from the machine library (#94), as `routing.machine_setup` leaves it.
+    fn on_machine(m: crate::Machine) -> Setup {
+        Setup {
+            job: Some(JobSetup { width: 100.0, height: 50.0, thickness: 18.0, ..JobSetup::default() }),
+            machine_name: Some(m.name.clone()),
+            machine_entry: Some(m),
+            ..Setup::default()
+        }
+    }
+
+    fn laser_op() -> Op {
+        Op {
+            name: "Laser Profile 1".into(),
+            tool: Tool { kind: ToolKind::Laser, diameter: 0.2, feed: 600.0, power_pct: 80.0, ..Tool::default() },
+            toolpath: Toolpath { passes: vec![Pass { moves: vec![Move { to: Vec3::new(5.0, 5.0, 0.0), rapid: false }] }], ..Toolpath::default() },
+        }
+    }
+
+    /// CAMCarve/routing#94 (#83's acceptance): a job whose full-power S is not the machine's `$30`
+    /// is warned of with both numbers and the machine; the file's head names the machine and its
+    /// `$30`. On the same S, the warning is #68's.
+    #[test]
+    fn a_laser_job_names_the_machines_dollar_30() {
+        let laser = crate::Machine { name: "Shop laser".into(), spindle: false, laser: true, ..crate::Machine::default() };
+        let mut setup = on_machine(crate::Machine { laser_setup: LaserSetup { s_max: 1000.0, ..LaserSetup::default() }, ..laser });
+        setup.laser = Some(LaserSetup { s_max: 800.0, ..LaserSetup::default() });
+        let one = || vec![("Laser Profile 1".to_string(), laser_op(), Side::One)];
+        let (files, warnings) = export_files(one(), &setup, Split::Toolpath, "Job", true).unwrap();
+        assert!(warnings.iter().any(|w| w.contains("full-power S (800) disagrees with the `$30` (1000) of machine Shop laser")), "{warnings:?}");
+        assert!(files[0].gcode.contains("machine: Shop laser, declared $30 = S1000"), "{}", files[0].gcode);
+        setup.laser = Some(LaserSetup { s_max: 1000.0, ..LaserSetup::default() });
+        let (_, warnings) = export_files(one(), &setup, Split::Toolpath, "Job", true).unwrap();
+        assert!(warnings.iter().any(|w| w.contains("$30 set to S1000")) && !warnings.iter().any(|w| w.contains("disagrees")), "{warnings:?}");
+    }
+
+    /// CAMCarve/routing#94: each declared limit warns, never refuses; a limit not set is never
+    /// checked.
+    #[test]
+    fn the_machines_limits_warn_only_when_set() {
+        let tool = Tool { feed: 2000.0, plunge_feed: 500.0, rpm: 24000.0, ..Tool::default() };
+        let far = Op { tool, ..op_at("Wide", Vec3::new(5.0, 5.0, -1.0)) };
+        let mut far = far;
+        far.toolpath.passes[0].moves.push(Move { to: Vec3::new(95.0, 45.0, -1.0), rapid: false });
+        let one = || vec![("Wide".to_string(), far.clone(), Side::One)];
+        let router = crate::Machine { name: "Small router".into(), spindle: true, laser: false, ..crate::Machine::default() };
+        let (_, none) = export_files(one(), &on_machine(router.clone()), Split::Toolpath, "Job", true).unwrap();
+        assert!(!none.iter().any(|w| w.contains("Small router")), "no limit set, nothing checked: {none:?}");
+        let limited = crate::Machine {
+            travel_x: Some(80.0),
+            travel_y: Some(200.0),
+            travel_z: Some(100.0),
+            max_rpm: Some(18000.0),
+            max_feed: Some(1500.0),
+            ..router
+        };
+        let (_, warnings) = export_files(one(), &on_machine(limited), Split::Toolpath, "Job", true).unwrap();
+        let has = |part: &str| warnings.iter().any(|w| w.contains(part) && w.contains("Small router"));
+        assert!(has("100.0 mm in X, more than the 80.0 mm travel"), "{warnings:?}");
+        assert!(!warnings.iter().any(|w| w.contains(" in Y,") || w.contains(" in Z,")), "{warnings:?}");
+        assert!(has("24000 rpm") && has("2000 mm/min"), "{warnings:?}");
+    }
+
+    /// CAMCarve/routing#94: a router toolpath on a machine with no spindle, or a laser toolpath on
+    /// one with no laser, is refused, naming both.
+    #[test]
+    fn a_machine_refuses_what_it_cannot_cut() {
+        let laser = crate::Machine { name: "Shop laser".into(), spindle: false, laser: true, ..crate::Machine::default() };
+        let router = crate::Machine { name: "Shop router".into(), spindle: true, laser: false, ..crate::Machine::default() };
+        let cut = vec![("Profile 1".to_string(), op_at("Profile 1", Vec3::new(5.0, 5.0, -1.0)), Side::One)];
+        let why = export_files(cut, &on_machine(laser), Split::Toolpath, "Job", true).unwrap_err().0;
+        assert!(why.contains("Profile 1") && why.contains("Shop laser") && why.contains("no spindle"), "{why}");
+        let burn = vec![("Laser Profile 1".to_string(), laser_op(), Side::One)];
+        let why = export_files(burn, &on_machine(router), Split::Toolpath, "Job", true).unwrap_err().0;
+        assert!(why.contains("Laser Profile 1") && why.contains("Shop router") && why.contains("no laser"), "{why}");
     }
 
     /// A double-sided job writes side 1's files, then side 2's, each named and titled for its
