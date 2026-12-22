@@ -7,7 +7,8 @@
 //! `routing.machine.restore_starters`; one that can't be read, or that is newer than this build
 //! reads, is reported and never written over.
 //!
-//! The commands change the user's library, not the design: they keep no undo step. A machine is
+//! The commands change the user's library, and an edit's rename the names the design shows (#93):
+//! they keep no undo step. A machine is
 //! found by its id or its name in any case. Each command is also given the folder (`*_in`), so a
 //! test runs it on a temporary one.
 
@@ -283,8 +284,9 @@ pub fn edit_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
 /// Designs and tool data link to a machine by its hidden id, so a rename needs no relinking; it
 /// only refreshes the name shown, and gives the id to older rows that went by the name alone, in
 /// the design's tools and the machine's own tool library. The folder's other libraries are left
-/// alone; those still holding rows by the old name alone are named in a warning. One write to the
-/// design: one undo step.
+/// alone; those still holding rows by the old name alone are named in a warning. The command keeps
+/// no undo step (the library file can't be undone): an undo of an earlier step takes the design
+/// back whole, its machine's name and the rows with it, which still agree.
 pub fn edit_at(s: &mut Session, p: &Value, dir: &Path, tools: Option<&Path>) -> Result<Value> {
     let keys: Vec<&str> = std::iter::once("machine").chain(FIELD_KEYS.iter().copied()).collect();
     reject_unknown_fields(p, EDIT, &keys)?;
