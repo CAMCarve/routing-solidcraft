@@ -349,6 +349,8 @@ impl LibTool {
             number: self.number_on(machine),
             library_name: Some(self.name.clone()),
             material: Some(made_for),
+            machine: Some(machine.name.to_string()).filter(|n| !n.trim().is_empty()),
+            machine_id: machine.id_owned(),
             power_pct: c.power_pct,
             passes: c.passes,
             air_assist: c.air_assist,
@@ -1012,11 +1014,18 @@ fn feeds_from<'a>(tool: &mut Tool, material: &CutMaterial, machine: MachineKey<'
         };
     };
     let (c, fit) = lt.cutting_for(material, machine);
-    let (already, now) = match &fit {
+    let (same_material, now) = match &fit {
         CuttingFit::Missing => return fit,
         CuttingFit::Own => (material.is_named(&made_for), material.name()),
         CuttingFit::Like(like) => (same_name(like, &made_for), like.as_str()),
     };
+    // Fed for this machine too (#93): a tool fed for another takes this one's data. One that says
+    // no machine (an older toolpath, or a job with none) is any machine's, as before.
+    let same_machine = match (&tool.machine, &tool.machine_id) {
+        (None, None) => true,
+        (name, id) => machine.matches(id.as_deref(), name.as_deref().unwrap_or_default()),
+    };
+    let already = same_material && same_machine;
     if !already {
         tool.feed = c.feed;
         tool.plunge_feed = c.plunge_feed;
@@ -1029,6 +1038,8 @@ fn feeds_from<'a>(tool: &mut Tool, material: &CutMaterial, machine: MachineKey<'
             tool.air_assist = c.air_assist;
         }
         tool.material = Some(now.to_string());
+        tool.machine = Some(machine.name.to_string()).filter(|n| !n.trim().is_empty());
+        tool.machine_id = machine.id_owned();
     }
     fit
 }
