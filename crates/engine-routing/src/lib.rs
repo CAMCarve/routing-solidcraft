@@ -250,7 +250,10 @@ pub static COMMANDS: &[CommandSpec] = &[
         "a thread-milling toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); sources picking \
              circles as for drilling, a thread mill; kind fields: pitch? (mm > 0), length? (mm > 0), internal?, right_hand?, \
              major_diameter? (mm >= 0; 0: the circle's), thread_depth? (mm >= 0; 0: 0.6134 x pitch), radial_passes? (1..100; the \
-             turns, length over pitch, times the radial passes at most 2,000), min_diameter?/max_diameter? (mm >= 0), start_depth? (mm >= 0), order?",
+             turns, length over pitch, times the radial passes at most 2,000), min_diameter?/max_diameter? (mm >= 0), start_depth? (mm >= 0), order?, \
+             fit_allowance? (mm >= 0: the thread cut that much looser), direction? (climb|conventional; the hand is kept), \
+             tool_points? (1..100: a multi-point tool, a turn per band of its points), clear_first? (bool: a hole bored to the \
+             thread's minor diameter first; holes only, the tool needs a pass depth)",
     ),
     CommandSpec::new(toolpaths::CHAMFER, "Chamfer", solidcraft_engine::checked!("routing.toolpath.chamfer", toolpaths::run_chamfer))
         .icon("routing_chamfer")

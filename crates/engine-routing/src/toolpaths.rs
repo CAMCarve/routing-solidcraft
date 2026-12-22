@@ -207,6 +207,10 @@ const THREAD_MILL_KEYS: &[&str] = &[
     "max_diameter",
     "start_depth",
     "order",
+    "fit_allowance",
+    "direction",
+    "tool_points",
+    "clear_first",
 ];
 const CHAMFER_KEYS: &[&str] = &["width", "size_by", "depth", "overcut", "line_at", "angle_deg", "side", "direction", "step", "start_depth", "order"];
 /// The V-carve's own keys; an inlay's are these without the start depth, which is its plug's.
@@ -283,6 +287,8 @@ const PHOTO_VCARVE_KEYS: &[&str] =
 const RAY_START_MM: f64 = 1.0;
 /// The most radial passes one thread may ask for.
 const MAX_RADIAL_PASSES: u32 = 100;
+/// The most thread points a thread mill may have (solidcore's `MAX_TOOL_POINTS`, #78).
+const MAX_TOOL_POINTS: u32 = 100;
 
 pub(crate) fn run_profile(s: &mut Session, p: &Value) -> Result<Value> {
     reject_unknown_fields(p, PROFILE, PROFILE_KEYS)?;
@@ -652,7 +658,16 @@ fn thread_mill_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     set_num(p, "start_depth", cmd, &mut params.start_depth)?;
     set_enum(p, "order", cmd, &mut params.order, cut_order)?;
     set_num(p, "min_diameter", cmd, &mut params.min_diameter)?;
-    set_num(p, "max_diameter", cmd, &mut params.max_diameter)
+    set_num(p, "max_diameter", cmd, &mut params.max_diameter)?;
+    // The fit, the direction, a multi-point tool and clearing first (#78).
+    set_num(p, "fit_allowance", cmd, &mut params.fit_allowance)?;
+    if let Some(v) = opt_enum::<RoutingDirection>(p, "direction", cmd)? {
+        params.direction = direction(v);
+    }
+    if let Some(v) = opt_count(p, "tool_points", cmd, 1, MAX_TOOL_POINTS)? {
+        params.tool_points = v;
+    }
+    set_bool(p, "clear_first", cmd, &mut params.clear_first)
 }
 
 fn chamfer_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {

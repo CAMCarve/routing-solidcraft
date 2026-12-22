@@ -3452,6 +3452,43 @@ fn thread_milling_follows_the_hole_at_its_cutting_radius() {
     assert!(helix.windows(2).all(|w| w[1] >= w[0] - 1e-9) || helix.windows(2).all(|w| w[1] <= w[0] + 1e-9), "a helix runs one way in Z");
 }
 
+/// CAMCarve/routing#78: a fit allowance, conventional milling, a multi-point tool and a hole
+/// cleared first, through the command.
+#[test]
+fn thread_milling_takes_a_fit_a_direction_tool_points_and_clears_first() {
+    let (mut s, holes, _, _) = shapes_session();
+    let thread = |s: &mut Session, extra: Value| {
+        let mut p = json!({"tool": "TM", "sources": all_profiles(holes), "pitch": 1.0, "length": 4.0, "radial_passes": 1, "min_diameter": 9.0});
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let made = run(s, "routing.toolpath.thread_mill", p);
+        run(s, "routing.toolpath.paths", json!({"toolpath": made["toolpath"]["id"]}))["ops"][0].clone()
+    };
+    // 0.2 looser: the Ø4 tool's centre on radius 3.2 at full depth, not 3.
+    let (x0, x1, _, _, _, _) = extents(&thread(&mut s, json!({"fit_allowance": 0.2, "name": "Loose"})));
+    assert!((x0 - 36.8).abs() < 1e-6 && (x1 - 43.2).abs() < 1e-6, "x {x0}..{x1}");
+    // Conventional in a hole: the helix comes down instead of going up.
+    let first_and_last = |op: &Value| {
+        let pass = &op["passes"][0]["moves"];
+        let n = pass.as_array().unwrap().len();
+        (pass[3]["to"][2].as_f64().unwrap(), pass[n - 2]["to"][2].as_f64().unwrap())
+    };
+    let (a, b) = first_and_last(&thread(&mut s, json!({"name": "Climb"})));
+    assert!(b > a, "climb goes up: {a} -> {b}");
+    let (a, b) = first_and_last(&thread(&mut s, json!({"direction": "conventional", "name": "Conventional"})));
+    assert!(b < a, "conventional comes down: {a} -> {b}");
+    // Two points, 4 turns: two bands of a turn each.
+    assert_eq!(thread(&mut s, json!({"tool_points": 2, "name": "Two points"}))["passes"].as_array().unwrap().len(), 2);
+    // Cleared first: a bore before the thread.
+    assert_eq!(thread(&mut s, json!({"clear_first": true, "name": "Cleared"}))["passes"].as_array().unwrap().len(), 2);
+    for bad in
+        [json!({"fit_allowance": -0.1}), json!({"tool_points": 0}), json!({"tool_points": 101}), json!({"clear_first": true, "internal": false})]
+    {
+        let mut p = json!({"tool": "TM", "sources": all_profiles(holes), "pitch": 1.0, "length": 4.0});
+        p.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+        assert!(s.execute("routing.toolpath.thread_mill", &p).is_err(), "{bad} refused");
+    }
+}
+
 /// CAMCarve/routing#73: a chamfer sized by its depth, an overcut that takes the tip off the edge,
 /// the line at the bevel's top, and a ball nose's chamfer at a set angle, through the command.
 #[test]

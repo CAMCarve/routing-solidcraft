@@ -31,6 +31,7 @@ use cad_values::{Vec2, Vec3};
 
 use super::drill::DRILL_CLEARANCE;
 use super::offset::ToolSpec;
+use super::profile::Direction;
 use super::{Move, Pass, Toolpath};
 
 /// Helix samples per pass, the cap at which [`thread_mill`] refuses instead of coarsening:
@@ -64,7 +65,22 @@ pub struct ThreadSpec {
     pub min_diameter: f64,
     /// Only circles with a diameter in this range, mm (0: no limit).
     pub max_diameter: f64,
+    /// How much looser the thread is cut, radially, mm (CAMCarve/routing#78): a hole's thread
+    /// that much further out, a boss's that much further in. 0: the thread as drawn.
+    pub fit_allowance: f64,
+    /// Climb milling (upstream's, the default) or conventional: the helix's travel reversed, the
+    /// thread's hand kept (#78).
+    pub direction: Direction,
+    /// How many thread points the tool has, one pitch apart (#78): each band of that many pitches
+    /// is cut in one turn. 1: a single-form tool, one helix the thread's length.
+    pub tool_points: usize,
+    /// A hole's thread only: bore the hole out to the thread's minor diameter first, in helical
+    /// turns of the tool's pass depth (#78).
+    pub clear_first: bool,
 }
+
+/// The most thread points a tool may have ([`ThreadSpec::tool_points`]).
+pub const MAX_TOOL_POINTS: usize = 100;
 
 impl Default for ThreadSpec {
     fn default() -> Self {
@@ -84,6 +100,10 @@ impl Default for ThreadSpec {
             radial_passes: 2,
             min_diameter: 0.0,
             max_diameter: 0.0,
+            fit_allowance: 0.0,
+            direction: Direction::Climb,
+            tool_points: 1,
+            clear_first: false,
         }
     }
 }
@@ -113,6 +133,15 @@ pub enum ThreadError {
     /// The thread is too long for the helix's segment cap: at 72 samples per turn, past the
     /// cap the helix would be coarsened below upstream's resolution (the review's finding).
     ThreadTooLong,
+    /// The fit allowance is negative or not finite (#78).
+    AllowanceInvalid,
+    /// The tool's thread points are not 1 to [`MAX_TOOL_POINTS`] (#78).
+    ToolPointsInvalid,
+    /// Clearing first was asked of a boss's thread, which has no hole to clear (#78).
+    ClearNotInternal,
+    /// The tool is too wide to bore the hole to the thread's minor diameter, or its pass depth is
+    /// not positive and finite (#78).
+    ClearImpossible,
 }
 
 impl std::fmt::Display for ThreadError {
@@ -136,6 +165,19 @@ impl std::fmt::Display for ThreadError {
             ThreadError::ThreadDepthOrMajorDiameterNotFinite => {
                 f.write_str("thread milling: the thread depth and major diameter must be finite")
             }
+            ThreadError::AllowanceInvalid => {
+                f.write_str("thread milling: the fit allowance must be a finite number, 0 or more")
+            }
+            ThreadError::ToolPointsInvalid => write!(
+                f,
+                "thread milling: the tool's thread points must be 1 to {MAX_TOOL_POINTS}"
+            ),
+            ThreadError::ClearNotInternal => f.write_str(
+                "thread milling: only a threaded hole can be cleared first; a boss has no hole",
+            ),
+            ThreadError::ClearImpossible => f.write_str(
+                "thread milling: to clear the hole first the thread mill must be narrower than the thread's minor diameter and have a pass depth",
+            ),
             ThreadError::ThreadTooLong => f.write_str(
                 "thread milling: the thread is too long to cut at full helix resolution",
             ),
@@ -172,11 +214,24 @@ impl ThreadSpec {
         if !(self.thread_depth.is_finite() && self.major_diameter.is_finite()) {
             return Err(ThreadError::ThreadDepthOrMajorDiameterNotFinite);
         }
+        if !(self.fit_allowance >= 0.0 && self.fit_allowance.is_finite()) {
+            return Err(ThreadError::AllowanceInvalid);
+        }
+        if !(1..=MAX_TOOL_POINTS).contains(&self.tool_points) {
+            return Err(ThreadError::ToolPointsInvalid);
+        }
+        if self.clear_first && !self.internal {
+            return Err(ThreadError::ClearNotInternal);
+        }
+        if self.clear_first && !(self.tool.pass_depth > 0.0 && self.tool.pass_depth.is_finite()) {
+            return Err(ThreadError::ClearImpossible);
+        }
         Ok(())
     }
 }
 
-/// Mill a thread in every circle: one helical pass per radial pass, climbing.
+/// Mill a thread in every circle: one helical pass per radial pass, climbing (or conventional);
+/// with a multi-point tool, one turn per band of its points; a hole bored out first when asked.
 pub fn thread_mill(circles: &[(Vec2, f64)], p: &ThreadSpec) -> Result<Toolpath, ThreadError> {
     p.validate()?;
     let r_tool = p.tool.radius();
@@ -197,12 +252,58 @@ pub fn thread_mill(circles: &[(Vec2, f64)], p: &ThreadSpec) -> Result<Toolpath, 
     if picked.is_empty() {
         return Err(ThreadError::NoCircles);
     }
+    let turns = p.length / p.pitch;
+    // The review's finding: capping the segments instead of refusing would coarsen the helix
+    // below upstream's 72 samples per turn, so a thread past the cap is refused.
+    if turns * 72.0 > MAX_HELIX_SEGS as f64 {
+        return Err(ThreadError::ThreadTooLong);
+    }
+    // Rising helix turns CCW for a right-hand thread.
+    let ccw_rising = p.right_hand;
+    // Climb milling (CW spindle): internal bottom-up, external top-down; conventional the other
+    // way (#78), the hand kept, since the turning sense follows the rise.
+    let climb = p.direction == Direction::Climb;
+    let rising = p.internal == climb;
+    let dir = if ccw_rising == rising { 1.0 } else { -1.0 };
+    // Along the helix's travel: `t` mm from where it starts (the bottom rising, the top falling),
+    // the height and the angle there. One angle for every pass and band keeps them in phase.
+    let z_of = |t: f64| if rising { -p.length + t } else { -t };
+    let a_of = |t: f64| dir * std::f64::consts::TAU * t / p.pitch;
+    // The stretches of `t` each helix covers, and its segment count: a single-form tool's one
+    // helix the thread's length; a multi-point tool's one turn per band (#78), its lowest point
+    // never below the thread's length.
+    let n = p.tool_points;
+    let stretches: Vec<(f64, f64, usize)> = if n == 1 {
+        vec![(0.0, p.length, (turns * 72.0).ceil().max(8.0) as usize)]
+    } else {
+        let band = n as f64 * p.pitch;
+        let bands = (turns / n as f64).ceil().max(1.0) as usize;
+        (0..bands)
+            .map(|b| {
+                let t0 = if rising {
+                    b as f64 * band
+                } else {
+                    // Falling, the tip leads: its first turn puts the top point at the top.
+                    ((n - 1) as f64 * p.pitch + b as f64 * band)
+                        .min(p.length - p.pitch)
+                        .max(0.0)
+                };
+                (t0, t0 + p.pitch, 72)
+            })
+            .collect()
+    };
     let mut passes = Vec::new();
     for (c, r) in picked {
-        let major_r = if p.major_diameter > 0.0 {
+        let drawn_r = if p.major_diameter > 0.0 {
             p.major_diameter / 2.0
         } else {
             r
+        };
+        // The fit allowance moves the thread's full depth out of a hole, into a boss (#78).
+        let major_r = if p.internal {
+            drawn_r + p.fit_allowance
+        } else {
+            drawn_r - p.fit_allowance
         };
         // Tool-centre radius at full depth, and where the first pass starts.
         let (final_rc, first_rc) = if p.internal {
@@ -216,83 +317,67 @@ pub fn thread_mill(circles: &[(Vec2, f64)], p: &ThreadSpec) -> Result<Toolpath, 
                 thread_diameter: major_r * 2.0,
             });
         }
-        let turns = p.length / p.pitch;
-        // The review's finding: capping the segments instead of refusing would coarsen the
-        // helix below upstream's 72 samples per turn (0.031 mm of chord sag at 2 000 turns,
-        // where upstream cut at full resolution), so a thread past the cap is refused; past it
-        // the count cannot reach the cap, so no clamp is needed here.
-        if turns * 72.0 > MAX_HELIX_SEGS as f64 {
-            return Err(ThreadError::ThreadTooLong);
+        let at = |a: f64, rad: f64, z: f64| {
+            Vec3::new(c.x + rad * det::cos(a), c.y + rad * det::sin(a), z)
+        };
+        if p.clear_first {
+            passes.push(bore(c, first_rc, p)?);
         }
-        let segs = (turns * 72.0).ceil().max(8.0) as usize;
-        // Rising helix turns CCW for a right-hand thread.
-        let ccw_rising = p.right_hand;
-        // Climb milling (CW spindle): internal bottom-up, external top-down.
-        let rising = p.internal;
-        let dir = if ccw_rising == rising { 1.0 } else { -1.0 };
+        let out = major_r + r_tool + 1.0;
         for k in 1..=p.radial_passes {
             let rc = first_rc + (final_rc - first_rc) * k as f64 / p.radial_passes as f64;
-            let (z0, z1) = if rising {
-                (-p.length, 0.0)
-            } else {
-                (0.0, -p.length)
-            };
-            let at = |a: f64, rad: f64, z: f64| {
-                Vec3::new(c.x + rad * det::cos(a), c.y + rad * det::sin(a), z)
-            };
-            let mut moves = Vec::new();
-            if p.internal {
-                // Down the middle of the hole, out to the helix, round and up, back to the
-                // middle.
-                moves.push(Move {
-                    to: Vec3::new(c.x, c.y, DRILL_CLEARANCE),
-                    rapid: true,
-                });
-                moves.push(Move {
-                    to: Vec3::new(c.x, c.y, z0),
-                    rapid: false,
-                });
-                moves.push(Move {
-                    to: at(0.0, rc, z0),
-                    rapid: false,
-                });
-            } else {
-                // Down beside the boss, clear of it, then in to the helix.
-                let out = major_r + r_tool + 1.0;
-                moves.push(Move {
-                    to: at(0.0, out, DRILL_CLEARANCE),
-                    rapid: true,
-                });
-                moves.push(Move {
-                    to: at(0.0, out, z0),
-                    rapid: false,
-                });
-                moves.push(Move {
-                    to: at(0.0, rc, z0),
-                    rapid: false,
-                });
+            for &(t0, t1, segs) in &stretches {
+                let (z0, z1, a0) = (z_of(t0), z_of(t1), a_of(t0));
+                let mut moves = Vec::new();
+                if p.internal {
+                    // Down the middle of the hole, out to the helix, round, back to the middle.
+                    moves.push(Move {
+                        to: Vec3::new(c.x, c.y, DRILL_CLEARANCE),
+                        rapid: true,
+                    });
+                    moves.push(Move {
+                        to: Vec3::new(c.x, c.y, z0),
+                        rapid: false,
+                    });
+                    moves.push(Move {
+                        to: at(a0, rc, z0),
+                        rapid: false,
+                    });
+                } else {
+                    // Down beside the boss, clear of it, then in to the helix.
+                    moves.push(Move {
+                        to: at(a0, out, DRILL_CLEARANCE),
+                        rapid: true,
+                    });
+                    moves.push(Move {
+                        to: at(a0, out, z0),
+                        rapid: false,
+                    });
+                    moves.push(Move {
+                        to: at(a0, rc, z0),
+                        rapid: false,
+                    });
+                }
+                for i in 1..=segs {
+                    let t = t0 + (t1 - t0) * i as f64 / segs as f64;
+                    moves.push(Move {
+                        to: at(a_of(t), rc, z_of(t)),
+                        rapid: false,
+                    });
+                }
+                if p.internal {
+                    moves.push(Move {
+                        to: Vec3::new(c.x, c.y, z1),
+                        rapid: false,
+                    });
+                } else {
+                    moves.push(Move {
+                        to: at(a_of(t1), out, z1),
+                        rapid: false,
+                    });
+                }
+                passes.push(Pass { moves });
             }
-            for i in 1..=segs {
-                let f = i as f64 / segs as f64;
-                let a = dir * std::f64::consts::TAU * turns * f;
-                moves.push(Move {
-                    to: at(a, rc, z0 + (z1 - z0) * f),
-                    rapid: false,
-                });
-            }
-            let a_end = dir * std::f64::consts::TAU * turns;
-            if p.internal {
-                moves.push(Move {
-                    to: Vec3::new(c.x, c.y, z1),
-                    rapid: false,
-                });
-            } else {
-                moves.push(Move {
-                    to: at(a_end, major_r + r_tool + 1.0, z1),
-                    rapid: false,
-                });
-            }
-            passes.push(Pass { moves });
         }
     }
     Ok(Toolpath {
@@ -303,12 +388,69 @@ pub fn thread_mill(circles: &[(Vec2, f64)], p: &ThreadSpec) -> Result<Toolpath, 
     })
 }
 
+/// Bores a hole out to the thread's minor diameter before it is threaded (#78): the tool centre
+/// `rc` from the hole's centre `c`, down in helical turns of the tool's pass depth to the
+/// thread's length, a full circle there to flatten the bottom, then back to the middle. Climbing
+/// turns counter-clockwise inside a hole; conventional, clockwise.
+fn bore(c: Vec2, rc: f64, p: &ThreadSpec) -> Result<Pass, ThreadError> {
+    if rc <= 1e-6 || !rc.is_finite() {
+        return Err(ThreadError::ClearImpossible);
+    }
+    let turns = p.length / p.tool.pass_depth;
+    if (turns + 1.0) * 72.0 > MAX_HELIX_SEGS as f64 {
+        return Err(ThreadError::ThreadTooLong);
+    }
+    let dir = if p.direction == Direction::Climb {
+        1.0
+    } else {
+        -1.0
+    };
+    let at = |a: f64, z: f64| Vec3::new(c.x + rc * det::cos(a), c.y + rc * det::sin(a), z);
+    let mut moves = vec![
+        Move {
+            to: Vec3::new(c.x, c.y, DRILL_CLEARANCE),
+            rapid: true,
+        },
+        Move {
+            to: at(0.0, DRILL_CLEARANCE),
+            rapid: true,
+        },
+        Move {
+            to: at(0.0, 0.0),
+            rapid: false,
+        },
+    ];
+    let segs = (turns * 72.0).ceil().max(8.0) as usize;
+    for i in 1..=segs {
+        let f = i as f64 / segs as f64;
+        moves.push(Move {
+            to: at(dir * std::f64::consts::TAU * turns * f, -p.length * f),
+            rapid: false,
+        });
+    }
+    let a_end = dir * std::f64::consts::TAU * turns;
+    for i in 1..=72 {
+        moves.push(Move {
+            to: at(
+                a_end + dir * std::f64::consts::TAU * f64::from(i) / 72.0,
+                -p.length,
+            ),
+            rapid: false,
+        });
+    }
+    moves.push(Move {
+        to: Vec3::new(c.x, c.y, -p.length),
+        rapid: false,
+    });
+    Ok(Pass { moves })
+}
+
 #[cfg(test)]
 mod tests {
     use cad_geom::det;
     use cad_values::Vec2;
 
-    use super::{thread_mill, ThreadSpec};
+    use super::{thread_mill, Direction, Pass, ThreadError, ThreadSpec};
     use crate::offset::ToolSpec;
     use crate::Move;
 
@@ -575,5 +717,182 @@ mod tests {
             thread_mill(&circles, &p).unwrap_err().to_string(),
             "thread milling: the thread is too long to cut at full helix resolution"
         );
+    }
+
+    /// The helix's moves of a pass: those past the approach (three moves in) and before the exit.
+    fn helix(pass: &Pass) -> &[Move] {
+        &pass.moves[3..pass.moves.len() - 1]
+    }
+
+    /// CAMCarve/routing#78: a fit allowance moves a hole's thread out; conventional milling
+    /// reverses the helix's travel and keeps its hand; a multi-point tool cuts a turn per band of
+    /// its points, every turn in phase with the thread and none below its length; a hole is bored
+    /// to the minor diameter first when asked.
+    #[test]
+    fn allowance_direction_points_and_clearing_first() {
+        let c = Vec2::new(10.0, 10.0);
+        let hole = [(c, 5.0)];
+        let base = ThreadSpec {
+            tool: ToolSpec {
+                diameter: 4.0,
+                feed: 300.0,
+                plunge_feed: 200.0,
+                pass_depth: 2.0,
+                ..ToolSpec::default()
+            },
+            pitch: 1.0,
+            length: 8.0,
+            radial_passes: 1,
+            ..ThreadSpec::default()
+        };
+        let radius = |q: cad_values::Vec3| det::hypot(q.x - c.x, q.y - c.y);
+        // Fit allowance 0.1: the full-depth helix 0.1 further out.
+        let plain = thread_mill(&hole, &base).unwrap();
+        let loose = thread_mill(
+            &hole,
+            &ThreadSpec {
+                fit_allowance: 0.1,
+                ..base.clone()
+            },
+        )
+        .unwrap();
+        let r0 = radius(helix(&plain.passes[0])[0].to);
+        let r1 = radius(helix(&loose.passes[0])[0].to);
+        assert!(
+            (r0 - (5.0 - 2.0)).abs() < 1e-9 && (r1 - r0 - 0.1).abs() < 1e-9,
+            "{r0} {r1}"
+        );
+        // The hand: a right-hand thread rises as it turns counter-clockwise, climb or not; climb
+        // in a hole goes up, conventional down.
+        for climb in [true, false] {
+            let op = thread_mill(
+                &hole,
+                &ThreadSpec {
+                    direction: if climb {
+                        Direction::Climb
+                    } else {
+                        Direction::Conventional
+                    },
+                    ..base.clone()
+                },
+            )
+            .unwrap();
+            let h = helix(&op.passes[0]);
+            let rises = h.last().unwrap().to.z > h[0].to.z;
+            assert_eq!(rises, climb);
+            for w in h.windows(2) {
+                let (a, b) = (w[0].to, w[1].to);
+                let turn = (a.x - c.x) * (b.y - c.y) - (a.y - c.y) * (b.x - c.x);
+                assert!(
+                    turn * (b.z - a.z) > 0.0,
+                    "climb {climb}: a right-hand helix"
+                );
+            }
+        }
+        // Three points, 8 mm of 1 mm pitch: three bands, a turn each, in phase, never below -8.
+        for (internal, climb) in [(true, true), (true, false), (false, true)] {
+            let circles = if internal {
+                hole.to_vec()
+            } else {
+                vec![(c, 5.0)]
+            };
+            let p = ThreadSpec {
+                tool_points: 3,
+                internal,
+                direction: if climb {
+                    Direction::Climb
+                } else {
+                    Direction::Conventional
+                },
+                ..base.clone()
+            };
+            let op = thread_mill(&circles, &p).unwrap();
+            assert_eq!(op.passes.len(), 3, "internal {internal} climb {climb}");
+            for pass in &op.passes {
+                let h = helix(pass);
+                assert_eq!(h.len(), 72);
+                // From stepping onto the helix to its end: one pitch.
+                assert!(((pass.moves[2].to.z - h.last().unwrap().to.z).abs() - 1.0).abs() < 1e-9);
+                for m in h {
+                    assert!(m.to.z >= -8.0 - 1e-9, "never below the thread");
+                    // In phase: a right-hand thread's angle less 2π·z/pitch is the same everywhere.
+                    let a = det::atan2(m.to.y - c.y, m.to.x - c.x);
+                    let phase =
+                        (a - std::f64::consts::TAU * m.to.z).rem_euclid(std::f64::consts::TAU);
+                    let first = h[0].to;
+                    let a0 = det::atan2(first.y - c.y, first.x - c.x);
+                    let phase0 =
+                        (a0 - std::f64::consts::TAU * first.z).rem_euclid(std::f64::consts::TAU);
+                    let d = (phase - phase0).abs();
+                    assert!(d.min(std::f64::consts::TAU - d) < 1e-6, "in phase");
+                }
+            }
+            // The bands' phase agrees with the single-form tool's helix too.
+            let single = thread_mill(
+                &circles,
+                &ThreadSpec {
+                    internal,
+                    direction: if climb {
+                        Direction::Climb
+                    } else {
+                        Direction::Conventional
+                    },
+                    ..base.clone()
+                },
+            )
+            .unwrap();
+            let s0 = helix(&single.passes[0])[0].to;
+            let b0 = helix(&op.passes[0])[0].to;
+            let ph = |q: cad_values::Vec3| {
+                (det::atan2(q.y - c.y, q.x - c.x) - std::f64::consts::TAU * q.z)
+                    .rem_euclid(std::f64::consts::TAU)
+            };
+            let d = (ph(s0) - ph(b0)).abs();
+            assert!(
+                d.min(std::f64::consts::TAU - d) < 1e-6,
+                "the bands in the single helix's phase"
+            );
+        }
+        // Cleared first: a bore at the minor diameter to the thread's length, then the thread.
+        let op = thread_mill(
+            &hole,
+            &ThreadSpec {
+                clear_first: true,
+                ..base.clone()
+            },
+        )
+        .unwrap();
+        assert_eq!(op.passes.len(), 2);
+        let bore = &op.passes[0];
+        let deepest = bore.moves.iter().map(|m| m.to.z).fold(f64::MAX, f64::min);
+        assert!((deepest + 8.0).abs() < 1e-9);
+        let minor_rc = 5.0 - 0.6134 - 2.0;
+        assert!(bore.moves[3..bore.moves.len() - 1]
+            .iter()
+            .all(|m| (radius(m.to) - minor_rc).abs() < 1e-9));
+        assert_eq!(
+            thread_mill(
+                &hole,
+                &ThreadSpec {
+                    clear_first: true,
+                    internal: false,
+                    ..base.clone()
+                }
+            )
+            .err(),
+            Some(ThreadError::ClearNotInternal)
+        );
+        for bad in [
+            ThreadSpec {
+                fit_allowance: -0.1,
+                ..base.clone()
+            },
+            ThreadSpec {
+                tool_points: 0,
+                ..base.clone()
+            },
+        ] {
+            assert!(thread_mill(&hole, &bad).is_err());
+        }
     }
 }

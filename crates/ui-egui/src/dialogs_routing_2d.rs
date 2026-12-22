@@ -487,6 +487,10 @@ const THREAD_MILL_SECTIONS: &[Section] = &[
         row("major_diameter", "routing.2d.major_diameter", Input::Length(0.0, 500.0)),
         row("thread_depth", "routing.2d.thread_depth", Input::Length(0.0, 500.0)),
         row("radial_passes", "routing.2d.radial_passes", Input::Count(1, 100)),
+        row("fit_allowance", "routing.2d.fit_allowance", Input::Length(0.0, 5.0)),
+        row("direction", "ui.direction", Input::Choice(DIRECTIONS)),
+        row("tool_points", "routing.2d.tool_points", Input::Count(1, 100)),
+        Row { shown: Shown::WhenIsOn("internal"), ..row("clear_first", "routing.2d.clear_first", Input::Toggle) },
         ORDER_ROW,
     ]),
     section(

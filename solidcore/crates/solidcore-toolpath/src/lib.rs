@@ -132,7 +132,7 @@ pub use relief::{
 pub use tabs::{
     apply_ramped_tabs, apply_tabs, ring_length, tab_centres, tab_intervals, tab_slope, TabShape,
 };
-pub use thread::{thread_mill, ThreadError, ThreadSpec};
+pub use thread::{thread_mill, ThreadError, ThreadSpec, MAX_TOOL_POINTS};
 pub use toolpath::{straight_down, Move, Pass, Toolpath};
 pub use turn::TurnOver;
 pub use vcarve::{vcarve_regions, Clearing, VCarveError, VCarveResult, VCarveSpec, VCarveStats};

@@ -1,0 +1,32 @@
+{
+  "en": {
+    "routing.2d.fit_allowance": "Fit allowance",
+    "routing.2d.tool_points": "Thread points on the tool",
+    "routing.2d.clear_first": "Clear the hole first"
+  },
+  "ar": {
+    "routing.2d.fit_allowance": "سماحية التوافق",
+    "routing.2d.tool_points": "عدد أسنان اللولبة في الأداة",
+    "routing.2d.clear_first": "تفريغ الثقب أولاً"
+  },
+  "he": {
+    "routing.2d.fit_allowance": "מרווח התאמה",
+    "routing.2d.tool_points": "שיני הברגה בכלי",
+    "routing.2d.clear_first": "לפנות את החור קודם"
+  },
+  "ja": {
+    "routing.2d.fit_allowance": "はめあい公差",
+    "routing.2d.tool_points": "工具のねじ山数",
+    "routing.2d.clear_first": "先に穴を広げる"
+  },
+  "vi": {
+    "routing.2d.fit_allowance": "Dung sai lắp ghép",
+    "routing.2d.tool_points": "Số răng ren trên dao",
+    "routing.2d.clear_first": "Phay lỗ trước"
+  },
+  "zh": {
+    "routing.2d.fit_allowance": "配合余量",
+    "routing.2d.tool_points": "刀具上的螺纹齿数",
+    "routing.2d.clear_first": "先清孔"
+  }
+}

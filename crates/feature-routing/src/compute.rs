@@ -1493,6 +1493,10 @@ fn spec_thread(p: &ThreadParams) -> ThreadSpec {
         radial_passes: p.radial_passes,
         min_diameter: p.min_diameter,
         max_diameter: p.max_diameter,
+        fit_allowance: p.fit_allowance,
+        direction: direction_spec(p.direction),
+        tool_points: p.tool_points as usize,
+        clear_first: p.clear_first,
     }
 }
 

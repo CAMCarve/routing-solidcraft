@@ -2531,6 +2531,21 @@ pub struct ToolpathThreadMillParams {
     /// Radial passes to reach the full thread depth, 1 to 100.
     #[serde(default)]
     pub radial_passes: Option<u32>,
+    /// How much looser the thread is cut, radially, mm (default 0): a hole's further out, a
+    /// boss's further in.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub fit_allowance: Option<f64>,
+    /// Climb (the default) or conventional; the thread's hand is kept either way.
+    #[serde(default)]
+    pub direction: Option<RoutingDirection>,
+    /// The tool's thread points, one pitch apart, 1 to 100 (default 1): each turn cuts a band of
+    /// that many.
+    #[serde(default)]
+    pub tool_points: Option<u32>,
+    /// A hole's thread: bore the hole to the thread's minor diameter first (default false).
+    #[serde(default)]
+    pub clear_first: Option<bool>,
     /// Only circles at least this diameter, mm (0: no limit).
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]

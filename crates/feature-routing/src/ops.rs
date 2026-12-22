@@ -686,6 +686,15 @@ pub struct ThreadParams {
     pub start_depth: f64,
     /// The order the shapes are cut in.
     pub order: CutOrder,
+    /// How much looser the thread is cut, radially, mm (#78): a hole's further out, a boss's
+    /// further in.
+    pub fit_allowance: f64,
+    /// Climb (the default) or conventional; the thread's hand is kept either way (#78).
+    pub direction: Direction,
+    /// The tool's thread points, one pitch apart (#78): a turn cuts a band of that many.
+    pub tool_points: u32,
+    /// A hole's thread: bore the hole to the thread's minor diameter first (#78).
+    pub clear_first: bool,
 }
 
 impl Default for ThreadParams {
@@ -703,6 +712,10 @@ impl Default for ThreadParams {
             max_diameter: 0.0,
             start_depth: 0.0,
             order: CutOrder::AsSelected,
+            fit_allowance: 0.0,
+            direction: Direction::Climb,
+            tool_points: 1,
+            clear_first: false,
         }
     }
 }

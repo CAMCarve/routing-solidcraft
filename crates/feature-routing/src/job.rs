@@ -345,7 +345,15 @@ impl Kind {
             ],
             // Ramps by their length, as they always were (#77).
             Kind::Fluting(_) => &[("", "order", Before::Word("as_selected")), ("", "ramp_by", Before::Word("length"))],
-            Kind::Prism(_) | Kind::ThreadMill(_) => &[("", "order", Before::Word("as_selected"))],
+            Kind::Prism(_) => &[("", "order", Before::Word("as_selected"))],
+            // As threads were always milled (#78).
+            Kind::ThreadMill(_) => &[
+                ("", "order", Before::Word("as_selected")),
+                ("", "fit_allowance", Before::Number(0.0)),
+                ("", "direction", Before::Word("climb")),
+                ("", "tool_points", Before::Number(1.0)),
+                ("", "clear_first", Before::Off),
+            ],
             Kind::Roughing3d(_) => &[("", "pattern", Before::Word("offset")), ("", "raster_angle_deg", Before::Number(0.0))],
             Kind::Finishing3d(_) => &[("", "pattern", Before::Word("raster")), ("", "raster_angle_deg", Before::Number(0.0))],
             _ => &[],
