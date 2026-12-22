@@ -115,10 +115,10 @@ pub(crate) fn menu_items(app: &SolveApp, id: &str) -> Vec<crate::ui_kit::Item> {
     }
     let item = |command: &str, label: &str, icon: &'static str| Item::action(command, label, icon).with(json!({ "machine": id }));
     vec![
-        item("ui.machineEdit", &tr!("routing_machines_panel.menu_edit"), "edit"),
-        item("ui.machineCopy", &tr!("routing_machines_panel.menu_copy"), "copy"),
+        item("ui.machineEdit", tr!("routing_machines_panel.menu_edit"), "edit"),
+        item("ui.machineCopy", tr!("routing_machines_panel.menu_copy"), "copy"),
         Item::sep(),
-        item("ui.machineDelete", &tr!("routing_machines_panel.menu_delete"), "delete"),
+        item("ui.machineDelete", tr!("routing_machines_panel.menu_delete"), "delete"),
     ]
 }
 
