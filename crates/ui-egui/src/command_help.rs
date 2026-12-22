@@ -209,6 +209,7 @@ pub const DOCUMENTED: &[&str] = &[
     "routing.job_setup",
     "routing.library.list",
     "routing.list",
+    "routing.machine.list",
     "routing.machine_setup",
     "routing.material.list",
     "routing.toolpath.chamfer",

@@ -113,6 +113,7 @@ pub mod dialogs_rotate_member;
 pub mod dialogs_routing_2d;
 pub mod dialogs_routing_3d;
 pub mod dialogs_routing_export;
+pub mod dialogs_routing_machine;
 pub mod dialogs_routing_material;
 pub mod dialogs_routing_setup;
 pub mod dialogs_routing_tool;
@@ -156,6 +157,7 @@ mod finish_field;
 mod font_literals_tests;
 pub mod fonts;
 pub mod forms_prototype;
+pub mod routing_machines_panel;
 pub mod routing_material_pick;
 pub mod routing_materials_panel;
 pub mod routing_panel;
@@ -1157,6 +1159,8 @@ pub struct SolveApp {
     pub routing_materials: Vec<solidcraft_engine::feature_routing::Material>,
     /// The Materials panel, while it is open.
     pub routing_materials_panel: Option<routing_materials_panel::MaterialsPanel>,
+    /// The user's machine library as last read, and the Machines panel while it is open.
+    pub routing_machines_panel: Option<routing_machines_panel::MachinesPanel>,
     material_card_review: Option<material_card_review::ReviewWindow>,
     /// Context menus, rename box and Properties window.
     pub menu: context_menu::MenuState,
@@ -1739,6 +1743,7 @@ impl SolveApp {
             routing_tools_panel: None,
             routing_materials: Vec::new(),
             routing_materials_panel: None,
+            routing_machines_panel: None,
             material_card_review: None,
             menu: context_menu::MenuState::default(),
             gesture: mouse_gesture::State::default(),
@@ -2732,6 +2737,7 @@ impl SolveApp {
     fn command_completed_with_params(&mut self, id: &str, params: Option<&Value>, r: Result<Value, String>) -> Result<Value, String> {
         if r.is_ok() {
             routing_materials_panel::command_ran(self, id);
+            routing_machines_panel::command_ran(self, id);
         }
         if id == "material.create"
             && let Some(name) = r.as_ref().ok().and_then(|v| v.get("name")).and_then(Value::as_str)
@@ -4295,6 +4301,16 @@ impl SolveApp {
                 routing_materials_panel::set_focus_pending(self, true);
             } else {
                 routing_materials_panel::open(self);
+            }
+            return;
+        }
+        // The ribbon's Machines button: the Machines panel, which reads the machine library
+        // through `run`.
+        if id == "routing.machine.list" {
+            if routing_machines_panel::available(self) {
+                routing_machines_panel::set_focus_pending(self, true);
+            } else {
+                routing_machines_panel::open(self);
             }
             return;
         }

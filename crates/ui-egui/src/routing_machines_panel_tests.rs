@@ -1,0 +1,201 @@
+use std::sync::{Mutex, MutexGuard};
+
+use serde_json::{Value, json};
+use solidcraft_engine::schema::routing::MachineState;
+
+use crate::scenario::Harness;
+
+/// The machine library is one file per user, so the tests that change it take turns. Each makes
+/// and removes machines of its own and leaves the rest alone.
+pub(crate) static DATABASE: Mutex<()> = Mutex::new(());
+
+/// The panel open in a design with one tool; `None` where the system has no data folder.
+fn opened() -> Option<(Harness, MutexGuard<'static, ()>)> {
+    solidcraft_engine::recovery::data_dir()?;
+    let turn = DATABASE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = Harness::new();
+    h.app.session.execute("routing.job_setup", &json!({"width": 100.0, "height": 50.0, "thickness": 18.0})).unwrap();
+    h.app.session.execute("routing.tool.add", &json!({"name": "Flat", "kind": "end_mill", "diameter": 6.35})).unwrap();
+    h.app.session.execute("routing.machine.restore_starters", &json!({})).unwrap();
+    h.call("ui.resize", json!({"width": 1280, "height": 800}));
+    h.step(&json!({"start": "routing.machine.list"})).unwrap();
+    h.frames(4);
+    h.app
+        .run_panel_command(
+            "panel.resize",
+            &json!({"target": {"type": "instance", "id": "machines"}, "size": {"width": 470, "height": 560}, "thickness_only": true}),
+        )
+        .unwrap();
+    h.frames(4);
+    Some((h, turn))
+}
+
+fn listed(h: &mut Harness) -> Vec<MachineState> {
+    let reply = h.app.session.execute("routing.machine.list", &json!({})).unwrap();
+    serde_json::from_value(reply["machines"].clone()).unwrap()
+}
+
+fn add(h: &mut Harness, params: Value) -> String {
+    let name = params["name"].as_str().unwrap().to_string();
+    let _ = h.app.session.execute("routing.machine.delete", &json!({ "machine": name }));
+    h.app.run("routing.machine.add", params).unwrap()["machine"].as_str().unwrap().to_string()
+}
+
+fn pick(h: &mut Harness, item: &str, id: &str) {
+    h.call("ui.menu", json!({"x": 400.0, "y": 400.0, "target": {"type": "machine", "id": id}}));
+    h.frames(2);
+    h.call("ui.menuPick", json!({ "item": item }));
+    h.frames(2);
+}
+
+fn find(h: &mut Harness, text: &str) {
+    h.step(&json!({"click": {"handle": "routing-machines:find"}})).unwrap();
+    h.step(&json!({"key": "A", "cmd": true})).unwrap();
+    h.step(&json!({ "text": text })).unwrap();
+    h.frames(2);
+}
+
+#[test]
+fn the_panel_finds_a_machine_by_its_name_and_filters_by_spindle_and_laser() {
+    let Some((mut h, _turn)) = opened() else { return };
+    assert!(h.app.routing_machines_panel.is_some(), "ui.start of routing.machine.list opens the panel");
+    assert!(h.widget("Generic GRBL router").is_some() && h.widget("xTool D1 Pro").is_some(), "the starter machines are listed");
+    h.step(&json!({"click": {"handle": "routing-machines:filter"}})).unwrap();
+    h.frames(2);
+    h.step(&json!({"click": {"handle": "routing-machines:filter:spindle"}})).unwrap();
+    h.frames(2);
+    h.step(&json!({"click": {"handle": "routing-machines:filter"}})).unwrap();
+    h.frames(2);
+    assert!(h.widget("Generic GRBL router").is_some());
+    assert!(h.widget("xTool D1 Pro").is_none(), "the laser is filtered out");
+    h.step(&json!({"click": {"handle": "routing-machines:filter"}})).unwrap();
+    h.frames(2);
+    h.step(&json!({"click": {"handle": "routing-machines:filter:all"}})).unwrap();
+    h.frames(2);
+    h.step(&json!({"click": {"handle": "routing-machines:filter"}})).unwrap();
+    h.frames(2);
+    assert!(h.widget("xTool D1 Pro").is_some(), "All machines brings the list back");
+    find(&mut h, "d1");
+    assert!(h.widget("xTool D1 Pro").is_some());
+    assert!(h.widget("Generic GRBL router").is_none());
+}
+
+#[test]
+fn new_makes_a_machine_and_edit_changes_it() {
+    let Some((mut h, _turn)) = opened() else { return };
+    let _ = h.app.session.execute("routing.machine.delete", &json!({"machine": "Panel test plasma"}));
+    let undo = h.app.session.undo.len();
+    h.step(&json!({"widget": "New Machine"})).unwrap();
+    h.frames(2);
+    assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::RoutingMachine(_))));
+    h.step(&json!({"click": {"handle": "dialog:routing_machine:name"}})).unwrap();
+    h.step(&json!({"text": "Panel test plasma"})).unwrap();
+    h.step(&json!({"click": {"handle": "dialog:routing_machine:spindle"}})).unwrap();
+    h.step(&json!({"click": {"handle": "dialog:routing_machine:travel_x"}})).unwrap();
+    h.step(&json!({"text": "1200"})).unwrap();
+    h.frames(2);
+    h.step(&json!({"widget": "OK"})).unwrap();
+    h.settle();
+    assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+    let made = listed(&mut h).into_iter().find(|m| m.name == "Panel test plasma").expect("OK made the machine");
+    assert!(made.spindle && made.travel_x == Some(1200.0));
+    assert_eq!(h.app.session.undo.len(), undo, "the library is not the design's");
+    h.frames(2);
+    assert_eq!(h.app.routing_machines_panel.as_ref().unwrap().picked.as_deref(), Some(made.id.as_str()), "the pick follows it");
+
+    pick(&mut h, "ui.machineEdit", &made.id);
+    h.step(&json!({"click": {"handle": "dialog:routing_machine:notes"}})).unwrap();
+    h.step(&json!({"text": "Table full"})).unwrap();
+    h.frames(2);
+    h.step(&json!({"widget": "OK"})).unwrap();
+    h.settle();
+    assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+    let now = listed(&mut h).into_iter().find(|m| m.id == made.id).unwrap();
+    assert_eq!(now, MachineState { notes: "Table full".into(), ..now.clone() });
+    h.app.run("routing.machine.delete", json!({"machine": made.id})).unwrap();
+}
+
+#[test]
+fn delete_asks_first_and_names_the_tools_with_data() {
+    let Some((mut h, _turn)) = opened() else { return };
+    let id = add(&mut h, json!({"name": "Panel test plasma", "spindle": true}));
+    let flat = h.app.session.doc.routing.as_ref().unwrap().tools.tools[0].id.clone();
+    // The job picks the machine, so the tool's cutting data knows it by its name.
+    h.app.session.execute("routing.machine_setup", &json!({"machine": "Panel test plasma"})).unwrap();
+    let data = json!({"tool": flat, "feed": 900.0, "plunge_feed": 300.0, "rpm": 16000.0, "pass_depth": 1.0});
+    h.app.session.execute("routing.tool.edit", &data).unwrap();
+    h.frames(3);
+    pick(&mut h, "ui.machineDelete", &id);
+    let m = listed(&mut h).into_iter().find(|m| m.id == id).expect("the first Delete only asks");
+    let ask = super::delete_ask(&h.app, &m);
+    assert!(ask.contains("Flat") && ask.contains("Panel test plasma"), "{ask}");
+    assert_eq!(super::strip(&h.app, h.app.routing_machines_panel.as_ref().unwrap())[0].0, ask, "the panel shows it");
+    let tools = h.app.session.doc.routing.as_ref().unwrap().tools.clone();
+    pick(&mut h, "ui.machineDelete", &id);
+    assert!(listed(&mut h).iter().all(|m| m.id != id), "the second removes it");
+    assert_eq!(h.app.session.doc.routing.as_ref().unwrap().tools, tools, "the tools keep their data");
+}
+
+#[test]
+fn the_arrows_walk_the_rows_and_enter_edits() {
+    let Some((mut h, _turn)) = opened() else { return };
+    let picked = |h: &Harness| h.app.routing_machines_panel.as_ref().unwrap().picked.clone().unwrap_or_default();
+    h.step(&json!({"click": {"handle": "machine:generic-grbl-router"}})).unwrap();
+    h.frames(2);
+    assert_eq!(picked(&h), "generic-grbl-router");
+    h.step(&json!({"key": "ArrowDown"})).unwrap();
+    h.frames(2);
+    assert_eq!(picked(&h), "xtool-d1-pro", "Down moves the pick to the next row drawn");
+    h.step(&json!({"key": "Enter"})).unwrap();
+    h.frames(2);
+    assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::RoutingMachine(_))), "Enter edits it");
+}
+
+/// A machine another client adds shows in the open panel; Copy picks the copy.
+#[test]
+fn the_panel_follows_changes_made_elsewhere() {
+    let Some((mut h, _turn)) = opened() else { return };
+    let id = add(&mut h, json!({"name": "Panel test gantry", "spindle": true}));
+    h.frames(3);
+    assert!(super::holds(&h.app, &id));
+    pick(&mut h, "ui.machineCopy", &id);
+    let copy = h.app.routing_machines_panel.as_ref().unwrap().picked.clone().unwrap();
+    assert_ne!(copy, id);
+    assert_eq!(listed(&mut h).iter().find(|m| m.id == copy).unwrap().name, "Panel test gantry copy");
+    for id in [id, copy] {
+        h.app.run("routing.machine.delete", json!({"machine": id})).unwrap();
+    }
+}
+
+/// Restore Starters brings back what was deleted and says what another machine's name kept out.
+/// The machine it leaves out holds the starter's name on purpose; the test ends with both
+/// starters back in the library, as `restore_starters` left it.
+#[test]
+fn restore_starters_says_what_it_added_and_what_it_left() {
+    let Some((mut h, _turn)) = opened() else { return };
+    // A machine of the test's own under the laser's name, with an id of its own: `add` gives a new
+    // machine the name's own id — the starter's, once the starter is deleted — and the restore
+    // would take it for the starter itself, so the library is written directly. Version 1 is the
+    // machine library's; the machine's own fields default.
+    let dir = solidcraft_engine::recovery::data_dir().unwrap();
+    std::fs::write(
+        dir.join("machines.json"),
+        r#"{"version": 1, "machines": [{"id": "panel-test-laser", "name": "xTool D1 Pro", "spindle": false, "laser": true}]}"#,
+    )
+    .unwrap();
+    h.frames(2);
+    h.step(&json!({"click": {"handle": "routing-machines:restore"}})).unwrap();
+    h.frames(3);
+    let note = h.app.routing_machines_panel.as_ref().unwrap().note.clone().expect("the panel says what it did");
+    assert!(note.contains("Restored: Generic GRBL router"), "{note}");
+    assert!(note.contains("xTool D1 Pro was left out"), "{note}");
+    h.app.run("routing.machine.delete", json!({"machine": "panel-test-laser"})).unwrap();
+    h.step(&json!({"click": {"handle": "routing-machines:restore"}})).unwrap();
+    h.frames(3);
+    let note = h.app.routing_machines_panel.as_ref().unwrap().note.clone().unwrap();
+    assert!(note.starts_with("Restored: xTool D1 Pro"), "{note}");
+    let machines = listed(&mut h);
+    assert!(machines.iter().any(|m| m.id == "xtool-d1-pro"), "the laser starter is back");
+    assert!(machines.iter().any(|m| m.id == "generic-grbl-router"), "the router starter is back");
+    assert!(!machines.iter().any(|m| m.id == "panel-test-laser"), "the machine of the test is gone");
+}

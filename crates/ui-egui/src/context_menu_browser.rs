@@ -161,6 +161,11 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
                 crate::routing_materials_panel::menu_pick(app, &item.id, id);
             }
         }
+        "ui.machineEdit" | "ui.machineCopy" | "ui.machineDelete" => {
+            if let Some(id) = p.get("machine").and_then(Value::as_str) {
+                crate::routing_machines_panel::menu_pick(app, &item.id, id);
+            }
+        }
         "ui.rename" => {
             let several: Option<Vec<String>> =
                 p.get("bodies").and_then(Value::as_array).and_then(|a| a.iter().map(|b| b.as_str().map(str::to_string)).collect());
