@@ -327,8 +327,12 @@ pub fn edit_at(s: &mut Session, p: &Value, dir: &Path, tools: Option<&Path>) -> 
 /// something changes.
 fn rename_in_design(s: &mut Session, id: &str, old: &str, new: &str) {
     let Some(routing) = s.doc.routing.as_ref() else { return };
-    let job_on_it =
-        routing.setup.machine_entry.as_ref().is_some_and(|m| m.id == id) || routing.setup.machine_name.as_deref().is_some_and(|n| folded_eq(n, old));
+    // By the design's copy's id when it has one: a copy of another machine of the same name (from
+    // another computer) is not this one. A job with no copy goes by the name.
+    let job_on_it = match routing.setup.machine_entry.as_ref() {
+        Some(m) => m.id == id,
+        None => routing.setup.machine_name.as_deref().is_some_and(|n| folded_eq(n, old)),
+    };
     let tools_on_it = routing.tools.tools.iter().any(|t| t.clone().rename_machine(id, old, new));
     if !job_on_it && !tools_on_it {
         return;
