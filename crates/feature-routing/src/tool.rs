@@ -79,6 +79,10 @@ pub struct Tool {
     /// The tool library entry it came from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub library_name: Option<String>,
+    /// The design tool's hidden id (#97): what the toolpath follows the tool by, so a renamed tool
+    /// keeps its toolpaths. `None` (older toolpaths): found by `library_name`, else its number.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_id: Option<String>,
     /// The material whose cutting data its feeds and speed are, when it came from the Tool
     /// Database: a G-code export for another material takes that material's instead.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -130,6 +134,7 @@ impl Default for Tool {
             tip_radius: 0.0,
             number: None,
             library_name: None,
+            tool_id: None,
             material: None,
             material_id: None,
             machine: None,
