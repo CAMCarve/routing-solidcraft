@@ -1834,6 +1834,26 @@ fn update_keeps_a_units_override_on_a_machine_that_pins_none() {
     assert_eq!(r["machine_link"]["changed"], false);
 }
 
+/// #91's window test, found by the series' build: the machine edited on a setting the job
+/// overrides. `update` keeps the override and takes the rest, and the machine no longer reads as
+/// changed: the design's copy is the machine as it is now.
+#[test]
+fn update_clears_changed_when_the_machine_edits_an_overridden_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    setup_in(&mut s, json!({"safe_z": 11.0}), dir.path());
+    let mut live = solidcraft_feature_routing::starter_machines();
+    let router = live.machines.iter_mut().find(|m| m.id == "generic-grbl-router").unwrap();
+    router.safe_z = 6.5;
+    router.home_z = 33.0;
+    std::fs::write(dir.path().join("machines.json"), live.to_text()).unwrap();
+    let r = setup_in(&mut s, json!({"update": true}), dir.path());
+    assert_eq!((&r["machine"]["home_z"], &r["machine"]["safe_z"]), (&json!(33.0), &json!(11.0)), "the edit taken, the override kept");
+    assert_eq!(r["machine_link"]["overrides"], json!(["safe_z"]));
+    assert_eq!(r["machine_link"]["changed"], false);
+}
+
 #[test]
 fn a_machine_that_pins_units_keeps_them_whatever_the_job_says() {
     let dir = tempfile::tempdir().unwrap();
