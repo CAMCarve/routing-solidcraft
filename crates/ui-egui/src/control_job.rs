@@ -197,6 +197,10 @@ const READ_ON_A_COPY: &[&str] = &[
     "inspect.sweep_clearance",
     // Every face against every other, on each body.
     "inspect.machinability",
+    // A Routing toolpath's moves computed from its sources, up to 250,000 (its own refusal):
+    // it reads the session and nothing else, and a result it keeps for the next call is only a
+    // cache, which a copy's call does without (CAMCarve/routing#85).
+    "routing.toolpath.paths",
     // The collisions of a motion study: the study plays on a copy, and the check of a slow pair
     // took the window thread minutes, so the window stopped answering and the app was closed
     // as not responding (#15333).

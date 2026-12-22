@@ -103,6 +103,7 @@ const ON_THE_WINDOW: &[(&str, &str)] = &[
     ("route.list", "lists records"),
     ("routing.library.list", "lists the tool libraries"),
     ("routing.list", "lists the job's toolpaths, tools and setup, and whether each toolpath is up to date"),
+    ("routing.toolpath.places", "places on the given curves, 2,000 at most (MAX_POINTS), no toolpath computed"),
     ("routing.machine.list", "lists the machine library"),
     ("routing.material.list", "lists the material library"),
     ("settings.profile.list", "lists the settings profiles"),
@@ -140,8 +141,16 @@ fn read_on_a_copy(session: &solidcraft_engine::Session, id: &str) -> bool {
 #[test]
 fn every_reading_runs_on_a_copy_or_says_why_it_stays_on_the_window() {
     let session = solidcraft_engine_app::session();
-    let mut readings: Vec<&str> =
-        solidcraft_engine_app::command_specs().iter().map(|c| c.id).filter(|id| solidcraft_engine::control_pending::command_reads_only(id)).collect();
+    // The readings by their ids, and Routing's by their specs' read-only marker as well: their ids
+    // match none of the id rules (`routing.toolpath.paths` went unseen, CAMCarve/routing#85), and
+    // the rules are upstream's to change.
+    let mut readings: Vec<&str> = solidcraft_engine_app::command_specs()
+        .iter()
+        .filter(|c| {
+            solidcraft_engine::control_pending::command_reads_only(c.id) || (c.id.starts_with("routing.") && c.effect == craft_plugin::Effect::Read)
+        })
+        .map(|c| c.id)
+        .collect();
     readings.sort_unstable();
     readings.dedup();
     assert!(readings.len() > 100, "the registry's readings: {readings:?}");
@@ -163,6 +172,15 @@ fn every_reading_runs_on_a_copy_or_says_why_it_stays_on_the_window() {
     ids.dedup();
     assert_eq!(ids.len(), listed, "a command listed twice in ON_THE_WINDOW");
     assert!(ON_THE_WINDOW.iter().all(|(_, why)| !why.trim().is_empty()), "each reading kept on the window says why");
+}
+
+/// CAMCarve/routing#85: an agent's `routing.toolpath.paths`, which computes a toolpath's moves, is
+/// read on a copy, off the window thread.
+#[test]
+fn routing_toolpath_paths_is_read_on_a_copy() {
+    let session = solidcraft_engine_app::session();
+    let (req, _reply) = ControlRequest::new("engine.execute", json!({"command": "routing.toolpath.paths", "params": {"toolpath": 1}}));
+    assert!(copy_read_for(&session, &req).is_some());
 }
 
 /// A reply without its times (`ms`, `*_ms`), which differ from one run to the next.
