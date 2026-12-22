@@ -184,10 +184,14 @@ fn cutting_entry<'a>(t: &'a mut LibTool, pair: &JobPair, given: &[(&str, bool)],
     } else if pair.cut.is_unnamed() {
         t.cutting.iter().position(on)
     } else {
-        // In the lookup's own order of names, so the entry written is the one the toolpaths read.
-        pair.cut.names().find_map(|n| {
-            let named = CutMaterial::named(n);
-            t.cutting.iter().position(|c| named.is_named(&c.material) && on(c))
+        // By the material's id, then in the lookup's own order of names, so the entry written is
+        // the one the toolpaths read (#96).
+        let by_id = pair.cut.id().and_then(|id| t.cutting.iter().position(|c| c.material_id.as_deref() == Some(id) && on(c)));
+        by_id.or_else(|| {
+            pair.cut.names().find_map(|n| {
+                let named = CutMaterial::named(n);
+                t.cutting.iter().position(|c| pair.cut.owns(c) && named.is_named(&c.material) && on(c))
+            })
         })
     };
     let at = match at {
@@ -200,11 +204,20 @@ fn cutting_entry<'a>(t: &'a mut LibTool, pair: &JobPair, given: &[(&str, bool)],
             if fit == CuttingFit::Missing && !lacking.is_empty() {
                 return Err(bad(cmd, format!("{} has no cutting data for {material} yet: give `{}` too", t.name, lacking.join("`, `"))));
             }
-            t.cutting.push(Cutting { material, machine, machine_id: pair.machine_id.clone(), ..from });
+            let material_id = pair.cut.id().map(str::to_string);
+            t.cutting.push(Cutting { material, material_id, machine, machine_id: pair.machine_id.clone(), ..from });
             t.cutting.len() - 1
         }
     };
-    t.cutting.get_mut(at).ok_or_else(|| EngineError::Internal(cmd.to_string(), "the cutting entry just made is missing".into()))
+    let row = t.cutting.get_mut(at).ok_or_else(|| EngineError::Internal(cmd.to_string(), "the cutting entry just made is missing".into()))?;
+    // A row that went by names alone gains the ids it was found for, on this write (#93, #96).
+    if pair.material.is_some() && row.material_id.is_none() {
+        row.material_id = pair.cut.id().map(str::to_string);
+    }
+    if pair.machine.is_some() && row.machine_id.is_none() {
+        row.machine_id = pair.machine_id.clone();
+    }
+    Ok(row)
 }
 
 /// Write the fields the call gives into `t`. Every value is range-checked first; the checks that

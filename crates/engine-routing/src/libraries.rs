@@ -309,6 +309,18 @@ pub(crate) fn rename_machine(dir: &Path, own: Option<&str>, id: &str, old: &str,
     Ok(others)
 }
 
+/// The names of the folder's tool libraries with cutting data that goes by one of `names` alone
+/// (#96), for a material edit to warn of; none is changed.
+pub(crate) fn names_material_in(dir: &Path, names: &[String], cmd: &str) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for name in names_in(dir, cmd)? {
+        if read_named(dir, &name, cmd).ok().flatten().is_some_and(|lib| lib.names_material(names)) {
+            out.push(name);
+        }
+    }
+    Ok(out)
+}
+
 fn design_library(s: &Session) -> Option<String> {
     s.doc.routing.as_ref().and_then(|r| r.setup.library.clone())
 }

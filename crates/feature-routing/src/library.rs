@@ -52,7 +52,13 @@ pub const VERSION: u32 = 1;
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Cutting {
+    /// The material's name: a label for people and for Carvepath and tooldb, which read it.
     pub material: String,
+    /// The material's hidden id in the material database (#96): when the row and the job's
+    /// material both have one, the row is that material's whatever either is named; a row without
+    /// one (older files) goes by the name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub material_id: Option<String>,
     /// The machine's name: a label for people and for Carvepath and tooldb, which read it.
     pub machine: String,
     /// The machine's hidden id (#93): when the row and the job both have one, the row is that
@@ -89,6 +95,7 @@ impl Default for Cutting {
     fn default() -> Self {
         Cutting {
             material: String::new(),
+            material_id: None,
             machine: String::new(),
             machine_id: None,
             pass_depth: 1.5,
@@ -195,20 +202,55 @@ fn same_name(a: &str, b: &str) -> bool {
 pub struct CutMaterial {
     names: Vec<String>,
     like: Vec<String>,
+    /// The material database's id for it, when the job's material is one of its entries (#96).
+    id: Option<String>,
+    /// The id of the material it cuts like, when known.
+    like_id: Option<String>,
+}
+
+/// Whether a row with the material id `row` may be the material with the id `key`: both known
+/// and the same, or either unknown, so the names decide (#96).
+fn ids_allow(key: Option<&str>, row: Option<&str>) -> bool {
+    match (key.filter(|k| !k.is_empty()), row.filter(|r| !r.is_empty())) {
+        (Some(a), Some(b)) => a == b,
+        _ => true,
+    }
+}
+
+/// Whether both ids are known and the same.
+fn ids_match(key: Option<&str>, row: Option<&str>) -> bool {
+    matches!((key.filter(|k| !k.is_empty()), row.filter(|r| !r.is_empty())), (Some(a), Some(b)) if a == b)
 }
 
 impl CutMaterial {
     /// A material known only by its name; an empty one is a job that names none.
     pub fn named(name: &str) -> Self {
         let name = name.trim();
-        CutMaterial { names: if name.is_empty() { Vec::new() } else { vec![name.to_string()] }, like: Vec::new() }
+        CutMaterial { names: if name.is_empty() { Vec::new() } else { vec![name.to_string()] }, like: Vec::new(), id: None, like_id: None }
     }
     /// The database's material `m`, which the job calls `name`.
     pub fn of(name: &str, m: &crate::JobMaterial) -> Self {
         let all = |m: &crate::Material| std::iter::once(m.name.clone()).chain(m.other_names.iter().cloned()).collect::<Vec<_>>();
         let mut names = CutMaterial::named(name).names;
         names.extend(all(&m.material));
-        CutMaterial { names, like: m.cuts_like.as_ref().map(all).unwrap_or_default() }
+        CutMaterial {
+            names,
+            like: m.cuts_like.as_ref().map(all).unwrap_or_default(),
+            id: Some(m.material.id.clone()).filter(|i| !i.is_empty()),
+            like_id: m.cuts_like.as_ref().map(|l| l.id.clone()).filter(|i| !i.is_empty()),
+        }
+    }
+    /// The material database's id for it, when known (#96).
+    pub fn id(&self) -> Option<&str> {
+        self.id.as_deref()
+    }
+    /// Whether the cutting row `c` is this material's own: by id when both have one, else by any
+    /// of its names (#96).
+    pub fn owns(&self, c: &Cutting) -> bool {
+        if ids_match(self.id(), c.material_id.as_deref()) {
+            return true;
+        }
+        ids_allow(self.id(), c.material_id.as_deref()) && self.is_named(&c.material)
     }
     /// The name the job gives it; empty when it names none.
     pub fn name(&self) -> &str {
@@ -275,6 +317,27 @@ impl LibTool {
         moved
     }
 
+    /// The tool's cutting rows for the material `id` — by id, or, where a row has none, by one of
+    /// `names` — given the id and labelled `label` (#96): a material renamed in the database keeps
+    /// its data. Whether any changed.
+    pub fn link_material(&mut self, id: &str, names: &[String], label: &str) -> bool {
+        let mut changed = false;
+        for c in &mut self.cutting {
+            let ours = c.material_id.as_deref() == Some(id) || (c.material_id.is_none() && names.iter().any(|n| same_name(n, &c.material)));
+            if ours && (c.material_id.as_deref() != Some(id) || c.material != label) {
+                c.material_id = Some(id.to_string());
+                c.material = label.to_string();
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Whether the tool has cutting data that goes by one of `names` alone (no material id).
+    pub fn names_material(&self, names: &[String]) -> bool {
+        self.cutting.iter().any(|c| c.material_id.is_none() && names.iter().any(|n| same_name(n, &c.material)))
+    }
+
     /// Whether the tool has cutting data or a tool number that goes by the machine name `name`
     /// alone (no machine id), in any case: rows a rename of that machine would cut off.
     pub fn names_machine(&self, name: &str) -> bool {
@@ -305,13 +368,27 @@ impl LibTool {
         if material.is_unnamed() {
             return (pick(&|c| c.material.trim().is_empty()).unwrap_or_else(first), CuttingFit::Own);
         }
+        // By the material's id first, then by its names in their order (a row of another material
+        // that shares a name is not this one's, #96); then the same for the one it cuts like.
+        let (id, like_id) = (material.id.as_deref(), material.like_id.as_deref());
+        if id.is_some()
+            && let Some(c) = pick(&|c| ids_match(id, c.material_id.as_deref()))
+        {
+            return (c, CuttingFit::Own);
+        }
         for name in &material.names {
-            if let Some(c) = pick(&|c| same_name(&c.material, name)) {
+            if let Some(c) = pick(&|c| ids_allow(id, c.material_id.as_deref()) && same_name(&c.material, name)) {
                 return (c, CuttingFit::Own);
             }
         }
+        if like_id.is_some()
+            && let Some(c) = pick(&|c| ids_match(like_id, c.material_id.as_deref()))
+        {
+            let like = c.material.clone();
+            return (c, CuttingFit::Like(like));
+        }
         for name in &material.like {
-            if let Some(c) = pick(&|c| same_name(&c.material, name)) {
+            if let Some(c) = pick(&|c| ids_allow(like_id, c.material_id.as_deref()) && same_name(&c.material, name)) {
                 let like = c.material.clone();
                 return (c, CuttingFit::Like(like));
             }
@@ -349,6 +426,7 @@ impl LibTool {
             number: self.number_on(machine),
             library_name: Some(self.name.clone()),
             material: Some(made_for),
+            material_id: if fit == CuttingFit::Own { material.id().map(str::to_string) } else { c.material_id.clone() },
             machine: Some(machine.name.to_string()).filter(|n| !n.trim().is_empty()),
             machine_id: machine.id_owned(),
             power_pct: c.power_pct,
@@ -409,6 +487,11 @@ impl Library {
             moved = true;
         }
         moved
+    }
+
+    /// Whether any tool has cutting data that goes by one of `names` alone (no material id).
+    pub fn names_material(&self, names: &[String]) -> bool {
+        self.tools().any(|(_, t)| t.names_material(names))
     }
 
     /// Whether any tool has data or a number that goes by the machine name `name` alone.
@@ -1009,10 +1092,19 @@ fn feeds_from<'a>(tool: &mut Tool, material: &CutMaterial, machine: MachineKey<'
         };
     };
     let (c, fit) = lt.cutting_for(material, machine);
-    let (same_material, now) = match &fit {
+    // The tool's feeds are already for the material when it was fed for that id, or, without
+    // ids, for that name (#96).
+    let made_id = tool.material_id.as_deref();
+    let (same_material, now, now_id) = match &fit {
         CuttingFit::Missing => return fit,
-        CuttingFit::Own => (material.is_named(&made_for), material.name()),
-        CuttingFit::Like(like) => (same_name(like, &made_for), like.as_str()),
+        CuttingFit::Own => {
+            (ids_match(material.id(), made_id) || (ids_allow(material.id(), made_id) && material.is_named(&made_for)), material.name(), material.id())
+        }
+        CuttingFit::Like(like) => (
+            ids_match(c.material_id.as_deref(), made_id) || (ids_allow(c.material_id.as_deref(), made_id) && same_name(like, &made_for)),
+            like.as_str(),
+            c.material_id.as_deref(),
+        ),
     };
     // Fed for this machine too (#93): a tool fed for another takes this one's data. One that says
     // no machine (an older toolpath, or a job with none) is any machine's, as before.
@@ -1033,6 +1125,7 @@ fn feeds_from<'a>(tool: &mut Tool, material: &CutMaterial, machine: MachineKey<'
             tool.air_assist = c.air_assist;
         }
         tool.material = Some(now.to_string());
+        tool.material_id = now_id.map(str::to_string);
         tool.machine = Some(machine.name.to_string()).filter(|n| !n.trim().is_empty());
         tool.machine_id = machine.id_owned();
     }

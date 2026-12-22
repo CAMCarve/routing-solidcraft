@@ -1277,6 +1277,10 @@ pub struct MaterialResult {
     pub unlinked: Vec<String>,
     /// The database's materials after the call.
     pub materials: Vec<MaterialState>,
+    /// What the call could not do for you: tool libraries left holding data under a name the
+    /// material no longer goes by, named (#96). Empty for most calls.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// A starter material not restored, as another material has one of its names.
