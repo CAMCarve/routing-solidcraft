@@ -84,7 +84,7 @@ pub(crate) fn open(app: &mut SolveApp, machine: Option<&MachineState>, libraries
     {
         libraries.push(library.clone());
     }
-    let fields = machine.map_or_else(|| default_fields(), |m| fields_of(m, &libraries));
+    let fields = machine.map_or_else(default_fields, |m| fields_of(m, &libraries));
     let form = MachineForm { id: machine.map(|m| m.id.clone()), opened: fields.clone(), fields, libraries };
     app.dialog = Some(crate::dialogs::Dialog::new(Kind::RoutingMachine(form), Vec::new()));
 }
@@ -393,10 +393,14 @@ mod tests {
         form.fields.library = 0;
         assert_eq!(form.params(), Ok(json!({"machine": "test-router", "library": ""})));
         assert_eq!(edited(|f| f.library = 0), Ok(json!({"machine": "test-router"})));
-        // A refused parse keeps the form open with its reason: the message id here, the window's
-        // catalog fills the entry into the text (the engine tests read no catalog).
-        assert_eq!(edited(|f| f.travel_x = "far".into()).unwrap_err(), "routing_machine.bad_length");
-        assert_eq!(edited(|f| f.max_rpm = "fast".into()).unwrap_err(), "routing_machine.bad_number");
+        // A refused parse keeps the form open with its reason. Whether the catalog is loaded
+        // depends on which tests ran first in the process: the reason is then the text, with the
+        // entry in it, else the message id.
+        let refused = |e: &str, id: &str, entry: &str| e == id || e.contains(entry);
+        let err = edited(|f| f.travel_x = "far".into()).unwrap_err();
+        assert!(refused(&err, "routing_machine.bad_length", "far"), "{err}");
+        let err = edited(|f| f.max_rpm = "fast".into()).unwrap_err();
+        assert!(refused(&err, "routing_machine.bad_number", "fast"), "{err}");
     }
 
     #[test]
