@@ -29,6 +29,7 @@ mod image;
 mod job;
 mod laser;
 mod library;
+mod machine;
 mod material;
 pub mod ops;
 pub mod paths;
@@ -46,6 +47,9 @@ pub use laser::{LaserParams, LaserSetup, PassOrder, laser_tool};
 pub use library::{
     CutMaterial, Cutting, CuttingFit, FILE_NAME, Geometry, Group, LibTool, Library, Number, NumberClash, ToolSnapshot, VERSION, check_tool,
     feeds_for_job, job_context, number_clash, starter,
+};
+pub use machine::{
+    MACHINES_FILE, MACHINES_VERSION, MAX_MACHINES, Machine, Machines, starter_machines,
 };
 pub use material::{
     JobMaterial, LaserUse, MATERIALS_FILE, MATERIALS_VERSION, MAX_MATERIALS, Material, MaterialCategory, Materials, MaterialsMerged,

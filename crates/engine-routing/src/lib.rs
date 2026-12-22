@@ -18,6 +18,7 @@
 mod export;
 mod import;
 pub mod libraries;
+pub mod machines;
 mod manage;
 pub mod materials;
 mod regenerate;
@@ -36,15 +37,16 @@ use solidcraft_engine::cmd::CommandSpec;
 use solidcraft_engine::params::{bad, bool_, num, str_};
 use solidcraft_engine::schema::routing::{
     ImportCarvepathParams, ImportCarvepathResult, JobSetupParams, JobSetupResult, JobSetupState, LibraryImportParams, LibraryListParams,
-    LibraryListed, LibraryNewParams, LibraryOpenParams, LibraryOpened, LibrarySaveParams, LibrarySaved, ListParams, ListResult, MachineSetupParams,
-    MachineSetupResult, MachineSetupState, MaterialAddParams, MaterialCopyParams, MaterialDeleteParams, MaterialEditParams, MaterialImportParams,
-    MaterialListParams, MaterialListed, MaterialResult, MaterialsImported, MaterialsRestored, RoutingDatum, RoutingDialect, RoutingFlip,
-    RoutingGcodeUnits, RoutingJobType, RoutingJobUnits, RoutingLaserSetupParams, RoutingLaserSetupState, RoutingModelPosition, RoutingResolution,
-    RoutingSpindleStart, RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams,
-    ToolEditParams, ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams,
-    ToolpathInlayParams, ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams,
-    ToolpathPrismParams, ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathThreadMillParams,
-    ToolpathVcarveParams,
+    LibraryListed, LibraryNewParams, LibraryOpenParams, LibraryOpened, LibrarySaveParams, LibrarySaved, ListParams, ListResult, MachineAddParams,
+    MachineCopyParams, MachineDeleteParams, MachineEditParams, MachineListParams, MachineListed, MachineResult, MachineSetupParams,
+    MachineSetupResult, MachineSetupState, MachinesRestored, MaterialAddParams, MaterialCopyParams, MaterialDeleteParams,
+    MaterialEditParams, MaterialImportParams, MaterialListParams, MaterialListed, MaterialResult, MaterialsImported, MaterialsRestored,
+    RoutingDatum, RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingJobType, RoutingJobUnits, RoutingLaserSetupParams,
+    RoutingLaserSetupState, RoutingModelPosition, RoutingResolution, RoutingSpindleStart, RoutingToolChange, RoutingToolKind,
+    RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams, ToolResult, ToolpathChamferParams,
+    ToolpathDrillParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams, ToolpathLaserProfileParams,
+    ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams, ToolpathPrismParams, ToolpathProfileParams,
+    ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathThreadMillParams, ToolpathVcarveParams,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
 use solidcraft_engine::{EngineError, Result, Session};
@@ -76,6 +78,11 @@ const MATERIAL_EDIT_CONTRACT: TypedContract<MaterialEditParams> = TypedContract:
 const MATERIAL_COPY_CONTRACT: TypedContract<MaterialCopyParams> = TypedContract::new();
 const MATERIAL_IMPORT_CONTRACT: TypedContract<MaterialImportParams> = TypedContract::new();
 const MATERIAL_DELETE_CONTRACT: TypedContract<MaterialDeleteParams> = TypedContract::new();
+const MACHINE_LIST_CONTRACT: TypedContract<MachineListParams> = TypedContract::new();
+const MACHINE_ADD_CONTRACT: TypedContract<MachineAddParams> = TypedContract::new();
+const MACHINE_EDIT_CONTRACT: TypedContract<MachineEditParams> = TypedContract::new();
+const MACHINE_COPY_CONTRACT: TypedContract<MachineCopyParams> = TypedContract::new();
+const MACHINE_DELETE_CONTRACT: TypedContract<MachineDeleteParams> = TypedContract::new();
 const IMPORT_CARVEPATH_CONTRACT: TypedContract<ImportCarvepathParams> = TypedContract::new();
 const TOOLPATH_PROFILE_CONTRACT: TypedContract<ToolpathProfileParams> = TypedContract::new();
 const TOOLPATH_LASER_PROFILE_CONTRACT: TypedContract<ToolpathLaserProfileParams> = TypedContract::new();
@@ -551,6 +558,42 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&MATERIAL_LIST_CONTRACT)
         .output(output_schema_for::<MaterialsRestored>)
         .params("no parameters -> added, skipped: [{name, held_by}] (another material has one of its names), materials; adds the starter materials the database lacks and changes none it has")
+        .noundo(),
+    CommandSpec::new(machines::LIST, "Machines", solidcraft_engine::checked!("routing.machine.list", machines::run_list))
+        .icon("routing_machine_list")
+        .contract(&MACHINE_LIST_CONTRACT)
+        .output(output_schema_for::<MachineListed>)
+        .params("no parameters -> file, machines: [{id, name, notes, spindle, laser, dialect, units, tool_change, spindle_start, spindle_delay_s, safe_z, plunge_gap, home_x, home_y, home_z, return_home, laser_setup: {s_max, dynamic_power, enable_steppers, air_assist_codes, return_home}, travel_x, travel_y, travel_z, max_rpm, max_feed, library}], design_machine, starter_error (why the file could not be made, or null); the first call makes the user's machine library with the starter machines in it")
+        .read_only(),
+    CommandSpec::new(machines::ADD, "New Machine", solidcraft_engine::checked!("routing.machine.add", machines::run_add))
+        .icon("routing_machine_add")
+        .contract(&MACHINE_ADD_CONTRACT)
+        .output(output_schema_for::<MachineResult>)
+        .params("name (no other machine's), notes?, spindle? (bool: it has a router's spindle), laser? (bool: it has a laser — a machine has one, the other or both), dialect? (grbl|mach|masso|linux_cnc|marlin), units? (mm|inch), tool_change? (pause|m6), spindle_start? (pause|wait|none), spindle_delay_s? (0..600), safe_z? (the clearance Z1, mm > 0), plunge_gap? (the plunge Z2, mm >= 0, not above Z1), home_x?, home_y?, home_z? (mm > 0), return_home?, laser_setup? (the laser's settings: s_max 1..100000, dynamic_power, enable_steppers, air_assist_codes, return_home; null: the defaults), travel_x?, travel_y?, travel_z? (mm > 0), max_rpm?, max_feed? (above 0), library? (a tool library's file name, which several machines may share; empty clears) -> machine (its id), machines; adds it to the user's machine library, not the design")
+        .noundo(),
+    CommandSpec::new(machines::EDIT, "Edit Machine", solidcraft_engine::checked!("routing.machine.edit", machines::run_edit))
+        .icon("routing_machine_edit")
+        .contract(&MACHINE_EDIT_CONTRACT)
+        .output(output_schema_for::<MachineResult>)
+        .params("machine (id or name, any case) and the fields to write, as routing.machine.add takes them; the rest stay -> machine (its id), machines; a design keeps the settings it picked until its job picks the machine again")
+        .noundo(),
+    CommandSpec::new(machines::COPY, "Copy Machine", solidcraft_engine::checked!("routing.machine.copy", machines::run_copy))
+        .icon("routing_machine_copy")
+        .contract(&MACHINE_COPY_CONTRACT)
+        .output(output_schema_for::<MachineResult>)
+        .params("machine (id or name, any case), name? (default: the machine's name and \"copy\") -> machine (the copy's id), machines; the copy keeps the tool library it points at")
+        .noundo(),
+    CommandSpec::new(machines::DELETE, "Delete Machine", solidcraft_engine::checked!("routing.machine.delete", machines::run_delete))
+        .icon("routing_machine_delete")
+        .contract(&MACHINE_DELETE_CONTRACT)
+        .output(output_schema_for::<MachineResult>)
+        .params("machine (id or name, any case) -> machine: null, machines; designs keep the settings they picked")
+        .noundo(),
+    CommandSpec::new(machines::RESTORE, "Restore Starter Machines", solidcraft_engine::checked!("routing.machine.restore_starters", machines::run_restore))
+        .icon("routing_machine_restore")
+        .contract(&MACHINE_LIST_CONTRACT)
+        .output(output_schema_for::<MachinesRestored>)
+        .params("no parameters -> added, skipped: [{name, held_by}] (another machine has its name), machines; adds the starter machines the library lacks and changes none it has")
         .noundo(),
     CommandSpec::new(IMPORT_CARVEPATH, "Import Carvepath Data", solidcraft_engine::checked!("routing.import_carvepath", import::run_import_carvepath))
         .icon("routing_import_carvepath")
