@@ -581,6 +581,10 @@ pub struct Setup {
     /// without `.json`. None until one is loaded for the design.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library: Option<String>,
+    /// That library's hidden id (#98), which the job links to it by; `library` is the name it is
+    /// shown by and found by when the folder holds no library with the id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_id: Option<String>,
     /// The laser's output settings (Machine Setup › Laser); None until saved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub laser: Option<crate::laser::LaserSetup>,

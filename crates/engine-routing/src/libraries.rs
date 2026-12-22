@@ -23,7 +23,7 @@ use solidcraft_doc::routing::RoutingJob;
 use solidcraft_engine::io::vfs;
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{LibraryListed, LibraryOpened, LibrarySaved, ListedToolLibrary};
-use solidcraft_engine::{Result, Session};
+use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::{LibTool, Library, NumberClash, number_clash, starter};
 
 use crate::tools::MAX_TOOLS;
@@ -85,6 +85,31 @@ fn checked_name(name: &str, cmd: &str) -> Result<String> {
     Ok(named.to_string())
 }
 
+/// A new library's hidden id (#98): a GUID, never shown.
+fn new_id(cmd: &str) -> Result<String> {
+    Ok(solidcraft_doc::ids::new_object_id().map_err(|e| EngineError::Internal(cmd.to_string(), e.to_string()))?.encode())
+}
+
+/// The library a design or a machine links to (#98): the one in `dir` with the id `id` whatever
+/// its file is called now, else the one named `name`, as the folder spells it. A library that
+/// can't be read is no library the id could find.
+pub(crate) fn locate(dir: &Path, id: Option<&str>, name: &str, cmd: &str) -> Result<String> {
+    if let Some(id) = id.filter(|i| !i.is_empty()) {
+        for have in names_in(dir, cmd)? {
+            if read_named(dir, &have, cmd).ok().flatten().is_some_and(|lib| lib.id == id) {
+                return Ok(have);
+            }
+        }
+    }
+    spelled(dir, name, cmd)
+}
+
+/// The hidden id of the library `name` in `dir`, when the folder has it and it has one (#98).
+pub(crate) fn id_of(dir: &Path, name: &str, cmd: &str) -> Option<String> {
+    let name = spelled(dir, name, cmd).ok()?;
+    read_named(dir, &name, cmd).ok().flatten().map(|lib| lib.id).filter(|i| !i.is_empty())
+}
+
 /// The name as the folder spells it, when it has a library of that name in any case: names are
 /// matched without case, so `shop` and `Shop` are one library on every system, whether its disk
 /// tells them apart or not. `name` itself when the folder has none.
@@ -119,7 +144,13 @@ fn parse(bytes: &[u8], name: &str, cmd: &str) -> Result<Library> {
     Ok(lib)
 }
 
-fn write_named(dir: &Path, name: &str, lib: &Library, cmd: &str) -> Result<String> {
+/// Write `lib` as the library `name` in `dir`, giving it a hidden id first when it has none (#98):
+/// every library SolidCraft writes carries one, which designs and machines link to it by.
+fn write_named(dir: &Path, name: &str, lib: &mut Library, cmd: &str) -> Result<String> {
+    if lib.id.is_empty() {
+        lib.id = new_id(cmd)?;
+    }
+    let lib = &*lib;
     let file = file_in(dir, name);
     vfs::create_dir_all(&dir.to_string_lossy()).map_err(|e| bad(cmd, format!("the tool library folder can't be made: {e}")))?;
     // Written whole or not at all, as the app writes its other files (designs, autosave): a crash
@@ -138,7 +169,7 @@ fn seed(dir: &Path, cmd: &str) -> Result<()> {
     if vfs::exists(&dir.to_string_lossy()) {
         return add_starter_data(dir, cmd);
     }
-    write_named(dir, STARTER, &starter(), cmd)?;
+    write_named(dir, STARTER, &mut starter(), cmd)?;
     mark_starter_data(dir, cmd)
 }
 
@@ -153,7 +184,7 @@ fn add_starter_data(dir: &Path, cmd: &str) -> Result<()> {
     let Some(mut lib) = read_named(dir, &name, cmd)? else { return Ok(()) };
     if lib.add_starter_data() > 0 {
         back_up(dir, &name, cmd)?;
-        write_named(dir, &name, &lib, cmd)?;
+        write_named(dir, &name, &mut lib, cmd)?;
     }
     mark_starter_data(dir, cmd)
 }
@@ -219,6 +250,7 @@ fn take_into_design(s: &mut Session, name: &str, file: String, lib: &Library, cm
     job.tools.tools = tools;
     job.tools.library = Some(name.to_string());
     job.setup.library = Some(name.to_string());
+    job.setup.library_id = Some(lib.id.clone()).filter(|i| !i.is_empty());
     value_of(
         &LibraryOpened {
             library: name.to_string(),
@@ -266,9 +298,15 @@ fn clash_message(c: &NumberClash, then: &str) -> String {
 /// `dir`, spelled as the folder has it, and the design's tools once it takes the library's — the
 /// same merge Open makes. Refused, changing nothing, when the folder lacks it or the tools would
 /// clash.
-pub(crate) fn for_machine(s: &Session, machine: &str, name: &str, dir: &Path, cmd: &str) -> Result<(String, Vec<LibTool>)> {
+pub(crate) fn for_machine(
+    s: &Session,
+    machine: &str,
+    (id, name): (Option<&str>, &str),
+    dir: &Path,
+    cmd: &str,
+) -> Result<(String, Option<String>, Vec<LibTool>)> {
     seed_quietly(dir, cmd);
-    let name = spelled(dir, name, cmd)?;
+    let name = locate(dir, id, name, cmd)?;
     let Some(lib) = read_named(dir, &name, cmd)? else {
         return Err(bad(
             cmd,
@@ -278,23 +316,23 @@ pub(crate) fn for_machine(s: &Session, machine: &str, name: &str, dir: &Path, cm
         ));
     };
     let (tools, _) = merged(s, &lib, cmd)?;
-    Ok((name, tools))
+    Ok((name, Some(lib.id).filter(|i| !i.is_empty()), tools))
 }
 
 /// A machine renamed from `old` to `new` (#93): its default tool database `own` (when it has one
 /// the folder holds) has its data moved to the new name and is written; the names of the folder's
 /// other libraries that still hold data under the old name come back, for the rename to warn of —
 /// they are not changed. Nothing is written when nothing in `own` moves.
-pub(crate) fn rename_machine(dir: &Path, own: Option<&str>, id: &str, old: &str, new: &str, cmd: &str) -> Result<Vec<String>> {
+pub(crate) fn rename_machine(dir: &Path, own: Option<(Option<&str>, &str)>, id: &str, old: &str, new: &str, cmd: &str) -> Result<Vec<String>> {
     let own = match own {
-        Some(name) => Some(spelled(dir, name, cmd)?),
+        Some((library_id, name)) => Some(locate(dir, library_id, name, cmd)?),
         None => None,
     };
     if let Some(name) = &own
         && let Some(mut lib) = read_named(dir, name, cmd)?
         && lib.rename_machine(id, old, new)
     {
-        write_named(dir, name, &lib, cmd)?;
+        write_named(dir, name, &mut lib, cmd)?;
     }
     let mut others = Vec::new();
     for name in names_in(dir, cmd)? {
@@ -325,6 +363,11 @@ fn design_library(s: &Session) -> Option<String> {
     s.doc.routing.as_ref().and_then(|r| r.setup.library.clone())
 }
 
+/// The hidden id of the design's library, when it links to one by id (#98).
+fn design_library_id(s: &Session) -> Option<String> {
+    s.doc.routing.as_ref().and_then(|r| r.setup.library_id.clone())
+}
+
 pub(crate) fn run_open(s: &mut Session, p: &Value) -> Result<Value> {
     let dir = folder_or_refuse(OPEN)?;
     open_in(s, p, &dir)
@@ -335,16 +378,25 @@ pub fn open_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     reject_unknown_fields(p, OPEN, &["name"])?;
     seed_quietly(dir, OPEN);
     let name = match opt_str(p, "name", OPEN)? {
-        Some(n) => checked_name(&n, OPEN)?,
-        None => design_library(s).ok_or_else(|| bad(OPEN, "name the tool library to open: the design uses none yet"))?,
+        Some(n) => spelled(dir, &checked_name(&n, OPEN)?, OPEN)?,
+        None => {
+            let held = design_library(s).ok_or_else(|| bad(OPEN, "name the tool library to open: the design uses none yet"))?;
+            locate(dir, design_library_id(s).as_deref(), &held, OPEN)?
+        }
     };
-    let name = spelled(dir, &name, OPEN)?;
-    let Some(lib) = read_named(dir, &name, OPEN)? else {
+    let Some(mut lib) = read_named(dir, &name, OPEN)? else {
         let names = names_in(dir, OPEN)?;
         let have =
             if names.is_empty() { "the folder has none yet (routing.library.new)".to_string() } else { format!("it has {}", names.join(", ")) };
         return Err(bad(OPEN, format!("the tool library folder has no {name}: {have}")));
     };
+    // An older library, or one another program wrote, gets its id now, so the design links to it
+    // by id from here on (#98). Its tools and the rest are written as they were read.
+    // Only once the design would take it: a refused open writes nothing.
+    if lib.id.is_empty() {
+        merged(s, &lib, OPEN)?;
+        write_named(dir, &name, &mut lib, OPEN)?;
+    }
     take_into_design(s, &name, file_in(dir, &name), &lib, OPEN)
 }
 
@@ -359,12 +411,12 @@ pub fn new_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     seed_quietly(dir, NEW);
     let name = opt_str(p, "name", NEW)?.ok_or_else(|| bad(NEW, "`name` is required: the new tool library's name"))?;
     let name = checked_name(&name, NEW)?;
-    let lib = if opt_bool(p, "starter", NEW)?.unwrap_or(true) { starter() } else { Library::default() };
+    let mut lib = if opt_bool(p, "starter", NEW)?.unwrap_or(true) { starter() } else { Library::default() };
     if let Some(have) = names_in(dir, NEW)?.into_iter().find(|n| n.to_lowercase() == name.to_lowercase()) {
         return Err(bad(NEW, format!("the tool library folder already has {have}: open it, or give the new one another name")));
     }
     merged(s, &lib, NEW)?;
-    let file = write_named(dir, &name, &lib, NEW)?;
+    let file = write_named(dir, &name, &mut lib, NEW)?;
     take_into_design(s, &name, file, &lib, NEW)
 }
 
@@ -391,13 +443,17 @@ pub fn import_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     let name = checked_name(&name, IMPORT)?;
     let name = spelled(dir, &name, IMPORT)?;
     let bytes = vfs::read(&path, MAX_BYTES).map_err(|e| bad(IMPORT, format!("{path} can't be read: {e}")))?;
-    let lib = parse(&bytes, &path, IMPORT)?;
+    let mut lib = parse(&bytes, &path, IMPORT)?;
     merged(s, &lib, IMPORT)?;
     // A file already in the folder under that name is used when it holds the same library, and
     // never overwritten when it holds another.
     let file = match read_named(dir, &name, IMPORT) {
-        Ok(Some(have)) if have == lib => file_in(dir, &name),
-        Ok(None) => write_named(dir, &name, &lib, IMPORT)?,
+        // The same library whatever ids the two carry; the folder's keeps its own.
+        Ok(Some(have)) if Library { id: String::new(), ..have.clone() } == Library { id: String::new(), ..lib.clone() } => {
+            lib.id = have.id;
+            file_in(dir, &name)
+        }
+        Ok(None) => write_named(dir, &name, &mut lib, IMPORT)?,
         Ok(Some(_)) => {
             return Err(bad(IMPORT, format!("the tool library folder already has a different {name}: import it under another `name`")));
         }
@@ -417,10 +473,12 @@ pub fn save_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     reject_unknown_fields(p, SAVE, &["name"])?;
     seed_quietly(dir, SAVE);
     let name = match opt_str(p, "name", SAVE)? {
-        Some(n) => checked_name(&n, SAVE)?,
-        None => design_library(s).ok_or_else(|| bad(SAVE, "name the tool library to save to: the design uses none yet"))?,
+        Some(n) => spelled(dir, &checked_name(&n, SAVE)?, SAVE)?,
+        None => {
+            let held = design_library(s).ok_or_else(|| bad(SAVE, "name the tool library to save to: the design uses none yet"))?;
+            locate(dir, design_library_id(s).as_deref(), &held, SAVE)?
+        }
     };
-    let name = spelled(dir, &name, SAVE)?;
     let tools: Vec<LibTool> = s.doc.routing.as_ref().map(|r| r.tools.tools.clone()).unwrap_or_default();
     if tools.is_empty() {
         return Err(bad(SAVE, "the design has no tools to save"));
@@ -436,7 +494,7 @@ pub fn save_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     if let Some(c) = number_clash(lib.tools().map(|(_, t)| t)) {
         return Err(bad(SAVE, clash_message(&c, &format!("in {name}; give one of them another number, then save again"))));
     }
-    let file = write_named(dir, &name, &lib, SAVE)?;
+    let file = write_named(dir, &name, &mut lib, SAVE)?;
     value_of(&LibrarySaved { library: name, file, added: tools.len() - updated, updated, tools: lib.tools().count() }, SAVE)
 }
 
