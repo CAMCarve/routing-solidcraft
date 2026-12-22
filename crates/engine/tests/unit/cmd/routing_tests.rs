@@ -3452,6 +3452,38 @@ fn thread_milling_follows_the_hole_at_its_cutting_radius() {
     assert!(helix.windows(2).all(|w| w[1] >= w[0] - 1e-9) || helix.windows(2).all(|w| w[1] <= w[0] + 1e-9), "a helix runs one way in Z");
 }
 
+/// CAMCarve/routing#73: a chamfer sized by its depth, an overcut that takes the tip off the edge,
+/// the line at the bevel's top, and a ball nose's chamfer at a set angle, through the command.
+#[test]
+fn a_chamfer_by_depth_with_an_overcut_the_line_at_the_top_or_a_ball_nose() {
+    let (mut s, _, rect, _) = shapes_session();
+    let chamfer = |s: &mut Session, extra: Value| {
+        let mut p = json!({"tool": "V90", "sources": all_profiles(rect)});
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        extents(&computed_op(s, "routing.toolpath.chamfer", p))
+    };
+    // By depth: 1.5 deep, the 90° bit's tip on the rectangle's edge.
+    let (x0, _, _, _, z0, _) = chamfer(&mut s, json!({"size_by": "depth", "depth": 1.5}));
+    assert!((z0 + 1.5).abs() < 1e-9 && x0.abs() < 1e-9, "x0 {x0} z0 {z0}");
+    // A 2 mm chamfer and 0.5 overcut: 2.5 deep, the tip 0.5 off the edge.
+    let (x0, _, _, _, z0, _) = chamfer(&mut s, json!({"width": 2.0, "overcut": 0.5}));
+    assert!((z0 + 2.5).abs() < 1e-9 && (x0 + 0.5).abs() < 1e-6, "x0 {x0} z0 {z0}");
+    // The line at the top: 2 deep, the tip 2 out, so the flank meets the line on the top face.
+    let (x0, _, _, _, z0, _) = chamfer(&mut s, json!({"width": 2.0, "line_at": "top"}));
+    assert!((z0 + 2.0).abs() < 1e-9 && (x0 + 2.0).abs() < 1e-6, "x0 {x0} z0 {z0}");
+    let p = json!({"tool": "V90", "sources": all_profiles(rect), "width": 2.0, "line_at": "top", "overcut": 0.5});
+    let why = s.execute("routing.toolpath.chamfer", &p).unwrap_err().to_string();
+    assert!(why.contains("overcut"), "{why}");
+    // A ball nose at 45°, 2 mm wide: its last pass touches the face at the line, the ball's tip
+    // r·(1 - sin 45°) below it.
+    run(&mut s, "routing.tool.add", json!({"name": "Ball6", "kind": "ball_nose", "diameter": 6.0, "stepover": 0.1}));
+    let op = computed_op(&mut s, "routing.toolpath.chamfer", json!({"tool": "Ball6", "sources": all_profiles(rect), "width": 2.0}));
+    let (_, _, _, _, z0, _) = extents(&op);
+    let tip = -2.0 - 3.0 * (1.0 - 45f64.to_radians().sin());
+    assert!((z0 - tip).abs() < 1e-6, "{z0} vs {tip}");
+    assert!(op["passes"].as_array().unwrap().len() > 3, "passes a stepover apart down the face");
+}
+
 #[test]
 fn chamfer_and_prism_cut_as_deep_as_the_v_bit_reaches() {
     let (mut s, _, rect, _) = shapes_session();
@@ -3558,7 +3590,14 @@ fn hostile_2d_kind_params_never_panic() {
                 json!({"step": 0.0}),
                 json!({"step": 1e-6}),
                 json!({"width": 1e6}),
-                json!({"depth": 2.0}),
+                // The later settings (#73), each out of its range; `depth` is one of them now.
+                json!({"size_by": "depth", "depth": -2.0}),
+                json!({"size_by": "height"}),
+                json!({"overcut": -0.5}),
+                json!({"overcut": 1e6}),
+                json!({"line_at": "middle"}),
+                json!({"line_at": "top", "overcut": 0.5}),
+                json!({"height": 2.0}),
             ],
         ),
         (

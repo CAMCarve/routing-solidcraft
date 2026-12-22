@@ -1,0 +1,50 @@
+{
+  "en": {
+    "routing.2d.chamfer_angle": "Chamfer angle",
+    "routing.2d.chamfer_line_at": "Line at",
+    "routing.2d.chamfer_line_bottom": "Bottom of the chamfer",
+    "routing.2d.chamfer_line_top": "Top of the chamfer",
+    "routing.2d.chamfer_overcut": "Overcut below the edge",
+    "routing.2d.chamfer_size_by": "Size by"
+  },
+  "ar": {
+    "routing.2d.chamfer_angle": "زاوية الشطفة",
+    "routing.2d.chamfer_line_at": "موضع الخط",
+    "routing.2d.chamfer_line_bottom": "أسفل الشطفة",
+    "routing.2d.chamfer_line_top": "أعلى الشطفة",
+    "routing.2d.chamfer_overcut": "القطع الزائد أسفل الحافة",
+    "routing.2d.chamfer_size_by": "التحجيم حسب"
+  },
+  "he": {
+    "routing.2d.chamfer_angle": "זווית הפאזה",
+    "routing.2d.chamfer_line_at": "מיקום הקו",
+    "routing.2d.chamfer_line_bottom": "תחתית הפאזה",
+    "routing.2d.chamfer_line_top": "ראש הפאזה",
+    "routing.2d.chamfer_overcut": "חיתוך יתר מתחת לקצה",
+    "routing.2d.chamfer_size_by": "קביעת גודל לפי"
+  },
+  "ja": {
+    "routing.2d.chamfer_angle": "面取り角度",
+    "routing.2d.chamfer_line_at": "線の位置",
+    "routing.2d.chamfer_line_bottom": "面取りの下端",
+    "routing.2d.chamfer_line_top": "面取りの上端",
+    "routing.2d.chamfer_overcut": "エッジ下の追い込み",
+    "routing.2d.chamfer_size_by": "サイズの基準"
+  },
+  "vi": {
+    "routing.2d.chamfer_angle": "Góc vát",
+    "routing.2d.chamfer_line_at": "Vị trí đường",
+    "routing.2d.chamfer_line_bottom": "Đáy vát",
+    "routing.2d.chamfer_line_top": "Đỉnh vát",
+    "routing.2d.chamfer_overcut": "Cắt lấn dưới mép",
+    "routing.2d.chamfer_size_by": "Định cỡ theo"
+  },
+  "zh": {
+    "routing.2d.chamfer_angle": "倒角角度",
+    "routing.2d.chamfer_line_at": "线的位置",
+    "routing.2d.chamfer_line_bottom": "倒角底部",
+    "routing.2d.chamfer_line_top": "倒角顶部",
+    "routing.2d.chamfer_overcut": "边缘下方过切",
+    "routing.2d.chamfer_size_by": "尺寸依据"
+  }
+}

@@ -162,6 +162,23 @@ pub struct ChamferSpec {
     pub direction: Direction,
     /// The offset's flattening step, mm.
     pub step: f64,
+    /// How much deeper than the chamfer the cut goes along the same face, so the bit's tip
+    /// ends off the edge, mm (CAMCarve/routing#73; 0: the tip ends on it). Only with the line at
+    /// the chamfer's bottom.
+    pub overcut: f64,
+    /// Which end of the bevel the drawn line is at (CAMCarve/routing#73).
+    pub line_at: LineAt,
+}
+
+/// Which end of the bevel the drawn line is at (CAMCarve/routing#73).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LineAt {
+    /// The bevel runs down to the line: the edge of a part or hole, broken (upstream's chamfer).
+    #[default]
+    Bottom,
+    /// The bevel starts at the line on the top face and runs down away from it, on the chamfer's
+    /// side.
+    Top,
 }
 
 impl Default for ChamferSpec {
@@ -173,9 +190,14 @@ impl Default for ChamferSpec {
             side: Side::Outside,
             direction: Direction::Climb,
             step: 0.15,
+            overcut: 0.0,
+            line_at: LineAt::Bottom,
         }
     }
 }
+
+/// The most an overcut may be, mm: the bit's flank must reach that far below the chamfer.
+pub const MAX_OVERCUT: f64 = 50.0;
 
 /// Depth of a chamfer of `width` across the top with this V-bit.
 pub fn chamfer_depth(p: &ChamferSpec) -> f64 {
@@ -208,6 +230,13 @@ pub enum ChamferError {
     /// The tool failed [`VBitSpec::validate`]; the message is the tool's own, already prefixed
     /// with the operation's name.
     Tool(VBitError),
+    /// The overcut is negative, not finite or past [`MAX_OVERCUT`] (CAMCarve/routing#73).
+    OvercutInvalid,
+    /// An overcut was asked with the line at the bevel's top, where there is no edge for the tip
+    /// to stay off (CAMCarve/routing#73).
+    OvercutAtTop,
+    /// A ball-nose chamfer's radius, angle or stepover is out of range (CAMCarve/routing#73).
+    BallInvalid,
 }
 
 impl std::fmt::Display for ChamferError {
@@ -225,6 +254,16 @@ impl std::fmt::Display for ChamferError {
                 f.write_str("chamfer: the ramp angle is too shallow to reach depth")
             }
             ChamferError::Tool(e) => write!(f, "{e}"),
+            ChamferError::OvercutInvalid => write!(
+                f,
+                "chamfer: the overcut must be 0 to {MAX_OVERCUT} mm"
+            ),
+            ChamferError::OvercutAtTop => f.write_str(
+                "chamfer: an overcut keeps the tip off the edge at the chamfer's bottom; with the line at the top there is none"
+            ),
+            ChamferError::BallInvalid => f.write_str(
+                "chamfer: a ball-nose chamfer needs a positive radius and stepover and an angle between 1 and 89 degrees"
+            ),
         }
     }
 }
@@ -254,8 +293,20 @@ impl ChamferSpec {
         if !(self.step > 0.0 && self.step.is_finite()) {
             return Err(ChamferError::StepNotPositive);
         }
-        Ok(())
+        overcut_ok(self.overcut, self.line_at)
     }
+}
+
+/// The overcut's checks, the V-bit's and the ball's (CAMCarve/routing#73).
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+fn overcut_ok(overcut: f64, line_at: LineAt) -> Result<(), ChamferError> {
+    if !(0.0..=MAX_OVERCUT).contains(&overcut) {
+        return Err(ChamferError::OvercutInvalid);
+    }
+    if overcut > 0.0 && line_at == LineAt::Top {
+        return Err(ChamferError::OvercutAtTop);
+    }
+    Ok(())
 }
 
 /// Chamfer the regions: each edge cut from the top down, the tool centre out from the edge
@@ -266,17 +317,156 @@ pub fn chamfer(regions: &[Region], p: &ChamferSpec) -> Result<Toolpath, ChamferE
     let t = p.tool.tan_half();
     let depth = chamfer_depth(p);
     let tip_r = p.tool.tip_diameter / 2.0;
+    // The overcut carries the cut on down the same face (#73): the last pass's tip is `overcut`
+    // deeper and `overcut·tan` further out, off the edge.
+    let o = p.overcut;
+    let deepest = depth + o;
     let mut passes = Vec::new();
     for region in regions {
-        for d in pass_depths(depth, p.tool.pass_depth) {
-            // The cone's flank lies on the chamfer face: the tool centre sits
-            // (depth - d)·tan(θ/2) + tip radius out from the edge, on the air side.
-            let off = (depth - d) * t + tip_r;
+        for d in pass_depths(deepest, p.tool.pass_depth) {
+            // The cone's flank lies on the chamfer face at the last pass, and behind it, in the
+            // air, before: the tool centre sits out from the edge on the air side by
+            // (deepest - d)·tan(θ/2) + overcut·tan(θ/2) + tip radius with the line at the
+            // bevel's bottom (upstream's, with no overcut), and by (2·depth - d)·tan(θ/2) + tip
+            // radius with the line at its top, where the flank meets the line on the top face.
+            let off = match p.line_at {
+                LineAt::Bottom => (deepest - d) * t + o * t + tip_r,
+                LineAt::Top => (2.0 * depth - d) * t + tip_r,
+            };
             for (ring, material_inside) in side_loops(region, p.side, off, p.step) {
                 let ring = orient(ring.to_vec(), material_inside, p.direction);
                 // The entry is a plunge (angle 0), which cannot refuse; the error is for
                 // uniformity, as in `profile`.
                 let Some(pts) = ramp_closed(&ring, -d, -d, 0.0) else {
+                    return Err(ChamferError::RampTooShallow);
+                };
+                passes.push(Pass::cut(simplify(&pts, 0.002)));
+            }
+        }
+    }
+    Ok(Toolpath {
+        passes,
+        dwell_s: 0.0,
+        dwell_each_peck: false,
+        warnings: Vec::new(),
+    })
+}
+
+/// A chamfer cut with a ball-nose tool (CAMCarve/routing#73): the face at `angle_deg` from
+/// vertical, which no cone sets, cut in passes the ball's `stepover` apart along the face, each
+/// with the ball tangent to it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BallChamferSpec {
+    /// The ball's radius, mm.
+    pub radius: f64,
+    /// The face's angle from vertical, degrees (45: the face a 90° V-bit cuts).
+    pub angle_deg: f64,
+    /// How far apart the passes touch the face, mm.
+    pub stepover: f64,
+    /// Width of the chamfer across the top face, mm.
+    pub width: f64,
+    /// Outside or inside, as [`ChamferSpec`]'s.
+    pub side: Side,
+    /// Climb or conventional.
+    pub direction: Direction,
+    /// The offset's flattening step, mm.
+    pub step: f64,
+    /// How much further down the face the passes go, past the line, mm (only with the line at
+    /// the bottom).
+    pub overcut: f64,
+    /// Which end of the bevel the drawn line is at.
+    pub line_at: LineAt,
+}
+
+impl Default for BallChamferSpec {
+    fn default() -> Self {
+        BallChamferSpec {
+            radius: 3.0,
+            angle_deg: 45.0,
+            stepover: 0.3,
+            width: 1.0,
+            side: Side::Outside,
+            direction: Direction::Climb,
+            step: 0.15,
+            overcut: 0.0,
+            line_at: LineAt::Bottom,
+        }
+    }
+}
+
+/// The most passes one ball-nose chamfer takes down its face: the stepover sets them.
+pub const MAX_BALL_PASSES: usize = 2_000;
+
+impl BallChamferSpec {
+    /// The chamfer's depth: its width over the face's slope.
+    pub fn depth(&self) -> f64 {
+        self.width / det::tan(self.angle_deg.to_radians())
+    }
+
+    /// The spec's checks, as [`ChamferSpec::validate`]'s.
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    pub fn validate(&self) -> Result<(), ChamferError> {
+        if self.side == Side::On {
+            return Err(ChamferError::SideOn);
+        }
+        if !(self.radius > 0.0
+            && self.radius.is_finite()
+            && self.stepover > 0.0
+            && self.stepover.is_finite()
+            && (1.0..=89.0).contains(&self.angle_deg))
+        {
+            return Err(ChamferError::BallInvalid);
+        }
+        if !(self.width > 0.0 && self.width.is_finite()) {
+            return Err(ChamferError::WidthNotFinite);
+        }
+        if !(self.step > 0.0 && self.step.is_finite()) {
+            return Err(ChamferError::StepNotPositive);
+        }
+        overcut_ok(self.overcut, self.line_at)?;
+        let face = (self.depth() + self.overcut) / det::cos(self.angle_deg.to_radians());
+        if face / self.stepover > MAX_BALL_PASSES as f64 {
+            return Err(ChamferError::BallInvalid);
+        }
+        Ok(())
+    }
+}
+
+/// Chamfer the regions with a ball-nose tool: passes down the face from its top, each touching
+/// it at one more stepover, the ball's centre one radius off the face on the air side, so the
+/// ball never crosses it. Measured from the line, out on the air side: with the line at the
+/// bevel's bottom the face runs from `width` in on the top face down to the line at the
+/// chamfer's depth (and on, by the overcut); with the line at its top, from the line down to
+/// `width` out.
+pub fn ball_chamfer(regions: &[Region], p: &BallChamferSpec) -> Result<Toolpath, ChamferError> {
+    p.validate()?;
+    let a = p.angle_deg.to_radians();
+    let (sin, cos) = (det::sin(a), det::cos(a));
+    let depth = p.depth();
+    let deepest = depth + p.overcut;
+    let face = deepest / cos;
+    let n = ((face / p.stepover).ceil() as usize).max(1);
+    let r = p.radius;
+    // Each contact, `s` down the face from its top: its offset out from the line on the air side
+    // and its height (`u`, `z`), then the ball's centre one radius off the face, toward the air.
+    let contacts: Vec<(f64, f64)> = (0..=n)
+        .map(|k| {
+            let s = face * k as f64 / n as f64;
+            let z = -s * cos;
+            match p.line_at {
+                // The face falls outward to the line: at the top `width` in (`u` = -width).
+                LineAt::Bottom => (-(depth + z) * det::tan(a) + r * cos, z + r * sin - r),
+                // The face falls outward from the line.
+                LineAt::Top => (-z * det::tan(a) + r * cos, z + r * sin - r),
+            }
+        })
+        .collect();
+    let mut passes = Vec::new();
+    for region in regions {
+        for &(off, tip) in &contacts {
+            for (ring, material_inside) in side_loops(region, p.side, off, p.step) {
+                let ring = orient(ring.to_vec(), material_inside, p.direction);
+                let Some(pts) = ramp_closed(&ring, tip, tip, 0.0) else {
                     return Err(ChamferError::RampTooShallow);
                 };
                 passes.push(Pass::cut(simplify(&pts, 0.002)));
@@ -297,7 +487,10 @@ mod tests {
     use cad_geom::ring::Ring;
     use cad_values::Vec2;
 
-    use super::{chamfer, chamfer_depth, ChamferSpec, Pass, Side, ToolSpec, VBitSpec};
+    use super::{
+        ball_chamfer, chamfer, chamfer_depth, BallChamferSpec, ChamferError, ChamferSpec, LineAt,
+        Pass, Side, ToolSpec, VBitSpec,
+    };
     use crate::region::{distance_to_loops, Region};
 
     /// A rectangle's loop, anticlockwise (upstream's `rect`).
@@ -524,5 +717,158 @@ mod tests {
         assert_eq!(v.max_cut_depth(Some(4.0), Some(&vbit)), Some(4.0));
         // Neither the flute length nor a V-bit known: nothing to say.
         assert_eq!(v.max_cut_depth(None, None), None);
+    }
+
+    /// Every point of `pass` at `z`, `off` out from the rectangle on the air side (0.01 mm for
+    /// the offset's flattening at the corners).
+    fn pass_at(pass: &Pass, z: f64, off: f64) {
+        for q in pass.points() {
+            assert!((q.z - z).abs() < 1e-9, "z {} for {z}", q.z);
+            let outside = !(q.x > 0.0 && q.x < 40.0 && q.y > 0.0 && q.y < 20.0);
+            let d = distance_to_loops(Vec2::new(q.x, q.y), &[rect(0.0, 0.0, 40.0, 20.0)]);
+            let signed = if outside { d } else { -d };
+            assert!(
+                (signed - off).abs() < 0.01,
+                "{q:?}: {signed} out, not {off}"
+            );
+        }
+    }
+
+    /// CAMCarve/routing#73: an overcut carries a V-bit's chamfer on down the same face, so the
+    /// last pass's tip is off the edge; with the line at the bevel's top the flank meets the line
+    /// on the top face and the bevel runs out from it; an overcut there is refused.
+    #[test]
+    fn an_overcut_and_the_line_at_the_top() {
+        let base = ChamferSpec {
+            width: 1.0,
+            ..ChamferSpec::default()
+        };
+        // 90°, 1 mm wide: 1 deep. 0.5 more: one pass at -1.5, its tip 0.5 out from the edge.
+        let op = chamfer(
+            &rect_region(),
+            &ChamferSpec {
+                overcut: 0.5,
+                ..base.clone()
+            },
+        )
+        .unwrap();
+        assert_eq!(op.passes.len(), 1);
+        pass_at(&op.passes[0], -1.5, 0.5);
+        // The line at the top: at -1 the tip is 1 out, the flank on the line at the top face.
+        let top = ChamferSpec {
+            line_at: LineAt::Top,
+            ..base.clone()
+        };
+        let op = chamfer(&rect_region(), &top).unwrap();
+        pass_at(&op.passes[0], -1.0, 1.0);
+        // In 0.5 mm passes the first sits behind the face, in the air: 1.5 out at -0.5.
+        let shallow = ChamferSpec {
+            tool: VBitSpec {
+                pass_depth: 0.5,
+                ..VBitSpec::default()
+            },
+            ..top.clone()
+        };
+        let op = chamfer(&rect_region(), &shallow).unwrap();
+        pass_at(&op.passes[0], -0.5, 1.5);
+        pass_at(&op.passes[1], -1.0, 1.0);
+        assert_eq!(
+            chamfer(
+                &rect_region(),
+                &ChamferSpec {
+                    overcut: 0.5,
+                    ..top
+                }
+            )
+            .err(),
+            Some(ChamferError::OvercutAtTop)
+        );
+        for overcut in [-0.1, f64::NAN, 51.0] {
+            assert_eq!(
+                chamfer(
+                    &rect_region(),
+                    &ChamferSpec {
+                        overcut,
+                        ..base.clone()
+                    }
+                )
+                .err(),
+                Some(ChamferError::OvercutInvalid)
+            );
+        }
+    }
+
+    /// CAMCarve/routing#73: a ball-nose chamfer's passes keep the ball tangent to the face, from
+    /// its top down to the line (and on by the overcut), a stepover apart along it.
+    #[test]
+    fn a_ball_nose_chamfer_keeps_the_ball_on_the_face() {
+        let (r, a) = (3.0_f64, 45.0_f64.to_radians());
+        let (sin, cos, tan) = (det::sin(a), det::cos(a), det::tan(a));
+        for (line_at, overcut) in [
+            (LineAt::Bottom, 0.0),
+            (LineAt::Bottom, 0.5),
+            (LineAt::Top, 0.0),
+        ] {
+            let p = BallChamferSpec {
+                radius: r,
+                angle_deg: 45.0,
+                stepover: 0.25,
+                width: 2.0,
+                overcut,
+                line_at,
+                ..BallChamferSpec::default()
+            };
+            let op = ball_chamfer(&rect_region(), &p).unwrap();
+            let face = (2.0 + overcut) / cos;
+            assert_eq!(
+                op.passes.len(),
+                (face / 0.25).ceil() as usize + 1,
+                "{line_at:?}"
+            );
+            for (k, pass) in op.passes.iter().enumerate() {
+                let q = pass.points().next().unwrap();
+                let d = distance_to_loops(Vec2::new(q.x, q.y), &[rect(0.0, 0.0, 40.0, 20.0)]);
+                let (u, zc) = (d, q.z + r);
+                // The ball's centre one radius off the face, on the air side: the face through
+                // (-2, 0) and (0, -2) with the line at the bottom, (0, 0) and (2, -2) at the top.
+                let off_face = match line_at {
+                    LineAt::Bottom => (u + tan * zc + tan * 2.0) * cos,
+                    LineAt::Top => (u + tan * zc) * cos,
+                };
+                assert!(
+                    (off_face - r).abs() < 0.01,
+                    "{line_at:?} pass {k}: {off_face}"
+                );
+            }
+            // The last pass touches the face's lowest point: at the line, or the overcut on.
+            let last = op.passes.last().unwrap().points().next().unwrap();
+            let low = -(2.0 + overcut);
+            assert!(
+                (last.z - (low + r * sin - r)).abs() < 1e-9,
+                "{line_at:?}: {}",
+                last.z
+            );
+        }
+        let bad = |p: BallChamferSpec| ball_chamfer(&rect_region(), &p).err();
+        for p in [
+            BallChamferSpec {
+                radius: 0.0,
+                ..BallChamferSpec::default()
+            },
+            BallChamferSpec {
+                angle_deg: 90.0,
+                ..BallChamferSpec::default()
+            },
+            BallChamferSpec {
+                stepover: 0.0,
+                ..BallChamferSpec::default()
+            },
+            BallChamferSpec {
+                stepover: 1e-6,
+                ..BallChamferSpec::default()
+            },
+        ] {
+            assert_eq!(bad(p), Some(ChamferError::BallInvalid));
+        }
     }
 }

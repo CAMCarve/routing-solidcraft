@@ -96,6 +96,8 @@ pub(crate) enum Shown {
     WhenAbove(&'static str),
     /// Only with a V-bit chosen.
     VBit,
+    /// Only with a ball nose chosen.
+    BallNose,
     /// Only with another tool after the first.
     MoreTools,
 }
@@ -410,9 +412,19 @@ const DRILL_SECTIONS: &[Section] = &[
     side_section(),
 ];
 
+/// What sizes a chamfer, the engine's `ChamferSize` (#73).
+const CHAMFER_SIZES: &[(&str, &str)] = &[("width", "ui.width"), ("depth", "ui.depth")];
+/// Which end of the bevel the line is at, the engine's `ChamferLine` (#73).
+const CHAMFER_LINES: &[(&str, &str)] = &[("bottom", "routing.2d.chamfer_line_bottom"), ("top", "routing.2d.chamfer_line_top")];
+
 const CHAMFER_SECTIONS: &[Section] = &[
     cut(&[
-        row("width", "ui.width", Input::Length(0.0, 500.0)),
+        row("size_by", "routing.2d.chamfer_size_by", Input::Choice(CHAMFER_SIZES)),
+        Row { shown: Shown::WhenIs("size_by", "width"), ..row("width", "ui.width", Input::Length(0.0, 500.0)) },
+        Row { shown: Shown::WhenIs("size_by", "depth"), ..row("depth", "ui.depth", Input::Length(0.0, 500.0)) },
+        row("line_at", "routing.2d.chamfer_line_at", Input::Choice(CHAMFER_LINES)),
+        Row { shown: Shown::WhenIs("line_at", "bottom"), ..row("overcut", "routing.2d.chamfer_overcut", Input::Length(0.0, 50.0)) },
+        Row { shown: Shown::BallNose, ..row("angle_deg", "routing.2d.chamfer_angle", Input::Angle(1.0, 89.0)) },
         START_DEPTH_ROW,
         row("side", "routing.2d.cut_side", Input::Choice(SIDES_2)),
         row("direction", "ui.direction", Input::Choice(DIRECTIONS)),
@@ -846,6 +858,7 @@ impl RoutingToolpath {
             Shown::CanvasSource => self.def.source.is_canvas(self.canvas),
             Shown::WhenAbove(key) => self.value_of(key).as_ref().and_then(Value::as_f64).is_some_and(|v| v > 0.0),
             Shown::VBit => self.tool_kind(app) == Some(ToolKind::VBit),
+            Shown::BallNose => self.tool_kind(app) == Some(ToolKind::BallNose),
             Shown::MoreTools => self.more.iter().any(|m| *m > 0),
         }
     }

@@ -38,8 +38,8 @@ use crate::fingerprint::Fingerprint;
 use crate::image::{ImagePlace, PhotoParams};
 use crate::laser::LaserParams;
 use crate::ops::{
-    ChamferParams, DrillParams, EngraveParams, FluteParams, InlayParams, PassesBy, PocketParams, PrismParams, ProfileParams, StartAt, ThreadParams,
-    VCarveParams,
+    ChamferParams, ChamferSize, DrillParams, EngraveParams, FluteParams, InlayParams, PassesBy, PocketParams, PrismParams, ProfileParams, StartAt,
+    ThreadParams, VCarveParams,
 };
 use crate::relief::{Boundary, FinishParams, ReliefSource, RoughParams};
 use crate::setup::Side;
@@ -238,7 +238,9 @@ impl Kind {
     pub fn accepts(&self) -> &'static [ToolKind] {
         use ToolKind::*;
         match self {
-            Kind::Vcarve { .. } | Kind::Inlay { .. } | Kind::Chamfer(_) | Kind::Prism(_) | Kind::PhotoVcarve(_) => &[VBit],
+            Kind::Vcarve { .. } | Kind::Inlay { .. } | Kind::Prism(_) | Kind::PhotoVcarve(_) => &[VBit],
+            // A ball nose cuts a chamfer at a set angle (#73).
+            Kind::Chamfer(_) => &[VBit, BallNose],
             Kind::Profile(_) => &[EndMill, BullNose, VBit],
             Kind::Pocket(_) => &[EndMill, BullNose],
             Kind::Drill(_) => &[Drill, EndMill],
@@ -323,9 +325,15 @@ impl Kind {
                 ("", "retract_gap", Before::Number(solidcore_toolpath::RETRACT_GAP)),
                 ("", "dwell_each_peck", Before::Off),
             ],
-            Kind::Chamfer(_) | Kind::QuickEngrave(_) | Kind::Fluting(_) | Kind::Prism(_) | Kind::ThreadMill(_) => {
-                &[("", "order", Before::Word("as_selected"))]
-            }
+            // Sized by its width, no overcut and the line at the bevel's bottom: the chamfer as it
+            // always was (#73).
+            Kind::Chamfer(_) => &[
+                ("", "order", Before::Word("as_selected")),
+                ("", "size_by", Before::Word("width")),
+                ("", "overcut", Before::Number(0.0)),
+                ("", "line_at", Before::Word("bottom")),
+            ],
+            Kind::QuickEngrave(_) | Kind::Fluting(_) | Kind::Prism(_) | Kind::ThreadMill(_) => &[("", "order", Before::Word("as_selected"))],
             Kind::Roughing3d(_) => &[("", "pattern", Before::Word("offset")), ("", "raster_angle_deg", Before::Number(0.0))],
             Kind::Finishing3d(_) => &[("", "pattern", Before::Word("raster")), ("", "raster_angle_deg", Before::Number(0.0))],
             _ => &[],
@@ -338,6 +346,13 @@ impl Kind {
                 PassesBy::Count => &["last_pass", "pass_depths"],
                 PassesBy::Last => &["pass_count", "pass_depths"],
                 PassesBy::Each => &["pass_count", "last_pass"],
+            },
+            // The size the chamfer is not given by, and the face angle a V-bit sets itself (#73).
+            Kind::Chamfer(c) => match (c.size_by, c.tool.kind == ToolKind::BallNose) {
+                (ChamferSize::Width, false) => &["depth", "angle_deg"],
+                (ChamferSize::Width, true) => &["depth"],
+                (ChamferSize::Depth, false) => &["width", "angle_deg"],
+                (ChamferSize::Depth, true) => &["width"],
             },
             _ => &[],
         };
@@ -565,7 +580,7 @@ mod tests {
         use ToolKind::*;
         assert_eq!(Kind::Profile(ProfileParams::default()).accepts(), &[EndMill, BullNose, VBit]);
         assert_eq!(Kind::Drill(DrillParams::default()).accepts(), &[Drill, EndMill]);
-        assert_eq!(Kind::Chamfer(ChamferParams::default()).accepts(), &[VBit]);
+        assert_eq!(Kind::Chamfer(ChamferParams::default()).accepts(), &[VBit, BallNose]);
         assert_eq!(Kind::QuickEngrave(EngraveParams::default()).accepts(), &[VBit, EndMill]);
         assert_eq!(Kind::Fluting(FluteParams::default()).accepts(), &[BallNose, VBit, EndMill]);
         assert_eq!(Kind::ThreadMill(ThreadParams::default()).accepts(), &[ThreadMill]);

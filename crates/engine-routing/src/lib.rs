@@ -258,8 +258,12 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<ToolpathSaved>)
         .params(
             "a chamfer toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); `profiles` sources, a \
-             V-bit; kind fields: width? (mm, more than the V-bit's tip radius), side? (outside|inside), direction? \
-             (climb|conventional), step? (mm >= 0.01), start_depth? (mm >= 0), order?; at most 1,000 passes of the V-bit's pass depth",
+             V-bit or a ball nose; kind fields: width? (mm, more than the V-bit's tip radius), size_by? (width|depth; default width), \
+             depth? (mm > 0, when sized by depth), overcut? (mm 0..50: deeper along the same face so the tip ends off the edge; \
+             not with line_at top), line_at? (bottom|top: the drawn line at the bevel's bottom, the default, or its top), \
+             angle_deg? (a ball nose's face angle from vertical, 1..89; default 45), side? (outside|inside), direction? \
+             (climb|conventional), step? (mm >= 0.01), start_depth? (mm >= 0), order?; at most 1,000 passes: of the V-bit's pass \
+             depth, or a ball nose's stepover down the face",
         ),
     CommandSpec::new(toolpaths::VCARVE, "V-Carve", solidcraft_engine::checked!("routing.toolpath.vcarve", toolpaths::run_vcarve))
         .icon("routing_vcarve")

@@ -33,11 +33,11 @@ use solidcraft_doc::routing_follow::{SourceStatus, source_status};
 use solidcraft_doc::routing_place::shown_setup;
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{
-    ComputedMove, ComputedOp, ComputedPass, PlacesResult, RoutingBoundary, RoutingCanvasId, RoutingCurvePoint, RoutingCutOrder, RoutingCuttingData,
-    RoutingDepthOrder, RoutingDirection, RoutingEdgePass, RoutingFill, RoutingFinishPattern, RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart,
-    RoutingLead, RoutingLineDir, RoutingOpenSide, RoutingPassOrder, RoutingPasses, RoutingPlace, RoutingPocketStyle, RoutingRampStyle,
-    RoutingRasterDir, RoutingRoughPattern, RoutingSide, RoutingSourceRef, RoutingStartAt, RoutingTabShape, RoutingToolpathState, ToolpathEntry,
-    ToolpathPaths, ToolpathSaved,
+    ComputedMove, ComputedOp, ComputedPass, PlacesResult, RoutingBoundary, RoutingCanvasId, RoutingChamferLine, RoutingChamferSize,
+    RoutingCurvePoint, RoutingCutOrder, RoutingCuttingData, RoutingDepthOrder, RoutingDirection, RoutingEdgePass, RoutingFill, RoutingFinishPattern,
+    RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart, RoutingLead, RoutingLineDir, RoutingOpenSide, RoutingPassOrder, RoutingPasses,
+    RoutingPlace, RoutingPocketStyle, RoutingRampStyle, RoutingRasterDir, RoutingRoughPattern, RoutingSide, RoutingSourceRef, RoutingStartAt,
+    RoutingTabShape, RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{
@@ -46,9 +46,10 @@ use solidcraft_feature_routing::compute::{
 use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
-    Boundary, CanvasId, CurvePoint, CutOrder, CuttingFit, DepthOrder, Direction, EdgePass, Fill, FinishParams, FinishPattern, FluteRamp, ImageRelief,
-    InlayPart, Job, Kind, Lead, LineDir, MAX_POINTS, Op, OpenSide, PassOrder, PassesBy, PhotoParams, PocketStyle, ProfileParams, RampStyle,
-    RasterDir, ReliefSource, RoughParams, RoughPattern, Side, SourceRef, StartAt, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
+    Boundary, CanvasId, ChamferLine, ChamferSize, CurvePoint, CutOrder, CuttingFit, DepthOrder, Direction, EdgePass, Fill, FinishParams,
+    FinishPattern, FluteRamp, ImageRelief, InlayPart, Job, Kind, Lead, LineDir, MAX_POINTS, Op, OpenSide, PassOrder, PassesBy, PhotoParams,
+    PocketStyle, ProfileParams, RampStyle, RasterDir, ReliefSource, RoughParams, RoughPattern, Side, SourceRef, StartAt, TabShape, Tool, ToolKind,
+    ToolSnapshot, ToolpathDef, ToolpathId,
 };
 use solidcraft_kernel::{BoolOp, planar_regions_boolean};
 use solidcraft_sketch::profile_by_curves;
@@ -207,7 +208,7 @@ const THREAD_MILL_KEYS: &[&str] = &[
     "start_depth",
     "order",
 ];
-const CHAMFER_KEYS: &[&str] = &["width", "side", "direction", "step", "start_depth", "order"];
+const CHAMFER_KEYS: &[&str] = &["width", "size_by", "depth", "overcut", "line_at", "angle_deg", "side", "direction", "step", "start_depth", "order"];
 /// The V-carve's own keys; an inlay's are these without the start depth, which is its plug's.
 const VCARVE_KEYS: &[&str] = &["max_depth", "start_depth", "start_at", "start_points"];
 const INLAY_KEYS: &[&str] = &["pocket_depth", "pocket_start_depth", "start_depth", "male_depth", "margin", "part"];
@@ -646,6 +647,18 @@ fn chamfer_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     set_num(p, "start_depth", cmd, &mut params.start_depth)?;
     set_enum(p, "order", cmd, &mut params.order, cut_order)?;
     set_num(p, "width", cmd, &mut params.width)?;
+    // The chamfer's later settings (#73).
+    set_enum(p, "size_by", cmd, &mut params.size_by, |v: RoutingChamferSize| match v {
+        RoutingChamferSize::Width => ChamferSize::Width,
+        RoutingChamferSize::Depth => ChamferSize::Depth,
+    })?;
+    set_num(p, "depth", cmd, &mut params.depth)?;
+    set_num(p, "overcut", cmd, &mut params.overcut)?;
+    set_enum(p, "line_at", cmd, &mut params.line_at, |v: RoutingChamferLine| match v {
+        RoutingChamferLine::Bottom => ChamferLine::Bottom,
+        RoutingChamferLine::Top => ChamferLine::Top,
+    })?;
+    set_num(p, "angle_deg", cmd, &mut params.angle_deg)?;
     if let Some(v) = opt_enum::<RoutingSide>(p, "side", cmd)? {
         params.side = side(v);
     }

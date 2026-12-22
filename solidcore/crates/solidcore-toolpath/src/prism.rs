@@ -127,6 +127,7 @@ pub fn prism(regions: &[Region], p: &PrismSpec) -> Result<Toolpath, PrismError> 
             side: Side::Outside,
             direction: p.direction,
             step: p.step,
+            ..ChamferSpec::default()
         };
         passes.extend(
             chamfer(std::slice::from_ref(region), &c)

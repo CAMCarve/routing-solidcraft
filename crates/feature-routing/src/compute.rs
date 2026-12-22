@@ -12,10 +12,10 @@
 
 use cad_values::{Vec2, Vec3};
 use solidcore_toolpath::{
-    Bounds, ChamferSpec, Clearing, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, LaserSpec, LeadSpec, Pass, Path, PocketSpec, PrismSpec, ProfileSpec,
-    Region, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec, chamfer, chamfer_depth, drill, flute, inlay, inlay_plug_shift,
-    laser_profile, layer_step, order_circles, order_paths, order_regions, outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop,
-    thread_mill, vcarve_regions,
+    BallChamferSpec, Bounds, ChamferSpec, Clearing, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, LaserSpec, LeadSpec, LineAt, Pass, Path,
+    PocketSpec, PrismSpec, ProfileSpec, Region, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec, ball_chamfer, chamfer,
+    chamfer_depth, drill, flute, inlay, inlay_plug_shift, laser_profile, layer_step, order_circles, order_paths, order_regions, outline_of,
+    pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, thread_mill, vcarve_regions,
 };
 
 use solidcore_toolpath::{
@@ -28,8 +28,8 @@ use crate::image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
 use crate::job::InlayPart;
 use crate::laser::{LaserParams, PassOrder};
 use crate::ops::{
-    ChamferParams, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, InlayParams, Lead, OpenSide,
-    PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, TabShape, ThreadParams, VCarveParams,
+    ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, InlayParams,
+    Lead, OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, TabShape, ThreadParams, VCarveParams,
 };
 use crate::relief::{Boundary, DepthOrder, FinishParams, FinishPattern, RasterDir, ReliefSource, RoughParams, RoughPattern};
 use crate::setup::Setup;
@@ -302,10 +302,25 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
         Kind::Chamfer(p) => {
             p.tool.validate("chamfer")?;
             distances(&[("start_depth", p.start_depth)])?;
-            let spec = spec_chamfer(p);
-            spec.validate().map_err(|e| RoutingError(e.to_string()))?;
+            if p.size_by == ChamferSize::Depth {
+                distances(&[("depth", p.depth)])?;
+            }
             step_within(p.step)?;
-            passes_within(pass_count(chamfer_depth(&spec), p.tool.pass_depth), "passes", "give the tool a deeper pass or cut narrower")?;
+            if p.tool.kind == ToolKind::BallNose {
+                // A ball nose's passes come down the face a stepover apart (#73).
+                let spec = spec_ball_chamfer(p);
+                spec.validate().map_err(|e| RoutingError(e.to_string()))?;
+                let face = (spec.depth() + spec.overcut) / cad_geom::det::cos(spec.angle_deg.to_radians());
+                passes_within(pass_count(face, spec.stepover) + 1, "passes", "give the tool a wider stepover or cut narrower")?;
+            } else {
+                let spec = spec_chamfer(p);
+                spec.validate().map_err(|e| RoutingError(e.to_string()))?;
+                passes_within(
+                    pass_count(chamfer_depth(&spec) + spec.overcut, p.tool.pass_depth),
+                    "passes",
+                    "give the tool a deeper pass or cut narrower",
+                )?;
+            }
         }
         Kind::QuickEngrave(p) => {
             p.tool.validate("quick engrave")?;
@@ -870,7 +885,9 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
         }
         Kind::Chamfer(p) => {
             let regions = in_order(geometry.regions(kind.label())?, p.order, order_regions);
-            let ops = single(name, &p.tool, chamfer(&regions, &spec_chamfer(p)).map_err(|e| RoutingError(e.to_string()))?)?;
+            let cut =
+                if p.tool.kind == ToolKind::BallNose { ball_chamfer(&regions, &spec_ball_chamfer(p)) } else { chamfer(&regions, &spec_chamfer(p)) };
+            let ops = single(name, &p.tool, cut.map_err(|e| RoutingError(e.to_string()))?)?;
             from_depth(ops, p.start_depth)
         }
         Kind::Prism(p) => {
@@ -1412,7 +1429,38 @@ fn spec_thread(p: &ThreadParams) -> ThreadSpec {
 
 /// The chamfer parameters as the operation's spec: the V-bit as the maths reads it.
 fn spec_chamfer(p: &ChamferParams) -> ChamferSpec {
-    ChamferSpec { tool: vbit_spec(&p.tool), width: p.width, side: side_spec(p.side), direction: direction_spec(p.direction), step: p.step }
+    ChamferSpec {
+        tool: vbit_spec(&p.tool),
+        width: p.chamfer_width(),
+        side: side_spec(p.side),
+        direction: direction_spec(p.direction),
+        step: p.step,
+        overcut: p.overcut,
+        line_at: line_at_spec(p.line_at),
+    }
+}
+
+/// A ball nose's chamfer parameters as the operation's spec (#73): the ball's radius, the face's
+/// angle, and the tool's stepover down the face.
+fn spec_ball_chamfer(p: &ChamferParams) -> BallChamferSpec {
+    BallChamferSpec {
+        radius: p.tool.radius(),
+        angle_deg: p.angle_deg,
+        stepover: p.tool.stepover_width(),
+        width: p.chamfer_width(),
+        side: side_spec(p.side),
+        direction: direction_spec(p.direction),
+        step: p.step,
+        overcut: p.overcut,
+        line_at: line_at_spec(p.line_at),
+    }
+}
+
+fn line_at_spec(line: ChamferLine) -> LineAt {
+    match line {
+        ChamferLine::Bottom => LineAt::Bottom,
+        ChamferLine::Top => LineAt::Top,
+    }
 }
 
 /// The prism parameters as the operation's spec.

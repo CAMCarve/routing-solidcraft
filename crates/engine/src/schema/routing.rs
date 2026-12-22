@@ -1694,6 +1694,26 @@ fn optional_override_feed_schema(_: &mut SchemaGenerator) -> Schema {
     })
 }
 
+/// What sizes a chamfer.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingChamferSize {
+    /// Its width across the top face.
+    Width,
+    /// Its depth.
+    Depth,
+}
+
+/// Which end of a chamfer's bevel the drawn line is at.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingChamferLine {
+    /// The bevel runs down to the line.
+    Bottom,
+    /// The bevel starts at the line and runs down away from it.
+    Top,
+}
+
 /// Which side of a region a profile cuts on.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -2755,6 +2775,26 @@ pub struct ToolpathChamferParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub width: Option<f64>,
+    /// What sizes the chamfer: its `width` (the default) or its `depth`.
+    #[serde(default)]
+    pub size_by: Option<RoutingChamferSize>,
+    /// Depth of the chamfer, mm, when it is sized by its depth.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub depth: Option<f64>,
+    /// How much deeper the cut goes along the same face, so the tip ends off the edge, mm, 0 to
+    /// 50 (default 0); only with the line at the bevel's bottom.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub overcut: Option<f64>,
+    /// Which end of the bevel the drawn line is at: `bottom` (the default: the bevel runs down to
+    /// the line, an edge broken) or `top` (it starts at the line and runs down away from it).
+    #[serde(default)]
+    pub line_at: Option<RoutingChamferLine>,
+    /// A ball nose's face angle from vertical, degrees, 1 to 89 (default 45); a V-bit's face is
+    /// at half its own angle.
+    #[serde(default)]
+    pub angle_deg: Option<f64>,
     /// Outside: the edges of a part; inside: the edges of a hole or pocket.
     #[serde(default)]
     pub side: Option<RoutingSide>,

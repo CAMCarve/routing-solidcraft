@@ -422,10 +422,21 @@ impl Default for DrillParams {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ChamferParams {
-    /// A V-bit.
+    /// A V-bit, or a ball nose cutting the face at `angle_deg` (#73).
     pub tool: Tool,
-    /// Width of the chamfer across the top face, mm.
+    /// Width of the chamfer across the top face, mm (when sized by its width).
     pub width: f64,
+    /// Sized by its width across the top or by its depth (#73).
+    pub size_by: ChamferSize,
+    /// Depth of the chamfer, mm (when sized by its depth).
+    pub depth: f64,
+    /// How much deeper the cut goes along the same face, so the tip ends off the edge, mm (#73;
+    /// only with the line at the bevel's bottom).
+    pub overcut: f64,
+    /// Which end of the bevel the drawn line is at (#73).
+    pub line_at: ChamferLine,
+    /// A ball nose's face angle from vertical, degrees (#73; a V-bit's is half its own angle).
+    pub angle_deg: f64,
     /// Outside: chamfer the edges of a part (air outside the region).
     /// Inside: chamfer the edges of a hole or pocket (air inside the region).
     pub side: Side,
@@ -442,11 +453,50 @@ impl Default for ChamferParams {
         ChamferParams {
             tool: Tool { kind: ToolKind::VBit, angle_deg: 90.0, diameter: 12.7, pass_depth: 3.0, ..Tool::default() },
             width: 1.0,
+            size_by: ChamferSize::Width,
+            depth: 1.0,
+            overcut: 0.0,
+            line_at: ChamferLine::Bottom,
+            angle_deg: 45.0,
             side: Side::Outside,
             direction: Direction::Climb,
             step: 0.15,
             start_depth: 0.0,
             order: CutOrder::AsSelected,
+        }
+    }
+}
+
+/// What sizes a chamfer (#73).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChamferSize {
+    /// Its width across the top face.
+    #[default]
+    Width,
+    /// Its depth.
+    Depth,
+}
+
+/// Which end of a chamfer's bevel the drawn line is at (#73).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChamferLine {
+    /// The bevel runs down to the line: an edge broken (the chamfer as it always was).
+    #[default]
+    Bottom,
+    /// The bevel starts at the line on the top face and runs down away from it.
+    Top,
+}
+
+impl ChamferParams {
+    /// The chamfer's width across the top face: the one given, or the one its depth makes with
+    /// the tool's face (a V-bit's half angle and flat tip, a ball nose's `angle_deg`).
+    pub fn chamfer_width(&self) -> f64 {
+        match self.size_by {
+            ChamferSize::Width => self.width,
+            ChamferSize::Depth if self.tool.kind == ToolKind::BallNose => self.depth * cad_geom::det::tan(self.angle_deg.to_radians()),
+            ChamferSize::Depth => self.depth * self.tool.tan_half() + self.tool.tip_diameter / 2.0,
         }
     }
 }

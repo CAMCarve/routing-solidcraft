@@ -80,7 +80,10 @@ mod turn;
 mod vcarve;
 
 pub use arcs::{arc_offsets, fit_arc, ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM};
-pub use chamfer::{chamfer, chamfer_depth, ChamferError, ChamferSpec, VBitError, VBitSpec};
+pub use chamfer::{
+    ball_chamfer, chamfer, chamfer_depth, BallChamferSpec, ChamferError, ChamferSpec, LineAt,
+    VBitError, VBitSpec, MAX_BALL_PASSES, MAX_OVERCUT,
+};
 pub use curve::{
     chain_loop, chain_paths, dist_to_segment, flatten, simplify, simplify_indices, ChainError, Path,
 };
