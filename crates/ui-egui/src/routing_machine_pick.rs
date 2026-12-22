@@ -243,11 +243,9 @@ fn create(app: &mut SolveApp) {
 /// of the form's settings.
 fn add_copy(app: &mut SolveApp) {
     let copy = app.session.doc.routing.as_ref().and_then(|r| r.setup.machine_entry.clone());
+    // The copy keeps its id, so the job's link (by id, #93) finds it again.
     let params = match copy.and_then(|m| serde_json::to_value(m).ok()) {
-        Some(Value::Object(mut m)) => {
-            m.remove("id");
-            Value::Object(m)
-        }
+        Some(Value::Object(m)) => Value::Object(m),
         _ => {
             let Some(s) = form(app) else { return };
             if s.name.trim().is_empty() {
