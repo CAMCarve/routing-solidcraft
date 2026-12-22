@@ -1665,6 +1665,74 @@ fn laser_profile_refuses_a_router_tool() {
     assert_eq!(s.doc.to_json(), before, "the refusal leaves the design unchanged");
 }
 
+/// CAMCarve/routing#69: the laser's own rows — how it comes onto its cuts and off again, the
+/// overcut, and this toolpath's power and feed over the tool's — take the values they hold and
+/// refuse the ones they cannot, as the Profile's rows do, and a good set is held as given.
+#[test]
+fn hostile_laser_settings_never_panic() {
+    let (mut s, sketch) = routed_session();
+    run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1, "feed": 300.0, "power_pct": 80.0, "passes": 1}));
+    let made = run(&mut s, "routing.toolpath.laser_profile", json!({"tool": "Diode", "sources": all_profiles(sketch), "bridges": 0}));
+    let id = made["toolpath"]["id"].as_u64().unwrap();
+    for (key, bad) in [
+        ("lead", json!("wavy")),
+        ("lead_length", json!(-1.0)),
+        ("lead_angle_deg", json!(720.0)),
+        ("lead_radius", json!(-3.0)),
+        ("lead_out", json!("yes")),
+        ("overcut", json!(-1.0)),
+        ("power_pct", json!(101.0)),
+        ("power_pct", json!(-1.0)),
+        ("power_pct", json!("half")),
+        ("feed", json!(-1.0)),
+        ("feed", json!("fast")),
+    ] {
+        let mut p = json!({"id": id});
+        p[key] = bad;
+        refuse(&mut s, "routing.toolpath.laser_profile", p);
+    }
+    // The good set, on the toolpath it updates: held as given.
+    let good = run(
+        &mut s,
+        "routing.toolpath.laser_profile",
+        json!({"id": id, "lead": "arc", "lead_length": 4.0, "lead_angle_deg": 30.0, "lead_radius": 2.0, "lead_out": true, "overcut": 0.2, "power_pct": 60.0, "feed": 750.0}),
+    );
+    let kind = &good["toolpath"]["kind"];
+    assert_eq!(
+        (
+            kind["lead"].as_str(),
+            kind["lead_length"].as_f64(),
+            kind["lead_angle_deg"].as_f64(),
+            kind["lead_radius"].as_f64(),
+            kind["lead_out"].as_bool(),
+            kind["overcut"].as_f64(),
+            kind["power_pct"].as_f64(),
+            kind["feed"].as_f64(),
+        ),
+        (Some("arc"), Some(4.0), Some(30.0), Some(2.0), Some(true), Some(0.2), Some(60.0), Some(750.0)),
+        "the good set is held as given"
+    );
+}
+
+/// CAMCarve/routing#69: a toolpath's power and feed over the tool's reach the file: 50% of the
+/// machine's S1000 goes as S500 and the toolpath's 900 as F900, on each pass's first cut and in
+/// the operation's comment — not the tool's own 80% and 300.
+#[test]
+fn the_lasers_power_and_feed_overrides_reach_the_file() {
+    let (mut s, sketch) = routed_session();
+    run(&mut s, "routing.job_setup", json!({"thickness": 3.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1, "feed": 300.0, "power_pct": 80.0, "passes": 1}));
+    run(
+        &mut s,
+        "routing.toolpath.laser_profile",
+        json!({"tool": "Diode", "sources": all_profiles(sketch), "bridges": 0, "power_pct": 50.0, "feed": 900.0}),
+    );
+    let program = run(&mut s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    assert!(program.contains("S500 F900"), "the override on the pass's first cut:\n{program}");
+    assert!(program.contains("50% at 900 mm/min"), "the operation's comment:\n{program}");
+    assert!(!program.contains("S800") && !program.contains("F300"), "the tool's own power and speed are over:\n{program}");
+}
+
 #[test]
 fn pocket_toolpath_clears_the_region_through_paths() {
     let (mut s, sketch) = routed_session();
@@ -4695,14 +4763,19 @@ fn toolpaths_saved_without_the_later_settings_stay_up_to_date() {
         "raster_angle_deg",
         "depth_order",
         "direction",
+        // The laser's toolpath power and feed over the tool's (#69).
+        "power_pct",
+        "feed",
     ];
     let (mut s, _, rect, _) = shapes_session();
     run(&mut s, "routing.tool.add", json!({"name": "Flat2", "kind": "end_mill", "diameter": 2.0, "pass_depth": 2.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1, "feed": 300.0, "passes": 1}));
     let pocket = run(&mut s, "routing.toolpath.pocket", json!({"tool": "Flat2", "sources": all_profiles(rect), "depth": 2.0}));
     let carve =
         run(&mut s, "routing.toolpath.vcarve", json!({"tool": "V90", "clear_tool": "Flat2", "sources": all_profiles(rect), "max_depth": 1.0}));
+    let laser = run(&mut s, "routing.toolpath.laser_profile", json!({"tool": "Diode", "sources": all_profiles(rect), "bridges": 0}));
     run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
-    let ids = [&pocket, &carve].map(|m| m["toolpath"]["id"].as_u64().unwrap());
+    let ids = [&pocket, &carve, &laser].map(|m| m["toolpath"]["id"].as_u64().unwrap());
     let was: Vec<Value> = ids.iter().map(|id| run(&mut s, "routing.toolpath.paths", json!({"toolpath": id}))["ops"].clone()).collect();
     let mut doc: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
     let mut gone = 0;

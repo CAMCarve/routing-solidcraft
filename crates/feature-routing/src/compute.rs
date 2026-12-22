@@ -434,6 +434,18 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
                     p.allowance
                 ));
             }
+            distances(&[("lead_length", p.lead_length), ("lead_radius", p.lead_radius), ("overcut", p.overcut)])?;
+            if !(0.0..=90.0).contains(&p.lead_angle_deg) {
+                return err(format!("the lead angle is {} degrees: it is between 0 and 90", p.lead_angle_deg));
+            }
+            // This toolpath's power and feed over the tool's: 0 leaves the tool's own, and the
+            // rest are the tool's bounds (`Tool::validate`'s), so an override can't be looser.
+            if p.power_pct != 0.0 && !(p.power_pct > 0.0 && p.power_pct <= 100.0) {
+                return err(format!("the power is {}: give a power above 0 and at most 100, or 0 for the tool's own", p.power_pct));
+            }
+            if p.feed != 0.0 && !(p.feed > 0.0 && p.feed.is_finite()) {
+                return err(format!("the feed is {}: give a feed above 0, or 0 for the tool's own", p.feed));
+            }
         }
     }
     Ok(())
@@ -945,9 +957,17 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
             let regions = geometry.regions(kind.label())?;
             // The passes are the tool's (at most 100, `Tool::validate`'s bound), so the result is
             // read against the budget once computed, as the kinds without a depth-derived pass
-            // count are.
+            // count are. The maths reads the tool as saved: the kerf is the kerf, and this
+            // toolpath's power and feed (#69) ride on the operation's tool, not the spec.
             let toolpath = laser_profile(regions, &spec_laser(p)).map_err(|e| RoutingError(e.to_string()))?;
-            single(name, &p.tool, toolpath)
+            let mut tool = p.tool.clone();
+            if p.power_pct > 0.0 {
+                tool.power_pct = p.power_pct;
+            }
+            if p.feed > 0.0 {
+                tool.feed = p.feed;
+            }
+            single(name, &tool, toolpath)
         }
     }
 }
@@ -1150,6 +1170,18 @@ fn spec_laser(p: &LaserParams) -> LaserSpec {
         bridge_length: p.bridge_length,
         bridge_avoid_corners: p.bridge_avoid_corners,
         step: p.step,
+        lead: LeadSpec {
+            shape: match p.lead {
+                Lead::None => solidcore_toolpath::LeadShape::None,
+                Lead::Straight => solidcore_toolpath::LeadShape::Straight,
+                Lead::Arc => solidcore_toolpath::LeadShape::Arc,
+            },
+            length: p.lead_length,
+            angle_deg: p.lead_angle_deg,
+            radius: p.lead_radius,
+            out: p.lead_out,
+        },
+        overcut: p.overcut,
     }
 }
 
@@ -1797,5 +1829,85 @@ mod image_tests {
         let finish = Kind::Finishing3d(FinishParams { tool, boundary: Boundary::Shape, ..FinishParams::default() });
         let m = super::relief_tests::dome(&finish, &setup);
         assert!(compute(&finish, "F", &Geometry::Model(&m)).unwrap_err().0.contains("none is picked"));
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing, clippy::float_cmp)]
+mod laser_tests {
+    use super::*;
+    use cad_geom::ring::Ring;
+
+    /// The 20 mm square the laser tests cut.
+    fn region() -> Region {
+        Region { outer: Ring::new(vec![Vec2::new(0.0, 0.0), Vec2::new(20.0, 0.0), Vec2::new(20.0, 20.0), Vec2::new(0.0, 20.0)]), holes: vec![] }
+    }
+
+    fn compute_laser(p: LaserParams) -> Vec<Op> {
+        compute(&Kind::LaserProfile(p), "L", &Geometry::Regions(&[region()])).unwrap()
+    }
+
+    /// The toolpath's own power and feed ride on its operation's tool for this run; 0 leaves the
+    /// tool's own, as always (#69).
+    #[test]
+    fn a_toolpath_carries_its_own_power_and_feed() {
+        let tool = crate::laser::laser_tool();
+        let ops = compute_laser(LaserParams { tool: tool.clone(), ..Default::default() });
+        assert_eq!((ops[0].tool.power_pct, ops[0].tool.feed), (tool.power_pct, tool.feed));
+        let ops = compute_laser(LaserParams { tool: tool.clone(), power_pct: 40.0, feed: 150.0, ..Default::default() });
+        assert_eq!((ops[0].tool.power_pct, ops[0].tool.feed), (40.0, 150.0));
+    }
+
+    /// A lead comes on and off the cut from the waste beside it, and an overcut runs on past the
+    /// start: both reach the toolpath, on the line and without a warning (#69).
+    #[test]
+    fn a_lead_and_an_overcut_reach_the_toolpath() {
+        // One pass, so the lengths read as one round of the square.
+        let tool = Tool { passes: 1, ..crate::laser::laser_tool() };
+        let length = |ops: &[Op]| ops[0].toolpath.cut_length();
+        let plain = compute_laser(LaserParams { tool: tool.clone(), side: Side::On, ..Default::default() });
+        let led = compute_laser(LaserParams {
+            tool: tool.clone(),
+            side: Side::On,
+            lead: Lead::Straight,
+            lead_length: 5.0,
+            lead_out: true,
+            ..Default::default()
+        });
+        assert!(led[0].toolpath.warnings.is_empty(), "{:?}", led[0].toolpath.warnings);
+        assert!(length(&led) > length(&plain), "{} > {}", length(&led), length(&plain));
+        let over = compute_laser(LaserParams { tool, side: Side::On, overcut: 5.0, ..Default::default() });
+        assert!(over[0].toolpath.warnings.is_empty(), "{:?}", over[0].toolpath.warnings);
+        let more = length(&over) - length(&plain);
+        assert!((more - 5.0).abs() < 1e-6, "{more}");
+    }
+
+    /// The bounds on the new settings, in the operation's own words (#69).
+    #[test]
+    fn a_bad_lead_overcut_or_override_is_refused() {
+        let tool = crate::laser::laser_tool();
+        let kind = |p: LaserParams| Kind::LaserProfile(LaserParams { tool: tool.clone(), ..p });
+        let ok = |p: LaserParams| {
+            let d = format!("{p:?}");
+            assert!(check(&kind(p)).is_ok(), "{d}");
+        };
+        let bad = |p: LaserParams| {
+            let d = format!("{p:?}");
+            assert!(check(&kind(p)).is_err(), "{d}");
+        };
+        ok(LaserParams::default());
+        ok(LaserParams { power_pct: 40.0, feed: 150.0, ..Default::default() });
+        ok(LaserParams { lead: Lead::Straight, ..Default::default() });
+        ok(LaserParams { lead: Lead::Arc, ..Default::default() });
+        bad(LaserParams { power_pct: 101.0, ..Default::default() });
+        bad(LaserParams { power_pct: -1.0, ..Default::default() });
+        bad(LaserParams { power_pct: f64::NAN, ..Default::default() });
+        bad(LaserParams { feed: -1.0, ..Default::default() });
+        bad(LaserParams { feed: f64::NAN, ..Default::default() });
+        bad(LaserParams { lead: Lead::Straight, lead_angle_deg: 95.0, ..Default::default() });
+        bad(LaserParams { lead: Lead::Straight, lead_length: 0.0, ..Default::default() });
+        bad(LaserParams { lead: Lead::Arc, lead_radius: 0.0, ..Default::default() });
+        bad(LaserParams { overcut: -1.0, ..Default::default() });
+        bad(LaserParams { overcut: f64::NAN, ..Default::default() });
     }
 }

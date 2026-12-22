@@ -156,6 +156,9 @@ const LATER_SETTINGS: &[(&str, &str, Before)] = &[
     ("", "least_detail", Before::Number(0.05)),
     ("", "rest_offset", Before::Number(0.5)),
     ("", "depth_order", Before::Word("each_level")),
+    // The laser's toolpath power and feed over the tool's (#69): 0 is the tool's own, as always.
+    ("", "power_pct", Before::Number(0.0)),
+    ("", "feed", Before::Number(0.0)),
 ];
 
 impl Kind {

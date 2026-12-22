@@ -63,6 +63,10 @@ pub(crate) enum Input {
     Angle(f64, f64),
     /// Seconds, 0 to 600.
     Seconds,
+    /// A percentage, 0 to 100 (a laser toolpath's power over its tool's).
+    Percent,
+    /// A feed, in the job's units (a laser toolpath's over its tool's; the design holds mm/min).
+    Feed,
     /// A whole count.
     Count(u32, u32),
     /// A fraction of the cut's width.
@@ -475,6 +479,7 @@ const PRISM_SECTIONS: &[Section] = &[
 /// them. Its `step` (the offset's flattening step) has no row, as upstream's form has none: it is
 /// the maths' own, and the command still takes it.
 const BRIDGES: &str = "routing_laser:bridges";
+const POWER: &str = "routing_laser:power";
 
 const LASER_SECTIONS: &[Section] = &[
     cut(&[
@@ -493,6 +498,26 @@ const LASER_SECTIONS: &[Section] = &[
             },
             row("bridge_length", "routing.laser.bridge_length", Input::Length(0.0, 500.0)),
             row("bridge_avoid_corners", "routing.laser.bridge_avoid_corners", Input::Toggle),
+        ],
+    ),
+    section(
+        LEAD,
+        "routing.2d.lead_section",
+        &[
+            row("lead", "routing.2d.lead", Input::Choice(LEADS)),
+            Row { shown: Shown::WhenIs("lead", "straight"), ..row("lead_length", "routing.2d.lead_length", Input::Length(0.0, 500.0)) },
+            Row { shown: Shown::WhenIs("lead", "straight"), ..row("lead_angle_deg", "routing.2d.lead_angle", Input::Angle(0.0, 90.0)) },
+            Row { shown: Shown::WhenIs("lead", "arc"), ..row("lead_radius", "routing.2d.lead_radius", Input::Length(0.0, 500.0)) },
+            Row { shown: Shown::WhenIsNot("lead", "none"), ..row("lead_out", "routing.2d.lead_out", Input::Toggle) },
+            row("overcut", "routing.2d.overcut", Input::Length(0.0, 500.0)),
+        ],
+    ),
+    section(
+        POWER,
+        "routing.laser.power_section",
+        &[
+            Row { help: Some("routing.laser.power_help"), ..row("power_pct", "routing.laser.power", Input::Percent) },
+            Row { help: Some("routing.laser.feed_help"), ..row("feed", "routing.laser.feed", Input::Feed) },
         ],
     ),
     side_section(),
@@ -706,12 +731,12 @@ pub struct RoutingToolpath {
 }
 
 impl RoutingToolpath {
-    /// The form a ribbon click opens, on the engine's defaults.
-    pub(crate) fn fresh(def: &'static KindDef) -> Self {
+    /// The form a ribbon click opens, on the engine's defaults, in the job's units.
+    pub(crate) fn fresh(def: &'static KindDef, units: solidcraft_engine::feature_routing::JobUnits) -> Self {
         // The V-carve family's engine kinds hold their carve rows under `params` (an inlay's own
         // under `inlay`): flattened, the rows read their keys wherever the design holds them.
         let held = serde_json::to_value((def.default)()).ok().map(flatten_held);
-        let slots = flat_rows(def).map(|r| slot(r, held.as_ref().and_then(|v| v.get(r.key)))).collect();
+        let slots = flat_rows(def).map(|r| slot(r, held.as_ref().and_then(|v| v.get(r.key)), units)).collect();
         Self {
             def,
             id: None,
@@ -735,10 +760,10 @@ impl RoutingToolpath {
     }
 
     /// The form an existing toolpath opens on: its definition's keys are the commands' keys.
-    fn from_def(def: &'static KindDef, held: &Value, id: u64, name: &str) -> Self {
+    fn from_def(def: &'static KindDef, held: &Value, id: u64, name: &str, units: solidcraft_engine::feature_routing::JobUnits) -> Self {
         let held = flatten_held(held.clone());
-        let slots: Vec<Slot> = flat_rows(def).map(|r| slot(r, held.get(r.key))).collect();
-        let fresh = Self::fresh(def);
+        let slots: Vec<Slot> = flat_rows(def).map(|r| slot(r, held.get(r.key), units)).collect();
+        let fresh = Self::fresh(def, units);
         let changed = |sec: &Section| {
             sec.rows.iter().any(|row| flat_rows(def).zip(slots.iter().zip(&fresh.slots)).any(|(r, (held, fresh))| r.key == row.key && held != fresh))
         };
@@ -786,7 +811,9 @@ impl RoutingToolpath {
 
     pub(crate) fn value_of(&self, key: &str) -> Option<Value> {
         let r = flat_rows(self.def).find(|r| r.key == key)?;
-        self.slot_at(key).map(|s| slot_value(r, s))
+        // Millimetres: every row but the feed's reads its slot as the design holds it, and the
+        // feed's slot holds the job's units — what the field shows — which is what this answers.
+        self.slot_at(key).map(|s| slot_value(r, s, solidcraft_engine::feature_routing::JobUnits::Mm))
     }
 
     /// Set a row's slot, for the tests that drive the form without its widgets.
@@ -853,6 +880,7 @@ impl RoutingToolpath {
     /// picker holds is the picker's selection's name; with no suitable tool there is none, and
     /// the engine refuses the create, "`tool` is required", with the form kept open.
     pub fn params(&self, app: &SolveApp) -> Result<Map<String, Value>, String> {
+        let units = job_units(app);
         let mut p = Map::new();
         for (r, s) in flat_rows(self.def).zip(&self.slots) {
             if !self.shown(app, r) {
@@ -864,7 +892,6 @@ impl RoutingToolpath {
                 return Err(tr!("routing.2d.not_a_number", field = tr(r.label)));
             }
             if let Slot::Lengths(_, Some(text)) = s {
-                let units = app.session.doc.routing.as_ref().map_or_default(|r| r.setup.job.as_ref().map_or_default(|j| j.units));
                 let typed = typed_lengths(text, units).ok_or_else(|| tr!("routing.2d.not_lengths", field = tr(r.label)))?;
                 insert_at(&mut p, r.key, json!(typed));
                 continue;
@@ -873,7 +900,7 @@ impl RoutingToolpath {
             if self.unset.contains(&r.key) && *s == Slot::Choice(0) {
                 continue;
             }
-            insert_at(&mut p, r.key, slot_value(r, s));
+            insert_at(&mut p, r.key, slot_value(r, s, units));
         }
         if !self.name.trim().is_empty() {
             p.insert("name".into(), json!(self.name.trim()));
@@ -971,12 +998,15 @@ fn insert_at(p: &mut Map<String, Value>, key: &str, value: Value) {
     }
 }
 
-/// A row's slot from a held value, or the row's first place when the design holds nothing.
-fn slot(r: &Row, value: Option<&Value>) -> Slot {
+/// A row's slot from a held value, or the row's first place when the design holds nothing. The
+/// feed's held value is mm/min; the slot takes it in the job's units, the units the field shows.
+fn slot(r: &Row, value: Option<&Value>, units: solidcraft_engine::feature_routing::JobUnits) -> Slot {
     match r.input {
-        Input::Length(..) | Input::Signed(..) | Input::Angle(..) | Input::Seconds | Input::Ratio(..) => {
+        Input::Length(..) | Input::Signed(..) | Input::Angle(..) | Input::Seconds | Input::Ratio(..) | Input::Percent => {
             Slot::Number(value.and_then(Value::as_f64).unwrap_or(0.0))
         }
+        // A feed reads in the job's units, as the tool form's does, and the design holds mm/min.
+        Input::Feed => Slot::Number(value.and_then(Value::as_f64).unwrap_or(0.0) * units_per_mm(units)),
         Input::Count(..) => Slot::Count(value.and_then(Value::as_u64).unwrap_or(0) as u32),
         Input::Toggle => Slot::Toggle(value.and_then(Value::as_bool).unwrap_or(false)),
         Input::Lengths => {
@@ -990,11 +1020,12 @@ fn slot(r: &Row, value: Option<&Value>) -> Slot {
     }
 }
 
-/// A slot as the engine takes it.
-fn slot_value(r: &Row, s: &Slot) -> Value {
+/// A slot as the engine takes it. The feed's slot holds the job's units; the engine reads mm/min.
+fn slot_value(r: &Row, s: &Slot, units: solidcraft_engine::feature_routing::JobUnits) -> Value {
     match (r.input, s) {
         (Input::Choice(options), Slot::Choice(i)) => options.get(*i).map_or(Value::Null, |(v, _)| Value::String((*v).into())),
         (Input::Side, Slot::Choice(i)) => json!(if *i == 1 { 2u64 } else { 1u64 }),
+        (Input::Feed, Slot::Number(v)) => json!(v / units_per_mm(units)),
         (_, Slot::Number(v)) => json!(v),
         (_, Slot::Count(n)) => json!(n),
         (_, Slot::Toggle(b)) => Value::Bool(*b),
@@ -1088,6 +1119,11 @@ fn unit_name(units: solidcraft_engine::feature_routing::JobUnits) -> &'static st
     }
 }
 
+/// The job's units: the design's routing job's, millimetres when the design has none.
+pub(crate) fn job_units(app: &SolveApp) -> solidcraft_engine::feature_routing::JobUnits {
+    app.session.doc.routing.as_ref().map_or_default(|r| r.setup.job.as_ref().map_or_default(|j| j.units))
+}
+
 /// A number as shown: up to four places, trailing zeros dropped.
 fn number(v: f64) -> String {
     if !v.is_finite() {
@@ -1106,9 +1142,9 @@ fn tool_kind_names(kinds: &[ToolKind]) -> String {
 }
 
 /// The form a ribbon click opens, on the engine's defaults.
-pub fn start(_app: &SolveApp, id: &str) -> Option<(DialogKind, Vec<SelInput>)> {
+pub fn start(app: &SolveApp, id: &str) -> Option<(DialogKind, Vec<SelInput>)> {
     let def = def_of_command(id)?;
-    Some((DialogKind::RoutingToolpath(RoutingToolpath::fresh(def)), inputs_for(def)))
+    Some((DialogKind::RoutingToolpath(RoutingToolpath::fresh(def, job_units(app))), inputs_for(def)))
 }
 
 /// The form editing a toolpath opens on: its definition's keys are the commands' keys. `None`
@@ -1124,7 +1160,7 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
     if let Some(obj) = held.as_object_mut() {
         obj.insert("material_side".into(), json!(if tp.side.is_one() { 1u64 } else { 2u64 }));
     }
-    let mut s = RoutingToolpath::from_def(def, &held, tp.id.0, &tp.name);
+    let mut s = RoutingToolpath::from_def(def, &held, tp.id.0, &tp.name, job_units(app));
     // The toolpath holds the tool it cut with, by the library name it came from: the picker
     // opens on that tool when the design still has it. When it does not (the tool was deleted or
     // renamed), the picker leads with the toolpath's own tool, chosen, and OK keeps it — it never
@@ -1286,8 +1322,10 @@ pub fn title(s: &RoutingToolpath) -> &'static str {
 /// edit, so each slot is borrowed once and the fields hold nothing that dies with the loop.
 pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     let def = s.def;
-    let units = app.session.doc.routing.as_ref().map_or_default(|r| r.setup.job.as_ref().map_or_default(|j| j.units));
+    let units = job_units(app);
     let decimals = app.preferences.length_decimals;
+    // The feed's suffix: the job's units a minute, as the tool form's speed row has it.
+    let feed_suffix = format!(" {}/min", unit_name(units));
     let options = tool_options(app, def);
     // A kept tool (the toolpath's own, which the design no longer holds) leads the picker.
     let kept_label = s.kept_tool.as_ref().map(|name| tr!("routing.2d.kept_tool", name = name.as_str()));
@@ -1360,6 +1398,10 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
             (Input::Signed(a, b), Slot::Number(v)) => Field::numeric(r.key, Numeric::BoundedLength(label, v, unit_name(units), decimals, a..=b, 0.5)),
             (Input::Angle(a, b), Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, a..=b, 0.5, "°")),
             (Input::Seconds, Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, 0.0..=600.0, 0.5, " s")),
+            (Input::Percent, Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, 0.0..=100.0, 1.0, "%")),
+            (Input::Feed, Slot::Number(v)) => {
+                Field::numeric(r.key, Numeric::Number(label, v, 0.0..=100_000.0 * units_per_mm(units), 10.0, &feed_suffix))
+            }
             (Input::Count(a, b), Slot::Count(n)) => Field::numeric(r.key, Numeric::Unsigned(label, n, a..=b, 1.0, "")),
             (Input::Ratio(a, b), Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, a..=b, 0.05, "")),
             (Input::Toggle, Slot::Toggle(b)) => Field::toggle(r.key, label, b),
@@ -1674,7 +1716,7 @@ mod tests {
             let made =
                 h.app.session.execute(def.command, &json!({"tool": tool, "sources": sources})).unwrap_or_else(|e| panic!("{}: {e}", def.command));
             let held = made["toolpath"]["kind"].clone();
-            let opened = RoutingToolpath::fresh(def).params(&h.app).unwrap();
+            let opened = RoutingToolpath::fresh(def, job_units(&h.app)).params(&h.app).unwrap();
             for (key, value) in &opened {
                 if matches!(key.as_str(), "tool" | "name" | "id" | "type" | "material_side") {
                     continue;
@@ -1791,6 +1833,28 @@ mod tests {
             "the form opens on the toolpath's held values"
         );
         assert_eq!(s.tool, 0, "the picker opens on the tool it cut with");
+    }
+
+    /// The Speed row reads and writes in the job's units, as the tool form's feed row does: an
+    /// inch job opens on in/min, and what OK sends is still the mm/min the design holds.
+    #[test]
+    fn the_laser_speed_row_follows_the_jobs_units() {
+        let (mut h, sketch) = routed();
+        h.app.session.execute("routing.job_setup", &json!({"units": "in"})).unwrap();
+        let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
+        let made = h.app.session.execute(LASER_PROFILE, &json!({"tool": "Laser", "sources": sources, "feed": 600.0})).unwrap();
+        let id = made["toolpath"]["id"].as_u64().unwrap();
+        let Some((kind, _inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
+        let mut s = match kind {
+            DialogKind::RoutingToolpath(s) => s,
+            _ => panic!("the toolpath opens on its own kind"),
+        };
+        let read = s.value_of("feed").as_ref().and_then(Value::as_f64).unwrap();
+        assert!((read - 600.0 / 25.4).abs() < 1e-9, "the form opens on the feed in the job's units: {read}");
+        s.set_slot("feed", Slot::Number(30.0));
+        let sent = s.params(&h.app).unwrap();
+        let fed = sent["feed"].as_f64().unwrap();
+        assert!((fed - 30.0 * 25.4).abs() < 1e-9, "30 in/min goes as the mm/min the design holds: {fed}");
     }
 
     /// An edit reopens the form filled in from the toolpath, and OK changes only what the form
@@ -2058,13 +2122,13 @@ mod tests {
     #[test]
     fn hostile_values_never_panic() {
         let (mut h, sketch) = routed();
-        let mut s = RoutingToolpath::fresh(def_of_command(PROFILE).unwrap());
+        let mut s = RoutingToolpath::fresh(def_of_command(PROFILE).unwrap(), job_units(&h.app));
         if let Some(Slot::Number(v)) = s.slots.get_mut(0) {
             *v = f64::NAN;
         }
         assert!(s.params(&h.app).is_err(), "NaN is refused before the command runs");
         for bad in [f64::INFINITY, f64::NEG_INFINITY, 1e300, -1e300] {
-            let mut s = RoutingToolpath::fresh(def_of_command(PROFILE).unwrap());
+            let mut s = RoutingToolpath::fresh(def_of_command(PROFILE).unwrap(), job_units(&h.app));
             if let Some(Slot::Number(v)) = s.slots.get_mut(0) {
                 *v = bad;
             }

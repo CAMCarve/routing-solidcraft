@@ -60,7 +60,7 @@ pub fn ring_length(ring: &[Vec2]) -> f64 {
 
 /// The point `s` along a closed ring from its first point. Past the ring's end it wraps; a point
 /// no edge holds (an empty ring, or `s` past every edge) is the ring's first point.
-fn point_at(ring: &[Vec2], s: f64) -> Vec2 {
+pub(crate) fn point_at(ring: &[Vec2], s: f64) -> Vec2 {
     let mut left = s;
     for (a, b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
         let l = a.dist(*b);

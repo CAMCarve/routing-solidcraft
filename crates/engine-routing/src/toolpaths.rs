@@ -151,6 +151,14 @@ const LASER_KEYS: &[&str] = &[
     "bridge_length",
     "bridge_avoid_corners",
     "step",
+    "lead",
+    "lead_length",
+    "lead_angle_deg",
+    "lead_radius",
+    "lead_out",
+    "overcut",
+    "power_pct",
+    "feed",
 ];
 /// Every key `routing.toolpath.pocket` knows.
 const POCKET_KEYS: &[&str] = &[
@@ -841,6 +849,14 @@ fn laser_profile_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     if let Some(v) = opt_num(p, "step", cmd)? {
         params.step = v;
     }
+    set_enum(p, "lead", cmd, &mut params.lead, lead)?;
+    set_num(p, "lead_length", cmd, &mut params.lead_length)?;
+    set_num(p, "lead_angle_deg", cmd, &mut params.lead_angle_deg)?;
+    set_num(p, "lead_radius", cmd, &mut params.lead_radius)?;
+    set_bool(p, "lead_out", cmd, &mut params.lead_out)?;
+    set_num(p, "overcut", cmd, &mut params.overcut)?;
+    set_num(p, "power_pct", cmd, &mut params.power_pct)?;
+    set_num(p, "feed", cmd, &mut params.feed)?;
     Ok(())
 }
 
