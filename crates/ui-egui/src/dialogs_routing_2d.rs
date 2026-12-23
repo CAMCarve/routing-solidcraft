@@ -339,6 +339,8 @@ pub(crate) const fn start_section() -> Section {
 pub(crate) const OPEN_LINES: &str = "routing.2d.open_lines";
 pub(crate) const CROSSING_LINES: &str = "routing.2d.crossing_lines";
 pub(crate) const BOUNDARY_SHAPES: &str = "routing.3d.boundary_shapes";
+/// The pick box of the line a Photo V-carve's grooves follow (#103).
+pub(crate) const FOLLOW_LINES: &str = "routing.3d.follow_lines";
 /// The pick box of the body a 2D or V-carve cut is laid onto (#104): one body, or none to cut flat.
 pub(crate) const LAY_ONTO: &str = "routing.2d.lay_onto";
 
@@ -994,6 +996,11 @@ impl RoutingToolpath {
         self.def.starts && self.value_of("start_at").as_ref().and_then(Value::as_str) == Some("picked")
     }
 
+    /// Whether a Photo V-carve's grooves follow a line picked in the view (#103).
+    fn follows_line(&self) -> bool {
+        self.def.source == Source::Canvas && self.value_of("direction").as_ref().and_then(Value::as_str) == Some("follow")
+    }
+
     /// Whether a 3D toolpath's boundary is a picked shape.
     fn follows_shape(&self) -> bool {
         self.value_of("boundary").as_ref().and_then(Value::as_str) == Some("shape")
@@ -1625,6 +1632,44 @@ fn held_picks(app: &SolveApp, sources: &[SourceRef]) -> Vec<Sel> {
     out
 }
 
+/// The shapes picked in the view as toolpath `sources` (#105): a profile pick its outer loop's
+/// curves, a curve pick its curve, grouped per sketch as `SourceRef` holds them. Picks of anything
+/// else, and picks the design can no longer resolve, are left out.
+pub(crate) fn view_sources(app: &SolveApp, picks: &[Sel]) -> Vec<Value> {
+    let model = app.session.model.state();
+    let mut loops: Vec<(u64, Vec<Vec<String>>)> = Vec::new();
+    let mut curves: Vec<(u64, Vec<String>)> = Vec::new();
+    let mut bodies: Vec<String> = Vec::new();
+    for sel in picks {
+        match sel {
+            Sel::Profile { sketch, index } => {
+                let Some(ids) = model.sketch(*sketch).and_then(|ss| ss.profiles.get(*index)).map(|pr| pr.outer_curves.clone()) else { continue };
+                if ids.is_empty() {
+                    continue;
+                }
+                match loops.iter_mut().find(|(s, _)| s == sketch) {
+                    Some((_, ls)) => ls.push(ids),
+                    None => loops.push((*sketch, vec![ids])),
+                }
+            }
+            Sel::SketchCurve { id, sketch } => {
+                let Some(sketch) = sketch.or(app.session.active_sketch) else { continue };
+                match curves.iter_mut().find(|(s, _)| *s == sketch) {
+                    Some((_, cs)) => cs.push(id.clone()),
+                    None => curves.push((sketch, vec![id.clone()])),
+                }
+            }
+            // A 3D toolpath's model, for a template that holds one.
+            Sel::Body { name } => bodies.push(name.clone()),
+            _ => {}
+        }
+    }
+    let loops = loops.into_iter().map(|(sketch, loops)| json!({"type": "profiles", "sketch": sketch, "loops": loops}));
+    let curves = curves.into_iter().map(|(sketch, curves)| json!({"type": "curves", "sketch": sketch, "curves": curves}));
+    let bodies = bodies.into_iter().map(|name| json!({"type": "body", "name": name}));
+    loops.chain(curves).chain(bodies).collect()
+}
+
 /// Opens the Edit form for a toolpath — the Toolpaths folder's double-click and row menu (P6.2):
 /// the toolpath's kind's form on its own parameters. False when the design holds no such
 /// toolpath, or it is not one the toolpath dialogs make.
@@ -1691,8 +1736,9 @@ fn inputs_for(def: &KindDef) -> Vec<SelInput> {
                 SelInput::new(BOUNDARY_SHAPES, selection::PROFILES, true).follows_control(),
             ];
         }
-        // A canvas has no view pick: the picture's drop-down is the source.
-        Source::Canvas => return Vec::new(),
+        // A canvas has no view pick: the picture's drop-down is the source. The line its grooves
+        // follow is picked in the view, under the direction row (#103).
+        Source::Canvas => return vec![SelInput::new(FOLLOW_LINES, selection::CURVES, true).follows_control()],
     };
     let mut inputs = vec![SelInput::new(label, accept, true)];
     if def.tabs {
@@ -1766,6 +1812,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     let picks_starts = s.picks_starts();
     let even = s.even_tabs().is_some();
     let follows_shape = s.follows_shape();
+    let follows_line = s.follows_line();
     let placing = s.places.mode;
     let counted = |which: Which| tr!("routing.2d.places_count", count = s.places.of(which).len().to_string().as_str());
     let (starts_count, tabs_count) = (counted(Which::Start), counted(Which::Tab));
@@ -1826,6 +1873,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
             let field = match r.key {
                 "open_side" => field.reveals(&[OPEN_LINES]),
                 "boundary" if follows_shape => field.reveals(&[BOUNDARY_SHAPES]),
+                "direction" if follows_line => field.reveals(&[FOLLOW_LINES]),
                 _ => field,
             };
             bucket.push(field.target(target));
@@ -1995,6 +2043,10 @@ pub(crate) fn adopt_command(cmds: &[(String, Value)]) -> Option<(String, Value)>
 /// What the toolpath's sources are made of: the first pick box, then the second's open lines, or
 /// its shapes while the boundary is one.
 fn cut_picks(s: &RoutingToolpath, inputs: &[SelInput]) -> Vec<Sel> {
+    // A Photo V-carve's one pick box is the line its grooves follow, while they do.
+    if s.def.source == Source::Canvas {
+        return if s.follows_line() { selection::items(inputs, 0).to_vec() } else { Vec::new() };
+    }
     let beside = s.def.tabs || (s.def.source == Source::Body && s.follows_shape());
     let onto = inputs.iter().find(|i| i.label == LAY_ONTO).map_or(&[][..], |i| i.items.as_slice());
     selection::items(inputs, 0).iter().chain(if beside { selection::items(inputs, 1) } else { &[] }).chain(onto).cloned().collect()
@@ -2058,7 +2110,7 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
                     add_loop(&mut loops, *sketch, ids);
                 }
             }
-            Sel::SketchCurve { id, sketch } if def.tabs || matches!(def.source, Source::Curves | Source::Circles) => {
+            Sel::SketchCurve { id, sketch } if def.tabs || matches!(def.source, Source::Curves | Source::Circles | Source::Canvas) => {
                 let Some(sketch) = sketch.or(app.session.active_sketch) else { continue };
                 add_curve(&mut curves, sketch, id.clone());
             }
