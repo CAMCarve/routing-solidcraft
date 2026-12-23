@@ -23,7 +23,7 @@ use solidcraft_doc::routing::RoutingJob;
 use solidcraft_engine::io::vfs;
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{LibraryListed, LibraryOpened, LibrarySaved, ListedToolLibrary, RoutingToolPart, ToolDiffers};
-use solidcraft_engine::{EngineError, Result, Session};
+use solidcraft_engine::{Result, Session};
 use solidcraft_feature_routing::{LibTool, Library, NumberClash, number_clash, starter};
 
 use crate::store;
