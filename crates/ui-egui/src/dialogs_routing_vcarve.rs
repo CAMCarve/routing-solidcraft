@@ -374,6 +374,10 @@ mod tests {
         let (mut h, sketch) = routed();
         h.app.start(INLAY);
         h.frames(3);
+        // The form opens on the design's clearing tool: none is the user's choice.
+        if let Some(DialogKind::RoutingToolpath(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            s.clear = 0;
+        }
         h.app.dialog.as_mut().unwrap().inputs[0].items.push(Sel::Profile { sketch, index: 0 });
         h.frames(2);
         h.step(&json!({"key": "Enter"})).unwrap();
