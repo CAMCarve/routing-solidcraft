@@ -2591,6 +2591,80 @@ fn a_pocket_joins_rectangles_that_each_have_their_own_line() {
     }
 }
 
+/// How near any cutting move of `op` comes to `p`, seen from above.
+fn nearest_cut(op: &Value, p: [f64; 2]) -> f64 {
+    let pts = cut_points(op);
+    let cuts: Vec<[[f64; 2]; 2]> = pts.windows(2).map(|w| [[w[0][0], w[0][1]], [w[1][0], w[1][1]]]).collect();
+    nearest(&cuts, p)
+}
+
+/// CAMCarve/routing#131: every toolpath that cuts closed shapes follows the outline touching
+/// profiles make together, as a pocket clears it (#48): a profile, outside or inside, a V-carve and
+/// a chamfer of two squares side by side never run along the line between them. Each square cut by
+/// itself, the tool comes within its radius of the line's middle (and the V-carve to its ends).
+#[test]
+fn touching_profiles_are_cut_as_their_joined_outline() {
+    let rect = |p0: [i32; 2], p1: [i32; 2]| ("sketch.rectangle.two_point", json!({"p0": p0, "p1": p1}));
+    let (mut s, sketch, profiles) = drawn_session(&[rect([0, 0], [20, 20]), rect([20, 0], [40, 20])]);
+    assert!(profiles.len() >= 2, "two squares: {profiles:?}");
+    run(&mut s, "routing.tool.add", json!({"name": "V90", "kind": "v_bit", "diameter": 12.7, "angle_deg": 90.0, "pass_depth": 10.0}));
+    let picked = json!([{"type": "profiles", "sketch": sketch, "loops": profiles}]);
+    for sources in [all_profiles(sketch), picked] {
+        for side in ["outside", "inside"] {
+            let p = json!({"tool": "Bit", "sources": sources, "depth": 3.0, "side": side, "ramp_angle_deg": 0.0});
+            let op = computed_op(&mut s, "routing.toolpath.profile", p);
+            let near = nearest_cut(&op, [20.0, 10.0]);
+            assert!(near > 5.0, "{side} profile: the line between the squares is cut, the tool {near} from its middle");
+        }
+        let op = computed_op(&mut s, "routing.toolpath.vcarve", json!({"tool": "V90", "sources": sources, "max_depth": 10.0}));
+        let near = nearest_cut(&op, [20.0, 0.0]);
+        assert!(near > 5.0, "V-carve: carved toward the line's end, {near} from it");
+        let op = computed_op(&mut s, "routing.toolpath.chamfer", json!({"tool": "V90", "sources": sources, "width": 2.0}));
+        let near = nearest_cut(&op, [20.0, 10.0]);
+        assert!(near > 5.0, "chamfer: the line between the squares is chamfered, {near} from its middle");
+    }
+}
+
+/// A ring picked alone keeps its hole: its outside profile runs round the hole too, inside it, as
+/// the disk in the hole's is outside it.
+#[test]
+fn a_ring_profiled_alone_keeps_its_hole() {
+    const R: f64 = 1.5875;
+    let (mut s, sketch, profiles) = drawn_session(&[
+        ("sketch.circle.center", json!({"center": [0, 0], "radius": 20})),
+        ("sketch.circle.center", json!({"center": [0, 0], "radius": 8})),
+    ]);
+    let mut nears: Vec<f64> = profiles
+        .iter()
+        .map(|one| {
+            let sources = json!([{"type": "profiles", "sketch": sketch, "loops": [one]}]);
+            let p = json!({"tool": "Bit", "sources": sources, "depth": 3.0, "side": "outside", "ramp_angle_deg": 0.0});
+            nearest_cut(&computed_op(&mut s, "routing.toolpath.profile", p), [0.0, 0.0])
+        })
+        .collect();
+    nears.sort_by(f64::total_cmp);
+    assert_eq!(nears.len(), 2, "a ring and a disk: {profiles:?}");
+    assert!((nears[0] - (8.0 - R)).abs() < 0.05 && (nears[1] - (8.0 + R)).abs() < 0.05, "{nears:?}");
+}
+
+/// An engraved "O" is filled as a ring: the disk in its hole shares the hole's line with it, but
+/// is nested in it, so it is left out before touching shapes are joined, and its middle stays
+/// unfilled (CAMCarve/routing#131).
+#[test]
+fn an_engraved_rings_fill_leaves_its_hole_empty() {
+    let (mut s, sketch, _) = drawn_session(&[
+        ("sketch.circle.center", json!({"center": [0, 0], "radius": 20})),
+        ("sketch.circle.center", json!({"center": [0, 0], "radius": 8})),
+    ]);
+    run(&mut s, "routing.tool.add", json!({"name": "V90", "kind": "v_bit", "diameter": 12.7, "angle_deg": 90.0}));
+    let p = json!({"tool": "V90", "sources": all_profiles(sketch), "depth": 0.3, "fill": "raster"});
+    let pts = cut_points(&computed_op(&mut s, "routing.toolpath.quick_engrave", p));
+    let r = |q: &[f64; 3]| q[0].hypot(q[1]);
+    assert!(pts.iter().any(|q| r(q) > 9.0 && r(q) < 19.0), "the ring is filled");
+    let inside = pts.iter().map(r).fold(f64::INFINITY, f64::min);
+    assert!(inside > 8.0 - 1e-3, "nothing is cut inside the hole's line, the nearest {inside} from the middle");
+}
+
 /// A session with one rectangle from `p0` to `p1` and a pocket of it called P.
 fn pocketed(p0: [f64; 2], p1: [f64; 2]) -> Session {
     let (mut s, sketch, _) = drawn_session(&[("sketch.rectangle.two_point", json!({"p0": p0, "p1": p1}))]);
@@ -2932,8 +3006,8 @@ fn a_pocket_of_profiles_that_meet_at_a_corner_keeps_both() {
     assert!(nearest(&cuts, [25.0, 15.0]) > 1.5875 && nearest(&cuts, [15.0, 25.0]) > 1.5875, "nor in the other two");
 }
 
-/// Joining is a pocket's: a profile toolpath still follows each picked outline, the line two
-/// rectangles share included.
+/// A profile on the line follows each picked outline as drawn, the line two rectangles share
+/// included: only a cut beside the line joins touching shapes (CAMCarve/routing#131).
 #[test]
 fn a_profile_toolpath_still_follows_each_touching_profile() {
     let (mut s, sketch, profiles) = drawn_session(&[
