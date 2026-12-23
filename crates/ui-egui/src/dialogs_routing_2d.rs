@@ -2455,6 +2455,30 @@ mod tests {
         assert!(commands(&h.app, &s, &inputs).unwrap()[0].1.get("sources").is_none());
     }
 
+    /// Review on #104: a body, or a face of one, selected before the form opens never fills Lay
+    /// onto body by itself, so selecting the part and pressing Profile cuts flat.
+    #[test]
+    fn a_body_selected_before_the_form_is_not_laid_onto() {
+        let (mut h, _sketch) = routed();
+        h.app
+            .session
+            .execute("solid.box", &json!({"length": 60.0, "width": 30.0, "height": 10.0, "corner": [0, 0, 0], "body_name": "Block"}))
+            .unwrap();
+        for before in [
+            vec![Sel::Body { name: "Block".into() }],
+            vec![Sel::Face { body: "Block".into(), index: 0, point: cad_values::Vec3::new(30.0, 15.0, 10.0) }],
+        ] {
+            h.app.session.selection = before.clone();
+            h.app.start(PROFILE);
+            h.frames(3);
+            let dialog = h.app.dialog.as_ref().expect("the Profile form");
+            let onto = dialog.inputs.iter().find(|i| i.label == LAY_ONTO).expect("the Lay onto body box");
+            assert!(onto.items.is_empty(), "{before:?} was not picked for it: {:?}", onto.items);
+            h.app.dialog = None;
+            h.frames(1);
+        }
+    }
+
     /// CAMCarve/routing#104: a 2D or V-carve cut laid onto a body. The forms of the kinds the engine
     /// lays onto one have the optional box, and no other; the body picked is sent beside the
     /// sketch, an edit opens on it and keeps it, and the box cleared cuts flat again.
@@ -2468,7 +2492,10 @@ mod tests {
             assert!(lays_onto(def_of_command(command).unwrap()), "{command}");
         }
         let (mut h, sketch) = routed();
-        h.app.session.execute("solid.box", &json!({"length": 60.0, "width": 30.0, "height": 10.0, "corner": [0, 0, 0], "body_name": "Block"})).unwrap();
+        h.app
+            .session
+            .execute("solid.box", &json!({"length": 60.0, "width": 30.0, "height": 10.0, "corner": [0, 0, 0], "body_name": "Block"}))
+            .unwrap();
         h.app.start(POCKET);
         h.frames(3);
         let dialog = h.app.dialog.as_mut().unwrap();
