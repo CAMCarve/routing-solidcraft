@@ -498,7 +498,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params(
             "sketches? (feature ids: a sketch is a layer; absent: every sketch flat on the material's top), shapes? \
              (closed|open|any), min_size?/max_size? (mm: the longer side of each shape's box seen from above; 0: no limit) -> \
-             sources (one `profiles` source a sketch picking its closed shapes, one `curves` source picking its open curves), \
+             sources (a `profiles` source a sketch picking its closed shapes, a `curves` source picking its open curves; more of either past the most one may pick), \
              shapes (how many); give the sources to a toolpath; nothing is saved",
         )
         .read_only(),
@@ -518,7 +518,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<solidcraft_engine::schema::routing::TemplateLoaded>)
         .params(
             "template (as routing.template.save gave it), sources (what every one of its toolpaths cuts) -> toolpaths: every \
-             toolpath made, in one undo step, or none; each tool is the design's tool the template's came from (its library \
+             toolpath made, in one undo step, or none; warnings: the design's tools that are another shape than the template's; each tool is the design's tool the template's came from (its library \
              entry, else its name) with the job's cutting data, and a template naming a tool the design lacks is refused with \
              the tools to add; a name the job has already is made fresh",
         ),

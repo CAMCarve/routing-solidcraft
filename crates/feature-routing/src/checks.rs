@@ -82,7 +82,7 @@ impl ToolSnapshot {
 }
 
 /// How the shape `now` differs from the shape `was`; `None` when it does not.
-fn what_changed(was: &Tool, now: &Tool) -> Option<String> {
+pub fn what_changed(was: &Tool, now: &Tool) -> Option<String> {
     if was.kind != now.kind {
         return Some("is now another kind of tool".into());
     }

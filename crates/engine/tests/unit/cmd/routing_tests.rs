@@ -523,10 +523,12 @@ fn cutting_data_is_the_job_materials_on_the_job_machine() {
     let r = run(&mut s, "routing.tool.add", json!({"name": "Bit", "feed": 1500.0, "pass_depth": 3.0, "plunge_feed": 300.0, "rpm": 18000.0}));
     let bit = r["tool"].clone();
     let t = &r["tools"][0];
+    // The material the library knows by its hidden id; the machine is one it does not hold.
+    let mdf = s.doc.routing.as_ref().and_then(|j| j.setup.material.as_ref()).map(|m| m.material.id.clone()).unwrap();
     assert_eq!(
         t["cutting"],
         json!([{
-            "material": "MDF", "machine": "Router", "pass_depth": 3.0, "stepover": 0.4, "rpm": 18000.0, "feed": 1500.0,
+            "material": "MDF", "material_id": mdf, "machine": "Router", "pass_depth": 3.0, "stepover": 0.4, "rpm": 18000.0, "feed": 1500.0,
             "plunge_feed": 300.0, "power_pct": 0.0, "passes": 0, "air_assist": false
         }])
     );
@@ -1132,6 +1134,10 @@ fn a_plugin_sees_the_materials_the_user_added() {
         materials::app_files(dir, "routing.material.list", || materials::list_in(&mut s, &json!({}), dir)).unwrap_err().to_string()
     });
     assert!(!e.contains(&*dir.to_string_lossy()), "{e}");
+    // But with what is wrong with it.
+    let own = materials::list_in(&mut s, &json!({}), dir).unwrap_err().to_string();
+    assert_eq!(e, own.replace(&*dir.to_string_lossy(), "SolidCraft"));
+    assert!(e.contains("SolidCraft") && e.contains("materials.json"), "{e}");
 }
 
 #[test]
@@ -3519,6 +3525,51 @@ fn shapes_by_filter_and_toolpath_templates() {
     let mut newer = template.clone();
     newer["version"] = json!(2);
     assert!(other.execute("routing.template.load", &json!({"template": newer, "sources": all_profiles(sk)})).is_err());
+}
+
+/// CAMCarve/routing#121: a template takes no more shapes in one source than a toolpath may hold,
+/// and says so when the design's tool of that name is another shape than the template's.
+#[test]
+fn a_template_checks_its_shapes_and_says_which_tools_differ() {
+    let (mut s, holes, _, _) = shapes_session();
+    run(&mut s, "routing.toolpath.drill", json!({"tool": "Drill3", "sources": all_profiles(holes), "depth": 6.0, "name": "Small"}));
+    let template = run(&mut s, "routing.template.save", json!({}))["template"].clone();
+    let same = run(&mut s, "routing.template.load", json!({"template": template, "sources": all_profiles(holes)}));
+    assert!(same.get("warnings").is_none(), "{same}");
+    let count = |s: &Session| s.doc.routing.as_ref().map_or(0, |r| r.job.toolpaths.len());
+    let before = count(&s);
+    let picks = |n: usize| json!([{"type": "profiles", "sketch": holes, "loops": vec![["c1"]; n]}]);
+    let e = s.execute("routing.template.load", &json!({"template": template, "sources": picks(65)})).unwrap_err().to_string();
+    assert!(e.contains("65") && e.contains("64"), "{e}");
+    assert_eq!(count(&s), before, "nothing made");
+
+    let mut other = crate::session();
+    let sk = run(&mut other, "sketch.create", json!({"plane": "XY", "name": "Holes"}))["sketch"].as_u64().unwrap();
+    run(&mut other, "sketch.circle.center", json!({"center": [5, 5], "radius": 2}));
+    run(&mut other, "sketch.finish", json!({}));
+    run(&mut other, "routing.tool.add", json!({"name": "Drill3", "kind": "drill", "diameter": 4.0}));
+    let loaded = run(&mut other, "routing.template.load", json!({"template": template, "sources": all_profiles(sk)}));
+    let said = loaded["warnings"].as_array().unwrap();
+    assert_eq!(said.len(), 1, "{loaded}");
+    let said = said[0].as_str().unwrap();
+    assert!(said.contains("Drill3") && said.contains("Small") && said.contains("3 mm") && said.contains("4 mm"), "{said}");
+}
+
+/// More closed shapes than one source may pick (64) come as several sources a toolpath takes.
+#[test]
+fn many_shapes_are_picked_as_several_sources() {
+    let mut s = crate::session();
+    run(&mut s, "routing.tool.add", json!({"name": "Drill3", "kind": "drill", "diameter": 3.0}));
+    let sk = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Holes"}))["sketch"].as_u64().unwrap();
+    for i in 0..70 {
+        run(&mut s, "sketch.circle.center", json!({"center": [10 * (i % 10), 10 * (i / 10)], "radius": 2}));
+    }
+    run(&mut s, "sketch.finish", json!({}));
+    let found = run(&mut s, "routing.toolpath.select", json!({"shapes": "closed"}));
+    let sizes: Vec<usize> = found["sources"].as_array().unwrap().iter().map(|r| r["loops"].as_array().unwrap().len()).collect();
+    assert_eq!((&found["shapes"], sizes), (&json!(70), vec![64, 6]));
+    let op = computed_op(&mut s, "routing.toolpath.drill", json!({"tool": "Drill3", "sources": found["sources"], "depth": 2.0}));
+    assert_eq!(cut_points(&op).len(), 70, "one plunge a hole; sketch {sk}");
 }
 
 /// The one operation `cmd` with `p` computes, through `routing.toolpath.paths`.
@@ -6417,6 +6468,23 @@ fn machines_move_between_computers_by_export_and_import() {
     assert!(std::fs::read_dir(empty.path()).unwrap().next().is_none(), "nothing written");
     let why = machines::export_in(&mut s, &json!({"path": file, "machines": ["Nowhere"]}), here.path()).unwrap_err().to_string();
     assert!(why.contains("Nowhere"), "{why}");
+}
+
+/// CAMCarve/routing#121: a caller kept to some folders (a plugin, or an agent) exports the machines
+/// into those and nowhere else.
+#[test]
+fn machines_are_exported_only_where_the_caller_may_write() {
+    use solidcraft_engine::io::vfs::{self, PathScope};
+    let (library, granted, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut s = crate::session();
+    machines::add_in(&mut s, &json!({"name": "Shop router", "spindle": true}), library.path()).unwrap();
+    let scope = PathScope::new([granted.path().to_path_buf(), library.path().to_path_buf()]);
+    let (inside, outside) = (granted.path().join("machines.json"), other.path().join("machines.json"));
+    vfs::scoped(Some(scope), || {
+        machines::export_in(&mut s, &json!({"path": inside.to_string_lossy()}), library.path()).unwrap();
+        machines::export_in(&mut s, &json!({"path": outside.to_string_lossy()}), library.path()).unwrap_err();
+    });
+    assert!(inside.exists() && !outside.exists());
 }
 
 /// CAMCarve/routing#95: every example on the Machines page runs, in its order, on temporary

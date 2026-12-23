@@ -118,12 +118,18 @@ fn held_in(file: &str, cmd: &str) -> Option<Held> {
 
 /// Run `f`, which lists what the app keeps in its own folder `dir`, for a caller kept to some
 /// folders too (a plugin, or an agent): `f` takes no path from the caller. Such a caller is not
-/// told where the folder is.
+/// told where the folder is, and is told why when `f` refuses.
 pub fn app_files(dir: &Path, cmd: &str, f: impl FnOnce() -> Result<Value>) -> Result<Value> {
     if vfs::current_scope().is_none() {
         return f();
     }
-    let mut reply = vfs::scoped(None, f).map_err(|_| bad(cmd, "SolidCraft's own file for it can't be read"))?;
+    let mut reply = vfs::scoped(None, f).map_err(|e| {
+        let why = match e {
+            EngineError::BadParams { msg, .. } => msg,
+            other => other.to_string(),
+        };
+        bad(cmd, why.replace(&*dir.to_string_lossy(), "SolidCraft"))
+    })?;
     hide_folder(&mut reply, &dir.to_string_lossy());
     Ok(reply)
 }
@@ -497,6 +503,8 @@ pub(crate) fn run_export(s: &mut Session, p: &Value) -> Result<Value> {
 pub fn export_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     reject_unknown_fields(p, EXPORT, &["path", "machines"])?;
     let path = json_path(p, EXPORT, "the .json file to write the machines to")?;
+    // The writer below serves the app's own folders too: a caller's path is judged here.
+    vfs::check(&path).map_err(|e| bad(EXPORT, format!("{path} can't be written: {e}")))?;
     let db = read(dir, EXPORT)?;
     let wanted: Option<Vec<String>> = match p.get("machines") {
         None | Some(Value::Null) => None,

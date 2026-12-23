@@ -37,7 +37,7 @@ use solidcraft_engine::schema::routing::{
     RoutingCurvePoint, RoutingCutOrder, RoutingCuttingData, RoutingDepthOrder, RoutingDirection, RoutingEdgePass, RoutingFill, RoutingFinishPattern,
     RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart, RoutingLaserFill, RoutingLead, RoutingLineDir, RoutingOpenSide, RoutingPassOrder,
     RoutingPasses, RoutingPlace, RoutingPocketStyle, RoutingRampBy, RoutingRampStyle, RoutingRasterDir, RoutingRoughPattern, RoutingSide,
-    RoutingSourceRef, RoutingStartAt, RoutingTabShape, RoutingToolpathState, ToolpathEntry, ToolpathPaths, ToolpathSaved,
+    RoutingSourceRef, RoutingStartAt, RoutingTabShape, RoutingToolpathState, TemplateLoaded, ToolpathEntry, ToolpathPaths, ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{
@@ -47,9 +47,9 @@ use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
     Boundary, CanvasId, ChamferLine, ChamferSize, CurvePoint, CutOrder, CuttingFit, DepthOrder, Direction, EdgePass, Fill, FinishParams,
-    FinishPattern, FluteRamp, ImageRelief, InlayPart, Job, Kind, LaserFill, Lead, LineDir, MAX_POINTS, Op, OpenSide, PassOrder, PassesBy,
-    PhotoParams, PocketStyle, ProfileParams, RampBy, RampStyle, RasterDir, ReliefSource, RoughParams, RoughPattern, Side, SourceRef, StartAt,
-    TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
+    FinishPattern, FluteRamp, ImageRelief, InlayPart, Job, Kind, LaserFill, Lead, LineDir, MAX_CURVES_PER_LOOP, MAX_LOOPS, MAX_POINTS, Op, OpenSide,
+    PassOrder, PassesBy, PhotoParams, PocketStyle, ProfileParams, RampBy, RampStyle, RasterDir, ReliefSource, RoughParams, RoughPattern, Side,
+    SourceRef, StartAt, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId, what_changed,
 };
 use solidcraft_kernel::{BoolOp, planar_regions_boolean};
 use solidcraft_sketch::profile_by_curves;
@@ -1258,8 +1258,9 @@ const TEMPLATE_VERSION: u64 = 1;
 /// `routing.toolpath.select`: the shapes of the sketches named (every sketch flat on the material
 /// otherwise; a sketch is what a layer is elsewhere), closed, open or both, whose box seen from
 /// above has its longer side in the size range, as the sources a toolpath takes: each sketch's
-/// closed shapes as one `profiles` source picking them, its open curves (each on its own, those
-/// bounding no closed shape) as one `curves` source. Read-only.
+/// closed shapes as a `profiles` source picking them, its open curves (each on its own, those
+/// bounding no closed shape) as a `curves` source, and more of either past what one may pick.
+/// Read-only.
 pub(crate) fn run_select(s: &mut Session, p: &Value) -> Result<Value> {
     reject_unknown_fields(p, SELECT, SELECT_KEYS)?;
     let (closed, open) = match opt_str(p, "shapes", SELECT)?.as_deref() {
@@ -1301,10 +1302,9 @@ pub(crate) fn run_select(s: &mut Session, p: &Value) -> Result<Value> {
         if closed {
             let loops: Vec<Vec<String>> =
                 ss.profiles.iter().filter(|pr| fits(size_of(&top, &pr.region.outer.segs))).map(|pr| pr.outer_curves.clone()).collect();
-            if !loops.is_empty() {
-                shapes += loops.len();
-                sources.push(json!({"type": "profiles", "sketch": ss.feature, "loops": loops}));
-            }
+            shapes += loops.len();
+            // As many sources as it takes: one picks at most so many.
+            sources.extend(loops.chunks(MAX_LOOPS).map(|lot| json!({"type": "profiles", "sketch": ss.feature, "loops": lot})));
         }
         if open {
             let bounding: BTreeSet<&str> =
@@ -1318,10 +1318,8 @@ pub(crate) fn run_select(s: &mut Session, p: &Value) -> Result<Value> {
                 .filter(|(ci, _)| fits(size_of(&top, &ss.sketch.segs(*ci))))
                 .map(|(_, c)| c.id.clone())
                 .collect();
-            if !curves.is_empty() {
-                shapes += curves.len();
-                sources.push(json!({"type": "curves", "sketch": ss.feature, "curves": curves}));
-            }
+            shapes += curves.len();
+            sources.extend(curves.chunks(MAX_CURVES_PER_LOOP).map(|lot| json!({"type": "curves", "sketch": ss.feature, "curves": lot})));
         }
     }
     Ok(json!({"sources": sources, "shapes": shapes}))
@@ -1382,6 +1380,9 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
     if sources.is_empty() {
         return Err(bad(cmd, "`sources` must name at least one source"));
     }
+    for source in &sources {
+        source.validate().map_err(|e| bad(cmd, format!("`sources`: {}", e.0)))?;
+    }
     check_found(s, &sources, cmd)?;
     let tools = snapshot(s);
     let pair = JobPair::of(s);
@@ -1392,6 +1393,7 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
     let mut next = s.doc.next_id;
     let mut made = Vec::new();
     let mut missing: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
     for entry in entries {
         let name = entry.get("name").and_then(Value::as_str).unwrap_or_default().trim().to_string();
         let mut kind: Kind = serde_json::from_value(entry.get("kind").cloned().unwrap_or(Value::Null))
@@ -1405,7 +1407,15 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
             let key = tool.library_name.clone().unwrap_or_else(|| tool.name());
             let by_id = tool.tool_id.as_deref().and_then(|id| tools.find(id, pair.machine()).filter(|t| t.id == id));
             match by_id.or_else(|| tools.find(&key, pair.machine())) {
-                Some(found) => *tool = found.tool_for(&pair.cut, pair.machine()),
+                Some(found) => {
+                    let now = found.tool_for(&pair.cut, pair.machine());
+                    // The design's tool cuts, in whatever shape: said, never taken without a word.
+                    if let Some(how) = what_changed(tool, &now) {
+                        warnings
+                            .push(format!("the design's {} is not the shape the template's toolpath `{name}` was made with: it {how}", now.name()));
+                    }
+                    *tool = now;
+                }
                 None => missing.push(key),
             }
         }
@@ -1443,7 +1453,7 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
     doc.next_id = next;
     doc.routing.get_or_insert_with(RoutingJob::default).job = job;
     let entries = made.iter().map(|def| entry_of(s, def, cmd)).collect::<Result<Vec<_>>>()?;
-    Ok(json!({"toolpaths": entries}))
+    value_of(&TemplateLoaded { toolpaths: entries, warnings }, cmd)
 }
 
 /// `routing.toolpath.paths`: the toolpath's operations computed now from its sources as the

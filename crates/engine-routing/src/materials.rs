@@ -21,6 +21,7 @@ use solidcraft_engine::schema::routing::{MaterialListed, MaterialResult, Materia
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::{JobMaterial, LaserUse, MATERIALS_FILE, Material, MaterialCategory, Materials, starter_materials};
 
+pub use crate::machines::app_files;
 use crate::unknown::{Held, kept};
 use crate::{opt_enum, opt_str, reject_unknown_fields, value_of};
 
@@ -82,27 +83,6 @@ fn write_from(dir: &Path, db: &Materials, from: Option<Held>, cmd: &str) -> Resu
     let held: Vec<Held> = from.into_iter().chain(before).collect();
     solidcraft_engine::io::safe_write::write_atomic(Path::new(&file), kept(db.to_text(), &held).as_bytes(), false)
         .map_err(|e| bad(cmd, format!("the material database can't be written: {e}")))
-}
-
-/// Run `f`, which lists what the app keeps in its own folder `dir`, for a caller kept to some
-/// folders too (a plugin, or an agent): `f` takes no path from the caller. Such a caller is not
-/// told where the folder is.
-pub fn app_files(dir: &Path, cmd: &str, f: impl FnOnce() -> Result<Value>) -> Result<Value> {
-    if vfs::current_scope().is_none() {
-        return f();
-    }
-    let mut reply = vfs::scoped(None, f).map_err(|_| bad(cmd, "SolidCraft's own file for it can't be read"))?;
-    hide_folder(&mut reply, &dir.to_string_lossy());
-    Ok(reply)
-}
-
-fn hide_folder(v: &mut Value, dir: &str) {
-    match v {
-        Value::String(s) if s.contains(dir) => *s = s.replace(dir, "SolidCraft"),
-        Value::Array(items) => items.iter_mut().for_each(|i| hide_folder(i, dir)),
-        Value::Object(fields) => fields.values_mut().for_each(|i| hide_folder(i, dir)),
-        _ => {}
-    }
 }
 
 /// The design's copy of the material a job names, or `None` when the database has none of that
