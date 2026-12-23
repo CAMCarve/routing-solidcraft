@@ -15,7 +15,7 @@ use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{GcodeExport, GcodeFile, RoutingExportSplit};
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::renamed;
-use solidcraft_feature_routing::{CuttingFit, ExportFile, JobSetup, Op, Split, ToolpathDef, export_files, require_job};
+use solidcraft_feature_routing::{Check, CuttingFit, ExportFile, JobSetup, Op, Split, ToolpathDef, export_files, require_job};
 
 use crate::toolpaths::{check_found, computed, find_toolpath, like_note};
 use crate::tools::NAMED_IN_ERRORS;
@@ -23,7 +23,7 @@ use crate::{opt_bool, opt_enum, opt_str, reject_unknown_fields};
 
 pub(crate) const EXPORT_GCODE: &str = "routing.export_gcode";
 /// Every key `routing.export_gcode` knows.
-const KEYS: &[&str] = &["path", "toolpaths", "files", "numbered", "name"];
+const KEYS: &[&str] = &["path", "toolpaths", "files", "numbered", "name", "hold_serious"];
 /// The most toolpaths one call may name.
 const MAX_NAMED: usize = 1_000;
 /// The most copies of one export a folder takes.
@@ -51,6 +51,7 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
     // The Job Setup first: without one nothing is computed for an export that cannot be written.
     require_job(&routing.setup).map_err(|e| bad(cmd, e.0))?;
     let chosen = chosen(&routing.job.toolpaths, p, cmd)?;
+    let hold = opt_bool(p, "hold_serious", cmd)?.unwrap_or(false);
     let mut ops: Vec<(String, Op, solidcraft_feature_routing::setup::Side)> = Vec::new();
     let model = s.model.state();
     // Saved before the part's box could be the material, and read as that now: its zero moved.
@@ -60,30 +61,40 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
     // Before anything is computed: a tool with no cutting data for the job's material would cut at
     // another's feeds, so nothing is written.
     check_cutting_data(&routing, &chosen, cmd)?;
+    let mut changed: Vec<Check> = Vec::new();
     for def in chosen {
+        if let Some(how) = routing.tools.changed_tool(def, &routing.setup) {
+            changed.push(Check::serious(format!(
+                "{}: {how}, and the toolpath still cuts with the old shape: update it (Update Tools on the toolpath, or routing.toolpath.update_tools)",
+                def.name
+            )));
+        }
         let def = &routing.tools.for_job(def, &routing.setup);
         check_found(s, &def.sources, cmd)?;
         for mut op in kept_or_computed(s, &model, &routing, def, cmd)? {
             routing.tools.name_and_number(&mut op.tool, &routing.setup);
             if let CuttingFit::Like(like) = routing.tools.feeds_for_job(&mut op.tool, &routing.setup) {
                 let material = routing.setup.material_name.as_deref().unwrap_or_default();
-                op.toolpath.warnings.push(like_note(&op.tool.name(), material, &like));
+                op.toolpath.notes.push(like_note(&op.tool.name(), material, &like));
             }
             ops.push((def.name.clone(), op, def.side));
         }
     }
     let (mut files, mut warnings) = export_files(ops, &routing.setup, split, &job_name, numbered).map_err(|e| bad(cmd, e.0))?;
+    warnings.splice(0..0, changed);
     if moved && let Some(j) = &routing.setup.job {
-        warnings.push(format!(
+        warnings.push(Check::serious(format!(
             "X0 Y0 is now on the part's own box, {:.2} x {:.2} mm: this design had no material size set, and was cut as a {:.0} x {:.0} mm sheet with its lower-left corner at 0, 0. Files written then have another zero. To set a size and position, turn off Size to part in Job Setup",
             j.width,
             j.height,
             JobSetup::default().width,
             JobSetup::default().height
-        ));
+        )));
     }
-    let in_reply = path.is_none();
-    let (path, copy) = match path {
+    let serious: Vec<String> = warnings.iter().filter(|w| w.serious).map(|w| w.text.clone()).collect();
+    let held = hold && !serious.is_empty();
+    let in_reply = path.is_none() && !held;
+    let (path, copy) = match path.filter(|_| !held) {
         Some(path) => {
             let (path, copy) = write_out(&path, &mut files)?;
             (Some(path), copy)
@@ -97,7 +108,9 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
             .into_iter()
             .map(|f| GcodeFile { bytes: f.gcode.len(), gcode: in_reply.then(|| f.gcode.clone()), name: f.name, holds: f.holds })
             .collect(),
-        warnings,
+        warnings: warnings.into_iter().map(|w| w.text).collect(),
+        serious,
+        held,
     };
     serde_json::to_value(reply).map_err(|e| EngineError::Internal(cmd.to_string(), e.to_string()))
 }

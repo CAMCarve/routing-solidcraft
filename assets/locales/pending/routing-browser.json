@@ -9,6 +9,7 @@
     "browser.toolpath_never_computed": "Never computed",
     "browser.toolpath_regenerate": "Regenerate",
     "browser.toolpath_stale": "Stale",
+    "browser.toolpath_tools_same": "Its tools have the shape they had when it was made.",
     "browser.toolpath_turn_off": "Turn Off",
     "browser.toolpath_turn_on": "Turn On",
     "browser.toolpath_up_to_date": "Up to date"
@@ -23,6 +24,7 @@
     "browser.toolpath_never_computed": "لم يُحسب بعد",
     "browser.toolpath_regenerate": "إعادة التوليد",
     "browser.toolpath_stale": "قديم",
+    "browser.toolpath_tools_same": "أدواته بالشكل نفسه الذي كانت عليه عند إنشائه.",
     "browser.toolpath_turn_off": "إيقاف",
     "browser.toolpath_turn_on": "تشغيل",
     "browser.toolpath_up_to_date": "مُحدَّث"
@@ -37,6 +39,7 @@
     "browser.toolpath_never_computed": "לא חושב",
     "browser.toolpath_regenerate": "יצירה מחדש",
     "browser.toolpath_stale": "מושן",
+    "browser.toolpath_tools_same": "לכלים שלו אותה צורה שהייתה להם כשנוצר.",
     "browser.toolpath_turn_off": "כיבוי",
     "browser.toolpath_turn_on": "הפעלה",
     "browser.toolpath_up_to_date": "מעודכן"
@@ -51,6 +54,7 @@
     "browser.toolpath_never_computed": "未計算",
     "browser.toolpath_regenerate": "再生成",
     "browser.toolpath_stale": "古い",
+    "browser.toolpath_tools_same": "工具の形状は作成時から変わっていません。",
     "browser.toolpath_turn_off": "オフ",
     "browser.toolpath_turn_on": "オン",
     "browser.toolpath_up_to_date": "最新"
@@ -65,6 +69,7 @@
     "browser.toolpath_never_computed": "Chưa tính",
     "browser.toolpath_regenerate": "Tạo lại",
     "browser.toolpath_stale": "Cũ",
+    "browser.toolpath_tools_same": "Dao của nó vẫn có hình dạng như khi tạo.",
     "browser.toolpath_turn_off": "Tắt",
     "browser.toolpath_turn_on": "Bật",
     "browser.toolpath_up_to_date": "Cập nhật"
@@ -79,6 +84,7 @@
     "browser.toolpath_never_computed": "从未计算",
     "browser.toolpath_regenerate": "重新生成",
     "browser.toolpath_stale": "已过期",
+    "browser.toolpath_tools_same": "其刀具的形状与创建时相同。",
     "browser.toolpath_turn_off": "关闭",
     "browser.toolpath_turn_on": "开启",
     "browser.toolpath_up_to_date": "最新"

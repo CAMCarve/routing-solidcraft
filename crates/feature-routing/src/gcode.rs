@@ -50,6 +50,7 @@
 //!   it. The port's number checks reach it too: the laser program carries no Z, no dwell and no
 //!   spindle speed, so it checks the S, the feed, the power and the X and Y it does emit.
 
+use crate::checks::{Check, THROUGH_CUT};
 use crate::laser::LaserSetup;
 use crate::setup::{Comment, Pause, Post, SpindleStart, ToolChange, Units, ZZero};
 use crate::{JobSetup, RoutingError, Tool, err};
@@ -586,12 +587,14 @@ pub fn estimate_ops(ops: &[Op], setup: &crate::Setup) -> Result<Estimate, Routin
 /// Warnings about the job against its material: cuts through the bottom, or outside it
 /// (upstream's `setup::check_against`). The operations are read in machine coordinates, as
 /// upstream's caller leaves them once it has placed them (P4.3).
-pub fn check_against(ops: &[Op], job: &JobSetup) -> Vec<String> {
+pub fn check_against(ops: &[Op], job: &JobSetup) -> Vec<Check> {
     let mut notes = Vec::new();
     for o in ops {
         let deepest = o.toolpath.deepest();
         if deepest > job.thickness + 1e-6 {
-            notes.push(format!("{} cuts {:.2} mm into the bed (the material is {:.2} mm thick)", o.name, deepest - job.thickness, job.thickness));
+            let past = deepest - job.thickness;
+            let text = format!("{} cuts {past:.2} mm into the bed (the material is {:.2} mm thick)", o.name, job.thickness);
+            notes.push(Check { serious: past > THROUGH_CUT + 1e-6, text });
         }
         let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
         for p in &o.toolpath.passes {
@@ -610,10 +613,10 @@ pub fn check_against(ops: &[Op], job: &JobSetup) -> Vec<String> {
             let tol = 1e-3;
             let out = lo[0] < job.x - tol || lo[1] < job.y - tol || hi[0] > job.x + job.width + tol || hi[1] > job.y + job.height + tol;
             if out {
-                notes.push(format!(
+                notes.push(Check::serious(format!(
                     "{} goes outside the material (it spans X {:.1} to {:.1}, Y {:.1} to {:.1} in the design): turn on Size to part in Job Setup, or correct the size and position",
                     o.name, lo[0], hi[0], lo[1], hi[1]
-                ));
+                )));
             }
         }
     }
@@ -623,14 +626,18 @@ pub fn check_against(ops: &[Op], job: &JobSetup) -> Vec<String> {
 /// Warnings about the tools themselves: a cut deeper than the tool can reach (its flute length,
 /// or for a V-bit the depth at which it is full width). Then what each operation couldn't do as
 /// asked (a shape too short for its tabs) (upstream's `setup::check_tools`).
-pub fn check_tools(ops: &[Op]) -> Vec<String> {
+pub fn check_tools(ops: &[Op]) -> Vec<Check> {
     ops.iter()
         .flat_map(|o| {
             let too_deep = o.tool.max_cut_depth().and_then(|max| {
                 let deepest = o.toolpath.deepest();
-                (deepest > max + 1e-6).then(|| format!("{} cuts {:.2} mm deep; the {} only reaches {:.2} mm", o.name, deepest, o.tool.name(), max))
+                (deepest > max + 1e-6)
+                    .then(|| Check::serious(format!("{} cuts {:.2} mm deep; the {} only reaches {:.2} mm", o.name, deepest, o.tool.name(), max)))
             });
-            too_deep.into_iter().chain(o.toolpath.warnings.iter().map(|w| format!("{}: {w}", o.name)))
+            let named = |w: &String| format!("{}: {w}", o.name);
+            let warnings = o.toolpath.warnings.iter().map(move |w| Check::serious(named(w)));
+            let notes = o.toolpath.notes.iter().map(move |w| Check::note(named(w)));
+            too_deep.into_iter().chain(warnings).chain(notes)
         })
         .collect()
 }
@@ -804,11 +811,11 @@ mod tests {
         let deep = op("Profile 1", Tool::default(), vec![m(10.0, 10.0, -20.0, false)]);
         let notes = check_against(&[deep], &job);
         assert_eq!(notes.len(), 1);
-        assert!(notes[0].contains("2.00 mm into the bed"), "{}", notes[0]);
+        assert!(notes[0].text.contains("2.00 mm into the bed"), "{:?}", notes[0]);
         let outside = op("Pocket 1", Tool::default(), vec![m(350.0, 10.0, -1.0, false)]);
         let notes = check_against(&[outside], &job);
         assert_eq!(notes.len(), 1);
-        assert!(notes[0].contains("goes outside the material"), "{}", notes[0]);
+        assert!(notes[0].text.contains("goes outside the material"), "{:?}", notes[0]);
         // Inside, and not deeper than the material: no warnings. Rapids do not count.
         let ok = op("Engrave 1", Tool::default(), vec![m(299.0, 199.0, -1.0, false), m(350.0, 350.0, 5.0, true)]);
         assert!(check_against(&[ok], &job).is_empty());
@@ -822,10 +829,12 @@ mod tests {
         let tool = Tool { flute_length: 10.0, ..Tool::default() };
         let mut deep = op("Profile 1", tool, vec![m(0.0, 0.0, -12.0, false)]);
         deep.toolpath.warnings = vec!["the tabs were skipped".into()];
+        deep.toolpath.notes = vec!["the lead is shorter".into()];
         let notes = check_tools(&[deep]);
-        assert_eq!(notes.len(), 2);
-        assert!(notes[0].contains("cuts 12.00 mm deep") && notes[0].contains("only reaches 10.00 mm"), "{}", notes[0]);
-        assert_eq!(notes[1], "Profile 1: the tabs were skipped");
+        assert_eq!(notes.len(), 3);
+        assert!(notes[0].text.contains("cuts 12.00 mm deep") && notes[0].text.contains("only reaches 10.00 mm"), "{:?}", notes[0]);
+        assert_eq!(notes[1], Check::serious("Profile 1: the tabs were skipped"));
+        assert_eq!(notes[2], Check::note("Profile 1: the lead is shorter"));
         // Shallow enough: only the operation's warnings.
         let shallow = op("Profile 1", Tool { flute_length: 20.0, ..Tool::default() }, vec![m(0.0, 0.0, -12.0, false)]);
         assert!(check_tools(&[shallow]).is_empty());

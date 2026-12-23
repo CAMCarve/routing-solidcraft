@@ -514,7 +514,7 @@ pub fn finishing_tools(
             let zc = finish_surface(hm, &tool, p.allowance);
             cover(&zc, Some(&area), &tool, stepover, p)
         };
-        let warnings = if passes.is_empty() {
+        let notes = if passes.is_empty() {
             vec![format!(
                 "the {} mm tool has nothing to cut: the tools before it leave no more than the least detail",
                 tool.diameter
@@ -526,7 +526,8 @@ pub fn finishing_tools(
             passes,
             dwell_s: 0.0,
             dwell_each_peck: false,
-            warnings,
+            warnings: Vec::new(),
+            notes,
         });
         for (a, b) in left.z.iter_mut().zip(&next.z) {
             *a = a.min(*b);
@@ -939,6 +940,7 @@ pub fn roughing(hm: &Heightmap, p: &RoughSpec) -> Result<Toolpath, ReliefOpError
         dwell_s: 0.0,
         dwell_each_peck: false,
         warnings: Vec::new(),
+        notes: Vec::new(),
     })
 }
 
@@ -1852,9 +1854,9 @@ mod tests {
         // With the same tool again there is nothing left: no passes, and it says so.
         let same = finishing_tools(&hm, &[(ball(6.0), 0.1)], &p).unwrap();
         assert!(
-            same[1].passes.is_empty() && !same[1].warnings.is_empty(),
+            same[1].passes.is_empty() && !same[1].notes.is_empty(),
             "{:?}",
-            same[1].warnings
+            same[1].notes
         );
     }
 

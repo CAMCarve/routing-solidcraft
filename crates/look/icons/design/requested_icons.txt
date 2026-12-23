@@ -388,6 +388,7 @@ routing_toolpath_enable	false
 routing_toolpath_move	false
 routing_toolpath_paths	false
 routing_toolpath_rename	false
+routing_toolpath_update_tools	false
 routing_vcarve	false
 save	false
 scale	false

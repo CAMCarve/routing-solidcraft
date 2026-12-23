@@ -1049,6 +1049,7 @@ mod tests {
             dwell_s: 0.0,
             dwell_each_peck: false,
             warnings: Vec::new(),
+            notes: Vec::new(),
         };
         let laid = map.project(&flat).unwrap();
         let moves = &laid.passes[0].moves;

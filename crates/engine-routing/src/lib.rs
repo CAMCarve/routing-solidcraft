@@ -100,6 +100,7 @@ const REGENERATE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::Reg
 const ADOPT_CONTRACT: TypedContract<solidcraft_engine::schema::routing::RegenerateAdoptParams> = TypedContract::new();
 const RENAME_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathRenameParams> = TypedContract::new();
 const ENABLE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathEnableParams> = TypedContract::new();
+const UPDATE_TOOLS_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathUpdateToolsParams> = TypedContract::new();
 const MOVE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathMoveParams> = TypedContract::new();
 const DELETE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathDeleteParams> = TypedContract::new();
 const DUPLICATE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathDuplicateParams> = TypedContract::new();
@@ -394,7 +395,8 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params(
             "path? (a folder, or a path ending .zip; absent: the files' text is returned), toolpaths? ([ids or names]; absent: \
              all), files? (toolpath|tool|job; default toolpath), numbered? (default true), name? (the job file's name; default \
-             the design's) -> {path?, copy?, files: [{name, holds, bytes, gcode?}], warnings}: a file already there is never replaced, the \
+             the design's), hold_serious? (true: with a serious warning nothing is written and the reply has held) -> {path?, copy?, \
+             files: [{name, holds, bytes, gcode?}], warnings, serious, held?}: a file already there is never replaced, the \
              export is written as \"<name> copy <copy>\" beside it; each toolpath computed from its sources \
              as they are now (a result kept for those very inputs answers without computing), its tools at the job material's feeds (else those of the material it cuts like, with a warning; a \
              tool with neither is refused), placed at the Job Setup's X0 Y0 and Z0, written for the \
@@ -414,6 +416,18 @@ pub static COMMANDS: &[CommandSpec] = &[
             "toolpath (id or name), enabled (true: exported; false: left out of the export, still in the design and computed) \
              -> toolpath: its entry as routing.list gives it",
         ),
+    CommandSpec::new(
+        manage::UPDATE_TOOLS,
+        "Update Tools",
+        solidcraft_engine::checked!("routing.toolpath.update_tools", manage::run_update_tools),
+    )
+    .icon("routing_toolpath_update_tools")
+    .contract(&UPDATE_TOOLS_CONTRACT)
+    .output(output_schema_for::<ToolpathSaved>)
+    .params(
+        "toolpath (id or name): each of its tools whose shape in the design has changed since the toolpath was made (routing.list's \
+         tool_changed) is taken from the design again, shape and cutting data -> toolpath: its entry as routing.list gives it",
+    ),
     CommandSpec::new(manage::MOVE, "Move Toolpath", solidcraft_engine::checked!("routing.toolpath.move", manage::run_move))
         .icon("routing_toolpath_move")
         .contract(&MOVE_CONTRACT)
@@ -511,7 +525,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<ToolpathPaths>)
         .params(
             "toolpath (the toolpath's id or name) -> toolpath, name, ops: [{name, tool, tool_kind, diameter, passes: [{moves: \
-             [{to: [x, y, z], rapid}]}], dwell_s, warnings}], deepest (mm below Z0), cut_length (mm), checks; computed now \
+             [{to: [x, y, z], rapid}]}], dwell_s, warnings}], deepest (mm below Z0), cut_length (mm), checks, serious; computed now \
              from the toolpath's sources where they lie seen from above (Z0 on the material's top face; side 2 shown where \
              it was drawn); nothing is saved, \
              the design is unchanged after the call; refused when a source is not found or the cut computes more than \
@@ -1551,6 +1565,7 @@ pub fn list_in(s: &mut Session, _p: &Value, dir: Option<&Path>) -> Result<Value>
         toolpaths.push(ToolpathEntry {
             cutting_data,
             cutting_note,
+            tool_changed: routing.tools.changed_tool(tp, &routing.setup),
             id: tp.id.0,
             name: tp.name.clone(),
             kind: serde_json::to_value(&tp.kind)

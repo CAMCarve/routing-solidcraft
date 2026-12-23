@@ -984,7 +984,7 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
                 let width = p.tool.tip_diameter;
                 let deep = width / 2.0 / cad_geom::det::tan(p.tool.angle_deg.to_radians() / 2.0);
                 for op in &mut ops {
-                    op.toolpath.warnings.push(format!(
+                    op.toolpath.notes.push(format!(
                         "diamond drag: spindle off; the tip is pressed {} mm into its spring and scratches a line {} mm wide, about {} mm deep",
                         crate::tool::fmt_num(p.drag_pressure),
                         crate::tool::fmt_num(width),
@@ -996,7 +996,7 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
             // the toolpath's notes are read.
             if p.nose_cone {
                 for op in &mut ops {
-                    op.toolpath.warnings.push(format!(
+                    op.toolpath.notes.push(format!(
                         "nose cone: set the cutter to stand {} mm out of the nose; the nose rides the top",
                         crate::tool::fmt_num(p.depth)
                     ));
@@ -1158,7 +1158,7 @@ fn tool_ops(cuts: Vec<Toolpath>, tools: &[&Tool], name: &str) -> Vec<Op> {
     let mut ops: Vec<Op> = Vec::new();
     for (toolpath, tool) in cuts.into_iter().zip(tools) {
         if toolpath.passes.is_empty() {
-            idle.extend(toolpath.warnings);
+            idle.extend(toolpath.notes);
         } else {
             ops.push(Op { name: name.to_string(), tool: (*tool).clone(), toolpath });
         }
@@ -1168,7 +1168,7 @@ fn tool_ops(cuts: Vec<Toolpath>, tools: &[&Tool], name: &str) -> Vec<Op> {
         op.name = clearing_name(name, k, before);
     }
     if let Some(last) = ops.last_mut() {
-        last.toolpath.warnings.extend(idle);
+        last.toolpath.notes.extend(idle);
     }
     ops
 }
@@ -1441,7 +1441,7 @@ fn vcarve_ops(
     let tools: Vec<&Tool> = clear_tool.into_iter().chain(&params.more_clear_tools).collect();
     for (toolpath, tool) in result.cleared.iter().zip(tools) {
         if toolpath.passes.is_empty() {
-            idle.extend(toolpath.warnings.iter().cloned());
+            idle.extend(toolpath.notes.iter().cloned());
         } else {
             ops.push(Op { name: String::new(), tool: tool.clone(), toolpath: toolpath.clone() });
         }
@@ -1463,7 +1463,7 @@ fn vcarve_ops(
         ops.push(Op { name: format!("{name} (clearing)"), tool: clear.clone(), toolpath: Toolpath { passes, ..Toolpath::default() } });
     }
     let passes = result.passes.iter().map(|q| Pass::cut(q.iter().copied())).collect();
-    ops.push(Op { name: name.to_string(), tool: v_tool.clone(), toolpath: Toolpath { passes, warnings: idle, ..Toolpath::default() } });
+    ops.push(Op { name: name.to_string(), tool: v_tool.clone(), toolpath: Toolpath { passes, notes: idle, ..Toolpath::default() } });
     Ok(ops)
 }
 
@@ -1997,7 +1997,7 @@ mod image_tests {
         let ops = compute(&Kind::Pocket(PocketParams { more_tools: vec![tool(8.0)], ..p.clone() }), "Tray", &Geometry::Regions(&plate())).unwrap();
         assert_eq!(ops.len(), 1);
         assert_eq!(ops[0].name, "Tray");
-        assert!(!ops[0].toolpath.warnings.is_empty());
+        assert!(!ops[0].toolpath.notes.is_empty());
         // A V-carve with two clearing tools: both, then the V-bit.
         let v = Tool { kind: ToolKind::VBit, angle_deg: 60.0, diameter: 12.0, ..Tool::default() };
         let params = VCarveParams { max_depth: 1.0, more_clear_tools: vec![tool(2.0)], ..VCarveParams::default() };

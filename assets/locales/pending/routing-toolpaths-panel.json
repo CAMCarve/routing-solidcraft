@@ -21,10 +21,12 @@
     "routing_panel.no_toolpaths": "This design has no toolpaths to export.",
     "routing_panel.nothing_to_regenerate": "Nothing to regenerate: every toolpath is up to date.",
     "routing_panel.regenerate_all": "Regenerate All ({count})",
+    "routing_panel.tool_changed": "Tool changed",
     "routing_panel.total_time": "total {time}",
     "routing_panel.turn_off": "Turn off",
     "routing_panel.turn_on": "Turn on",
-    "routing_panel.turned_off": "Turned off"
+    "routing_panel.turned_off": "Turned off",
+    "routing_panel.update_tool": "Update to the tool as it is now"
   },
   "ar": {
     "cmd.routing_list": "مسارات التشغيل",
@@ -48,10 +50,12 @@
     "routing_panel.no_toolpaths": "لا يحتوي هذا التصميم على مسارات تشغيل للتصدير.",
     "routing_panel.nothing_to_regenerate": "لا شيء لإعادة حسابته: جميع مسارات التشغيل محدَّثة.",
     "routing_panel.regenerate_all": "إعادة حساب الكل ({count})",
+    "routing_panel.tool_changed": "تغيّرت الأداة",
     "routing_panel.total_time": "المجموع {time}",
     "routing_panel.turn_off": "إيقاف",
     "routing_panel.turn_on": "تشغيل",
-    "routing_panel.turned_off": "متوقف"
+    "routing_panel.turned_off": "متوقف",
+    "routing_panel.update_tool": "التحديث إلى الأداة بحالتها الحالية"
   },
   "he": {
     "cmd.routing_list": "נתיבי חיתוך",
@@ -75,10 +79,12 @@
     "routing_panel.no_toolpaths": "בעיצוב אין נתיבי חיתוך לייצוא.",
     "routing_panel.nothing_to_regenerate": "אין מה לחשב מחדש: כל נתיבי החיתוך מעודכנים.",
     "routing_panel.regenerate_all": "חישוב מחדש הכול ({count})",
+    "routing_panel.tool_changed": "הכלי השתנה",
     "routing_panel.total_time": "סה״כ {time}",
     "routing_panel.turn_off": "כבה",
     "routing_panel.turn_on": "הפעל",
-    "routing_panel.turned_off": "כבוי"
+    "routing_panel.turned_off": "כבוי",
+    "routing_panel.update_tool": "עדכון לכלי כפי שהוא עכשיו"
   },
   "ja": {
     "cmd.routing_list": "工具経路",
@@ -102,10 +108,12 @@
     "routing_panel.no_toolpaths": "このデザインにはエクスポートする工具経路がありません。",
     "routing_panel.nothing_to_regenerate": "再計算するものがありません：すべての工具経路は最新です。",
     "routing_panel.regenerate_all": "すべて再計算 ({count})",
+    "routing_panel.tool_changed": "工具が変更されました",
     "routing_panel.total_time": "合計 {time}",
     "routing_panel.turn_off": "オフにする",
     "routing_panel.turn_on": "オンにする",
-    "routing_panel.turned_off": "オフ"
+    "routing_panel.turned_off": "オフ",
+    "routing_panel.update_tool": "現在の工具に更新"
   },
   "vi": {
     "cmd.routing_list": "Đường dao",
@@ -129,10 +137,12 @@
     "routing_panel.no_toolpaths": "Thiết kế này không có đường dao nào để xuất.",
     "routing_panel.nothing_to_regenerate": "Không có gì để tính lại: mọi đường dao đều đã mới nhất.",
     "routing_panel.regenerate_all": "Tính lại tất cả ({count})",
+    "routing_panel.tool_changed": "Dao đã thay đổi",
     "routing_panel.total_time": "tổng {time}",
     "routing_panel.turn_off": "Tắt",
     "routing_panel.turn_on": "Bật",
-    "routing_panel.turned_off": "Đã tắt"
+    "routing_panel.turned_off": "Đã tắt",
+    "routing_panel.update_tool": "Cập nhật theo dao hiện tại"
   },
   "zh": {
     "cmd.routing_list": "刀具路径",
@@ -156,9 +166,11 @@
     "routing_panel.no_toolpaths": "此设计没有可导出的刀具路径。",
     "routing_panel.nothing_to_regenerate": "没有可重新生成的内容：所有刀具路径均为最新。",
     "routing_panel.regenerate_all": "全部重新生成 ({count})",
+    "routing_panel.tool_changed": "刀具已更改",
     "routing_panel.total_time": "总计 {time}",
     "routing_panel.turn_off": "关闭",
     "routing_panel.turn_on": "开启",
-    "routing_panel.turned_off": "已关闭"
+    "routing_panel.turned_off": "已关闭",
+    "routing_panel.update_tool": "更新为当前的刀具"
   }
 }

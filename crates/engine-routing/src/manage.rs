@@ -1,4 +1,5 @@
-//! The toolpath list's own commands: `routing.toolpath.rename`, `.move`, `.delete` and `.enable`. A
+//! The toolpath list's own commands: `routing.toolpath.rename`, `.move`, `.delete`, `.enable` and
+//! `.update_tools`. A
 //! toolpath's parameters, tool and sources change through its kind's command with its `id`; these
 //! change its name, its place in the cutting order, whether it is in the job at all, or whether the
 //! export takes it. Each is one undo step
@@ -13,18 +14,20 @@ use solidcraft_engine::schema::routing::{ToolpathList, ToolpathSaved};
 use solidcraft_engine::{Result, Sel, Session};
 use solidcraft_feature_routing::{ToolpathDef, ToolpathId};
 
-use crate::toolpaths::{checked_name, entry_of, find_toolpath};
+use crate::toolpaths::{checked_name, entry_of, find_toolpath, tools_fit};
 use crate::{opt_bool, opt_count, opt_str, reject_unknown_fields, value_of};
 
 pub(crate) const RENAME: &str = "routing.toolpath.rename";
 pub(crate) const MOVE: &str = "routing.toolpath.move";
 pub(crate) const DELETE: &str = "routing.toolpath.delete";
 pub(crate) const ENABLE: &str = "routing.toolpath.enable";
+pub(crate) const UPDATE_TOOLS: &str = "routing.toolpath.update_tools";
 pub(crate) const DUPLICATE: &str = "routing.toolpath.duplicate";
 const RENAME_KEYS: &[&str] = &["toolpath", "name"];
 const MOVE_KEYS: &[&str] = &["toolpath", "to"];
 const DELETE_KEYS: &[&str] = &["toolpath"];
 const ENABLE_KEYS: &[&str] = &["toolpath", "enabled"];
+const UPDATE_TOOLS_KEYS: &[&str] = &["toolpath"];
 const DUPLICATE_KEYS: &[&str] = &["toolpath", "name"];
 
 /// The design's routing job, or a refusal naming the command: these act on a toolpath, so a
@@ -104,6 +107,24 @@ pub(crate) fn run_enable(s: &mut Session, p: &Value) -> Result<Value> {
     doc.routing.get_or_insert_with(RoutingJob::default).job.upsert(changed.clone());
     let entry = entry_of(s, &changed, ENABLE)?;
     value_of(&ToolpathSaved { toolpath: entry }, ENABLE)
+}
+
+/// Gives the toolpath the design's tools as they are now, where one's shape has changed since the
+/// toolpath was made (CAMCarve/routing#113): the shape and its cutting data, as picking the tool
+/// again does. Refused when the toolpath can't be cut with the new shape, or nothing has changed.
+pub(crate) fn run_update_tools(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, UPDATE_TOOLS, UPDATE_TOOLS_KEYS)?;
+    let routing = job_of(s, UPDATE_TOOLS)?;
+    let key = key_of(p, UPDATE_TOOLS)?;
+    let mut tp = find_toolpath(&routing.job.toolpaths, &key, UPDATE_TOOLS)?.clone();
+    if !routing.tools.update_tools(&mut tp, &routing.setup) {
+        return Err(bad(UPDATE_TOOLS, format!("{}'s tools have the shape they had when it was made: nothing to update", tp.name)));
+    }
+    tools_fit(&tp.kind).map_err(|e| bad(UPDATE_TOOLS, format!("{} cannot be cut with its tools as they are now: {e}", tp.name)))?;
+    let doc = Arc::make_mut(&mut s.doc);
+    doc.routing.get_or_insert_with(RoutingJob::default).job.upsert(tp.clone());
+    let entry = entry_of(s, &tp, UPDATE_TOOLS)?;
+    value_of(&ToolpathSaved { toolpath: entry }, UPDATE_TOOLS)
 }
 
 /// A copy of a toolpath (owner, 2026-12-13): its kind, parameters, sources and side, turned on,

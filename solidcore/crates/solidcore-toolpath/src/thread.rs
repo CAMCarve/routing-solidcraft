@@ -339,11 +339,10 @@ pub fn thread_mill(circles: &[(Vec2, f64)], p: &ThreadSpec) -> Result<Toolpath, 
         if p.clear_first {
             passes.push(bore(c, first_rc, p)?);
         }
-        let minor_r = drawn_r - depth;
-        if p.internal && r_tool > minor_r + 1e-9 {
+        if p.internal && first_rc < -1e-9 {
             return Err(ThreadError::ToolWiderThanHole {
                 tool_diameter: p.tool.diameter,
-                hole_diameter: (minor_r * 2.0).max(0.0),
+                hole_diameter: ((major_r - depth) * 2.0).max(0.0),
             });
         }
         let out = major_r + r_tool + 1.0;
@@ -408,6 +407,7 @@ pub fn thread_mill(circles: &[(Vec2, f64)], p: &ThreadSpec) -> Result<Toolpath, 
         dwell_s: 0.0,
         dwell_each_peck: false,
         warnings: Vec::new(),
+        notes: Vec::new(),
     })
 }
 

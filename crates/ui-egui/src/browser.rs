@@ -4054,8 +4054,12 @@ pub fn toolpath_items(app: &SolveApp, id: u64) -> Vec<Item> {
     let Some(pos) = routing.job.toolpaths.iter().position(|t| t.id.0 == id) else { return Vec::new() };
     let tp = &routing.job.toolpaths[pos];
     let at_end = pos + 1 == routing.job.toolpaths.len();
+    let same = routing.tools.changed_tool(tp, &routing.setup).is_none();
     vec![
         Item::action("ui.toolpathEdit", "Edit", "edit").with(json!({ "toolpath": id })),
+        Item::action("routing.toolpath.update_tools", "Update Tools", "update")
+            .with(json!({ "toolpath": id }))
+            .off_because(same.then(|| tr!("browser.toolpath_tools_same").to_string())),
         Item::sep(),
         Item::action("routing.toolpath.duplicate", "Duplicate Toolpath", "copy").with(json!({ "toolpath": id })),
         Item::action("ui.rename", "Rename", "rename").key("F2").with(json!({ "toolpath": id })),

@@ -518,22 +518,8 @@ struct Missed {
 }
 
 impl Missed {
+    /// What the cut could not give: what holds the part, and what is left uncut.
     fn warnings(&self, span: f64) -> Vec<String> {
-        // No brackets: G-code comments can't hold them.
-        let shapes = |n: usize| {
-            if n == 1 {
-                "1 shape is".to_string()
-            } else {
-                format!("{n} shapes are")
-            }
-        };
-        let on = |n: usize| {
-            if n == 1 {
-                "1 shape".to_string()
-            } else {
-                format!("{n} shapes")
-            }
-        };
         let mut out = Vec::new();
         if self.bare > 0 {
             out.push(format!(
@@ -563,6 +549,18 @@ impl Missed {
                 if self.lost_tabs == 1 { "it" } else { "them" }
             ));
         }
+        if self.too_deep {
+            out.push(
+                "the cut is deeper than the V-bit's cone, so its inside corners are left round"
+                    .to_string(),
+            );
+        }
+        out
+    }
+
+    /// Where the tool goes in, when it is not where or how it was asked.
+    fn notes(&self) -> Vec<String> {
+        let mut out = Vec::new();
         if self.lost_starts > 0 {
             out.push(format!(
                 "{} picked where nothing is cut any more: the cut starts where its outline does",
@@ -591,13 +589,25 @@ impl Missed {
                 shapes(self.lead_on_line)
             ));
         }
-        if self.too_deep {
-            out.push(
-                "the cut is deeper than the V-bit's cone, so its inside corners are left round"
-                    .to_string(),
-            );
-        }
         out
+    }
+}
+
+/// "1 shape is", "3 shapes are". No brackets in any of these: G-code comments can't hold them.
+fn shapes(n: usize) -> String {
+    if n == 1 {
+        "1 shape is".to_string()
+    } else {
+        format!("{n} shapes are")
+    }
+}
+
+/// "1 shape", "3 shapes".
+fn on(n: usize) -> String {
+    if n == 1 {
+        "1 shape".to_string()
+    } else {
+        format!("{n} shapes")
     }
 }
 
@@ -626,6 +636,7 @@ pub fn profile_lines(
         job.cut(shape, &mut at, &mut passes)?;
     }
     let mut warnings = job.missed.warnings(job.span);
+    let notes = job.missed.notes();
     warnings.extend(into_the_next(regions, p));
     Ok(Toolpath {
         passes: passes
@@ -635,6 +646,7 @@ pub fn profile_lines(
         dwell_s: 0.0,
         dwell_each_peck: false,
         warnings,
+        notes,
     })
 }
 
@@ -2716,9 +2728,9 @@ mod tests {
         };
         let op = profile(&part, &p).unwrap();
         assert!(
-            op.warnings.iter().any(|w| w.contains("lead")),
+            op.notes.iter().any(|w| w.contains("lead")),
             "{:?}",
-            op.warnings
+            op.notes
         );
         for q in walked(&op) {
             let at = v2(q.x, q.y);

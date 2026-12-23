@@ -773,13 +773,14 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
         };
         warnings.push(format!("{what} too short for a bridge and will cut free"));
     }
+    let mut notes = Vec::new();
     if shorter > 0 {
         let on = if shorter == 1 {
             "1 shape".to_string()
         } else {
             format!("{shorter} shapes")
         };
-        warnings.push(format!(
+        notes.push(format!(
             "the lead is shorter than asked on {on}, to stay clear of the parts"
         ));
     }
@@ -789,7 +790,7 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
         } else {
             format!("{no_lead} shapes")
         };
-        warnings.push(format!(
+        notes.push(format!(
             "there is no room for a lead on {on}: the tool goes in on the cut there"
         ));
     }
@@ -799,7 +800,7 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
         } else {
             format!("{bridge_blocked} shapes")
         };
-        warnings.push(format!(
+        notes.push(format!(
             "a bridge is in the way of the lead on {on}: the tool goes in on the cut there; \
              move the bridges or the cut's start to make room"
         ));
@@ -817,6 +818,7 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
         dwell_s: 0.0,
         dwell_each_peck: false,
         warnings,
+        notes,
     })
 }
 
@@ -1265,11 +1267,11 @@ mod tests {
             ..params(1)
         };
         let o = laser_profile(&[a, b], &p).unwrap();
-        assert_eq!(o.warnings.len(), 1, "{:?}", o.warnings);
+        assert_eq!(o.notes.len(), 1, "{:?}", o.notes);
         assert!(
-            o.warnings[0].contains("the lead is shorter than asked on 1 shape"),
+            o.notes[0].contains("the lead is shorter than asked on 1 shape"),
             "{}",
-            o.warnings[0]
+            o.notes[0]
         );
     }
 
@@ -1296,16 +1298,16 @@ mod tests {
         let cornered = laser_profile(std::slice::from_ref(&r), &p).unwrap();
         assert!(
             cornered
-                .warnings
+                .notes
                 .iter()
                 .any(|w| w.contains("no room for a lead")),
             "{:?}",
-            cornered.warnings
+            cornered.notes
         );
         for start in [StartAt::Bottom, StartAt::Left, StartAt::Top, StartAt::Right] {
             let o =
                 laser_profile(std::slice::from_ref(&r), &LaserSpec { start, ..p.clone() }).unwrap();
-            assert!(o.warnings.is_empty(), "{start:?}: {:?}", o.warnings);
+            assert!(o.notes.is_empty(), "{start:?}: {:?}", o.notes);
             // The cut's seam is the side's middle, 0.1 mm (the kerf's half) in from the edge.
             let seam = match start {
                 StartAt::Bottom => Vec2::new(20.0, 0.1),
@@ -1365,11 +1367,11 @@ mod tests {
             ..params(1)
         };
         let o = laser_profile(&[a, b], &p).unwrap();
-        assert_eq!(o.warnings.len(), 1, "{:?}", o.warnings);
+        assert_eq!(o.notes.len(), 1, "{:?}", o.notes);
         assert!(
-            o.warnings[0].contains("there is no room for a lead on 1 shape"),
+            o.notes[0].contains("there is no room for a lead on 1 shape"),
             "{}",
-            o.warnings[0]
+            o.notes[0]
         );
     }
 
@@ -1471,16 +1473,16 @@ mod tests {
         };
         let o = laser_profile(&[r], &p).unwrap();
         assert!(
-            o.warnings
+            o.notes
                 .iter()
                 .any(|w| w.contains("a bridge is in the way of the lead on 1 shape")),
             "{:?}",
-            o.warnings
+            o.notes
         );
         assert!(
-            !o.warnings.iter().any(|w| w.contains("no room for a lead")),
+            !o.notes.iter().any(|w| w.contains("no room for a lead")),
             "{:?}",
-            o.warnings
+            o.notes
         );
     }
 

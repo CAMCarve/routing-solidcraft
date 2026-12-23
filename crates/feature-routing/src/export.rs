@@ -31,6 +31,7 @@
 //!   written by [`laser_gcode`], with [`material_note`]'s comment — and [`lasers_within`] is
 //!   upstream's, the laser's cuts refused past the material where a router's are only a warning.
 
+use crate::checks::Check;
 use cad_values::{Vec2, Vec3};
 
 use crate::gcode::{Op, check_against, check_tools, job_gcode_notes, laser_gcode};
@@ -198,7 +199,7 @@ pub fn export_files(
     split: Split,
     job_name: &str,
     numbered: bool,
-) -> Result<(Vec<ExportFile>, Vec<String>), RoutingError> {
+) -> Result<(Vec<ExportFile>, Vec<Check>), RoutingError> {
     require_job(setup)?;
     let Some(job) = &setup.job else {
         return err("this design has no Job Setup: set the material's size and where X0 Y0 is (Job Setup), then export");
@@ -233,7 +234,8 @@ pub fn export_files(
     let mut laser_preflight = false;
     if let Some(m) = machine {
         let all: Vec<&Op> = ops.iter().map(|(_, o, _)| o).collect();
-        warnings.extend(machine_limits(&all, job, setup.machine_or_default().safe_z, m, machine_name(setup, m)));
+        warnings.extend(machine_travel(&all, job, setup.machine_or_default().safe_z, m, machine_name(setup, m)));
+        warnings.extend(machine_speeds(&all, m, machine_name(setup, m)));
     }
     for &side in sides {
         let (names, mut mine): (Vec<String>, Vec<Op>) = ops.iter().filter(|(_, _, s)| *s == side).map(|(n, o, _)| (n.clone(), o.clone())).unzip();
@@ -249,7 +251,7 @@ pub fn export_files(
         let keyed: Vec<(&str, Option<usize>, bool)> = mine.iter().zip(&names).map(|(o, n)| (n.as_str(), cutter(o), o.tool.is_laser())).collect();
         let plan = file_plan(&keyed, split, job_name, numbered && split != Split::Job, double.then_some(side), extension);
         let count = plan.len();
-        let notes: Vec<String> = these.iter().map(|w| format!("WARNING: {w}")).collect();
+        let notes: Vec<String> = these.iter().map(|w| format!("{}: {}", if w.serious { "WARNING" } else { "NOTE" }, w.text)).collect();
         for (k, (name, holds, run)) in plan.into_iter().enumerate() {
             let part: Vec<Op> = run.iter().filter_map(|&i| mine.get(i).cloned()).collect();
             let mut title = holds.clone();
@@ -273,14 +275,14 @@ pub fn export_files(
                 if !laser_preflight {
                     laser_preflight = true;
                     warnings.push(match declared {
-                        Some((name, s30)) if (s30 - ls.s_max).abs() > 1e-9 => format!(
+                        Some((name, s30)) if (s30 - ls.s_max).abs() > 1e-9 => Check::serious(format!(
                             "the job's full-power S ({}) disagrees with the `$30` ({}) of machine {name}: GRBL clamps S at $30, so every power percent would come out wrong. Set the job's full power to the machine's (Machine Setup), or correct the machine's $30",
                             ls.s_max, s30
-                        ),
-                        _ => format!(
+                        )),
+                        _ => Check::note(format!(
                             "the laser file assumes a GRBL-family controller in laser mode, $32=1, with $30 set to S{} - its full power; GRBL clamps S at $30, so a different $30 makes every power percent come out wrong",
                             ls.s_max
-                        ),
+                        )),
                     });
                 }
                 let mut laser_notes: Vec<String> = notes.to_vec();
@@ -321,7 +323,7 @@ fn one_tool_a_number<'a>(ops: impl IntoIterator<Item = (&'a Op, &'a str)>) -> Re
 }
 
 /// The job's machine as the export names it: the name the job holds, else the machine's own.
-fn machine_name<'a>(setup: &'a Setup, m: &'a crate::Machine) -> &'a str {
+pub(crate) fn machine_name<'a>(setup: &'a Setup, m: &'a crate::Machine) -> &'a str {
     setup.machine_name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&m.name)
 }
 
@@ -344,9 +346,8 @@ fn machine_can_cut<'a>(ops: impl IntoIterator<Item = (&'a Op, &'a str)>, m: &cra
 }
 
 /// Warnings for what goes past the machine's declared limits (#94): the material or the
-/// toolpaths' reach larger than its travel, a spindle speed above its maximum, a feed above its
-/// maximum. A limit the machine does not declare is never checked; each warning names the machine.
-fn machine_limits(ops: &[&Op], job: &JobSetup, clearance: f64, m: &crate::Machine, name: &str) -> Vec<String> {
+/// toolpaths' reach larger than its travel. A limit the machine does not declare is never checked; each warning names the machine.
+pub(crate) fn machine_travel(ops: &[&Op], job: &JobSetup, clearance: f64, m: &crate::Machine, name: &str) -> Vec<Check> {
     let mut out = Vec::new();
     let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
     for o in ops {
@@ -372,30 +373,34 @@ fn machine_limits(ops: &[&Op], job: &JobSetup, clearance: f64, m: &crate::Machin
     for (axis, travel, material, toolpaths) in axes {
         let Some(travel) = travel.filter(|t| *t > 0.0) else { continue };
         if material > travel + 1e-6 {
-            out.push(format!("the material is {material:.1} mm in {axis}, more than the {travel:.1} mm travel of machine {name}"));
+            out.push(Check::serious(format!("the material is {material:.1} mm in {axis}, more than the {travel:.1} mm travel of machine {name}")));
         } else if toolpaths > travel + 1e-6 {
-            out.push(format!("the toolpaths reach {toolpaths:.1} mm in {axis}, more than the {travel:.1} mm travel of machine {name}"));
+            out.push(Check::serious(format!(
+                "the toolpaths reach {toolpaths:.1} mm in {axis}, more than the {travel:.1} mm travel of machine {name}"
+            )));
         }
     }
-    let mut named: Vec<String> = Vec::new();
+    out
+}
+
+/// Warnings for the spindle speeds and feeds past the machine's declared limits (#94), for every
+/// operation: two toolpaths can cut with one tool at different feeds.
+pub(crate) fn machine_speeds(ops: &[&Op], m: &crate::Machine, name: &str) -> Vec<Check> {
+    let mut out = Vec::new();
     for o in ops {
         let t = &o.tool;
-        let tool = t.name();
-        if named.contains(&tool) {
-            continue;
-        }
-        named.push(tool.clone());
+        let tool = format!("{}: {}", o.name, t.name());
         if let Some(max) = m.max_rpm.filter(|r| *r > 0.0)
             && !t.is_laser()
             && t.rpm > max + 1e-6
         {
-            out.push(format!("{tool} turns at {:.0} rpm, faster than machine {name}'s spindle goes ({max:.0} rpm)", t.rpm));
+            out.push(Check::serious(format!("{tool} turns at {:.0} rpm, faster than machine {name}'s spindle goes ({max:.0} rpm)", t.rpm)));
         }
         if let Some(max) = m.max_feed.filter(|f| *f > 0.0) {
             let fastest = t.feed.max(t.plunge_feed);
             if fastest > max + 1e-6 {
                 // Whole millimetres a minute: a feed converted from an inch job has a long tail.
-                out.push(format!("{tool} feeds at {fastest:.0} mm/min, faster than machine {name} moves ({max:.0} mm/min)"));
+                out.push(Check::serious(format!("{tool} feeds at {fastest:.0} mm/min, faster than machine {name} moves ({max:.0} mm/min)")));
             }
         }
     }
@@ -526,17 +531,17 @@ mod tests {
         let one = || vec![("Laser Profile 1".to_string(), op.clone(), Side::One)];
         let setup = || Setup { job: Some(JobSetup { width: 100.0, height: 50.0, thickness: 18.0, ..JobSetup::default() }), ..Setup::default() };
         let (files, warnings) = export_files(one(), &setup(), Split::Toolpath, "Job", true).unwrap();
-        assert!(warnings.iter().any(|w| w.contains("$30 set to S1000")), "{warnings:?}");
+        assert!(warnings.iter().any(|w| w.text.contains("$30 set to S1000")), "{warnings:?}");
         assert!(files[0].gcode.contains("PREFLIGHT - what must be true of the machine"), "{}", files[0].gcode);
         // The design's saved setup is what both name, not the defaults'.
         let saved = Setup { laser: Some(LaserSetup { s_max: 255.0, ..LaserSetup::default() }), ..setup() };
         let (files, warnings) = export_files(one(), &saved, Split::Toolpath, "Job", true).unwrap();
-        assert!(warnings.iter().any(|w| w.contains("$30 set to S255")), "{warnings:?}");
+        assert!(warnings.iter().any(|w| w.text.contains("$30 set to S255")), "{warnings:?}");
         assert!(files[0].gcode.contains("must be S255 - this file's full power"), "{}", files[0].gcode);
         // A router export names no laser assumption.
         let router = op_at("Profile 1", Vec3::new(5.0, 5.0, -1.0));
         let (files, warnings) = export_files(vec![("Profile 1".to_string(), router, Side::One)], &setup(), Split::Toolpath, "Job", true).unwrap();
-        assert!(!warnings.iter().any(|w| w.contains("$30")), "{warnings:?}");
+        assert!(!warnings.iter().any(|w| w.text.contains("$30")), "{warnings:?}");
         assert!(!files[0].gcode.contains("PREFLIGHT"), "{}", files[0].gcode);
     }
 
@@ -568,11 +573,14 @@ mod tests {
         setup.laser = Some(LaserSetup { s_max: 800.0, ..LaserSetup::default() });
         let one = || vec![("Laser Profile 1".to_string(), laser_op(), Side::One)];
         let (files, warnings) = export_files(one(), &setup, Split::Toolpath, "Job", true).unwrap();
-        assert!(warnings.iter().any(|w| w.contains("full-power S (800) disagrees with the `$30` (1000) of machine Shop laser")), "{warnings:?}");
+        assert!(warnings.iter().any(|w| w.text.contains("full-power S (800) disagrees with the `$30` (1000) of machine Shop laser")), "{warnings:?}");
         assert!(files[0].gcode.contains("machine: Shop laser, declared $30 = S1000"), "{}", files[0].gcode);
         setup.laser = Some(LaserSetup { s_max: 1000.0, ..LaserSetup::default() });
         let (_, warnings) = export_files(one(), &setup, Split::Toolpath, "Job", true).unwrap();
-        assert!(warnings.iter().any(|w| w.contains("$30 set to S1000")) && !warnings.iter().any(|w| w.contains("disagrees")), "{warnings:?}");
+        assert!(
+            warnings.iter().any(|w| w.text.contains("$30 set to S1000")) && !warnings.iter().any(|w| w.text.contains("disagrees")),
+            "{warnings:?}"
+        );
     }
 
     /// CAMCarve/routing#94: each declared limit warns, never refuses; a limit not set is never
@@ -586,7 +594,7 @@ mod tests {
         let one = || vec![("Wide".to_string(), far.clone(), Side::One)];
         let router = crate::Machine { name: "Small router".into(), spindle: true, laser: false, ..crate::Machine::default() };
         let (_, none) = export_files(one(), &on_machine(router.clone()), Split::Toolpath, "Job", true).unwrap();
-        assert!(!none.iter().any(|w| w.contains("Small router")), "no limit set, nothing checked: {none:?}");
+        assert!(!none.iter().any(|w| w.text.contains("Small router")), "no limit set, nothing checked: {none:?}");
         let limited = crate::Machine {
             travel_x: Some(80.0),
             travel_y: Some(200.0),
@@ -596,9 +604,9 @@ mod tests {
             ..router
         };
         let (_, warnings) = export_files(one(), &on_machine(limited), Split::Toolpath, "Job", true).unwrap();
-        let has = |part: &str| warnings.iter().any(|w| w.contains(part) && w.contains("Small router"));
+        let has = |part: &str| warnings.iter().any(|w| w.text.contains(part) && w.text.contains("Small router"));
         assert!(has("100.0 mm in X, more than the 80.0 mm travel"), "{warnings:?}");
-        assert!(!warnings.iter().any(|w| w.contains(" in Y,") || w.contains(" in Z,")), "{warnings:?}");
+        assert!(!warnings.iter().any(|w| w.text.contains(" in Y,") || w.text.contains(" in Z,")), "{warnings:?}");
         assert!(has("24000 rpm") && has("2000 mm/min"), "{warnings:?}");
     }
 
