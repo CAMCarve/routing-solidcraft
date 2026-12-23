@@ -245,6 +245,7 @@ pub fn inlay(
 
     let mp = VCarveSpec {
         max_depth: ip.male_depth,
+        start_depth: ip.start_depth,
         ..base.clone()
     };
     let male_regions = match ip.sheet {
@@ -253,14 +254,11 @@ pub fn inlay(
     };
     let mut male = vcarve_regions(&male_regions, &mp).map_err(InlayError::VCarve)?;
     // The male's V-carve starts this far below the surface: the plug seats when its face is
-    // start_depth into the pocket.
-    for pass in male.passes.iter_mut().chain(male.clearing.iter_mut()) {
+    // start_depth into the pocket. The clearing is there already, in layers from the surface.
+    for pass in &mut male.passes {
         for q in pass.iter_mut() {
             q.z -= ip.start_depth;
         }
-    }
-    for tool in &mut male.cleared {
-        tool.start_at(ip.start_depth);
     }
     Ok((female, male))
 }
@@ -318,6 +316,60 @@ mod tests {
         let mirrored_o_x = male_regions[0].holes[0].iter().map(|q| q.x).sum::<f64>()
             / male_regions[0].holes[0].len() as f64;
         assert!((mirrored_o_x - (2.0 * cx - o_centroid_x)).abs() < 1e-6);
+    }
+
+    /// CAMCarve/routing#115: the plug's clearing goes down from the surface in layers of the depth
+    /// asked, the start depth with them: 1.5 + 3 mm in layers of 1 mm at most is five of 0.9, and
+    /// the first was 2.5 deep. The pocket has no start depth, and keeps its three of 1 mm.
+    #[test]
+    fn the_plugs_first_layer_is_no_deeper_than_the_others() {
+        let ip = InlaySpec {
+            pocket_depth: 3.0,
+            start_depth: 1.5,
+            male_depth: 3.0,
+            margin: 12.0,
+            sheet: None,
+        };
+        let tool = crate::ToolSpec {
+            diameter: 2.0,
+            pass_depth: 1.0,
+            stepover_width: 0.8,
+            ..Default::default()
+        };
+        let clearing = crate::vcarve::Clearing {
+            pocket: crate::PocketSpec {
+                tool,
+                ..Default::default()
+            },
+            more: Vec::new(),
+        };
+        let layers = |zs: &mut dyn Iterator<Item = f64>| {
+            let mut zs: Vec<f64> = zs.filter(|z| *z < -1e-9).collect();
+            zs.sort_by(|a, b| b.total_cmp(a));
+            zs.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+            zs
+        };
+        // As a pocket (each pass's last point is at its layer), and as the flat tool's own loops.
+        for clearing in [Some(clearing), None] {
+            let base = VCarveSpec {
+                bit_angle_deg: 60.0,
+                flat_tool_diameter: 2.0,
+                stepdown: 1.0,
+                clearing,
+                ..VCarveSpec::default()
+            };
+            let (_, male) = inlay(&ob_regions(), &ip, &base).unwrap();
+            let pockets = male.cleared.iter().flat_map(|t| &t.passes);
+            let ends = pockets.filter_map(|p| p.moves.last()).map(|m| m.to.z);
+            let loops = male.clearing.iter().filter_map(|p| p.last()).map(|q| q.z);
+            let zs = layers(&mut ends.chain(loops));
+            assert!((zs[0] + 0.9).abs() < 0.11, "the first layer: {zs:?}");
+            let steps = std::iter::once(&0.0).chain(&zs).zip(&zs);
+            for (above, z) in steps {
+                assert!(above - z <= 1.0 + 1e-9, "{zs:?}");
+            }
+            assert!((zs[zs.len() - 1] + 4.5).abs() < 1e-9, "{zs:?}");
+        }
     }
 
     #[test]

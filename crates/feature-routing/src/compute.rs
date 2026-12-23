@@ -1050,7 +1050,7 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
                 from_depth(ops, ip.pocket_start_depth)
             };
             let plug = || -> Result<Vec<Op>, RoutingError> {
-                let mut ops = vcarve_ops(&male, params, ip.male_depth, v_tool, clear_tool.as_ref(), &format!("{name} - plug"))?;
+                let mut ops = vcarve_ops(&male, params, ip.male_depth + ip.start_depth, v_tool, clear_tool.as_ref(), &format!("{name} - plug"))?;
                 if *part == InlayPart::Both {
                     // Cut in one place, the plug would cut away its own pocket: it goes beside it.
                     let dx = inlay_plug_shift(regions, ip.margin);
@@ -1506,6 +1506,8 @@ fn spec_vcarve(p: &VCarveParams, v_tool: &Tool, clear_tool: Option<&Tool>, start
         clearing,
         bit_angle_deg: v_tool.angle_deg,
         max_depth: p.max_depth,
+        // An inlay sets its plug's.
+        start_depth: 0.0,
         step: p.step,
         spur_len: p.spur_len,
         simplify_tol: p.simplify_tol,
