@@ -267,7 +267,6 @@ pub(crate) fn two_line_row(ui: &mut egui::Ui, row: &Row<'_>, events: &mut RowEve
     events.visible.push(id());
 }
 
-/// How tall a right-hand panel opens with no size of its own asked for, in a 1280 × 720 window.
 /// A panel's list, scrolling, over what the panel has to say (`says`: each line and its ink), which
 /// keeps its own room below, at most half. `target` names the two scrolls.
 pub(crate) fn list_over_says(
@@ -327,6 +326,7 @@ pub(crate) fn skipped_lines(reply: &Value, line: impl Fn(&str, &str) -> String) 
     says
 }
 
+/// How tall a right-hand panel opens with no size of its own asked for, in a 1280 × 720 window.
 #[cfg(test)]
 pub(crate) fn opened_height(h: &mut crate::scenario::Harness, start: &str, instance: &str) -> f32 {
     h.call("ui.resize", serde_json::json!({"width": 1280, "height": 720}));
