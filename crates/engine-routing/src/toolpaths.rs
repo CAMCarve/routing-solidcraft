@@ -1793,9 +1793,9 @@ fn curve_on_top(model: &ModelState, sketch: u64, curve: &str) -> Option<Vec<cad_
     Some(polyline(&ss.sketch.segs(ci), SOURCE_STEP).into_iter().map(|q| top.point(q)).collect())
 }
 
-/// What a profile, a V-carve or a laser profile cuts: the closed shapes its sources pick, those of one sketch that
-/// touch joined into the outline they make together (CAMCarve/routing#131), and the open lines of
-/// those a profile picks as curves. Curves that close on themselves are shapes.
+/// What a profile, a V-carve or a laser profile cuts: the closed shapes its sources pick, those of
+/// one sketch that touch joined into the outline they make together ([`joins`]), and the open
+/// lines of those a profile picks as curves. Curves that close on themselves are shapes.
 fn outlines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<Region>, Vec<Path>)> {
     let by_curve = |s: &&SourceRef| matches!(s, SourceRef::Curves { .. }) && matches!(tp.kind, Kind::Profile(_) | Kind::LaserProfile(_));
     let (curves, shapes): (Vec<&SourceRef>, Vec<&SourceRef>) = tp.sources.iter().partition(by_curve);
