@@ -2645,10 +2645,20 @@ fn an_engraved_rings_fill_leaves_its_hole_empty() {
     ]);
     run(&mut s, "routing.tool.add", json!({"name": "V90", "kind": "v_bit", "diameter": 12.7, "angle_deg": 90.0}));
     let p = json!({"tool": "V90", "sources": all_profiles(sketch), "depth": 0.3, "fill": "raster"});
-    let pts = cut_points(&computed_op(&mut s, "routing.toolpath.quick_engrave", p));
-    let r = |q: &[f64; 3]| q[0].hypot(q[1]);
-    assert!(pts.iter().any(|q| r(q) > 9.0 && r(q) < 19.0), "the ring is filled");
-    let inside = pts.iter().map(r).fold(f64::INFINITY, f64::min);
+    let op = computed_op(&mut s, "routing.toolpath.quick_engrave", p);
+    // The feed moves, not their ends: a fill row runs from edge to edge.
+    let mut cuts: Vec<[[f64; 2]; 2]> = Vec::new();
+    for pass in op["passes"].as_array().unwrap() {
+        let at = |m: &Value| [m["to"][0].as_f64().unwrap(), m["to"][1].as_f64().unwrap()];
+        let moves = pass["moves"].as_array().unwrap();
+        cuts.extend(moves.windows(2).filter(|w| w[1]["rapid"] == false).map(|w| [at(&w[0]), at(&w[1])]));
+    }
+    let mid = |[a, b]: &[[f64; 2]; 2]| {
+        let (x, y) = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0);
+        (x * x + y * y).sqrt()
+    };
+    assert!(cuts.iter().any(|c| mid(c) > 9.0 && mid(c) < 19.0), "the ring is filled");
+    let inside = nearest(&cuts, [0.0, 0.0]);
     assert!(inside > 8.0 - 1e-3, "nothing is cut inside the hole's line, the nearest {inside} from the middle");
 }
 
