@@ -140,6 +140,7 @@ pub fn prism(regions: &[Region], p: &PrismSpec) -> Result<Toolpath, PrismError> 
         dwell_s: 0.0,
         dwell_each_peck: false,
         warnings: Vec::new(),
+        notes: Vec::new(),
     })
 }
 

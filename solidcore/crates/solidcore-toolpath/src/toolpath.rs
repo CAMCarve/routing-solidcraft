@@ -72,9 +72,12 @@ pub struct Toolpath {
     /// the writer's dwell line follows each peck's feed down. Every operation but drilling
     /// leaves it off.
     pub dwell_each_peck: bool,
-    /// What the parameters could not give, as the caller's messages (upstream's `Operation`
-    /// warnings, verbatim).
+    /// What makes the cut something other than what was asked for, as the caller's messages: a tab
+    /// that holds nothing, a shape cut into its neighbour. Someone should read these before cutting.
     pub warnings: Vec<String>,
+    /// What is worth knowing about a cut that is still the one asked for: a shorter lead, a tool
+    /// with nothing left to cut, how to set the machine up.
+    pub notes: Vec<String>,
 }
 
 impl Toolpath {
@@ -209,6 +212,7 @@ mod tests {
             dwell_s: 0.0,
             dwell_each_peck: false,
             warnings: Vec::new(),
+            notes: Vec::new(),
         };
         assert!((tp.deepest() - 4.0).abs() < 1e-12);
         assert_eq!(Toolpath::default().deepest(), 0.0);

@@ -436,8 +436,11 @@ pub fn vcarve_regions(regions: &[Region], p: &VCarveSpec) -> Result<VCarveResult
                 }
                 let mut z = axis.radius.get(n).copied().unwrap_or_default() / tan_half;
                 if z > p.max_depth {
+                    // Held by a hair, nothing is left standing.
+                    if z > p.max_depth + 1e-6 {
+                        stats.clamped_points += 1;
+                    }
                     z = p.max_depth;
-                    stats.clamped_points += 1;
                 }
                 stats.deepest_mm = stats.deepest_mm.max(z);
                 let pos = axis.pos.get(n).copied().unwrap_or_default();

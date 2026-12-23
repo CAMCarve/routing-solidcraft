@@ -644,6 +644,9 @@ pub struct ToolpathEntry {
     pub cutting_data: RoutingCuttingData,
     /// For `cuts_like` and `missing`: which tool, and what it lacks.
     pub cutting_note: Option<String>,
+    /// A tool whose shape in the design has changed since the toolpath was made, with both sizes:
+    /// the toolpath still cuts with the old one, until `routing.toolpath.update_tools`.
+    pub tool_changed: Option<String>,
     /// Off: the export leaves the toolpath out (`routing.toolpath.enable`).
     pub enabled: bool,
     /// The face of the material it cuts: 1, or 2 on a double-sided job.
@@ -3247,6 +3250,10 @@ pub struct ExportGcodeParams {
     /// The job's name, for a single job file. Absent: the design's name.
     #[serde(default)]
     pub name: Option<String>,
+    /// True: when any warning is serious, write nothing and answer `held` with the warnings, so
+    /// they can be read first; call again without it to write. Absent: false.
+    #[serde(default)]
+    pub hold_serious: Option<bool>,
 }
 
 fn toolpath_keys_schema(_: &mut SchemaGenerator) -> Schema {
@@ -3287,6 +3294,12 @@ pub struct GcodeExport {
     /// What the job does that the tools or the material may not allow (cuts deeper than a tool
     /// reaches, into the bed, or off the material); also the first file's opening comments.
     pub warnings: Vec<String>,
+    /// The warnings among them that someone should read before cutting: the cut may be wrong, or
+    /// harm the tool, the machine or the part. The others are only worth knowing.
+    pub serious: Vec<String>,
+    /// With `hold_serious`: there are serious warnings, so nothing was written.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
 }
 
 /// Parameters for `routing.toolpath.rename`.
@@ -3309,6 +3322,15 @@ pub struct ToolpathEnableParams {
     pub toolpath: serde_json::Value,
     /// True: the export takes it; false: the export leaves it out (it stays in the design).
     pub enabled: bool,
+}
+
+/// Parameters for `routing.toolpath.update_tools`.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathUpdateToolsParams {
+    /// The toolpath: its id, or its id or name as a string.
+    #[schemars(schema_with = "toolpath_key_schema")]
+    pub toolpath: serde_json::Value,
 }
 
 /// Parameters for `routing.toolpath.move`.
@@ -3501,9 +3523,11 @@ pub struct ToolpathPaths {
     /// The total length of the feed moves across the operations, mm (within each pass, as the
     /// estimate's is).
     pub cut_length: f64,
-    /// What the tools and the parameters could not give, as the writer's checks say them: a cut
-    /// deeper than the tool reaches, and each operation's warnings.
+    /// What the export would say about this toolpath: a cut deeper than the tool reaches, into the
+    /// bed or off the material, past the machine's limits, and each operation's own.
     pub checks: Vec<String>,
+    /// The checks among them that someone should read before cutting.
+    pub serious: Vec<String>,
 }
 
 fn optional_finite_degrees_schema(_: &mut SchemaGenerator) -> Schema {

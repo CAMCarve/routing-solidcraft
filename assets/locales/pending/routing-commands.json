@@ -13,9 +13,9 @@
     "cmd.routing.machine.copy": "Copy Machine",
     "cmd.routing.machine.delete": "Delete Machine",
     "cmd.routing.machine.edit": "Edit Machine",
-    "cmd.routing.machine.list": "Machines",
-    "cmd.routing.machine.import": "Import Machines",
     "cmd.routing.machine.export": "Export Machines",
+    "cmd.routing.machine.import": "Import Machines",
+    "cmd.routing.machine.list": "Machines",
     "cmd.routing.machine.restore_starters": "Restore Starter Machines",
     "cmd.routing.machine_setup": "Machine Setup",
     "cmd.routing.material.add": "New Material",
@@ -50,6 +50,7 @@
     "cmd.routing.toolpath.rename": "Rename Toolpath",
     "cmd.routing.toolpath.roughing_3d": "3D Roughing",
     "cmd.routing.toolpath.thread_mill": "Thread Milling",
+    "cmd.routing.toolpath.update_tools": "Update Tools",
     "cmd.routing.toolpath.vcarve": "V-Carve"
   },
   "ar": {
@@ -66,9 +67,9 @@
     "cmd.routing.machine.copy": "نسخ الآلة",
     "cmd.routing.machine.delete": "حذف الآلة",
     "cmd.routing.machine.edit": "تحرير الآلة",
-    "cmd.routing.machine.list": "الآلات",
-    "cmd.routing.machine.import": "استيراد الآلات",
     "cmd.routing.machine.export": "تصدير الآلات",
+    "cmd.routing.machine.import": "استيراد الآلات",
+    "cmd.routing.machine.list": "الآلات",
     "cmd.routing.machine.restore_starters": "استعادة الآلات الأولية",
     "cmd.routing.machine_setup": "إعداد الآلة",
     "cmd.routing.material.add": "خامة جديدة",
@@ -103,6 +104,7 @@
     "cmd.routing.toolpath.rename": "إعادة تسمية المسار",
     "cmd.routing.toolpath.roughing_3d": "تخشين ثلاثي الأبعاد",
     "cmd.routing.toolpath.thread_mill": "تفريز اللولب",
+    "cmd.routing.toolpath.update_tools": "تحديث الأدوات",
     "cmd.routing.toolpath.vcarve": "نحت على شكل V"
   },
   "he": {
@@ -119,9 +121,9 @@
     "cmd.routing.machine.copy": "העתקת מכונה",
     "cmd.routing.machine.delete": "מחיקת מכונה",
     "cmd.routing.machine.edit": "עריכת מכונה",
-    "cmd.routing.machine.list": "מכונות",
-    "cmd.routing.machine.import": "ייבוא מכונות",
     "cmd.routing.machine.export": "ייצוא מכונות",
+    "cmd.routing.machine.import": "ייבוא מכונות",
+    "cmd.routing.machine.list": "מכונות",
     "cmd.routing.machine.restore_starters": "שחזור מכונות ההתחלה",
     "cmd.routing.machine_setup": "הגדרת המכונה",
     "cmd.routing.material.add": "חומר חדש",
@@ -156,6 +158,7 @@
     "cmd.routing.toolpath.rename": "שינוי שם מסלול",
     "cmd.routing.toolpath.roughing_3d": "קרצוף גס בתלת־ממד",
     "cmd.routing.toolpath.thread_mill": "כרסום תבריג",
+    "cmd.routing.toolpath.update_tools": "עדכון כלים",
     "cmd.routing.toolpath.vcarve": "חריטת V"
   },
   "ja": {
@@ -172,9 +175,9 @@
     "cmd.routing.machine.copy": "機械をコピー",
     "cmd.routing.machine.delete": "機械を削除",
     "cmd.routing.machine.edit": "機械を編集",
-    "cmd.routing.machine.list": "機械",
-    "cmd.routing.machine.import": "機械を読み込み",
     "cmd.routing.machine.export": "機械を書き出し",
+    "cmd.routing.machine.import": "機械を読み込み",
+    "cmd.routing.machine.list": "機械",
     "cmd.routing.machine.restore_starters": "初期の機械を復元",
     "cmd.routing.machine_setup": "機械設定",
     "cmd.routing.material.add": "新しい材料",
@@ -209,6 +212,7 @@
     "cmd.routing.toolpath.rename": "ツールパス名を変更",
     "cmd.routing.toolpath.roughing_3d": "3D 荒加工",
     "cmd.routing.toolpath.thread_mill": "ねじ切りフライス",
+    "cmd.routing.toolpath.update_tools": "工具を更新",
     "cmd.routing.toolpath.vcarve": "Vカーブ"
   },
   "vi": {
@@ -225,9 +229,9 @@
     "cmd.routing.machine.copy": "Sao chép máy",
     "cmd.routing.machine.delete": "Xóa máy",
     "cmd.routing.machine.edit": "Sửa máy",
-    "cmd.routing.machine.list": "Máy",
-    "cmd.routing.machine.import": "Nhập máy",
     "cmd.routing.machine.export": "Xuất máy",
+    "cmd.routing.machine.import": "Nhập máy",
+    "cmd.routing.machine.list": "Máy",
     "cmd.routing.machine.restore_starters": "Khôi phục máy ban đầu",
     "cmd.routing.machine_setup": "Thiết lập máy",
     "cmd.routing.material.add": "Vật liệu mới",
@@ -262,6 +266,7 @@
     "cmd.routing.toolpath.rename": "Đổi tên đường chạy dao",
     "cmd.routing.toolpath.roughing_3d": "Phay thô 3D",
     "cmd.routing.toolpath.thread_mill": "Phay ren",
+    "cmd.routing.toolpath.update_tools": "Cập nhật dao",
     "cmd.routing.toolpath.vcarve": "Khắc chữ V"
   },
   "zh": {
@@ -278,9 +283,9 @@
     "cmd.routing.machine.copy": "复制机床",
     "cmd.routing.machine.delete": "删除机床",
     "cmd.routing.machine.edit": "编辑机床",
-    "cmd.routing.machine.list": "机床",
-    "cmd.routing.machine.import": "导入机床",
     "cmd.routing.machine.export": "导出机床",
+    "cmd.routing.machine.import": "导入机床",
+    "cmd.routing.machine.list": "机床",
     "cmd.routing.machine.restore_starters": "恢复初始机床",
     "cmd.routing.machine_setup": "机床设置",
     "cmd.routing.material.add": "新建材料",
@@ -315,6 +320,7 @@
     "cmd.routing.toolpath.rename": "重命名刀具路径",
     "cmd.routing.toolpath.roughing_3d": "3D 粗加工",
     "cmd.routing.toolpath.thread_mill": "螺纹铣削",
+    "cmd.routing.toolpath.update_tools": "更新刀具",
     "cmd.routing.toolpath.vcarve": "V形雕刻"
   }
 }

@@ -275,7 +275,7 @@ pub fn pocket_tools(
     for (k, t) in tools.iter().enumerate() {
         if !reaches.get(k).copied().unwrap_or(false) {
             out.push(Toolpath {
-                warnings: vec![format!(
+                notes: vec![format!(
                     "the {} mm tool is not smaller than one that runs before it, so it has nothing to cut",
                     t.diameter
                 )],
@@ -295,7 +295,7 @@ pub fn pocket_tools(
         for region in order.iter().filter_map(|&i| regions.get(i)) {
             clear_region(region, t, &before, last, p, &mut passes)?;
         }
-        let warnings = if passes.is_empty() && !before.is_empty() {
+        let notes = if passes.is_empty() && !before.is_empty() {
             vec![format!(
                 "the {} mm tool has nothing to cut: the tools before it reach everywhere it does",
                 t.diameter
@@ -307,7 +307,8 @@ pub fn pocket_tools(
             passes,
             dwell_s: 0.0,
             dwell_each_peck: false,
-            warnings,
+            warnings: Vec::new(),
+            notes,
         });
     }
     if out.iter().all(|t| t.passes.is_empty()) {
@@ -1988,9 +1989,9 @@ mod tests {
         let ops = pocket_tools(&rect_region(), &[end_mill(6.0)], &p).unwrap();
         assert!(!ops[0].passes.is_empty());
         assert!(
-            ops[1].passes.is_empty() && !ops[1].warnings.is_empty(),
+            ops[1].passes.is_empty() && !ops[1].notes.is_empty(),
             "{:?}",
-            ops[1].warnings
+            ops[1].notes
         );
     }
 }

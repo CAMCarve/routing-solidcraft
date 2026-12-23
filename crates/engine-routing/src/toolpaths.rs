@@ -361,6 +361,20 @@ pub(crate) fn run_inlay(s: &mut Session, p: &Value) -> Result<Value> {
     toolpath_write(s, p, INLAY, fresh, |kind, p, cmd| vcarve_fields(kind, p, cmd, clear))
 }
 
+/// Whether `kind` can be cut with the tools it has: each of a type it takes (the tools that clear
+/// for it have their own), and the model's own checks.
+pub(crate) fn tools_fit(kind: &Kind) -> std::result::Result<(), String> {
+    let main = kind.accepts();
+    let beside = if matches!(kind, Kind::Finishing3d(_)) { main } else { CLEARING_TOOLS };
+    for (k, tool) in kind.tools().into_iter().enumerate() {
+        let takes = if k == 0 { main } else { beside };
+        if !takes.contains(&tool.kind) {
+            return Err(format!("{} needs another kind of tool than {}", kind.label(), tool.name()));
+        }
+    }
+    check(kind).map_err(|e| e.0)
+}
+
 /// The tools that clear a flat floor.
 const CLEARING_TOOLS: &[ToolKind] = &[ToolKind::EndMill, ToolKind::BullNose];
 
@@ -1395,12 +1409,7 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
         if !missing.is_empty() {
             continue;
         }
-        for tool in kind.tools() {
-            if !kind.accepts().contains(&tool.kind) {
-                return Err(bad(cmd, format!("the template's toolpath `{name}`: {} needs another kind of tool than {}", kind.label(), tool.name())));
-            }
-        }
-        check(&kind).map_err(|e| bad(cmd, format!("the template's toolpath `{name}`: {}", e.0)))?;
+        tools_fit(&kind).map_err(|e| bad(cmd, format!("the template's toolpath `{name}`: {e}")))?;
         sources_fit(&kind, &sources, cmd)?;
         let side = match entry.get("material_side").and_then(Value::as_u64) {
             None | Some(1) => JobSide::One,
@@ -1483,10 +1492,10 @@ pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
     let ops = shown(&placed, tp, &ops);
     let deepest = ops.iter().map(|o| o.toolpath.deepest()).fold(0.0, f64::max);
     let cut_length = ops.iter().map(|o| o.toolpath.cut_length()).sum();
-    // The tool's own checks and the operations' warnings (the writer's `check_tools`); the
-    // job-against-material checks (`check_against`) read machine coordinates and come with the
-    // placement, a later P4.3 PR.
-    let checks = solidcraft_feature_routing::check_tools(&ops);
+    // What the export says about these operations.
+    let all = solidcraft_feature_routing::toolpath_checks(&ops, &placed);
+    let serious = all.iter().filter(|c| c.serious).map(|c| c.text.clone()).collect();
+    let checks = all.into_iter().map(|c| c.text).collect();
     let ops: Vec<ComputedOp> = ops
         .iter()
         .map(|o| ComputedOp {
@@ -1504,10 +1513,10 @@ pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
                 .collect(),
             dwell_s: o.toolpath.dwell_s,
             dwell_each_peck: o.toolpath.dwell_each_peck,
-            warnings: o.toolpath.warnings.clone(),
+            warnings: o.toolpath.warnings.iter().chain(&o.toolpath.notes).cloned().collect(),
         })
         .collect();
-    value_of(&ToolpathPaths { toolpath: tp.id.0, name: tp.name.clone(), ops, deepest, cut_length, checks }, PATHS)
+    value_of(&ToolpathPaths { toolpath: tp.id.0, name: tp.name.clone(), ops, deepest, cut_length, checks, serious }, PATHS)
 }
 
 /// A whole number id: absent or null reads as "not given"; a present value that is not a whole
@@ -2231,6 +2240,7 @@ pub(crate) fn entry_of(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Toolp
     Ok(ToolpathEntry {
         cutting_data,
         cutting_note,
+        tool_changed: routing.tools.changed_tool(tp, &routing.setup),
         id: tp.id.0,
         name: tp.name.clone(),
         kind: serde_json::to_value(&tp.kind)

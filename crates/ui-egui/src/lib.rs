@@ -1105,6 +1105,8 @@ pub struct SolveApp {
     /// A G-code export waiting on that regeneration to compute what it writes
     /// ([`dialogs_routing_export::resume`]).
     pub(crate) routing_export_pending: Option<dialogs_routing_export::Pending>,
+    /// An export whose serious warnings are being asked about (`dialogs_routing_export`).
+    pub(crate) routing_export_ask: Option<dialogs_routing_export::Ask>,
     /// A drawing view being drawn on a worker (see [`drawing_jobs`]).
     drawing_job: Option<drawing_jobs::Drawing>,
     /// A drawing being read for the Insert SVG/DXF window, on a worker (see
@@ -1720,6 +1722,7 @@ impl SolveApp {
             routing_regenerating: None,
             routing_tried: Default::default(),
             routing_export_pending: None,
+            routing_export_ask: None,
             drawing_job: None,
             insert_read: None,
             dropped_pick: None,
@@ -6925,6 +6928,7 @@ impl SolveApp {
         file_load::show(self, ui.ctx());
         // A file's import options are asked on Home too, where Open and Import start.
         import_options::show(self, ui.ctx());
+        dialogs_routing_export::show_ask(self, ui.ctx());
         insert_design_options::show(self, ui.ctx());
         revision_dialog::show(self, ui.ctx());
         parts_gallery::show(self, ui.ctx());

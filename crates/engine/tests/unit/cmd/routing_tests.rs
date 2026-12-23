@@ -4853,6 +4853,80 @@ fn hostile_vcarve_and_inlay_params_never_panic() {
     }
 }
 
+/// CAMCarve/routing#113: `hold_serious` writes nothing when a warning is serious and says which; a
+/// tool changed since the toolpath was made is one, until `update_tools` takes it.
+#[test]
+fn an_export_can_hold_for_serious_warnings_and_a_changed_tool_is_one() {
+    let mut s = export_session();
+    let hold = json!({"toolpaths": ["Outline"], "hold_serious": true});
+    let r = run(&mut s, "routing.export_gcode", hold.clone());
+    assert_eq!(r["serious"], json!([]), "{r}");
+    assert!(r.get("held").is_none() && r["files"][0]["gcode"].is_string());
+    let list = run(&mut s, "routing.list", json!({}));
+    let outline = &list["toolpaths"][0];
+    assert_eq!((&outline["name"], &outline["tool_changed"]), (&json!("Outline"), &Value::Null));
+    refuse(&mut s, "routing.toolpath.update_tools", json!({"toolpath": "Outline"}));
+
+    let tool = outline["kind"]["tool"]["library_name"].as_str().unwrap().to_string();
+    let was = outline["kind"]["tool"]["diameter"].as_f64().unwrap();
+    run(&mut s, "routing.tool.edit", json!({"tool": tool, "diameter": was / 2.0}));
+    let list = run(&mut s, "routing.list", json!({}));
+    assert!(list["toolpaths"][0]["tool_changed"].as_str().unwrap().contains("in diameter and is now"), "{list}");
+    assert_eq!(list["toolpaths"][0]["kind"]["tool"]["diameter"], json!(was), "it keeps its own until it is updated");
+    let r = run(&mut s, "routing.export_gcode", hold.clone());
+    assert_eq!(r["held"], true);
+    assert!(r["files"][0].get("gcode").is_none() && r["serious"][0].as_str().unwrap().starts_with("Outline: "), "{r}");
+    // Without it the file is written, with the same warning.
+    let r = run(&mut s, "routing.export_gcode", json!({"toolpaths": ["Outline"]}));
+    assert!(r["files"][0]["gcode"].is_string() && r["serious"].as_array().unwrap().len() == 1);
+
+    let r = run(&mut s, "routing.toolpath.update_tools", json!({"toolpath": "Outline"}));
+    assert_eq!(r["toolpath"]["tool_changed"], Value::Null);
+    assert_eq!(r["toolpath"]["kind"]["tool"]["diameter"], json!(was / 2.0));
+    assert!(run(&mut s, "routing.export_gcode", hold).get("held").is_none());
+    run(&mut s, "edit.undo", json!({}));
+    assert!(run(&mut s, "routing.list", json!({}))["toolpaths"][0]["tool_changed"].is_string(), "one undo step");
+}
+
+/// What nobody can change by asking again is a note: a carve with a flat-tipped V-bit says every
+/// cut is wider, and its export is not held.
+#[test]
+fn a_flat_tipped_v_bit_does_not_hold_an_export() {
+    let mut s = export_session();
+    run(
+        &mut s,
+        "routing.tool.add",
+        json!({"name": "V", "kind": "v_bit", "diameter": 12.7, "angle_deg": 60.0, "tip_diameter": 0.2, "pass_depth": 1.5}),
+    );
+    let part = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Sign"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [60, 10], "p1": [90, 14]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "routing.toolpath.vcarve", json!({"name": "Carve", "tool": "V", "sources": all_profiles(part), "max_depth": 5.0}));
+    let r = run(&mut s, "routing.export_gcode", json!({"toolpaths": ["Carve"], "hold_serious": true}));
+    assert!(r.get("held").is_none() && r["serious"] == json!([]), "{r}");
+    let gcode = r["files"][0]["gcode"].as_str().unwrap();
+    assert!(gcode.contains("NOTE:") && gcode.contains("0.2 mm"), "the program still says it: {gcode}");
+}
+
+/// A template of a V-carve with a clearing tool loads: the clearing end mill is not held to the
+/// V-bit the carve needs.
+#[test]
+fn a_template_keeps_a_v_carves_clearing_tool() {
+    let mut s = export_session();
+    run(&mut s, "routing.tool.add", json!({"name": "V", "kind": "v_bit", "diameter": 12.7, "angle_deg": 60.0, "pass_depth": 1.5}));
+    let part = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Sign"}))["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [60, 10], "p1": [90, 30]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(
+        &mut s,
+        "routing.toolpath.vcarve",
+        json!({"name": "Carve", "tool": "V", "clear_tool": "Bit", "sources": all_profiles(part), "max_depth": 1.5}),
+    );
+    let template = run(&mut s, "routing.template.save", json!({"toolpaths": ["Carve"]}))["template"].clone();
+    let r = run(&mut s, "routing.template.load", json!({"template": template, "sources": all_profiles(part)}));
+    assert_eq!(r["toolpaths"].as_array().map(Vec::len), Some(1), "{r}");
+}
+
 #[test]
 fn an_off_toolpath_stays_in_the_design_and_out_of_the_export() {
     let mut s = export_session();

@@ -23,6 +23,7 @@ use crate::SolveApp;
 use crate::dialogs::Kind;
 use crate::dialogs::tool_body::ToolBody;
 use crate::tool_form::Field;
+use crate::ui_kit;
 
 /// The engine's `files` values, in the choice's order: one file per toolpath, one per tool, one
 /// for the job.
@@ -286,11 +287,61 @@ fn left_reasons(app: &SolveApp, left: &[u64], reply: Option<&Value>) -> String {
         .join("; ")
 }
 
-/// Run the engine's export over `form` into `path`, and say how it went.
+/// Run the engine's export over `form` into `path`, and say how it went. With a serious warning
+/// nothing is written: the warnings are shown first ([`show_ask`]).
 fn write(app: &mut SolveApp, form: &RoutingExport, path: &str) {
-    match app.run("routing.export_gcode", params(form, path)) {
+    let mut p = params(form, path);
+    p["hold_serious"] = json!(true);
+    match app.run("routing.export_gcode", p) {
+        Ok(r) if r["held"] == true => {
+            let serious = r["serious"].as_array().into_iter().flatten().filter_map(|w| w.as_str().map(str::to_string)).collect();
+            app.routing_export_ask =
+                Some(Ask { form: form.clone(), path: path.to_string(), session: app.session.uid, revision: app.session.revision, serious });
+        }
         Ok(r) => report(app, path, &r),
         Err(e) => app.set_status(e.to_string(), true),
+    }
+}
+
+/// An export that has not been written yet, because of what its toolpaths do: the form and folder
+/// it was asked with, the design it read, and its serious warnings.
+pub(crate) struct Ask {
+    form: RoutingExport,
+    path: String,
+    session: u64,
+    revision: u64,
+    serious: Vec<String>,
+}
+
+/// The window with an export's serious warnings, while one waits for its answer: Export Anyway
+/// writes the files, Cancel writes nothing. It waits while another tab's design is shown.
+pub(crate) fn show_ask(app: &mut SolveApp, ctx: &egui::Context) {
+    let Some(ask) = app.routing_export_ask.take_if(|a| a.session == app.session.uid) else { return };
+    let t = solidcraft_theme::Tokens::get();
+    let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_routing_export_ask"), "warning", tr!("routing_export.ask_title"))
+        .actions(tr!("routing_export.ask_ok"), tr!("ui.cancel"), None)
+        .cards(1.5)
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .show(ctx, true, |ui| {
+            ui_kit::text(ui, tr!("routing_export.ask_text"), ui_kit::Text::Note("routing_export_ask:text"));
+            egui::ScrollArea::vertical().max_height(t.form_card_width).show(ui, |ui| {
+                for (i, w) in ask.serious.iter().enumerate() {
+                    ui_kit::text(ui, w, ui_kit::Text::Error(&format!("routing_export_ask:{i}")));
+                }
+            });
+        });
+    match action {
+        // The design changed under the window: its checks are read again.
+        ui_kit::Action::Ok if app.session.revision != ask.revision => start(app, ask.form, ask.path),
+        ui_kit::Action::Ok => match app.run("routing.export_gcode", params(&ask.form, &ask.path)) {
+            Ok(r) => report(app, &ask.path, &r),
+            Err(e) => app.set_status(e.to_string(), true),
+        },
+        ui_kit::Action::None if !closed => app.routing_export_ask = Some(ask),
+        _ => {
+            ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            app.set_localized_status(tr!("routing_export.not_written").to_string(), false);
+        }
     }
 }
 
@@ -517,9 +568,18 @@ mod tests {
             }
             let out = h.dir.join("zero");
             let s = form(&h);
+            // Closed, as its OK closes it: the question has an OK of its own.
+            h.app.dialog = None;
             start(&mut h.app, s, out.to_string_lossy().into_owned());
             settle_export(&mut h);
+            h.frames(3);
             let fits = offered && before != click;
+            // A part outside its material is serious: the export asks before it writes.
+            assert_eq!(h.app.routing_export_ask.is_some(), !fits, "{case}");
+            if !fits {
+                h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
+                h.frames(3);
+            }
             let job = h.app.session.execute("routing.job_setup", &json!({})).unwrap()["job"].clone();
             assert_eq!(job["fit_to_part"], json!(fits), "{case}: {job}");
             if !fits {
@@ -620,6 +680,32 @@ mod tests {
         assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0, "nothing written");
         let said = statuses(&h);
         assert!(said.iter().any(|m| m.contains("Cut:")), "the status names the toolpath and why: {said:?}");
+    }
+
+    /// CAMCarve/routing#113: an export with a serious warning writes nothing until it is answered:
+    /// Cancel leaves the folder empty, Export Anyway writes the file.
+    #[test]
+    fn a_serious_warning_is_asked_about_before_anything_is_written() {
+        let (mut h, sketch) = routed();
+        make_profile(&mut h, sketch, "Cut", 25.0);
+        let out = h.dir.join("asked");
+        std::fs::create_dir_all(&out).unwrap();
+        let files = |out: &std::path::Path| std::fs::read_dir(out).unwrap().count();
+        for (button, written) in [("dialog:cancel", 0), ("dialog:ok", 1)] {
+            assert!(open(&mut h.app));
+            let s = form(&h);
+            h.app.dialog = None;
+            start(&mut h.app, s, out.to_string_lossy().into_owned());
+            settle_export(&mut h);
+            h.frames(3);
+            let ask = h.app.routing_export_ask.as_ref().expect("the warnings are shown");
+            assert!(ask.serious.iter().any(|w| w.contains("7.00 mm into the bed")), "{:?}", ask.serious);
+            assert_eq!(files(&out), 0, "nothing is written while it asks");
+            h.step(&json!({"click": {"handle": button}})).unwrap();
+            h.frames(3);
+            assert!(h.app.routing_export_ask.is_none());
+            assert_eq!(files(&out), written, "{button}: {:?}", statuses(&h));
+        }
     }
 
     /// Stopping the regeneration stops the export: nothing is written.

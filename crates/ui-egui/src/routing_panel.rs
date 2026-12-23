@@ -14,6 +14,8 @@
 //! is `estimate_ops` over the result the session already keeps for a toolpath — blank while
 //! nothing is kept. The commands run are the engine's, each in the design's undo.
 
+use std::collections::HashMap;
+
 use serde_json::{Value, json};
 
 use crate::SolveApp;
@@ -23,7 +25,8 @@ use crate::ui_kit;
 use crate::ui_kit::BackingTooltipExt as _;
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::routing::RoutingJob;
-use solidcraft_engine::feature_routing::{CuttingFit, Kind, Op, Setup, Tool, ToolSnapshot, ToolpathDef};
+use solidcraft_engine::doc::routing_place::shown_setup;
+use solidcraft_engine::feature_routing::{Check, CuttingFit, Kind, Op, Setup, Tool, ToolSnapshot, ToolpathDef, toolpath_checks};
 use solidcraft_theme::Tokens;
 
 /// The panel's title: the `routing.list` command's own name, so the toolbar's Toolpaths button and
@@ -48,7 +51,7 @@ pub struct ToolpathsPanel {
     /// Each toolpath's estimate and what it was worked out from — the kept result, the setup and
     /// the tools at the job's feeds — so a design change that moves none of them (an edit
     /// elsewhere) does not write the toolpath's program again on the window thread.
-    estimated: std::collections::HashMap<u64, Estimated>,
+    estimated: HashMap<u64, Estimated>,
     /// How many estimates have been worked out, for the tests that prove one was reused.
     #[cfg(test)]
     worked_out: usize,
@@ -129,9 +132,14 @@ struct Gate {
 }
 
 impl Gate {
+<<<<<<< dd48963766cf949fd83e9833f021dac9654f5229
     fn new(app: &SolveApp) -> Self {
         let shapes = crate::dialogs_routing_2d::view_sources(app, &app.session.selection);
         let Some(routing) = app.session.doc.routing.as_ref() else { return Self { shapes, ..Self::default() } };
+=======
+    fn new(app: &SolveApp, worked: &HashMap<u64, Estimated>) -> Self {
+        let Some(routing) = app.session.doc.routing.as_ref() else { return Self::default() };
+>>>>>>> 2a2d67d9ddb0a86d386d8395da81d87372ae8f06
         let statuses = crate::routing_overlay::statuses(app);
         let ids: Vec<u64> = routing.job.toolpaths.iter().map(|tp| tp.id.0).collect();
         let stale = routing
@@ -142,7 +150,7 @@ impl Gate {
                 statuses.iter().find(|s| s.id == tp.id.0).is_none_or(|s| s.missing || matches!(s.state, RowStatus::Stale | RowStatus::NeverComputed))
             })
             .count();
-        let attention = routing.job.toolpaths.iter().filter(|tp| needs_attention(&statuses, routing, tp)).count();
+        let attention = routing.job.toolpaths.iter().filter(|tp| needs_attention(&statuses, routing, tp, worked)).count();
         Self {
             ids,
             stale,
@@ -286,14 +294,14 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
     if selected != d.picked {
         d.picked = selected;
     }
-    let gate = Gate::new(app);
+    refresh_estimates(d, app);
+    let gate = Gate::new(app, &d.estimated);
     // The picked toolpath that is gone takes the pick away.
     if d.picked.is_some_and(|id| !gate.ids.contains(&id)) {
         d.picked = None;
     }
-    refresh_estimates(d, app);
     let estimates: &[(u64, Option<f64>)] = d.estimates.as_ref().map_or(&[], |(_, _, e)| e);
-    let rows = rows_of(app, estimates, &d.find, d.filter);
+    let rows = rows_of(app, estimates, &d.estimated, &d.find, d.filter);
     let (total_secs, any_estimate) =
         d.estimates.as_ref().map_or((0.0, false), |(_, _, e)| (e.iter().filter_map(|(_, s)| *s).sum(), e.iter().any(|(_, s)| s.is_some())));
     let t = Tokens::get();
@@ -349,6 +357,9 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
     }
     if let Some((id, on)) = events.eye {
         run(app, d, "routing.toolpath.enable", json!({"toolpath": id, "enabled": on}));
+    }
+    if let Some(id) = events.update {
+        run(app, d, "routing.toolpath.update_tools", json!({"toolpath": id}));
     }
     if let Some((id, to)) = events.moved {
         run(app, d, "routing.toolpath.move", json!({"toolpath": id, "to": to}));
@@ -581,6 +592,8 @@ struct RowEvents {
     menu: Option<(egui::Pos2, u64)>,
     /// The eye was clicked: the toolpath takes this enabled state.
     eye: Option<(u64, bool)>,
+    /// The update button of a row whose tool changed was clicked: it takes the tool as it is now.
+    update: Option<u64>,
     /// A drag ended on a new place: the row moves there in the cutting order.
     moved: Option<(u64, usize)>,
 }
@@ -589,6 +602,7 @@ struct RowEvents {
 pub(crate) const SEPARATOR: f32 = 6.0;
 const GRIP: u8 = 1;
 const EYE: u8 = 2;
+const UPDATE: u8 = 3;
 
 fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total: usize, events: &mut RowEvents) {
     let t = Tokens::get();
@@ -628,8 +642,16 @@ fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total:
         // click on the eye turns the toolpath off and on.
         solidcraft_ui_registry::publish_target(&format!("routing-panel:grip:{}", row.id), grip_r);
         solidcraft_ui_registry::publish_target(&format!("routing-panel:eye:{}", row.id), eye_r);
+        // A changed tool's update button, just before the eye.
+        let update_r = eye_r.translate(egui::vec2(-eye_r.width(), 0.0));
+        let updates = row.tool_changed.is_some();
+        if updates {
+            solidcraft_ui_registry::publish_target(&format!("routing-panel:update:{}", row.id), update_r);
+        }
         let at = |p: egui::Pos2| -> u8 {
-            if grip_r.contains(p) {
+            if updates && update_r.contains(p) {
+                UPDATE
+            } else if grip_r.contains(p) {
                 if drag_ok { GRIP } else { 0 }
             } else if eye_r.contains(p) {
                 EYE
@@ -706,6 +728,10 @@ fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total:
             format!("{} · {}", tr!("routing_panel.turned_off"), row.kind_word)
         } else if let Some(why) = &row.why {
             why.clone()
+        } else if let Some(how) = &row.tool_changed {
+            format!("{}: {how}", tr!("routing_panel.tool_changed"))
+        } else if let Some(c) = row.checks.iter().find(|c| c.serious && !row.no_cutting) {
+            c.text.clone()
         } else {
             let state = crate::browser::toolpath_word(row.state);
             match &row.cutting {
@@ -716,13 +742,14 @@ fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total:
         };
         let ink2 = if picked {
             t.selected_ink
-        } else if row.enabled && (row.why.is_some() || row.no_cutting) {
+        } else if row.enabled && (row.why.is_some() || row.no_cutting || updates || row.checks.iter().any(|c| c.serious)) {
             t.warning
         } else {
             t.form_dim
         };
         let text2_left = centre.x + size / 2.0 + t.space_8;
-        let text2 = fit(ui, &text2, eye_r.left() - t.space_8 - text2_left, egui::FontId::proportional(t.font_small));
+        let text2 =
+            fit(ui, &text2, if updates { update_r.left() } else { eye_r.left() } - t.space_8 - text2_left, egui::FontId::proportional(t.font_small));
         let g_text2 = ui.painter().layout_no_wrap(text2, egui::FontId::proportional(t.font_small), ink2);
         ui.painter().galley(egui::pos2(text2_left, line2_cy - g_text2.size().y / 2.0), g_text2, ink2);
         // The eye: the toolpath's enabled state, the Browser tree's own glyphs. Its tip names what
@@ -735,9 +762,19 @@ fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total:
             if row.enabled { "eye" } else { "suppress" },
             if row.enabled && !resp.hovered() { 0.55 } else { 0.85 },
         );
-        // The tip takes the response by value and gives it back.
+        if updates {
+            let at = egui::Rect::from_center_size(update_r.center(), egui::vec2(eye_size, eye_size));
+            ui_kit::icons::paint_icon(ui.painter(), at, "update", if hover_on == UPDATE { 1.0 } else { 0.85 });
+        }
+        // The tip takes the response by value and gives it back. Over the row it is all that its
+        // checks say: the line has room for the start of one.
         let resp = if hover_on == EYE {
             resp.backing_on_hover_text(if row.enabled { tr!("routing_panel.turn_off") } else { tr!("routing_panel.turn_on") })
+        } else if hover_on == UPDATE {
+            resp.backing_on_hover_text(tr!("routing_panel.update_tool"))
+        } else if hover_on == 0 && (updates || !row.checks.is_empty()) {
+            let all: Vec<&str> = row.tool_changed.iter().map(String::as_str).chain(row.checks.iter().map(|c| c.text.as_str())).collect();
+            resp.backing_on_hover_text(all.join("\n"))
         } else {
             resp
         };
@@ -757,6 +794,9 @@ fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total:
         }
         if resp.clicked() && !resp.drag_stopped() && click_on == EYE {
             events.eye = Some((row.id, !row.enabled));
+        }
+        if resp.clicked() && !resp.drag_stopped() && click_on == UPDATE {
+            events.update = Some(row.id);
         }
         if resp.secondary_clicked() {
             let at = resp.interact_pointer_pos().unwrap_or(rect.center());
@@ -861,12 +901,31 @@ struct RowData {
     cutting: Option<String>,
     /// A tool has no cutting data for the material: the export refuses the toolpath.
     no_cutting: bool,
+    /// A tool whose shape in the design changed since the toolpath was made, with both sizes.
+    tool_changed: Option<String>,
+    /// What the export will say about the toolpath, from its result while that is up to date.
+    checks: Vec<Check>,
     enabled: bool,
 }
 
-/// Whether the toolpath's row asks for attention: its sources do, or a tool has no cutting data.
-fn needs_attention(statuses: &[crate::routing_overlay::ToolpathStatus], routing: &RoutingJob, tp: &ToolpathDef) -> bool {
-    statuses.iter().any(|s| s.id == tp.id.0 && matches!(s.state, RowStatus::NeedsAttention)) || cutting_note(routing, tp).1
+/// Whether the toolpath's row asks for attention: its sources do, a tool has no cutting data or
+/// has changed, or what it cuts has a serious warning.
+fn needs_attention(
+    statuses: &[crate::routing_overlay::ToolpathStatus],
+    routing: &RoutingJob,
+    tp: &ToolpathDef,
+    worked: &HashMap<u64, Estimated>,
+) -> bool {
+    let state = statuses.iter().find(|s| s.id == tp.id.0).map(|s| s.state);
+    state == Some(RowStatus::NeedsAttention)
+        || cutting_note(routing, tp).1
+        || routing.tools.changed_tool(tp, &routing.setup).is_some()
+        || checks_of(state, tp, worked).iter().any(|c| c.serious)
+}
+
+/// The checks of the toolpath's result; none while that is not of the design as it is now.
+fn checks_of<'a>(state: Option<RowStatus>, tp: &ToolpathDef, worked: &'a HashMap<u64, Estimated>) -> &'a [Check] {
+    worked.get(&tp.id.0).filter(|_| state == Some(RowStatus::UpToDate)).map_or(&[], |e| &e.checks)
 }
 
 /// What a toolpath's row says about its tools' cutting data, and whether a tool has none.
@@ -883,7 +942,7 @@ fn cutting_note(routing: &RoutingJob, tp: &ToolpathDef) -> (Option<String>, bool
     (like, false)
 }
 
-fn rows_of(app: &SolveApp, estimates: &[(u64, Option<f64>)], find: &str, filter: usize) -> Vec<RowData> {
+fn rows_of(app: &SolveApp, estimates: &[(u64, Option<f64>)], worked: &HashMap<u64, Estimated>, find: &str, filter: usize) -> Vec<RowData> {
     let Some(routing) = app.session.doc.routing.as_ref() else { return Vec::new() };
     let statuses = crate::routing_overlay::statuses(app);
     let find = find.to_lowercase();
@@ -893,13 +952,15 @@ fn rows_of(app: &SolveApp, estimates: &[(u64, Option<f64>)], find: &str, filter:
         .iter()
         .enumerate()
         .filter(|(_, tp)| find.is_empty() || tp.name.to_lowercase().contains(&find))
-        .filter(|(_, tp)| filter != 1 || needs_attention(&statuses, routing, tp))
+        .filter(|(_, tp)| filter != 1 || needs_attention(&statuses, routing, tp, worked))
         .map(|(pos, tp)| {
             let status = statuses.iter().find(|s| s.id == tp.id.0);
             let (cutting, no_cutting) = cutting_note(routing, tp);
             RowData {
                 cutting,
                 no_cutting,
+                tool_changed: routing.tools.changed_tool(tp, &routing.setup),
+                checks: checks_of(status.map(|s| s.state), tp, worked).to_vec(),
                 id: tp.id.0,
                 pos,
                 name: tp.name.clone(),
@@ -921,6 +982,9 @@ struct Estimated {
     setup: Setup,
     fed: Vec<Tool>,
     seconds: Option<f64>,
+    /// The job with the material's box worked out, and what the export says of the toolpath on it.
+    placed: Setup,
+    checks: Vec<Check>,
 }
 
 /// Each operation's tool at the job's feeds: the export's own step.
@@ -934,11 +998,14 @@ fn fed_tools(setup: &Setup, tools: &ToolSnapshot, ops: &[Op]) -> Vec<Tool> {
         .collect()
 }
 
-/// The seconds `ops` take as the exporter would write them: each with its tool at the job's feeds
-/// (`fed`), then [`estimate_ops`] over the program the writer would produce.
-fn estimate(setup: &Setup, ops: &[Op], fed: &[Tool]) -> Option<f64> {
-    let ops: Vec<Op> = ops.iter().zip(fed).map(|(op, tool)| Op { tool: tool.clone(), ..op.clone() }).collect();
-    solidcraft_engine::feature_routing::estimate_ops(&ops, setup).ok().map(|e| e.seconds)
+/// `ops` as the exporter takes them: each with its tool at the job's feeds (`fed`).
+fn at_feeds(ops: &[Op], fed: &[Tool]) -> Vec<Op> {
+    ops.iter().zip(fed).map(|(op, tool)| Op { tool: tool.clone(), ..op.clone() }).collect()
+}
+
+/// The seconds `ops` ([`at_feeds`]) take as the exporter would write them: [`estimate_ops`] over the program the writer would produce.
+fn estimate(setup: &Setup, ops: &[Op]) -> Option<f64> {
+    solidcraft_engine::feature_routing::estimate_ops(ops, setup).ok().map(|e| e.seconds)
 }
 
 /// The estimates, recomputed only when the design revision or the session's computation count
@@ -949,8 +1016,10 @@ fn refresh_estimates(d: &mut ToolpathsPanel, app: &SolveApp) {
         return;
     }
     let mut out: Vec<(u64, Option<f64>)> = Vec::new();
-    let mut kept = std::collections::HashMap::new();
+    let mut kept = HashMap::new();
     if let Some(routing) = app.session.doc.routing.as_ref() {
+        let (session, canvases) = (&app.session, &app.session.doc.canvases);
+        let placed = shown_setup(&session.model.state(), canvases, &routing.setup, &routing.job, &session.hidden_body_names());
         for tp in &routing.job.toolpaths {
             let Some(ops) = tp.inputs.as_ref().and_then(|inputs| app.session.routing_paths.get(tp.id, inputs)) else {
                 out.push((tp.id.0, None));
@@ -959,14 +1028,20 @@ fn refresh_estimates(d: &mut ToolpathsPanel, app: &SolveApp) {
             let fed = fed_tools(&routing.setup, &routing.tools, &ops);
             let last = d.estimated.remove(&tp.id.0).filter(|e| std::sync::Arc::ptr_eq(&e.ops, &ops) && e.setup == routing.setup && e.fed == fed);
             let entry = match last {
-                Some(e) => e,
+                Some(e) if e.placed == placed => e,
+                // Only the material's box moved: the time is the same, the checks may not be.
+                Some(e) => {
+                    let checks = toolpath_checks(&at_feeds(&ops, &fed), &placed);
+                    Estimated { placed: placed.clone(), checks, ..e }
+                }
                 None => {
                     #[cfg(test)]
                     {
                         d.worked_out += 1;
                     }
-                    let seconds = estimate(&routing.setup, &ops, &fed);
-                    Estimated { ops, setup: routing.setup.clone(), fed, seconds }
+                    let cut = at_feeds(&ops, &fed);
+                    let (seconds, checks) = (estimate(&routing.setup, &cut), toolpath_checks(&cut, &placed));
+                    Estimated { ops, setup: routing.setup.clone(), fed, seconds, placed: placed.clone(), checks }
                 }
             };
             out.push((tp.id.0, entry.seconds));
@@ -1117,7 +1192,7 @@ mod tests {
         assert_eq!(kept(&h), 1, "the computed toolpath's estimate is kept: {:?}", h.app.routing_panel.as_ref().unwrap().estimates);
         // The rows carry the estimates the panel keeps, so the check reads the kept cache.
         let estimates: &[(u64, Option<f64>)] = h.app.routing_panel.as_ref().and_then(|d| d.estimates.as_ref()).map_or(&[], |(_, _, e)| e);
-        let rows = super::rows_of(&h.app, estimates, "", 0);
+        let rows = super::rows_of(&h.app, estimates, &Default::default(), "", 0);
         let outside = rows.iter().find(|r| r.name == "Outside").unwrap();
         assert!(matches!(outside.state, super::super::routing_overlay::RowStatus::UpToDate), "the computed row's state");
         assert!(outside.estimate.is_some(), "the computed row carries its estimate");
@@ -1148,6 +1223,41 @@ mod tests {
         assert_eq!(worked(&h), first + 1, "a new result is estimated anew");
     }
 
+    /// CAMCarve/routing#113: a cut 25 mm deep in 18 mm of material says so on its row, and is
+    /// there under Attention; made 4 mm deep, it is not. A tool given another size since says
+    /// "Tool changed", and the row's button takes it.
+    #[test]
+    fn a_row_says_what_the_export_would_and_that_its_tool_changed() {
+        let (mut h, sketch) = routed();
+        let id = make_profile(&mut h, sketch, "Outside", 25.0);
+        h.app.session.execute("routing.toolpath.regenerate", &json!({"wait": true})).unwrap();
+        open_panel(&mut h);
+        h.frames(2);
+        let row = |h: &Harness, filter: usize| {
+            let d = h.app.routing_panel.as_ref().unwrap();
+            super::rows_of(&h.app, &[], &d.estimated, "", filter).into_iter().next()
+        };
+        let deep = row(&h, 1).expect("under Attention");
+        assert!(deep.checks.iter().any(|c| c.serious && c.text.contains("7.00 mm into the bed")), "{:?}", deep.checks);
+        h.app.session.execute("routing.toolpath.profile", &json!({"id": id, "depth": 4.0})).unwrap();
+        h.frames(2);
+        assert!(row(&h, 1).is_none(), "the last result's checks are not the design's now");
+        h.app.session.execute("routing.toolpath.regenerate", &json!({"wait": true})).unwrap();
+        h.frames(2);
+        assert!(row(&h, 1).is_none() && row(&h, 0).unwrap().checks.is_empty());
+
+        let button = format!("routing-panel:update:{id}");
+        assert!(crate::scenario::handle_at(&button).is_none());
+        h.app.session.execute("routing.tool.edit", &json!({"tool": "Bit", "diameter": 3.0})).unwrap();
+        h.frames(3);
+        let changed = row(&h, 1).expect("under Attention").tool_changed;
+        assert_eq!(changed.as_deref(), Some("Bit was 6.35 mm in diameter and is now 3 mm"));
+        h.step(&json!({"click": {"handle": button}})).unwrap();
+        h.frames(3);
+        assert!(row(&h, 0).unwrap().tool_changed.is_none());
+        assert!((h.app.session.doc.routing.as_ref().unwrap().job.toolpaths[0].kind.tool().diameter - 3.0).abs() < 1e-9);
+    }
+
     #[test]
     fn the_find_box_hides_the_rows_that_do_not_match() {
         let (mut h, sketch) = routed();
@@ -1174,11 +1284,11 @@ mod tests {
         let (mut h, sketch) = routed();
         make_profile(&mut h, sketch, "Outside", 4.0);
         make_profile(&mut h, sketch, "Inside", 2.0);
-        let gate = super::Gate::new(&h.app);
+        let gate = super::Gate::new(&h.app, &Default::default());
         assert_eq!(gate.attention, 0, "a healthy design needs no attention");
         assert_eq!(gate.stale, 2, "both are never computed");
-        assert!(super::rows_of(&h.app, &[], "", 0).len() == 2, "every row shows without the filter");
-        assert!(super::rows_of(&h.app, &[], "", 1).is_empty(), "the filter keeps none when none needs attention");
+        assert!(super::rows_of(&h.app, &[], &Default::default(), "", 0).len() == 2, "every row shows without the filter");
+        assert!(super::rows_of(&h.app, &[], &Default::default(), "", 1).is_empty(), "the filter keeps none when none needs attention");
         open_panel(&mut h);
         h.frames(2);
         h.app.routing_panel.as_mut().unwrap().filter = 1;
@@ -1203,7 +1313,7 @@ mod tests {
         h.frames(2);
         assert!(!enabled(&mut h), "the eye turns the toolpath off");
         assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
-        let rows = super::rows_of(&h.app, &[], "", 0);
+        let rows = super::rows_of(&h.app, &[], &Default::default(), "", 0);
         assert!(!rows[0].enabled, "the row carries the state");
         h.step(&json!({"click": {"handle": format!("routing-panel:eye:{id}")}})).unwrap();
         h.frames(2);
@@ -1257,7 +1367,7 @@ mod tests {
         // The find box hides Second: the list no longer shows every toolpath, so the grips are off.
         h.app.routing_panel.as_mut().unwrap().find = "ir".to_string();
         h.frames(2);
-        let rows = super::rows_of(&h.app, &[], "ir", 0);
+        let rows = super::rows_of(&h.app, &[], &Default::default(), "ir", 0);
         assert_eq!(rows.len(), 2, "First and Third hold \"ir\", Second does not");
         let undo = h.app.session.undo.len();
         h.step(&json!({"drag": [{"handle": format!("routing-panel:grip:{first}")}, {"handle": format!("toolpath:{third}")}]})).unwrap();
@@ -1307,7 +1417,7 @@ mod tests {
             .unwrap();
         let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
         h.app.session.execute("routing.toolpath.laser_profile", &json!({"tool": "Laser", "name": "Cut", "sources": sources})).unwrap();
-        let rows = super::rows_of(&h.app, &[], "", 0);
+        let rows = super::rows_of(&h.app, &[], &Default::default(), "", 0);
         assert_eq!(rows.len(), 1, "the job's one toolpath");
         assert_eq!(rows[0].kind_word, solidcraft_ui_text::tr_by_id("cmd.routing.toolpath.laser_profile"), "the row's kind word is the command label");
     }
@@ -1337,7 +1447,7 @@ mod tests {
         // A design with no Job Setup and no toolpaths: nothing regenerates, and there is nothing
         // to export.
         let bare = Harness::new();
-        let gate = super::Gate::new(&bare.app);
+        let gate = super::Gate::new(&bare.app, &Default::default());
         assert!(!gate.job, "a design without Job Setup has no job");
         let (enabled, why) = super::can(&super::Action::RegenerateAll, &gate);
         assert!(!enabled, "an empty job computes nothing");
@@ -1348,7 +1458,7 @@ mod tests {
         // A design with a toolpath that nothing computed: Regenerate All has something to do.
         let (mut h, sketch) = routed();
         make_profile(&mut h, sketch, "Only", 4.0);
-        let gate = super::Gate::new(&h.app);
+        let gate = super::Gate::new(&h.app, &Default::default());
         assert_eq!(gate.stale, 1, "the never-computed toolpath is something to regenerate");
         let (enabled, _) = super::can(&super::Action::RegenerateAll, &gate);
         assert!(enabled);
