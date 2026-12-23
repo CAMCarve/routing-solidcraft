@@ -336,10 +336,13 @@ impl Kind {
                 ("", "overcut", Before::Number(0.0)),
                 ("", "line_at", Before::Word("bottom")),
             ],
-            // Once over the pattern, no nose cone (#76).
-            Kind::QuickEngrave(_) => {
-                &[("", "order", Before::Word("as_selected")), ("", "pass_count", Before::Number(1.0)), ("", "nose_cone", Before::Off)]
-            }
+            // Once over the pattern, no nose cone, no diamond drag (#76).
+            Kind::QuickEngrave(_) => &[
+                ("", "order", Before::Word("as_selected")),
+                ("", "pass_count", Before::Number(1.0)),
+                ("", "nose_cone", Before::Off),
+                ("", "diamond_drag", Before::Off),
+            ],
             Kind::Fluting(_) | Kind::Prism(_) | Kind::ThreadMill(_) => &[("", "order", Before::Word("as_selected"))],
             Kind::Roughing3d(_) => &[("", "pattern", Before::Word("offset")), ("", "raster_angle_deg", Before::Number(0.0))],
             Kind::Finishing3d(_) => &[("", "pattern", Before::Word("raster")), ("", "raster_angle_deg", Before::Number(0.0))],
@@ -361,6 +364,9 @@ impl Kind {
                 (ChamferSize::Depth, false) => &["width", "angle_deg"],
                 (ChamferSize::Depth, true) => &["width"],
             },
+            // A diamond drag is pressed, not cut to a depth; a cutter is not pressed (#76).
+            Kind::QuickEngrave(e) if e.diamond_drag => &["depth", "nose_cone"],
+            Kind::QuickEngrave(_) => &["drag_pressure"],
             _ => &[],
         };
         if let Some(fields) = all.as_object_mut() {

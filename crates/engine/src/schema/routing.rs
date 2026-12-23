@@ -2924,6 +2924,16 @@ pub struct ToolpathQuickEngraveParams {
     /// (default false); the toolpath says to set it so.
     #[serde(default)]
     pub nose_cone: Option<bool>,
+    /// A spring-loaded diamond drag scratches the lines with the spindle off (default false):
+    /// the tool is a V-bit whose tip diameter is the line's width; no fill, and `depth` is not
+    /// read.
+    #[serde(default)]
+    pub diamond_drag: Option<bool>,
+    /// How far the diamond drag's tip goes below the top, mm, 0.05 to 5 (default 0.5): the
+    /// spring's pre-load.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub drag_pressure: Option<f64>,
     /// The fill's flattening step, mm, at least 0.01.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]

@@ -3545,6 +3545,40 @@ fn quick_engrave_cross_hatches_goes_over_again_and_notes_a_nose_cone() {
     assert!(notes.contains("nose cone") && notes.contains("0.3 mm"), "{nose}");
 }
 
+/// CAMCarve/routing#76: a diamond drag on Quick Engrave scratches the lines at its pressure with
+/// the spindle off, and says how wide and deep the line is.
+#[test]
+fn quick_engrave_drags_a_diamond_with_the_spindle_off() {
+    let (mut s, _, rect, _) = shapes_session();
+    // A 90° diamond with a 0.2 mm tip: the line is 0.2 mm wide and about 0.1 mm deep.
+    run(&mut s, "routing.tool.add", json!({"name": "Diamond", "kind": "v_bit", "diameter": 3.0, "angle_deg": 90.0, "tip_diameter": 0.2}));
+    let drag = json!({"tool": "Diamond", "sources": all_profiles(rect), "depth": 0.3, "diamond_drag": true, "drag_pressure": 0.8, "name": "Drag"});
+    let made = run(&mut s, "routing.toolpath.quick_engrave", drag.clone());
+    let op = run(&mut s, "routing.toolpath.paths", json!({"toolpath": made["toolpath"]["id"]}))["ops"][0].clone();
+    assert!(cut_points(&op).iter().all(|p| (p[2] + 0.8).abs() < 1e-9), "every cut at the pressure, not the depth");
+    let notes = op["warnings"].to_string();
+    assert!(notes.contains("spindle off") && notes.contains("0.2 mm wide") && notes.contains("0.1 mm deep"), "{notes}");
+    run(&mut s, "routing.job_setup", json!({"thickness": 3.0}));
+    let program = run(&mut s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    assert!(program.lines().any(|l| l == "M5") && !program.lines().any(|l| l.starts_with("M3 ")), "the spindle never starts:\n{program}");
+    // Refused: a tool other than a V-bit, a V-bit with no tip, a fill, a pressure out of range.
+    run(&mut s, "routing.tool.add", json!({"name": "Sharp", "kind": "v_bit", "diameter": 3.0, "angle_deg": 90.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "EM3", "kind": "end_mill", "diameter": 3.0}));
+    for (extra, why) in [
+        (json!({"tool": "EM3"}), "a V-bit"),
+        (json!({"tool": "Sharp"}), "tip diameter"),
+        (json!({"fill": "raster"}), "the lines only"),
+        (json!({"drag_pressure": 0.01}), "pressure"),
+        (json!({"drag_pressure": 6.0}), "pressure"),
+    ] {
+        let mut p = drag.clone();
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        p["name"] = json!("Bad");
+        let e = s.execute("routing.toolpath.quick_engrave", &p).map(|_| ()).unwrap_err().to_string();
+        assert!(e.contains(why), "{extra}: {e}");
+    }
+}
+
 #[test]
 fn quick_engrave_and_fluting_follow_the_lines() {
     let (mut s, _, rect, line) = shapes_session();

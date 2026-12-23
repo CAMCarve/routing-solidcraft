@@ -215,6 +215,9 @@ const MAX_THREAD_TURNS: usize = 2_000;
 /// The narrowest spacing an engraving's fill may ask for, mm: the fill's rows (or loops) are its
 /// fill step-over times the cut's width apart, and their count grows as one over it.
 const MIN_FILL_SPACING_MM: f64 = 0.01;
+/// A diamond drag's pressure, mm below the top (#76): a spring's pre-load, not a depth of cut.
+const MIN_DRAG_PRESSURE_MM: f64 = 0.05;
+const MAX_DRAG_PRESSURE_MM: f64 = 5.0;
 /// The most moves one toolpath may compute in all (review P4.3's re-review, finding 2). The input
 /// bounds keep every parameter finite, but the work is the region's size over the tool's diameter
 /// times the pass count: a tiny diameter multiplies a pocket's rings without end (a Ø 0.01 tool
@@ -334,6 +337,22 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
         Kind::QuickEngrave(p) => {
             p.tool.validate("quick engrave")?;
             distances(&[("start_depth", p.start_depth)])?;
+            if p.diamond_drag {
+                if p.tool.kind != ToolKind::VBit {
+                    return err("a diamond drag is a V-bit: its tip angle and tip diameter give the line");
+                }
+                if !(p.tool.tip_diameter > 0.0) {
+                    return err("a diamond drag's tip diameter is the line's width, so it must be above 0");
+                }
+                if !(p.drag_pressure >= MIN_DRAG_PRESSURE_MM && p.drag_pressure <= MAX_DRAG_PRESSURE_MM) {
+                    return err(format!(
+                        "the diamond drag's pressure must be from {MIN_DRAG_PRESSURE_MM} to {MAX_DRAG_PRESSURE_MM} mm below the top"
+                    ));
+                }
+                if p.fill != Fill::None {
+                    return err("a diamond drag scratches the lines only: set the fill to none");
+                }
+            }
             let spec = spec_engrave(p);
             spec.validate().map_err(|e| RoutingError(e.to_string()))?;
             if p.fill != Fill::None {
@@ -916,7 +935,21 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
             // The fill reads the regions only when one is asked for, as upstream's `compute` did.
             let regions: &[Region] = if p.fill == Fill::None { &[] } else { regions };
             let (paths, regions) = (in_order(paths, p.order, order_paths), in_order(regions, p.order, order_regions));
-            let mut ops = single(name, &p.tool, quick_engrave(&paths, &regions, &spec_engrave(p)).map_err(|e| RoutingError(e.to_string()))?)?;
+            // A diamond drag runs with the spindle off (#76): a speed of 0 writes M5.
+            let tool = if p.diamond_drag { Tool { rpm: 0.0, ..p.tool.clone() } } else { p.tool.clone() };
+            let mut ops = single(name, &tool, quick_engrave(&paths, &regions, &spec_engrave(p)).map_err(|e| RoutingError(e.to_string()))?)?;
+            if p.diamond_drag {
+                let width = p.tool.tip_diameter;
+                let deep = width / 2.0 / cad_geom::det::tan(p.tool.angle_deg.to_radians() / 2.0);
+                for op in &mut ops {
+                    op.toolpath.warnings.push(format!(
+                        "diamond drag: spindle off; the tip is pressed {} mm into its spring and scratches a line {} mm wide, about {} mm deep",
+                        crate::tool::fmt_num(p.drag_pressure),
+                        crate::tool::fmt_num(width),
+                        crate::tool::fmt_num(deep)
+                    ));
+                }
+            }
             // In a nose cone the cutter's reach past the nose sets the depth (#76): say so where
             // the toolpath's notes are read.
             if p.nose_cone {
@@ -1510,7 +1543,8 @@ fn spec_engrave(p: &EngraveParams) -> EngraveSpec {
     EngraveSpec {
         tool: tool_spec(&p.tool),
         v: (p.tool.kind == crate::ToolKind::VBit).then(|| vbit_spec(&p.tool)),
-        depth: p.depth,
+        // A diamond drag goes once to its pressure (#76).
+        depth: if p.diamond_drag { p.drag_pressure } else { p.depth },
         fill: match p.fill {
             Fill::None => solidcore_toolpath::Fill::None,
             Fill::Offset => solidcore_toolpath::Fill::Offset,

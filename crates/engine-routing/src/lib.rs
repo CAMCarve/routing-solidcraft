@@ -355,7 +355,9 @@ pub static COMMANDS: &[CommandSpec] = &[
              curves), a V-bit or end mill; kind fields: depth? (mm > 0), fill? (none|offset|raster|cross_hatch: fills the closed \
              shapes among the lines; cross_hatch adds a second set of lines at 90 degrees), fill_stepover? (0.05..1 of the cut's \
              width; rows at least 0.01 mm apart), raster_angle_deg?, pass_count? (1..50: over the whole pattern that many times, \
-             at the same depth), nose_cone? (bool: the cutter in a nose cone, standing `depth` out of it), step? (mm >= 0.01), start_depth? (mm >= 0), order?",
+             at the same depth), nose_cone? (bool: the cutter in a nose cone, standing `depth` out of it), diamond_drag? (bool: a spring-loaded \
+             diamond V-bit scratching the lines with the spindle off; its tip diameter is the line's width; no fill, `depth` not read), \
+             drag_pressure? (0.05..5 mm: how far the tip goes below the top, the spring's pre-load; default 0.5), step? (mm >= 0.01), start_depth? (mm >= 0), order?",
     ),
     CommandSpec::new(toolpaths::FLUTING, "Fluting", solidcraft_engine::checked!("routing.toolpath.fluting", toolpaths::run_fluting))
         .icon("routing_fluting")

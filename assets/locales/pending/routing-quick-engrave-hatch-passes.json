@@ -1,31 +1,43 @@
 {
   "en": {
     "routing.2d.cross_hatch_fill": "Cross-hatch fill",
+    "routing.2d.diamond_drag": "Diamond drag",
+    "routing.2d.drag_pressure": "Pressure",
     "routing.2d.engrave_passes": "Number of passes",
     "routing.2d.nose_cone": "Nose cone"
   },
   "ar": {
     "routing.2d.cross_hatch_fill": "تعبئة بتظليل متقاطع",
+    "routing.2d.diamond_drag": "سحب بالماس",
+    "routing.2d.drag_pressure": "الضغط",
     "routing.2d.engrave_passes": "عدد المرات",
     "routing.2d.nose_cone": "مخروط الأنف"
   },
   "he": {
     "routing.2d.cross_hatch_fill": "מילוי בקווקוו מוצלב",
+    "routing.2d.diamond_drag": "גרירת יהלום",
+    "routing.2d.drag_pressure": "לחץ",
     "routing.2d.engrave_passes": "מספר מעברים",
     "routing.2d.nose_cone": "חרוט אף"
   },
   "ja": {
     "routing.2d.cross_hatch_fill": "クロスハッチ塗りつぶし",
+    "routing.2d.diamond_drag": "ダイヤモンドドラッグ",
+    "routing.2d.drag_pressure": "押し込み量",
     "routing.2d.engrave_passes": "パス数",
     "routing.2d.nose_cone": "ノーズコーン"
   },
   "vi": {
     "routing.2d.cross_hatch_fill": "Tô gạch chéo",
+    "routing.2d.diamond_drag": "Mũi kim cương kéo",
+    "routing.2d.drag_pressure": "Lực ép",
     "routing.2d.engrave_passes": "Số lượt",
     "routing.2d.nose_cone": "Mũi côn"
   },
   "zh": {
     "routing.2d.cross_hatch_fill": "交叉影线填充",
+    "routing.2d.diamond_drag": "金刚石拖刀",
+    "routing.2d.drag_pressure": "压入量",
     "routing.2d.engrave_passes": "遍数",
     "routing.2d.nose_cone": "鼻锥"
   }

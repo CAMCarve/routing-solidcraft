@@ -134,6 +134,12 @@ fn comment_text(text: &str) -> String {
 /// Start the spindle (or change its speed) and give it time to reach speed, as the Machine Setup
 /// says: a pause for the operator, a dwell, or nothing (upstream's `spindle_on`).
 fn spindle_on(out: &mut Out, rpm: f64, post: &Post) {
+    // A speed of 0 is a tool that cuts with the spindle stopped, a diamond drag (#76): `M3 S0`
+    // would switch on a spindle whose speed the controller does not set, so it is stopped.
+    if rpm <= 0.0 {
+        out.line("M5");
+        return;
+    }
     out.line(&format!("M3 S{rpm:.0}"));
     match post.spindle_start {
         SpindleStart::Pause => out.pause(&format!("Spindle starting at {rpm:.0} RPM: press Continue once it is up to speed")),

@@ -92,6 +92,8 @@ pub(crate) enum Shown {
     WhenIsNot(&'static str, &'static str),
     /// Only while another row is one of these.
     WhenIsOneOf(&'static str, &'static [&'static str]),
+    /// Only while another row, a toggle, is on.
+    WhenIsOn(&'static str),
     BodySource,
     CanvasSource,
     /// Only while another row is above zero.
@@ -452,6 +454,8 @@ const QUICK_ENGRAVE_SECTIONS: &[Section] = &[
         },
         row("pass_count", "routing.2d.engrave_passes", Input::Count(1, 50)),
         row("nose_cone", "routing.2d.nose_cone", Input::Toggle),
+        row("diamond_drag", "routing.2d.diamond_drag", Input::Toggle),
+        Row { shown: Shown::WhenIsOn("diamond_drag"), ..row("drag_pressure", "routing.2d.drag_pressure", Input::Length(0.05, 5.0)) },
         ORDER_ROW,
     ]),
     side_section(),
@@ -864,6 +868,7 @@ impl RoutingToolpath {
             Shown::DoubleSided => double_sided(app),
             Shown::WhenIs(key, value) => self.row_shown(app, key) && self.value_of(key).as_ref().and_then(Value::as_str) == Some(value),
             Shown::WhenIsNot(key, value) => self.value_of(key).as_ref().and_then(Value::as_str) != Some(value),
+            Shown::WhenIsOn(key) => self.row_shown(app, key) && self.value_of(key).as_ref().and_then(Value::as_bool) == Some(true),
             Shown::WhenIsOneOf(key, values) => {
                 self.row_shown(app, key) && self.value_of(key).as_ref().and_then(Value::as_str).is_some_and(|v| values.contains(&v))
             }

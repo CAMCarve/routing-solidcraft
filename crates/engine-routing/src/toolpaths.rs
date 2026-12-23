@@ -229,8 +229,19 @@ const CARVE_KEYS: &[&str] = &[
     "step",
 ];
 const PRISM_KEYS: &[&str] = &["height", "direction", "step", "start_depth", "order"];
-const QUICK_ENGRAVE_KEYS: &[&str] =
-    &["depth", "fill", "fill_stepover", "raster_angle_deg", "pass_count", "nose_cone", "step", "start_depth", "order"];
+const QUICK_ENGRAVE_KEYS: &[&str] = &[
+    "depth",
+    "fill",
+    "fill_stepover",
+    "raster_angle_deg",
+    "pass_count",
+    "nose_cone",
+    "diamond_drag",
+    "drag_pressure",
+    "step",
+    "start_depth",
+    "order",
+];
 const FLUTING_KEYS: &[&str] = &["depth", "ramp", "ramp_length", "smooth", "step", "start_depth", "order"];
 const ROUGHING_3D_KEYS: &[&str] = &[
     "image",
@@ -752,6 +763,9 @@ fn quick_engrave_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
             n.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| bad(cmd, "`pass_count` must be a whole number from 1 to 50"))?;
     }
     set_bool(p, "nose_cone", cmd, &mut params.nose_cone)?;
+    // A spring-loaded diamond scratching with the spindle off (#76).
+    set_bool(p, "diamond_drag", cmd, &mut params.diamond_drag)?;
+    set_num(p, "drag_pressure", cmd, &mut params.drag_pressure)?;
     set_num(p, "step", cmd, &mut params.step)
 }
 

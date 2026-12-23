@@ -528,6 +528,12 @@ pub struct EngraveParams {
     /// The cutter runs in a spring-loaded nose cone riding the top, standing `depth` out of it
     /// (#76): the depth is set on the cutter, and the toolpath says so.
     pub nose_cone: bool,
+    /// A diamond drag (#76): a spring-loaded diamond V-bit scratching the lines with the spindle
+    /// off, pressed `drag_pressure` into its spring instead of cutting to `depth`. The V-bit's
+    /// tip diameter is the line's width.
+    pub diamond_drag: bool,
+    /// How far the diamond drag's tip goes below the top, mm: the spring's pre-load.
+    pub drag_pressure: f64,
     pub fill: Fill,
     /// Fill line spacing as a fraction of the cut's width at depth.
     pub fill_stepover: f64,
@@ -546,6 +552,8 @@ impl Default for EngraveParams {
             depth: 0.3,
             pass_count: 1,
             nose_cone: false,
+            diamond_drag: false,
+            drag_pressure: 0.5,
             fill: Fill::None,
             fill_stepover: 0.5,
             raster_angle_deg: 0.0,
