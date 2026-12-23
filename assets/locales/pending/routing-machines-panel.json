@@ -41,7 +41,8 @@
     "routing_machines_panel.router": "Router",
     "routing_machines_panel.router_and_laser": "Router and laser",
     "routing_machines_panel.with_laser": "With a laser",
-    "routing_machines_panel.with_spindle": "With a spindle"
+    "routing_machines_panel.with_spindle": "With a spindle",
+    "routing_machines_panel.empty": "No machines yet. Add yours with New Machine, or bring back the starters."
   },
   "ar": {
     "help.routing.machine.list": "يفتح لوحة الآلات: الآلات التي يعرفها SolidCraft، مع مسارات حركتها وحدودها ومكتبات عدّتها. استخدمها لإضافة الآلات التي يمكن قطع المهمة عليها وتحريرها ونسخها وحذفها.",
@@ -85,7 +86,8 @@
     "routing_machines_panel.router": "قارّة",
     "routing_machines_panel.router_and_laser": "قارّة وليزر",
     "routing_machines_panel.with_laser": "بها ليزر",
-    "routing_machines_panel.with_spindle": "بها مغزل"
+    "routing_machines_panel.with_spindle": "بها مغزل",
+    "routing_machines_panel.empty": "لا توجد آلات بعد. أضف آلتك أو استعد الآلات الأولية."
   },
   "he": {
     "help.routing.machine.list": "פותח את חלונית המכונות: המכונות ש-SolidCraft מכיר, עם טווחי התנועה, המגבלות ומكتבות הכלים שלהן. השתמשו בה כדי להוסיף, לערוך, להעתיק ולמחוק מכונות שאפשר לחתוך עליהן עבודה.",
@@ -129,7 +131,8 @@
     "routing_machines_panel.router": "ראוטר",
     "routing_machines_panel.router_and_laser": "ראוטר ולייזר",
     "routing_machines_panel.with_laser": "עם לייזר",
-    "routing_machines_panel.with_spindle": "עם ציר"
+    "routing_machines_panel.with_spindle": "עם ציר",
+    "routing_machines_panel.empty": "עדיין אין מכונות. הוסף את שלך, או שחזר את ההתחלתיות."
   },
   "ja": {
     "help.routing.machine.list": "機械パネルを開きます。SolidCraft が知っている機械を、行程、制限、工具ライブラリとともに表示します。ジョブで切削できる機械の追加、編集、コピー、削除に使います。",
@@ -173,7 +176,8 @@
     "routing_machines_panel.router": "ルーター",
     "routing_machines_panel.router_and_laser": "ルーターとレーザー",
     "routing_machines_panel.with_laser": "レーザー付き",
-    "routing_machines_panel.with_spindle": "主軸付き"
+    "routing_machines_panel.with_spindle": "主軸付き",
+    "routing_machines_panel.empty": "機械はまだありません。新しい機械を追加するか、基本の機械を戻してください。"
   },
   "vi": {
     "help.routing.machine.list": "Mở bảng Máy: các máy SolidCraft biết, kèm hành trình, giới hạn và thư viện dao của chúng. Dùng để thêm, sửa, sao chép và xóa các máy mà công việc có thể cắt trên đó.",
@@ -217,7 +221,8 @@
     "routing_machines_panel.router": "Router",
     "routing_machines_panel.router_and_laser": "Router và laser",
     "routing_machines_panel.with_laser": "Có laser",
-    "routing_machines_panel.with_spindle": "Có trục chính"
+    "routing_machines_panel.with_spindle": "Có trục chính",
+    "routing_machines_panel.empty": "Chưa có máy nào. Thêm máy của bạn hoặc khôi phục các máy cơ bản."
   },
   "zh": {
     "help.routing.machine.list": "打开机械面板：SolidCraft 已知的机械，及其行程、限制和刀具库。用于添加、编辑、复制和删除作业可切削的机械。",
@@ -261,6 +266,7 @@
     "routing_machines_panel.router": "雕刻机",
     "routing_machines_panel.router_and_laser": "雕刻机和激光",
     "routing_machines_panel.with_laser": "有激光",
-    "routing_machines_panel.with_spindle": "有主轴"
+    "routing_machines_panel.with_spindle": "有主轴",
+    "routing_machines_panel.empty": "还没有机床。添加您的机床，或恢复入门机床。"
   }
 }

@@ -38,6 +38,7 @@
     "routing_tools_panel.all_kinds": "All kinds",
     "routing_tools_panel.cuts_like": "{material} cuts like {like}",
     "routing_tools_panel.cutting_data": "{feed} {unit}/min · {rpm} rpm · {pass} {unit}/pass · {stepover}% stepover",
+    "routing_tools_panel.empty": "The design has no tools yet.",
     "routing_tools_panel.find": "Find a tool",
     "routing_tools_panel.flute": "flute {length}",
     "routing_tools_panel.job": "Job:",
@@ -51,6 +52,7 @@
     "routing_tools_panel.no_library": "The design uses no tool library",
     "routing_tools_panel.no_matches": "No tools match the filters",
     "routing_tools_panel.no_tools_to_save": "The design has no tools to save",
+    "routing_tools_panel.open_starters": "Open starter tools",
     "routing_tools_panel.press_again": "Press Delete again to remove {name}",
     "routing_tools_panel.save_to": "Save to “{name}”"
   },
@@ -93,6 +95,7 @@
     "routing_tools_panel.all_kinds": "كل الأنواع",
     "routing_tools_panel.cuts_like": "{material} يُقطع مثل {like}",
     "routing_tools_panel.cutting_data": "{feed} {unit}/دقيقة · {rpm} دورة/دقيقة · {pass} {unit}/عمق · {stepover}٪ تجاوز خطوة",
+    "routing_tools_panel.empty": "لا توجد أدوات في التصميم بعد.",
     "routing_tools_panel.find": "ابحث عن أداة",
     "routing_tools_panel.flute": "الشفرة {length}",
     "routing_tools_panel.job": "المهمة:",
@@ -106,6 +109,7 @@
     "routing_tools_panel.no_library": "التصميم لا يستخدم مكتبة أدوات",
     "routing_tools_panel.no_matches": "لا توجد أدوات تطابق عوامل التصفية",
     "routing_tools_panel.no_tools_to_save": "لا توجد أدوات في التصميم لحفظها",
+    "routing_tools_panel.open_starters": "فتح الأدوات الأولية",
     "routing_tools_panel.press_again": "اضغط حذف مرة أخرى لإزالة {name}",
     "routing_tools_panel.save_to": "حفظ إلى “{name}”"
   },
@@ -148,6 +152,7 @@
     "routing_tools_panel.all_kinds": "כל הסוגים",
     "routing_tools_panel.cuts_like": "{material} נחתך כמו {like}",
     "routing_tools_panel.cutting_data": "{feed} {unit}/דקה · {rpm} סל\"ד · {pass} {unit}/מעבר · {stepover}% צעד הצלבה",
+    "routing_tools_panel.empty": "עדיין אין כלים בתכנון.",
     "routing_tools_panel.find": "חפש כלי",
     "routing_tools_panel.flute": "רסן {length}",
     "routing_tools_panel.job": "עבודה:",
@@ -161,6 +166,7 @@
     "routing_tools_panel.no_library": "העיצוב אינו משתמש בספריית כלים",
     "routing_tools_panel.no_matches": "אין כלים התואמים את המסננים",
     "routing_tools_panel.no_tools_to_save": "אין בעיצוב כלים לשמירה",
+    "routing_tools_panel.open_starters": "פתח כלים התחלתיים",
     "routing_tools_panel.press_again": "לחץ מחיקה שוב כדי להסיר את {name}",
     "routing_tools_panel.save_to": "שמירה ל־{name}"
   },
@@ -203,6 +209,7 @@
     "routing_tools_panel.all_kinds": "すべての種類",
     "routing_tools_panel.cuts_like": "{material} は {like} と同様に切削",
     "routing_tools_panel.cutting_data": "{feed} {unit}/min · {rpm} rpm · {pass} {unit}/行程 · {stepover}% ステップオーバー",
+    "routing_tools_panel.empty": "デザインにはまだ工具がありません。",
     "routing_tools_panel.find": "工具を検索",
     "routing_tools_panel.flute": "刃 {length}",
     "routing_tools_panel.job": "ジョブ:",
@@ -216,6 +223,7 @@
     "routing_tools_panel.no_library": "設計は工具ライブラリを使用していません",
     "routing_tools_panel.no_matches": "フィルターに一致する工具がありません",
     "routing_tools_panel.no_tools_to_save": "デザインに保存する工具がありません",
+    "routing_tools_panel.open_starters": "基本の工具を開く",
     "routing_tools_panel.press_again": "もう一度削除を押すと {name} を削除します",
     "routing_tools_panel.save_to": "「{name}」に保存"
   },
@@ -258,6 +266,7 @@
     "routing_tools_panel.all_kinds": "Tất cả loại",
     "routing_tools_panel.cuts_like": "{material} cắt như {like}",
     "routing_tools_panel.cutting_data": "{feed} {unit}/phút · {rpm} vòng/phút · {pass} {unit}/lượt · {stepover}% bước vượt",
+    "routing_tools_panel.empty": "Thiết kế chưa có dao nào.",
     "routing_tools_panel.find": "Tìm dao",
     "routing_tools_panel.flute": "lưỡi {length}",
     "routing_tools_panel.job": "Công việc:",
@@ -271,6 +280,7 @@
     "routing_tools_panel.no_library": "Thiết kế không dùng thư viện dụng cụ",
     "routing_tools_panel.no_matches": "Không có dụng cụ nào khớp với bộ lọc",
     "routing_tools_panel.no_tools_to_save": "Thiết kế không có dao để lưu",
+    "routing_tools_panel.open_starters": "Mở bộ dao cơ bản",
     "routing_tools_panel.press_again": "Nhấn Xóa lần nữa để bỏ {name}",
     "routing_tools_panel.save_to": "Lưu vào “{name}”"
   },
@@ -313,6 +323,7 @@
     "routing_tools_panel.all_kinds": "所有类型",
     "routing_tools_panel.cuts_like": "{material} 按 {like} 切削",
     "routing_tools_panel.cutting_data": "{feed} {unit}/分钟 · {rpm} 转/分钟 · {pass} {unit}/切深 · {stepover}% 步距",
+    "routing_tools_panel.empty": "设计中还没有刀具。",
     "routing_tools_panel.find": "查找刀具",
     "routing_tools_panel.flute": "刃 {length}",
     "routing_tools_panel.job": "作业:",
@@ -326,6 +337,7 @@
     "routing_tools_panel.no_library": "设计未使用刀具库",
     "routing_tools_panel.no_matches": "没有符合筛选条件的刀具",
     "routing_tools_panel.no_tools_to_save": "设计中没有可保存的刀具",
+    "routing_tools_panel.open_starters": "打开入门刀具",
     "routing_tools_panel.press_again": "再次按删除以移除 {name}",
     "routing_tools_panel.save_to": "保存到“{name}”"
   }

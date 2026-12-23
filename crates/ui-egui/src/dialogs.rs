@@ -7061,8 +7061,16 @@ fn reveal_refusal(on_ok: bool, typing: bool, shown: Option<&str>, error: &str) -
 /// A refusal as the dialog shows it: without the engine's "invalid parameters for `id`: "
 /// prefix (the dialog already names the command), and in the interface language when the
 /// message is in the catalogs.
-fn shown_error(error: &str) -> String {
+pub(crate) fn shown_error(error: &str) -> String {
     let msg = error.strip_prefix("invalid parameters for `").and_then(|rest| rest.split_once("`: ")).map_or(error, |(_, msg)| msg);
+    // A toolpath's form needs a tool and something to cut: said as the form says it, not in the
+    // command's own words.
+    if msg.starts_with("`tool` is required: a design tool") {
+        return tr!("routing.2d.pick_tool").to_string();
+    }
+    if msg.starts_with("`sources` is required: what the toolpath") {
+        return tr!("routing.2d.pick_sources").to_string();
+    }
     crate::i18n::tr_diagnostic(solidcraft_ui_text::tr_label(msg))
 }
 
@@ -7899,6 +7907,7 @@ pub(crate) fn takes_full_height(kind: &Kind) -> bool {
 /// Sketch Palette keeps the right there, and the dialog takes the left so both stay on screen.
 pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     // Before the form is drawn, so what its buttons asked for shows in it and in the view alike.
+    crate::routing_form_tools::tick(app);
     crate::routing_places::answer(app);
     crate::dialogs_routing_2d::answer_filter(app);
     // The Custom Opacity card is drawn after this dialog and owns the keyboard while it is open.

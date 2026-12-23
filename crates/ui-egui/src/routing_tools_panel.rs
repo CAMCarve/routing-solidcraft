@@ -154,6 +154,8 @@ fn take_current(app: &mut SolveApp) -> Option<ToolsPanel> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Action {
     New,
+    /// The starter tool library, into a design with no tools.
+    Starters,
     LibOpen,
     LibNew,
     LibSave,
@@ -199,7 +201,7 @@ impl Gate {
 /// reason beside the item, in the menu, as the panel's greyed buttons did on hover.
 fn can(action: Action, g: &Gate) -> (bool, Option<String>) {
     match action {
-        Action::New => (true, None),
+        Action::New | Action::Starters => (true, None),
         Action::LibOpen | Action::LibNew | Action::LibSave | Action::LibImport if !g.data_folder => {
             (false, Some(tr!("routing_tools_panel.no_data_folder").to_string()))
         }
@@ -218,7 +220,7 @@ fn act(app: &mut SolveApp, d: &mut ToolsPanel, action: Action) {
             // below resolves it when the form closes).
             let count = app.session.doc.routing.as_ref().map_or(0, |r| r.tools.tools.len());
             d.create_watch = Some(count);
-            crate::dialogs_routing_tool::open_create(app);
+            crate::routing_form_tools::new_tool(app, None);
         }
         Action::LibOpen => {
             // A file picker, starting in the tool library folder. `routing.library.list` names the
@@ -258,6 +260,13 @@ fn act(app: &mut SolveApp, d: &mut ToolsPanel, action: Action) {
                 }
             });
         }
+        Action::Starters => match crate::routing_form_tools::open_starters(app) {
+            Ok(()) => {
+                d.error = None;
+                d.refused_at = None;
+            }
+            Err(e) => refuse(d, app, e),
+        },
         Action::LibNew => crate::dialogs_routing_tool::open_new_library(app),
         Action::LibSave => run(app, d, "routing.library.save", json!({})),
         Action::LibImport => {
@@ -419,7 +428,11 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
     let mut events = RowEvents::default();
     let scroll =
         egui::ScrollArea::vertical().id_salt("routing-tools").min_scrolled_height(0.0).max_height((available - strip).max(1.0)).show(ui, |ui| {
-            rows(app, ui, d, &mut events, row_focus.as_deref());
+            if gate.has_tools {
+                rows(app, ui, d, &mut events, row_focus.as_deref());
+            } else {
+                empty(app, ui, &mut action);
+            }
         });
     // All the rows, not the room they have now: capped at that, the panel would never grow to show them.
     // The lines below take the room kept for each, the spacing before it included.
@@ -690,16 +703,25 @@ fn unit_name(units: JobUnits) -> &'static str {
     }
 }
 
+/// A design with no tools: the starter tools are one press away, and New Tool is above.
+fn empty(app: &SolveApp, ui: &mut egui::Ui, action: &mut Option<Action>) {
+    let said = ui.label(tr!("routing_tools_panel.empty"));
+    solidcraft_ui_registry::publish_target("routing-tools:empty", said.rect);
+    if crate::routing_form_tools::offers_starters(app) {
+        let open = ui_kit::button(ui, tr!("routing_tools_panel.open_starters"), ui_kit::Button::Ghost);
+        solidcraft_ui_registry::publish_target("routing-tools:starters", open.rect);
+        if open.clicked() {
+            *action = Some(Action::Starters);
+        }
+    }
+}
+
 /// The grouped, two-line rows: a collapsible header per kind that holds tools under the filters,
 /// then the rows themselves.
 fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel, events: &mut RowEvents, row_focus: Option<&str>) {
     let find = d.find.clone();
     let all = rows_of(app, &find);
     let visible: Vec<&RowData> = all.iter().filter(|r| d.kinds.is_empty() || d.kinds.contains(&r.kind)).collect();
-    if all.is_empty() {
-        ui.label(tr!("manage.empty"));
-        return;
-    }
     if visible.is_empty() {
         ui.label(tr!("routing_tools_panel.no_matches"));
         return;
@@ -1207,6 +1229,26 @@ mod tests {
         assert!(has, "the tool has cutting data for the job's material");
         assert!(line.contains("39.37 in/min"), "the feed in inches a minute: {line}");
         assert!(line.contains("0.059 in/pass"), "the pass depth in inches, not millimetres: {line}");
+    }
+
+    #[test]
+    fn a_new_design_offers_its_first_tool() {
+        let mut h = Harness::new();
+        open_panel(&mut h);
+        assert!(crate::scenario::handle_at("routing-tools:empty").is_some());
+        let starters = crate::scenario::handle_at("routing-tools:starters").is_some();
+        assert_eq!(starters, solidcraft_engine::recovery::data_dir().is_some());
+        let mut d = h.app.routing_tools_panel.take().unwrap();
+        super::act(&mut h.app, &mut d, super::Action::New);
+        h.app.routing_tools_panel = Some(d);
+        h.frames(3);
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::RoutingToolEdit(t)) if t.creating && t.number == 1));
+        // OK, not Enter: the panel holds the keyboard.
+        h.step(&json!({"widget": "OK"})).unwrap();
+        h.settle();
+        h.frames(2);
+        assert_eq!(tools(&mut h).len(), 1);
+        assert!(crate::scenario::handle_at("routing-tools:empty").is_none());
     }
 
     #[test]

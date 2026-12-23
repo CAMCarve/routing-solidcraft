@@ -12,6 +12,7 @@
 //! reason.
 
 use serde_json::{Map, Value, json};
+use solidcraft_engine::doc::routing::RoutingJob;
 use solidcraft_engine::feature_routing::{
     CutMaterial, Cutting, CuttingFit, Geometry, JobUnits, LibTool, MAX_STEPOVER, MIN_STEPOVER, MachineKey, ToolKind, ToolSnapshot,
 };
@@ -323,16 +324,18 @@ pub fn open_edit(app: &mut SolveApp, id: &str) -> bool {
 /// Open Edit Tool in create mode: the fields start from the engine's own defaults for a new tool —
 /// [`Geometry::default`] and [`Cutting::default`], the very values `routing.tool.add` gives a tool
 /// whose call leaves them out — the name from the design's own free-name rule, the number from the
-/// next free one, and OK runs `routing.tool.add`. False when the design has no routing yet.
-pub fn open_create(app: &mut SolveApp) -> bool {
+/// next free one, and OK runs `routing.tool.add`. It opens
+/// on `kind` when the asker needs one.
+pub fn open_create(app: &mut SolveApp, kind: Option<ToolKind>) {
     crate::routing_material_pick::refresh(app);
-    let Some(routing) = app.session.doc.routing.as_ref() else {
-        return false;
-    };
+    // A design with no Routing yet starts it with its first tool.
+    let unset = RoutingJob::default();
+    let routing = app.session.doc.routing.as_ref().unwrap_or(&unset);
     let material = routing.setup.material_name.clone().unwrap_or_default();
     let machine = routing.setup.machine_name.clone().unwrap_or_default();
     let units = JobUnits::Mm;
-    let geometry = Geometry::default();
+    let usual = Geometry::default();
+    let geometry = Geometry { kind: kind.unwrap_or(usual.kind), ..usual };
     // A new laser starts at the power the engine gives one.
     let n = Numbers::of(&Cutting { power_pct: 100.0, ..Cutting::default() }, units);
     let form = EditTool {
@@ -371,7 +374,6 @@ pub fn open_create(app: &mut SolveApp) -> bool {
         borrowed: None,
     };
     app.dialog = Some(crate::dialogs::Dialog::new(Kind::RoutingToolEdit(form), Vec::new()));
-    true
 }
 
 pub fn command_id(s: &EditTool) -> &'static str {
@@ -688,7 +690,7 @@ mod tests {
     #[test]
     fn create_mode_starts_from_the_defaults_and_ok_adds() {
         let mut h = tooled();
-        assert!(open_create(&mut h.app));
+        open_create(&mut h.app, None);
         h.frames(3);
         let opened = form(&h);
         assert!(opened.creating, "create mode");
@@ -715,7 +717,7 @@ mod tests {
     fn a_second_create_takes_the_next_free_name() {
         let mut h = tooled();
         h.app.session.execute("routing.tool.add", &json!({"name": "New tool", "kind": "end_mill", "diameter": 6.35})).unwrap();
-        open_create(&mut h.app);
+        open_create(&mut h.app, None);
         h.frames(2);
         assert_eq!(form(&h).name, "New tool 2", "the engine's free-name rule");
     }
@@ -725,7 +727,7 @@ mod tests {
     #[test]
     fn create_mode_picks_the_kind_and_ok_adds_it() {
         let mut h = tooled();
-        assert!(open_create(&mut h.app));
+        open_create(&mut h.app, None);
         h.frames(3);
         assert_eq!(form(&h).kind, ToolKind::EndMill, "the picker opens on the engine's default kind");
         // The Kind row opens its dropdown, and V-bit's option is the pick.

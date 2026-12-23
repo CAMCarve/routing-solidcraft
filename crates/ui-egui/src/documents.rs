@@ -96,6 +96,8 @@ struct DocWork {
     dialog: Option<crate::dialogs::Dialog>,
     /// A New Sketch of that dialog (#6383): its checkpoint is in this design's session.
     inline_sketch: Option<crate::command_sketch::InlineSketch>,
+    /// A toolpath's form waiting for that dialog, New Tool.
+    routing_aside: Option<crate::routing_form_tools::Aside>,
     editing_state: Option<crate::dialogs::EditingState>,
     tool: Option<crate::tools::Tool>,
     /// The toolbar tab shown, its contextual tab and the tab a sketch returns to (`None`: the
@@ -178,6 +180,7 @@ fn take_work(app: &mut SolveApp, presenting: bool) -> DocWork {
         crate::dialogs::cancel(app);
         // A sketch still open for a New Sketch stays, as any open sketch does.
         crate::command_sketch::forget(app);
+        app.routing_form_aside = None;
         app.tool = None;
         crate::drawing_workspace::close_panel(app);
         let tab = app.preferences.remember_toolbar_tab.then(|| (app.ui.tab.clone(), app.ui.ribbon_context.clone(), app.ui.mode_return_tab.clone()));
@@ -192,6 +195,7 @@ fn take_work(app: &mut SolveApp, presenting: bool) -> DocWork {
         design_properties,
         dialog: app.dialog.take(),
         inline_sketch: app.inline_sketch.take(),
+        routing_aside: app.routing_form_aside.take(),
         editing_state: app.editing_state.take(),
         tool: app.tool.take(),
         tab: Some((app.ui.tab.clone(), app.ui.ribbon_context.clone(), app.ui.mode_return_tab.clone())),
@@ -217,6 +221,7 @@ fn put_work(app: &mut SolveApp, work: DocWork) {
     // that view delta while still refusing any changed authoring context.
     app.dialog = work.dialog;
     app.inline_sketch = work.inline_sketch;
+    app.routing_form_aside = work.routing_aside;
     app.editing_state = work.editing_state;
     app.tool = work.tool;
     match work.tab {
