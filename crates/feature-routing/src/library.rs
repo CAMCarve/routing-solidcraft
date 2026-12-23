@@ -1500,9 +1500,8 @@ mod tests {
         assert_eq!(serde_json::from_str::<ToolSnapshot>("{}").unwrap(), ToolSnapshot::default());
     }
 
-    /// D4 parks the laser toolpaths, not the file.
     #[test]
-    fn a_carvepath_laser_entry_reads() {
+    fn a_laser_entry_reads() {
         let text = r#"{
             "version": 1,
             "materials": ["MDF"],
