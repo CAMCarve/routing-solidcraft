@@ -223,6 +223,10 @@ const READ_ON_A_COPY: &[&str] = &[
     "inspect.minimum_radius",
     // Every triangle of the shown bodies, projected.
     "inspect.silhouette",
+    // Routing's shapes by a filter, every sketch's curves sized and sorted, and a template of the
+    // toolpaths' settings (CAMCarve/routing#82): they read the session and nothing else.
+    "routing.toolpath.select",
+    "routing.template.save",
 ];
 
 /// Exports and readings computing at once on copies; more wait held until one ends.

@@ -228,3 +228,16 @@ fn long_readings_sent_alone_are_answered_from_a_copy_as_on_the_window() {
         ControlRequest::new("engine.execute", json!({"command": "inspect.compare", "params": {"a": "A", "b": "A (2)", "color": true}}));
     assert!(copy_read_for(&h.app.session, &coloured).is_none(), "colouring the faces is a change of the design: it runs here");
 }
+
+/// CAMCarve/routing#82: picking shapes by a filter and saving a toolpath template only read the
+/// design, so an agent's call runs on a copy, off the window thread; loading one changes it.
+#[test]
+fn routing_shape_filter_and_template_save_are_read_on_a_copy() {
+    let session = solidcraft_engine_app::session();
+    for id in ["routing.toolpath.select", "routing.template.save"] {
+        let (req, _reply) = ControlRequest::new("engine.execute", json!({"command": id, "params": {}}));
+        assert!(copy_read_for(&session, &req).is_some(), "{id} is read on a copy");
+    }
+    let (req, _reply) = ControlRequest::new("engine.execute", json!({"command": "routing.template.load", "params": {}}));
+    assert!(copy_read_for(&session, &req).is_none(), "loading a template makes toolpaths: it runs here");
+}
