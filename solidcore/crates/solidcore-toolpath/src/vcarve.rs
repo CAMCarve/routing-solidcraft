@@ -113,6 +113,7 @@ impl Default for VCarveSpec {
 // in solidcore-kernel's sheet.rs.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 impl VCarveSpec {
+    /// Whether every setting is in its range. The first that is not is the error.
     pub fn validate(&self) -> Result<(), VCarveError> {
         if !(1.0..179.0).contains(&self.bit_angle_deg) {
             return Err(VCarveError::BitAngleOutOfRange);

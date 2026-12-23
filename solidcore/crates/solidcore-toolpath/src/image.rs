@@ -198,6 +198,7 @@ impl std::fmt::Display for ImageError {
 impl std::error::Error for ImageError {}
 
 impl ImagePlace {
+    /// Whether the picture `g` can be placed so: a valid picture, a width above 0, and finite numbers.
     // The checks below are negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol` would
     // not), as in solidcore-kernel's sheet.rs.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
