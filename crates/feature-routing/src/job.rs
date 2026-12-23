@@ -319,7 +319,9 @@ impl Kind {
                     p.start_at = StartAt::default();
                 }
             }
-            Kind::Vcarve { params, .. } => {
+            // An inlay's carve takes no picked starts, but its params may still hold some from a
+            // V-carve it was once: none of this design's curves go into a template.
+            Kind::Vcarve { params, .. } | Kind::Inlay { params, .. } => {
                 params.start_points.clear();
                 if params.start_at == StartAt::Picked {
                     params.start_at = StartAt::default();
@@ -884,6 +886,24 @@ mod tests {
             FinishParams { pattern: crate::FinishPattern::Offset, ..p.clone() },
         ] {
             assert_ne!(Kind::Finishing3d(changed).inputs().unwrap(), Kind::Finishing3d(p.clone()).inputs().unwrap());
+        }
+    }
+
+    /// CAMCarve/routing#82: a template keeps no places picked on the design's curves, an inlay's
+    /// leftover V-carve starts included.
+    #[test]
+    fn a_template_drops_every_picked_place() {
+        let at = || vec![CurvePoint { sketch: 1, curve: "c".into(), at: 0.5 }];
+        let mut profile =
+            Kind::Profile(ProfileParams { start_at: StartAt::Picked, start_points: at(), tab_points: at(), ..ProfileParams::default() });
+        let params = VCarveParams { start_at: StartAt::Picked, start_points: at(), ..VCarveParams::default() };
+        let mut vcarve = Kind::Vcarve { params: params.clone(), v_tool: Tool::default(), clear_tool: None };
+        let mut inlay = Kind::Inlay { inlay: InlayParams::default(), params, v_tool: Tool::default(), clear_tool: None, part: InlayPart::Both };
+        for kind in [&mut profile, &mut vcarve, &mut inlay] {
+            kind.drop_places();
+            let json = serde_json::to_string(&*kind).unwrap();
+            assert!(!json.contains("\"curve\""), "{json}");
+            assert!(!json.contains("\"picked\""), "{json}");
         }
     }
 }
