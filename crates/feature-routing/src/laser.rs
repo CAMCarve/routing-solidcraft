@@ -81,6 +81,10 @@ pub struct LaserParams {
     pub overscan: f64,
     /// How many times the whole toolpath is gone over (#80).
     pub repeats: u32,
+    /// Where each closed cut starts (CAMCarve/routing#87): where its outline does, or nearest a
+    /// corner or the middle of a side of its box, so a square cut-out's lead starts along an edge,
+    /// where it has room. Nearest the tool and places picked are the router's alone.
+    pub start_at: crate::ops::StartAt,
 }
 
 /// Lines filling a Laser Profile's shapes (CAMCarve/routing#80).
@@ -122,6 +126,7 @@ impl Default for LaserParams {
             fill_only: false,
             overscan: 0.0,
             repeats: 1,
+            start_at: crate::ops::StartAt::Outline,
         }
     }
 }

@@ -2491,6 +2491,10 @@ pub struct ToolpathLaserProfileParams {
     /// How many times the whole toolpath is gone over, 1 to 100 (default 1).
     #[serde(default)]
     pub repeats: Option<u32>,
+    /// Where each closed cut starts: `outline` (default) or a corner or the middle of a side of
+    /// its box (`bottom`, `left`, `top_right`, …); `nearest` and `picked` are refused.
+    #[serde(default)]
+    pub start_at: Option<RoutingStartAt>,
 }
 
 /// Parameters for `routing.toolpath.pocket`: a pocket toolpath, created or updated. The same

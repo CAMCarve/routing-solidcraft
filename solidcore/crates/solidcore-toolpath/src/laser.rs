@@ -36,7 +36,8 @@ use cad_values::{Vec2, Vec3};
 use super::corners::right_of;
 use super::lead::{fitted, Fitted, Keep, LeadShape, LeadSpec};
 use super::offset::{inset, side_loops, Side, ToolError, ToolSpec};
-use super::profile::{orient, stretch, Direction};
+use super::pocket::start_nearest;
+use super::profile::{orient, stretch, Direction, StartAt};
 use super::ramp::ramp_closed;
 use super::region::Region;
 use super::tabs::{apply_tabs, point_at, ring_length, tab_centres, tab_intervals};
@@ -95,6 +96,11 @@ pub struct LaserSpec {
     pub overscan: f64,
     /// How many times the whole toolpath is gone over, 1 to [`MAX_REPEATS`] (#80).
     pub repeats: u32,
+    /// Where each closed cut starts (CAMCarve/routing#87): where its outline does (upstream's),
+    /// or the point of the outline nearest a corner of its box or the middle of a side, so a
+    /// square cut-out's lead can start along an edge, where it has room, not in a corner.
+    /// [`StartAt::Nearest`] and [`StartAt::Picked`] are the router's and refused here.
+    pub start: StartAt,
 }
 
 /// Lines filling a laser profile's shapes (CAMCarve/routing#80).
@@ -147,6 +153,7 @@ impl Default for LaserSpec {
             outline: true,
             overscan: 0.0,
             repeats: 1,
+            start: StartAt::Outline,
         }
     }
 }
@@ -184,6 +191,8 @@ pub enum LaserError {
     NothingAsked,
     /// A fill needs more lines than [`MAX_FILL_LINES`]: the spacing is too fine for the shape.
     FillTooFine,
+    /// A start the laser does not take: nearest the tool, or places picked (#87).
+    StartUnsupported,
 }
 
 impl std::fmt::Display for LaserError {
@@ -206,6 +215,9 @@ impl std::fmt::Display for LaserError {
             ),
             LaserError::NothingAsked => f.write_str(
                 "laser profile: with the outline off, pick a fill: otherwise nothing is cut",
+            ),
+            LaserError::StartUnsupported => f.write_str(
+                "laser profile: a cut starts where its outline does, or nearest a corner or the middle of a side of its box",
             ),
             LaserError::FillTooFine => f.write_str(
                 "laser profile: the fill needs too many lines: widen its spacing",
@@ -276,6 +288,9 @@ impl LaserSpec {
         }
         if !self.outline && self.fill == LaserFill::None {
             return Err(LaserError::NothingAsked);
+        }
+        if matches!(self.start, StartAt::Nearest | StartAt::Picked) {
+            return Err(LaserError::StartUnsupported);
         }
         Ok(())
     }
@@ -489,6 +504,25 @@ fn with_leads(
     )
 }
 
+/// `ring` turned to start at its point nearest the place `start` names on its box (#87);
+/// [`StartAt::Outline`] leaves it as it is.
+fn started(ring: Ring<Vec2>, start: StartAt) -> Ring<Vec2> {
+    let pts = ring.to_vec();
+    let (lo, hi) = pts.iter().fold(
+        (Vec2::new(f64::MAX, f64::MAX), Vec2::new(f64::MIN, f64::MIN)),
+        |(lo, hi), q| {
+            (
+                Vec2::new(lo.x.min(q.x), lo.y.min(q.y)),
+                Vec2::new(hi.x.max(q.x), hi.y.max(q.y)),
+            )
+        },
+    );
+    match start.on_box(lo, hi) {
+        Some(q) => Ring::new(start_nearest(&pts, q)),
+        None => ring,
+    }
+}
+
 /// The last piece of an overcut cut with its tail ended up to a few kerfs sooner, for a lead out a
 /// bridge kept out (#88), and what `lead` makes of it: `None` when no shorter tail fits one, or
 /// the tail would no longer reach a kerf past the seam `seam` (the ring's first point), or the
@@ -601,6 +635,8 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
     let mut bridge_blocked = 0;
     let mut shapes: Vec<Vec<Vec<Vec3>>> = Vec::new();
     for (_, ring, ri) in ranked {
+        // Turned to start where asked (#87): the bridges, the seam and the leads all follow.
+        let ring = started(ring, p.start);
         let perimeter = ring_length(&ring);
         let n = if bridges_on {
             wanted(perimeter).min((perimeter / (2.0 * span)).floor() as usize)
@@ -894,7 +930,8 @@ mod tests {
     use cad_values::Vec2;
 
     use super::{
-        laser_profile, LaserError, LaserSpec, LeadShape, LeadSpec, PassOrder, Side, ToolSpec,
+        laser_profile, LaserError, LaserSpec, LeadShape, LeadSpec, PassOrder, Side, StartAt,
+        ToolSpec,
     };
     use crate::region::{seg_dist, Region};
 
@@ -1234,6 +1271,76 @@ mod tests {
             "{}",
             o.warnings[0]
         );
+    }
+
+    /// CAMCarve/routing#87: a square cut-out cut from its corner has no room for its lead, which
+    /// would cross the edges meeting there; started at the middle of its bottom edge, the lead
+    /// has room and runs. The bridges and the cut follow the new start; nearest the tool and
+    /// places picked are the router's, refused here.
+    #[test]
+    fn a_square_cut_out_started_along_an_edge_has_room_for_its_lead() {
+        let r = Region {
+            outer: square(0.0, 0.0, 40.0),
+            holes: vec![],
+        };
+        let p = LaserSpec {
+            side: Side::Inside,
+            lead: LeadSpec {
+                shape: LeadShape::Straight,
+                length: 5.0,
+                out: true,
+                ..LeadSpec::default()
+            },
+            ..params(1)
+        };
+        let cornered = laser_profile(std::slice::from_ref(&r), &p).unwrap();
+        assert!(
+            cornered
+                .warnings
+                .iter()
+                .any(|w| w.contains("no room for a lead")),
+            "{:?}",
+            cornered.warnings
+        );
+        for start in [StartAt::Bottom, StartAt::Left, StartAt::Top, StartAt::Right] {
+            let o =
+                laser_profile(std::slice::from_ref(&r), &LaserSpec { start, ..p.clone() }).unwrap();
+            assert!(o.warnings.is_empty(), "{start:?}: {:?}", o.warnings);
+            // The cut's seam is the side's middle, 0.1 mm (the kerf's half) in from the edge.
+            let seam = match start {
+                StartAt::Bottom => Vec2::new(20.0, 0.1),
+                StartAt::Left => Vec2::new(0.1, 20.0),
+                StartAt::Top => Vec2::new(20.0, 39.9),
+                _ => Vec2::new(39.9, 20.0),
+            };
+            let pts: Vec<cad_values::Vec3> = o
+                .passes
+                .iter()
+                .flat_map(|q| q.moves.iter().map(|m| m.to))
+                .collect();
+            assert!(
+                pts.iter()
+                    .any(|q| (q.x - seam.x).abs() < 1e-6 && (q.y - seam.y).abs() < 1e-6),
+                "{start:?}: no point at {seam:?}"
+            );
+            // The lead runs in the cut-out, clear of the part: every point inside the square.
+            assert!(
+                pts.iter()
+                    .all(|q| q.x > 0.0 && q.x < 40.0 && q.y > 0.0 && q.y < 40.0),
+                "{start:?}"
+            );
+            // Lead in and lead out: more than the bare square's corners and its seam.
+            assert!(
+                pts.len() > cornered.passes.iter().map(|q| q.moves.len()).sum::<usize>(),
+                "{start:?}"
+            );
+        }
+        for start in [StartAt::Nearest, StartAt::Picked] {
+            assert_eq!(
+                laser_profile(std::slice::from_ref(&r), &LaserSpec { start, ..p.clone() }).err(),
+                Some(LaserError::StartUnsupported)
+            );
+        }
     }
 
     #[test]

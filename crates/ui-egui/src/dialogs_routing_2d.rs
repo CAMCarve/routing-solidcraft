@@ -277,6 +277,18 @@ const STARTS: &[(&str, &str)] = &[
     ("top_right", "routing.2d.start_top_right"),
     ("picked", "routing.2d.start_picked"),
 ];
+/// Where a laser cut starts (#87): Profile's starts without nearest the tool and places picked.
+const LASER_STARTS: &[(&str, &str)] = &[
+    ("outline", "routing.2d.start_outline"),
+    ("bottom_left", "routing.2d.start_bottom_left"),
+    ("bottom", "routing.2d.start_bottom"),
+    ("bottom_right", "routing.2d.start_bottom_right"),
+    ("left", "routing.2d.start_left"),
+    ("right", "routing.2d.start_right"),
+    ("top_left", "routing.2d.start_top_left"),
+    ("top", "routing.2d.start_top"),
+    ("top_right", "routing.2d.start_top_right"),
+];
 const LEADS: &[(&str, &str)] = &[("none", "routing.2d.lead_none"), ("straight", "routing.2d.lead_straight"), ("arc", "routing.2d.lead_arc")];
 const RAMP_STYLES: &[(&str, &str)] =
     &[("smooth", "routing.2d.ramp_smooth"), ("zigzag", "routing.2d.ramp_zigzag"), ("spiral", "routing.2d.ramp_spiral")];
@@ -547,6 +559,7 @@ const LASER_SECTIONS: &[Section] = &[
         LEAD,
         "routing.2d.lead_section",
         &[
+            row("start_at", "routing.2d.start_at", Input::Choice(LASER_STARTS)),
             row("lead", "routing.2d.lead", Input::Choice(LEADS)),
             Row { shown: Shown::WhenIs("lead", "straight"), ..row("lead_length", "routing.2d.lead_length", Input::Length(0.0, 500.0)) },
             Row { shown: Shown::WhenIs("lead", "straight"), ..row("lead_angle_deg", "routing.2d.lead_angle", Input::Angle(0.0, 90.0)) },

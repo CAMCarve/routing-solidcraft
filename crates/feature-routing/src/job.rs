@@ -384,6 +384,8 @@ impl Kind {
                 ("", "fill_only", Before::Off),
                 ("", "overscan", Before::Number(0.0)),
                 ("", "repeats", Before::Number(1.0)),
+                // Where its outline starts, as every laser cut did (#87).
+                ("", "start_at", Before::Word("outline")),
             ],
             // Grooves one way, at no angle (#79).
             Kind::PhotoVcarve(_) => &[("", "line_angle_deg", Before::Number(0.0)), ("", "cross_hatch", Before::Off)],

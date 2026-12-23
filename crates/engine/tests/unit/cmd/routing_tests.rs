@@ -2282,6 +2282,34 @@ fn a_laser_profile_hatch_fills_overscans_and_repeats() {
     }
 }
 
+/// CAMCarve/routing#87: a square cut out by the laser starts in its corner, where its lead has
+/// no room; started at the middle of its bottom edge, the lead runs. Nearest the tool and places
+/// picked are the router's, refused, leaving the design as it was.
+#[test]
+fn a_laser_cut_out_started_along_an_edge_gets_its_lead() {
+    let (mut s, sketch) = routed_session();
+    run(&mut s, "routing.job_setup", json!({"thickness": 3.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1, "feed": 300.0, "power_pct": 80.0, "passes": 1}));
+    let base = json!({"tool": "Diode", "sources": all_profiles(sketch), "bridges": 0, "side": "inside", "lead": "straight", "lead_length": 5.0, "lead_out": true});
+    let warnings = |s: &mut Session, extra: Value| {
+        let mut p = base.clone();
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let made = run(s, "routing.toolpath.laser_profile", p);
+        let paths = run(s, "routing.toolpath.paths", json!({"toolpath": made["toolpath"]["id"].to_string()}));
+        paths["ops"][0]["warnings"].to_string()
+    };
+    assert!(warnings(&mut s, json!({})).contains("no room for a lead"), "the corner start");
+    let along = warnings(&mut s, json!({"start_at": "bottom"}));
+    assert!(!along.contains("no room for a lead"), "{along}");
+    let before = serde_json::to_string(&*s.doc).unwrap();
+    for bad in ["nearest", "picked"] {
+        let mut p = base.clone();
+        p["start_at"] = json!(bad);
+        assert!(s.execute("routing.toolpath.laser_profile", &p).is_err(), "{bad} refused");
+    }
+    assert_eq!(serde_json::to_string(&*s.doc).unwrap(), before, "nothing made");
+}
+
 /// CAMCarve/routing#67: the laser's settings are saved in the Machine Setup, apart from the
 /// machine's own fields, and its files are written with them: full power at S255 and M3 here,
 /// in one undo step, saved with the design; `null` puts back the defaults; a full-power S out of

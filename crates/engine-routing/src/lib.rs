@@ -219,7 +219,8 @@ pub static COMMANDS: &[CommandSpec] = &[
              lead_radius? (mm), lead_out?, overcut? (mm >= 0), power_pct? (0: the tool's own, otherwise above 0 and at most 100), \
              feed? (mm/min; 0: the tool's own), fill? (none|hatch|cross_hatch), fill_spacing? (mm > 0), fill_angle_deg?, \
              fill_only? (bool: the fill without the outline), overscan? (mm >= 0: the head runs on past each fill line's ends, \
-             the laser off), repeats? (1..100: the whole toolpath over again); the tool must be a laser, and the cut has no depth — the power, the feed and the passes come off \
+             the laser off), repeats? (1..100: the whole toolpath over again), start_at? (outline|bottom_left|bottom|bottom_right|left|right|top_left|top|top_right: \
+             where each closed cut starts, so a square cut-out's lead starts along an edge with room); the tool must be a laser, and the cut has no depth — the power, the feed and the passes come off \
              the tool, which power_pct and feed may set over for this toolpath alone; the model's own checks before anything is \
              saved, a refusal leaving the design unchanged",
         ),

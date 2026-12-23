@@ -166,6 +166,7 @@ const LASER_KEYS: &[&str] = &[
     "fill_only",
     "overscan",
     "repeats",
+    "start_at",
 ];
 /// Every key `routing.toolpath.pocket` knows.
 const POCKET_KEYS: &[&str] = &[
@@ -972,6 +973,9 @@ fn laser_profile_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     set_num(p, "fill_angle_deg", cmd, &mut params.fill_angle_deg)?;
     set_bool(p, "fill_only", cmd, &mut params.fill_only)?;
     set_num(p, "overscan", cmd, &mut params.overscan)?;
+    // Where each closed cut starts (#87); nearest the tool and places picked are refused by the
+    // operation's own check.
+    set_enum(p, "start_at", cmd, &mut params.start_at, start_at)?;
     if let Some(v) = opt_count(p, "repeats", cmd, 1, MAX_LASER_REPEATS)? {
         params.repeats = v;
     }

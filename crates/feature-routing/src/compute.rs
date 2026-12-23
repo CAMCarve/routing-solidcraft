@@ -1322,6 +1322,7 @@ fn spec_laser(p: &LaserParams) -> LaserSpec {
         outline: !p.fill_only,
         overscan: p.overscan,
         repeats: p.repeats,
+        start: start_spec(p.start_at),
     }
 }
 
