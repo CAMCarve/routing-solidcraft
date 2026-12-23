@@ -80,10 +80,10 @@ fn kept<K: PartialEq, V: Clone>(store: &'static LocalKey<Kept<K, V>>, bound: usi
 
 /// A size with its major diameter and pitch (mm), as the service reads it.
 #[derive(Clone, Debug, PartialEq)]
-struct Numbers {
-    designation: String,
-    major: f64,
-    pitch: f64,
+pub(crate) struct Numbers {
+    pub(crate) designation: String,
+    pub(crate) major: f64,
+    pub(crate) pitch: f64,
 }
 
 /// A tapped hole's drill, as the thread service gives it: the drill (mm), the drills a hole of the
@@ -101,7 +101,7 @@ struct Drill {
 }
 
 /// Every series of the thread catalogue, in its order, with its group.
-fn catalogue() -> Rc<[CatalogueItem]> {
+pub(crate) fn catalogue() -> Rc<[CatalogueItem]> {
     kept(&CATALOGUE, 1, (), |_| kernel_threads::items().into())
 }
 
@@ -152,7 +152,7 @@ fn sizes(series: ThreadItem, internal: bool) -> Rc<[String]> {
 
 /// Each size of [`sizes`] with its major diameter and pitch: the example size, and the pitch a
 /// custom thread's rows start at.
-fn numbers(series: ThreadItem, internal: bool) -> Rc<[Numbers]> {
+pub(crate) fn numbers(series: ThreadItem, internal: bool) -> Rc<[Numbers]> {
     kept(&NUMBERS, KEPT_SERIES, (series, internal), |&(series, internal)| {
         sizes(series, internal)
             .iter()

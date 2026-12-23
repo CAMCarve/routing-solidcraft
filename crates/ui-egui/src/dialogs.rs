@@ -1574,7 +1574,11 @@ impl Dialog {
                 }
             }
         }
-        let Some(inp) = d.inputs.iter_mut().find(|i| takes_only_bodies(i) && i.label != targets::TARGETS && (i.multi || i.items.is_empty())) else {
+        let Some(inp) = d
+            .inputs
+            .iter_mut()
+            .find(|i| takes_only_bodies(i) && i.label != targets::TARGETS && !never_preselected(i) && (i.multi || i.items.is_empty()))
+        else {
             return;
         };
         for name in names {
@@ -2198,8 +2202,10 @@ impl Dialog {
                 _ => None,
             };
             if let Some(b) = as_body
-                && let Some(inp) =
-                    d.inputs.iter_mut().find(|i| takes_only_bodies(i) && i.label != targets::TARGETS && (i.multi || i.items.is_empty()))
+                && let Some(inp) = d
+                    .inputs
+                    .iter_mut()
+                    .find(|i| takes_only_bodies(i) && i.label != targets::TARGETS && !never_preselected(i) && (i.multi || i.items.is_empty()))
             {
                 if !inp.items.contains(&b) {
                     inp.items.push(b);
@@ -2209,8 +2215,10 @@ impl Dialog {
             // A selected component is its bodies when the command takes bodies. One selected
             // placement still starts component Move before this dialog is built.
             if let Sel::Occurrence { path } = sel
-                && let Some(inp) =
-                    d.inputs.iter_mut().find(|i| takes_only_bodies(i) && i.label != targets::TARGETS && (i.multi || i.items.is_empty()))
+                && let Some(inp) = d
+                    .inputs
+                    .iter_mut()
+                    .find(|i| takes_only_bodies(i) && i.label != targets::TARGETS && !never_preselected(i) && (i.multi || i.items.is_empty()))
             {
                 if let Ok(names) = s.occurrence_bodies(path, true) {
                     let whole = names.clone();
@@ -2279,6 +2287,7 @@ impl Dialog {
                     && (i.accept != AXIS_PICKS || takes_as_axis(s, sel))
                     && (feature_body_ok || i.accept & BODIES == 0 || i.accept & selection::FEATURES == 0)
                     && !i.rejects(sel)
+                    && !never_preselected(i)
             };
             if let Some(inp) = d.inputs.iter_mut().find(|i| takes(i)) {
                 if matches!(d.kind, Kind::Split { trim: false, .. }) && inp.label == split_trim::SPLITTING_TOOL {
@@ -4297,6 +4306,12 @@ pub(crate) fn fillet_least_setback(ctx: &egui::Context, s: &Session, items: &[Se
         .reduce(f64::max);
     ctx.data_mut(|d| d.insert_temp(id, (key, least)));
     least
+}
+
+/// A box the selection from before the form never fills: a toolpath's Lay onto body
+/// (CAMCarve/routing#104) is picked on purpose, so a part selected before Profile cuts flat.
+fn never_preselected(i: &SelInput) -> bool {
+    i.label == crate::dialogs_routing_2d::LAY_ONTO
 }
 
 /// Profiles are indices within one sketch. Only lofts consume sections from several sketches.

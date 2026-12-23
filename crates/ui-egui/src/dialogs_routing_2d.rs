@@ -79,6 +79,18 @@ pub(crate) enum Input {
     /// Lengths, typed in the job's units and separated by `;` or `,` (a Profile's or a Pocket's
     /// pass depths, #71).
     Lengths,
+    /// A Thread Mill's thread series, from the app's thread catalogue, or Custom (#102). The form's
+    /// own: picking a series and a size fills the pitch and major diameter, and neither is sent.
+    ThreadSeries,
+    /// The size in the series [`Input::ThreadSeries`] picks.
+    ThreadSize,
+}
+
+impl Input {
+    /// Whether the row only helps fill the form's other rows: the toolpath holds no value for it.
+    pub(crate) fn form_only(self) -> bool {
+        matches!(self, Input::ThreadSeries | Input::ThreadSize)
+    }
 }
 
 /// When a row is shown: always, only on a double-sided job, only with another row's value, or —
@@ -327,6 +339,13 @@ pub(crate) const fn start_section() -> Section {
 pub(crate) const OPEN_LINES: &str = "routing.2d.open_lines";
 pub(crate) const CROSSING_LINES: &str = "routing.2d.crossing_lines";
 pub(crate) const BOUNDARY_SHAPES: &str = "routing.3d.boundary_shapes";
+/// The pick box of the body a 2D or V-carve cut is laid onto (#104): one body, or none to cut flat.
+pub(crate) const LAY_ONTO: &str = "routing.2d.lay_onto";
+
+/// Whether the kind's cut can be laid onto a body's surface: the engine's rule (#81).
+fn lays_onto(def: &KindDef) -> bool {
+    solidcraft_engine::feature_routing::compute::projects(&(def.default)())
+}
 
 pub(crate) const fn cut(rows: &'static [Row]) -> Section {
     section(CUT, "routing.2d.cut", rows)
@@ -496,6 +515,8 @@ const FLUTING_SECTIONS: &[Section] = &[
 
 const THREAD_MILL_SECTIONS: &[Section] = &[
     cut(&[
+        row("thread_series", "routing.2d.thread_series", Input::ThreadSeries),
+        Row { shown: Shown::WhenIsNot("thread_series", THREAD_CUSTOM), ..row("thread_size", "routing.2d.thread_size", Input::ThreadSize) },
         row("pitch", "ui.pitch", Input::Length(0.0, MOST)),
         row("length", "routing.2d.thread_length", Input::Length(0.0, MOST)),
         START_DEPTH_ROW,
@@ -804,6 +825,8 @@ pub struct RoutingToolpath {
     /// When editing, each slot as the toolpath holds it (none where it holds no value): while a
     /// slot is still that, OK sends nothing for it and the toolpath keeps its own.
     held: Vec<Option<Slot>>,
+    /// The Thread Mill's preset rows: what they last filled in (#102).
+    thread: ThreadPick,
 }
 
 impl RoutingToolpath {
@@ -832,6 +855,7 @@ impl RoutingToolpath {
             unset: Vec::new(),
             used: Vec::new(),
             held: vec![None; slots.len()],
+            thread: ThreadPick::default(),
             slots,
         }
     }
@@ -867,6 +891,7 @@ impl RoutingToolpath {
             unset,
             used,
             held: own,
+            thread: ThreadPick::default(),
             slots,
         }
     }
@@ -968,7 +993,7 @@ impl RoutingToolpath {
         let units = job_units(app);
         let mut p = Map::new();
         for ((r, s), held) in flat_rows(self.def).zip(&self.slots).zip(&self.held) {
-            if !self.shown(app, r) || held.as_ref().is_some_and(|h| untouched(h, s, units)) {
+            if r.input.form_only() || !self.shown(app, r) || held.as_ref().is_some_and(|h| untouched(h, s, units)) {
                 continue;
             }
             if let Slot::Number(v) = s
@@ -1098,6 +1123,8 @@ fn slot(r: &Row, value: Option<&Value>, units: solidcraft_engine::feature_routin
             Slot::Lengths(value.and_then(Value::as_array).map_or_else(Vec::new, |a| a.iter().filter_map(Value::as_f64).collect()), None)
         }
         Input::Choice(options) => Slot::Choice(options.iter().position(|(v, _)| value.and_then(Value::as_str) == Some(v)).unwrap_or(0)),
+        // Custom: a form opens on the numbers it holds, and finds their thread when it draws.
+        Input::ThreadSeries | Input::ThreadSize => Slot::Choice(0),
         Input::Side => Slot::Choice(match value.and_then(Value::as_u64) {
             Some(2) => 1,
             _ => 0,
@@ -1110,12 +1137,171 @@ fn slot_value(r: &Row, s: &Slot, units: solidcraft_engine::feature_routing::JobU
     match (r.input, s) {
         (Input::Choice(options), Slot::Choice(i)) => options.get(*i).map_or(Value::Null, |(v, _)| Value::String((*v).into())),
         (Input::Side, Slot::Choice(i)) => json!(if *i == 1 { 2u64 } else { 1u64 }),
+        // Read by the rows it shows: the series' key, or Custom's. Never sent.
+        (Input::ThreadSeries, Slot::Choice(i)) => {
+            i.checked_sub(1).and_then(|i| mill_series().get(i).map(|(_, key, _)| json!(key))).unwrap_or_else(|| json!(THREAD_CUSTOM))
+        }
         (Input::Feed, Slot::Number(v)) => json!(v / units_per_mm(units)),
         (_, Slot::Number(v)) => json!(v),
         (_, Slot::Count(n)) => json!(n),
         (_, Slot::Toggle(b)) => Value::Bool(*b),
         (_, Slot::Lengths(mm, _)) => json!(mm),
         (_, Slot::Choice(_)) => Value::Null,
+    }
+}
+
+/// The Thread Mill series' value for Custom: the pitch and diameter as typed.
+const THREAD_CUSTOM: &str = "custom";
+
+/// The series a Thread Mill's presets offer (#102): the app's thread catalogue's parallel threads of
+/// the 60° form, as each one's item, key and name. The toolpath's depth is the 60° form's
+/// (`thread_depth` 0 is 0.6134 × pitch), so a taper thread (NPT, R), whose diameter changes down the
+/// hole, and the other forms (Acme, trapezoidal, BSPP's 55°) are not offered: the form's numbers
+/// would cut them wrong.
+fn mill_series() -> std::rc::Rc<[(solidcraft_kernel::threads::ThreadItem, String, String)]> {
+    thread_local! {
+        static SERIES: std::cell::OnceCell<std::rc::Rc<[(solidcraft_kernel::threads::ThreadItem, String, String)]>> = const { std::cell::OnceCell::new() };
+    }
+    SERIES.with(|kept| {
+        kept.get_or_init(|| {
+            let sixty = |t: &solidcraft_engine::doc::thread_forms::ScrewThread| {
+                t.taper.is_none() && t.included_angle.is_some_and(|a| (a - 60.0).abs() < 1e-6)
+            };
+            crate::dialogs_thread::catalogue()
+                .iter()
+                .filter(|c| !solidcraft_engine::doc::thread_forms::is_custom(c.item))
+                .filter(|c| {
+                    [true, false]
+                        .iter()
+                        .flat_map(|&side| crate::dialogs_thread::numbers(c.item, side).first().cloned())
+                        .any(|n| solidcraft_engine::doc::thread_forms::read_thread(&n.designation).is_ok_and(|t| sixty(&t)))
+                })
+                .map(|c| (c.item, solidcraft_engine::doc::thread_forms::series_key(c.item), c.name.clone()))
+                .collect()
+        })
+        .clone()
+    })
+}
+
+/// What a Thread Mill's preset rows last did (#102): the series and size picked (0: Custom), on
+/// which side, and the major diameter and pitch they filled in, while those are still the numbers.
+#[derive(Clone, Debug, Default)]
+struct ThreadPick {
+    /// Whether the form has looked for the thread of the numbers it opened on.
+    looked: bool,
+    picked: (usize, usize, bool),
+    filled: Option<(f64, f64)>,
+}
+
+impl RoutingToolpath {
+    fn row_at(&self, key: &str) -> Option<usize> {
+        flat_rows(self.def).position(|r| r.key == key)
+    }
+
+    fn number_at(&self, i: usize) -> Option<f64> {
+        match self.slots.get(i) {
+            Some(Slot::Number(v)) => Some(*v),
+            _ => None,
+        }
+    }
+
+    fn choice_at(&self, i: usize) -> usize {
+        match self.slots.get(i) {
+            Some(Slot::Choice(c)) => *c,
+            _ => 0,
+        }
+    }
+
+    /// Whether the thread is cut in a hole (the Thread Mill's `internal`, on by default).
+    fn thread_internal(&self) -> bool {
+        self.value_of("internal").as_ref().and_then(Value::as_bool).unwrap_or(true)
+    }
+
+    /// The sizes of the series the Thread Mill's preset row picks, on the side the thread is cut:
+    /// none for Custom, or for a kind without the row.
+    fn thread_sizes(&self) -> std::rc::Rc<[crate::dialogs_thread::Numbers]> {
+        let series = self.row_at("thread_series").map_or(0, |i| self.choice_at(i));
+        match series.checked_sub(1).and_then(|i| mill_series().get(i).map(|(item, ..)| *item)) {
+            Some(item) => crate::dialogs_thread::numbers(item, self.thread_internal()),
+            None => std::rc::Rc::from([]),
+        }
+    }
+
+    /// Keeps the Thread Mill's preset rows and its numbers together (#102), after the form is drawn:
+    /// a thread picked (a series, then a size) fills the pitch and the major diameter, which the
+    /// user sees and can change; either changed, the rows read Custom again, so a preset never
+    /// stands beside numbers it did not give. The form opens on the thread its numbers are, if any.
+    /// Only the numbers are sent. Whether anything changed.
+    fn sync_thread(&mut self) -> bool {
+        let (Some(si), Some(zi), Some(pi), Some(mi)) =
+            (self.row_at("thread_series"), self.row_at("thread_size"), self.row_at("pitch"), self.row_at("major_diameter"))
+        else {
+            return false;
+        };
+        let internal = self.thread_internal();
+        let numbers = (self.number_at(mi).unwrap_or(0.0), self.number_at(pi).unwrap_or(0.0));
+        let set = |s: &mut Self, series: usize, size: usize| {
+            s.slots[si] = Slot::Choice(series);
+            s.slots[zi] = Slot::Choice(size);
+        };
+        if !self.thread.looked {
+            self.thread.looked = true;
+            let found = mill_series().iter().enumerate().find_map(|(k, (item, ..))| {
+                let sizes = crate::dialogs_thread::numbers(*item, internal);
+                sizes.iter().position(|n| (n.major, n.pitch) == numbers).map(|z| (k + 1, z))
+            });
+            if let Some((series, size)) = found {
+                set(self, series, size);
+                self.thread = ThreadPick { looked: true, picked: (series, size, internal), filled: Some(numbers) };
+                return true;
+            }
+            self.thread.picked = (0, 0, internal);
+            return false;
+        }
+        let (series, mut size) = (self.choice_at(si), self.choice_at(zi));
+        let (was_series, was_size, was_internal) = self.thread.picked;
+        if (series, size, internal) == self.thread.picked {
+            // The numbers changed by hand: they are the user's now.
+            if self.thread.filled.is_some_and(|f| f != numbers) {
+                set(self, 0, 0);
+                self.thread = ThreadPick { looked: true, picked: (0, 0, internal), filled: None };
+                return true;
+            }
+            return false;
+        }
+        if series != was_series {
+            // Another series starts at its first size.
+            size = 0;
+        } else if internal != was_internal && size == was_size {
+            // The other side lists its own sizes: the same thread, where it has it.
+            let name = self.thread.filled.and_then(|_| {
+                let item = series.checked_sub(1).and_then(|i| mill_series().get(i).map(|(item, ..)| *item))?;
+                crate::dialogs_thread::numbers(item, was_internal).get(was_size).map(|n| n.designation.clone())
+            });
+            match name.and_then(|name| self.thread_sizes().iter().position(|n| n.designation == name)) {
+                Some(z) => size = z,
+                None => {
+                    set(self, 0, 0);
+                    self.thread = ThreadPick { looked: true, picked: (0, 0, internal), filled: None };
+                    return true;
+                }
+            }
+        }
+        let picked = self.thread_sizes().get(size).cloned().filter(|_| series > 0);
+        match picked {
+            Some(n) => {
+                set(self, series, size);
+                self.slots[mi] = Slot::Number(n.major);
+                self.slots[pi] = Slot::Number(n.pitch);
+                self.thread = ThreadPick { looked: true, picked: (series, size, internal), filled: Some((n.major, n.pitch)) };
+            }
+            // Custom, or a series with no size on this side: the numbers stay as they are.
+            None => {
+                set(self, 0, 0);
+                self.thread = ThreadPick { looked: true, picked: (0, 0, internal), filled: None };
+            }
+        }
+        true
     }
 }
 
@@ -1366,10 +1552,15 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
         Source::Body => matches!(sel, Sel::Profile { .. }),
         _ => false,
     };
+    // The body a 2D or V-carve cut is laid onto has its own box (#104).
+    let (onto, picks): (Vec<Sel>, Vec<Sel>) = picks.into_iter().partition(|sel| lays_onto(def) && matches!(sel, Sel::Body { .. }));
     let (beside, first): (Vec<Sel>, Vec<Sel>) = picks.into_iter().partition(second);
-    s.held_picks = first.iter().chain(&beside).cloned().collect();
-    for (input, items) in inputs.iter_mut().zip([first, beside]) {
+    s.held_picks = first.iter().chain(&beside).chain(&onto).cloned().collect();
+    for (input, items) in inputs.iter_mut().filter(|i| i.label != LAY_ONTO).zip([first, beside]) {
         input.items = items;
+    }
+    if let Some(input) = inputs.iter_mut().find(|i| i.label == LAY_ONTO) {
+        input.items = onto;
     }
     Some((DialogKind::RoutingToolpath(s), inputs))
 }
@@ -1465,6 +1656,10 @@ fn inputs_for(def: &KindDef) -> Vec<SelInput> {
         inputs.push(SelInput::new(OPEN_LINES, selection::CURVES, true).follows_control());
         inputs.push(SelInput::new(CROSSING_LINES, selection::CURVES, true).follows_control());
     }
+    // Last: the body the cut is laid onto, optional (#104).
+    if lays_onto(def) {
+        inputs.push(SelInput::new(LAY_ONTO, selection::BODIES, false));
+    }
     inputs
 }
 
@@ -1533,10 +1728,15 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     let (starts_count, tabs_count) = (counted(Which::Start), counted(Which::Tab));
     let (any_starts, any_tabs) = (!s.places.starts.is_empty(), !s.places.tabs.is_empty());
     let mut pressed = [false; 6];
+    // The Thread Mill's series, and the sizes of the one picked, on the side the thread is cut.
+    let series_names: Vec<String> = mill_series().iter().map(|(_, _, name)| name.clone()).collect();
+    let size_names: Vec<String> = s.thread_sizes().iter().map(|n| n.designation.clone()).collect();
     let row_choices: Vec<Vec<&str>> = flat_rows(def)
         .map(|r| match r.input {
             Input::Choice(o) => o.iter().map(|(_, key)| tr(*key)).collect(),
             Input::Side => vec![tr!("routing.2d.side_one"), tr!("routing.2d.side_two")],
+            Input::ThreadSeries => std::iter::once(tr!("routing.2d.thread_custom")).chain(series_names.iter().map(String::as_str)).collect(),
+            Input::ThreadSize => size_names.iter().map(String::as_str).collect(),
             _ => Vec::new(),
         })
         .collect();
@@ -1575,6 +1775,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
             }
             (Input::Choice(_), Slot::Choice(c)) => Field::choice(r.key, label, c, choices),
             (Input::Side, Slot::Choice(c)) => Field::choice(r.key, label, c, choices),
+            (Input::ThreadSeries | Input::ThreadSize, Slot::Choice(c)) => Field::choice(r.key, label, c, choices),
             _ => continue,
         };
         if let Some(bucket) = sec_of.get(i).and_then(|si| buckets.get_mut(*si)) {
@@ -1669,6 +1870,10 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
         }
     }
     host.show(fields);
+    // A thread picked fills the pitch and diameter, shown at once; one edited is Custom again.
+    if s.sync_thread() {
+        host.request_repaint();
+    }
     // One "none" is kept at the end: a tool chosen there adds the next picker, and one set back
     // to "none" goes.
     let pickers = more_pickers(&s.more);
@@ -1736,7 +1941,8 @@ pub(crate) fn adopt_command(cmds: &[(String, Value)]) -> Option<(String, Value)>
 /// its shapes while the boundary is one.
 fn cut_picks(s: &RoutingToolpath, inputs: &[SelInput]) -> Vec<Sel> {
     let beside = s.def.tabs || (s.def.source == Source::Body && s.follows_shape());
-    selection::items(inputs, 0).iter().chain(if beside { selection::items(inputs, 1) } else { &[] }).cloned().collect()
+    let onto = inputs.iter().find(|i| i.label == LAY_ONTO).map_or(&[][..], |i| i.items.as_slice());
+    selection::items(inputs, 0).iter().chain(if beside { selection::items(inputs, 1) } else { &[] }).chain(onto).cloned().collect()
 }
 
 /// The sources the form's picks make now.
@@ -1776,6 +1982,8 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
     }
     let mut loops: Vec<(u64, Vec<Vec<String>>)> = Vec::new();
     let mut curves: Vec<(u64, Vec<String>)> = Vec::new();
+    // The body the cut is laid onto, after the sketch sources (#104).
+    let mut onto: Option<Value> = None;
     let add_loop =
         |by_sketch: &mut Vec<(u64, Vec<Vec<String>>)>, sketch: u64, ids: Vec<String>| match by_sketch.iter_mut().find(|(s, _)| *s == sketch) {
             Some((_, ls)) => ls.push(ids),
@@ -1799,6 +2007,9 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
                 let Some(sketch) = sketch.or(app.session.active_sketch) else { continue };
                 add_curve(&mut curves, sketch, id.clone());
             }
+            Sel::Body { name } if lays_onto(def) && !matches!(def.source, Source::Body | Source::Canvas) => {
+                onto = Some(json!({"type": "body", "name": name}));
+            }
             _ => {}
         }
     }
@@ -1808,6 +2019,7 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
     for (sketch, curves) in curves {
         out.push(json!({"type": "curves", "sketch": sketch, "curves": curves}));
     }
+    out.extend(onto);
     out
 }
 
@@ -2303,8 +2515,66 @@ mod tests {
         assert!(refused.contains("sources"), "the check refuses the missing sources: {refused:?}");
         assert!(handle_at("dialog:create_issue").is_none(), "missing sources is guidance: nothing to report");
         let viewport = rect_of("dialog:body:viewport").expect("the dialog's fields");
-        let pitch = rect_of("dialog:routing_2d:pitch").expect("the form's first row");
-        assert!(viewport.contains_rect(pitch), "the form opens at its top: {pitch:?} in {viewport:?}");
+        // Its first row: the thread presets (#102), above the pitch.
+        let first = rect_of("dialog:routing_2d:thread_series").expect("the form's first row");
+        assert!(viewport.contains_rect(first), "the form opens at its top: {first:?} in {viewport:?}");
+    }
+
+    /// CAMCarve/routing#102: a thread picked on the Thread Mill form fills its pitch and major
+    /// diameter, which stay editable. An edit is kept and makes the rows Custom again; only the
+    /// numbers are sent, and a toolpath opened again finds the thread its numbers are.
+    #[test]
+    fn a_thread_preset_fills_the_pitch_and_diameter() {
+        use solidcraft_kernel::threads::ThreadItem;
+        let series = mill_series();
+        let at = |item: ThreadItem| series.iter().position(|(i, ..)| *i == item);
+        for offered in [ThreadItem::IsoMetricCoarse, ThreadItem::IsoMetricFine, ThreadItem::Unc, ThreadItem::Unf] {
+            assert!(at(offered).is_some(), "{offered:?} is offered");
+        }
+        for not in [ThreadItem::Npt, ThreadItem::BsptR, ThreadItem::BsppG, ThreadItem::Acme, ThreadItem::Trapezoidal, ThreadItem::Custom] {
+            assert!(at(not).is_none(), "{not:?}: a taper, another form, or no sizes");
+        }
+        let (mut h, _sketch) = routed();
+        h.app.start(THREAD_MILL);
+        h.frames(3);
+        let form = |h: &Harness| match h.app.dialog.as_ref().map(|d| &d.kind) {
+            Some(DialogKind::RoutingToolpath(s)) => s.clone(),
+            _ => panic!("no Thread Mill form"),
+        };
+        assert_eq!(form(&h).value_of("thread_series"), Some(json!(THREAD_CUSTOM)), "it opens on its numbers: Custom");
+        set(&mut h, "thread_series", Slot::Choice(at(ThreadItem::IsoMetricCoarse).unwrap() + 1));
+        h.frames(2);
+        let m6 = form(&h).thread_sizes().iter().position(|n| (n.major, n.pitch) == (6.0, 1.0)).expect("M6 in the coarse series");
+        set(&mut h, "thread_size", Slot::Choice(m6));
+        h.frames(2);
+        let s = form(&h);
+        assert_eq!((s.value_of("major_diameter"), s.value_of("pitch")), (Some(json!(6.0)), Some(json!(1.0))), "the thread's numbers, shown");
+        let sent = s.params(&h.app).unwrap();
+        assert!(!sent.contains_key("thread_series") && !sent.contains_key("thread_size"), "the rows are the form's: {sent:?}");
+        assert_eq!((&sent["major_diameter"], &sent["pitch"]), (&json!(6.0), &json!(1.0)));
+        // Changed by hand: the user's number is kept, and the rows say Custom.
+        set(&mut h, "pitch", Slot::Number(0.75));
+        h.frames(2);
+        let s = form(&h);
+        assert_eq!((s.value_of("major_diameter"), s.value_of("pitch")), (Some(json!(6.0)), Some(json!(0.75))), "the edit is kept");
+        assert_eq!(s.value_of("thread_series"), Some(json!(THREAD_CUSTOM)));
+        assert_eq!(s.params(&h.app).unwrap()["pitch"], json!(0.75));
+        h.step(&json!({"key": "Escape"})).ok();
+        h.settle();
+        // A toolpath cut to a thread's numbers opens on that thread, and OK changes nothing.
+        let hole = h.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Hole"})).unwrap()["sketch"].as_u64().unwrap();
+        h.app.session.execute("sketch.circle.center", &json!({"center": [70, 30], "radius": 9})).unwrap();
+        h.app.session.execute("sketch.finish", &json!({})).unwrap();
+        // M20: room in the hole for the 6.35 mm thread mill.
+        let params = json!({"tool": "TM", "sources": [{"type": "profiles", "sketch": hole, "loops": []}], "pitch": 2.5, "major_diameter": 20.0});
+        reopens_unchanged(&mut h, THREAD_MILL, &params);
+        let id = h.app.session.doc.routing.as_ref().unwrap().job.toolpaths.last().unwrap().id.0;
+        assert!(open_edit(&mut h.app, id));
+        h.frames(3);
+        let s = form(&h);
+        let coarse = solidcraft_engine::doc::thread_forms::series_key(ThreadItem::IsoMetricCoarse);
+        assert_eq!(s.value_of("thread_series"), Some(json!(coarse)), "the thread its numbers are");
+        assert_eq!((s.value_of("major_diameter"), s.value_of("pitch")), (Some(json!(20.0)), Some(json!(2.5))));
     }
 
     /// The picker lists only the tools the kind cuts with.
@@ -2430,6 +2700,72 @@ mod tests {
         let Some((DialogKind::RoutingToolpath(s), inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
         assert!(inputs.iter().any(|i| i.label == OPEN_LINES && i.items.len() == 1), "an edit opens on its line");
         assert!(commands(&h.app, &s, &inputs).unwrap()[0].1.get("sources").is_none());
+    }
+
+    /// Review on #104: a body, or a face of one, selected before the form opens never fills Lay
+    /// onto body by itself, so selecting the part and pressing Profile cuts flat.
+    #[test]
+    fn a_body_selected_before_the_form_is_not_laid_onto() {
+        let (mut h, _sketch) = routed();
+        h.app
+            .session
+            .execute("solid.box", &json!({"length": 60.0, "width": 30.0, "height": 10.0, "corner": [0, 0, 0], "body_name": "Block"}))
+            .unwrap();
+        for before in [
+            vec![Sel::Body { name: "Block".into() }],
+            vec![Sel::Face { body: "Block".into(), index: 0, point: cad_values::Vec3::new(30.0, 15.0, 10.0) }],
+        ] {
+            h.app.session.selection = before.clone();
+            h.app.start(PROFILE);
+            h.frames(3);
+            let dialog = h.app.dialog.as_ref().expect("the Profile form");
+            let onto = dialog.inputs.iter().find(|i| i.label == LAY_ONTO).expect("the Lay onto body box");
+            assert!(onto.items.is_empty(), "{before:?} was not picked for it: {:?}", onto.items);
+            h.app.dialog = None;
+            h.frames(1);
+        }
+    }
+
+    /// CAMCarve/routing#104: a 2D or V-carve cut laid onto a body. The forms of the kinds the engine
+    /// lays onto one have the optional box, and no other; the body picked is sent beside the
+    /// sketch, an edit opens on it and keeps it, and the box cleared cuts flat again.
+    #[test]
+    fn a_cut_is_laid_onto_the_body_picked() {
+        for def in KINDS.iter().chain(crate::dialogs_routing_vcarve::KINDS.iter()).chain(crate::dialogs_routing_3d::KINDS.iter()) {
+            let has = inputs_for(def).iter().any(|i| i.label == LAY_ONTO);
+            assert_eq!(has, lays_onto(def), "{}", def.command);
+        }
+        for command in [PROFILE, POCKET, DRILL, CHAMFER, QUICK_ENGRAVE, FLUTING, crate::dialogs_routing_vcarve::VCARVE] {
+            assert!(lays_onto(def_of_command(command).unwrap()), "{command}");
+        }
+        let (mut h, sketch) = routed();
+        h.app
+            .session
+            .execute("solid.box", &json!({"length": 60.0, "width": 30.0, "height": 10.0, "corner": [0, 0, 0], "body_name": "Block"}))
+            .unwrap();
+        h.app.start(POCKET);
+        h.frames(3);
+        let dialog = h.app.dialog.as_mut().unwrap();
+        dialog.inputs[0].items = vec![Sel::Profile { sketch, index: 0 }];
+        dialog.inputs.iter_mut().find(|i| i.label == LAY_ONTO).unwrap().items = vec![Sel::Body { name: "Block".into() }];
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let tp = &h.app.session.doc.routing.as_ref().unwrap().job.toolpaths[0];
+        let held = serde_json::to_value(&tp.sources).unwrap();
+        assert_eq!(held.as_array().map(Vec::len), Some(2), "the sketch, and the body beside it: {held}");
+        assert_eq!((&held[1]["type"], &held[1]["name"]), (&json!("body"), &json!("Block")), "{held}");
+        let id = tp.id.0;
+        let Some((DialogKind::RoutingToolpath(s), mut inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
+        let onto = inputs.iter().position(|i| i.label == LAY_ONTO).unwrap();
+        assert_eq!(inputs[onto].items, [Sel::Body { name: "Block".into() }], "an edit opens on its body");
+        assert_eq!(inputs[0].items.len(), 1, "and on its shape");
+        assert!(commands(&h.app, &s, &inputs).unwrap()[0].1.get("sources").is_none(), "kept, so not sent again");
+        // Cleared: the shape alone, cut flat.
+        inputs[onto].items.clear();
+        let sent = commands(&h.app, &s, &inputs).unwrap()[0].1["sources"].clone();
+        assert!(sent.as_array().is_some_and(|a| a.len() == 1 && a[0]["type"] == "profiles"), "{sent}");
     }
 
     /// CAMCarve/routing#57: the even tabs become placed ones, one for each.

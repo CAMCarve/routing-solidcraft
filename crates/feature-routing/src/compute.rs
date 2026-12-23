@@ -1028,7 +1028,7 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
                         crate::tool::fmt_num(params.max_depth)
                     ));
                 }
-                last.toolpath.warnings.extend(flat_tip_note(v_tool));
+                last.toolpath.notes.extend(flat_tip_note(v_tool));
             }
             from_depth(ops, params.start_depth)
         }
@@ -1071,7 +1071,7 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
             })
             .map(|mut ops| {
                 if let Some(last) = ops.last_mut() {
-                    last.toolpath.warnings.extend(flat_tip_note(v_tool));
+                    last.toolpath.notes.extend(flat_tip_note(v_tool));
                 }
                 ops
             })
@@ -1098,7 +1098,7 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
                 _ => Vec::new(),
             };
             let mut toolpath = photo_vcarve(gray, &PhotoSpec { guide, ..spec_photo(p) }).map_err(|e| RoutingError(e.to_string()))?;
-            toolpath.warnings.extend(flat_tip_note(&p.tool));
+            toolpath.notes.extend(flat_tip_note(&p.tool));
             result_within(&toolpath)?;
             from_depth(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }], p.start_depth)
         }
@@ -2175,8 +2175,9 @@ mod setup_tests {
         // The same cut with a flat tip: the passes are the pointed bit's, so it cuts wider.
         let ops = |tip| compute(&carve(11.0, false, tip), "Cut", &Geometry::Regions(&shape)).unwrap();
         assert_eq!(ops(0.5)[0].toolpath.passes, ops(0.0)[0].toolpath.passes);
-        let warned = said(&carve(11.0, false, 0.5), &shape);
-        assert!(warned.len() == 1 && warned[0].contains("0.5 mm wider"), "{warned:?}");
+        assert_eq!(said(&carve(11.0, false, 0.5), &shape), Vec::<String>::new());
+        let flat = ops(0.5);
+        assert!(flat[0].toolpath.notes.iter().any(|n| n.contains("0.5 mm wider")), "{:?}", flat[0].toolpath.notes);
     }
 
     /// The work budget counts each pass once, however the passes are set: 100 passes asked for by

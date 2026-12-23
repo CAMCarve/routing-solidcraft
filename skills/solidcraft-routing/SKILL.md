@@ -54,5 +54,10 @@ carries every field.
 - Edit a sketch and the rows over it go `stale`: regenerate before you trust the states and the
   estimate the panel shows.
 - Export needs a job with toolpaths.
+- A 2D or V-carve toolpath (profile, pocket, V-carve, drill, chamfer, quick engrave, fluting) with
+  one `body` source beside its sketch sources is laid onto that body's surface (the form's *Lay
+  onto body*): each move goes as far below the surface as it was below the stock's top. The
+  surface is read under the tool's centre only, so on a steep or curved surface the side of the
+  tool can cut deeper or shallower than asked. Keep it for gentle surfaces, and check the cut.
 - Depths are always measured down from the stock's top. Z zero (surface or bed) only moves the
   program's Z0: never add the thickness to a depth.
