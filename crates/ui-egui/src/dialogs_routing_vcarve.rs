@@ -13,7 +13,7 @@
 use solidcraft_engine::feature_routing::{InlayPart, Kind, Tool};
 
 use crate::dialogs_routing_2d::{
-    DIRECTIONS, Input, KindDef, MoreTools, ORDER_ROW, POCKET_STYLES, RAMP_DISTANCE_ROW, Row, START_DEPTH_ROW, Section, Shown, Source, cut, row,
+    DIRECTIONS, Input, KindDef, MOST, MoreTools, ORDER_ROW, POCKET_STYLES, RAMP_DISTANCE_ROW, Row, START_DEPTH_ROW, Section, Shown, Source, cut, row,
     side_section, start_section,
 };
 
@@ -46,15 +46,15 @@ const CLEARING_ROWS: &[Row] = &[
     Row { shown: Shown::WhenIs("clear_style", "raster"), ..row("clear_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 360.0)) },
     row("clear_direction", "ui.direction", Input::Choice(DIRECTIONS)),
     row("stepover", "routing.vcarve.stepover", Input::Ratio(0.05, 0.95)),
-    row("stepdown", "routing.vcarve.stepdown", Input::Length(0.0, 500.0)),
-    row("floor_ridge", "routing.vcarve.floor_ridge", Input::Length(0.0, 500.0)),
+    row("stepdown", "routing.vcarve.stepdown", Input::Length(0.0, MOST)),
+    row("floor_ridge", "routing.vcarve.floor_ridge", Input::Length(0.0, MOST)),
     row("ramp_angle_deg", "routing.2d.ramp_angle", Input::Angle(0.0, 45.0)),
     RAMP_DISTANCE_ROW,
 ];
 
 const VCARVE_SECTIONS: &[Section] = &[
     cut(&[
-        Row { help: Some("routing.vcarve.max_depth_help"), ..row("max_depth", "routing.vcarve.max_depth", Input::Length(0.0, 500.0)) },
+        Row { help: Some("routing.vcarve.max_depth_help"), ..row("max_depth", "routing.vcarve.max_depth", Input::Length(0.0, MOST)) },
         START_DEPTH_ROW,
         SHARPEN_ROW,
         ORDER_ROW,
@@ -67,12 +67,12 @@ const VCARVE_SECTIONS: &[Section] = &[
 const INLAY_SECTIONS: &[Section] = &[
     cut(&[
         row("part", "routing.vcarve.part", Input::Choice(PARTS)),
-        row("pocket_depth", "routing.vcarve.pocket_depth", Input::Length(0.0, 500.0)),
-        row("pocket_start_depth", "routing.vcarve.pocket_start_depth", Input::Length(0.0, 500.0)),
-        row("start_depth", "routing.vcarve.start_depth", Input::Length(0.0, 500.0)),
-        row("male_depth", "routing.vcarve.male_depth", Input::Length(0.0, 500.0)),
+        row("pocket_depth", "routing.vcarve.pocket_depth", Input::Length(0.0, MOST)),
+        row("pocket_start_depth", "routing.vcarve.pocket_start_depth", Input::Length(0.0, MOST)),
+        row("start_depth", "routing.vcarve.start_depth", Input::Length(0.0, MOST)),
+        row("male_depth", "routing.vcarve.male_depth", Input::Length(0.0, MOST)),
         Row { shown: Shown::WhenIs("part", "male"), ..row("plug_to_edge", "routing.vcarve.plug_to_edge", Input::Toggle) },
-        row("margin", "routing.vcarve.margin", Input::Length(0.0, 500.0)),
+        row("margin", "routing.vcarve.margin", Input::Length(0.0, MOST)),
         SHARPEN_ROW,
         ORDER_ROW,
     ]),
@@ -294,6 +294,23 @@ mod tests {
             "the edit keeps what the form does not show"
         );
         assert_eq!(tp["kind"]["clear_tool"]["library_name"].as_str(), Some("Bit"), "and the clearing tool");
+    }
+
+    /// CAMCarve/routing#112: opening a form and pressing OK changes no value, however large.
+    #[test]
+    fn a_form_opened_and_closed_changes_no_large_value() {
+        let (mut h, sketch) = routed();
+        let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
+        crate::dialogs_routing_2d::reopens_unchanged(
+            &mut h,
+            VCARVE,
+            &json!({"tool": "V", "sources": sources, "max_depth": 600.0, "start_depth": 600.0, "clear_angle_deg": -30.0, "clear_style": "raster"}),
+        );
+        crate::dialogs_routing_2d::reopens_unchanged(
+            &mut h,
+            INLAY,
+            &json!({"tool": "V", "sources": sources, "part": "female", "pocket_start_depth": 600.0, "margin": 600.0}),
+        );
     }
 
     /// Review fix (P5.3b): an edit of a V-carve whose clearing tool the design no longer holds

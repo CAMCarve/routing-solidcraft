@@ -287,9 +287,11 @@ pub fn apply_tabs(
     }
     let in_tab = |s: f64| {
         let m = s.rem_euclid(perimeter);
-        intervals
-            .iter()
-            .any(|&(a, b)| (m > a && m < b) || (m + perimeter > a && m + perimeter < b))
+        intervals.iter().any(|&(a, b)| {
+            [m - perimeter, m, m + perimeter]
+                .iter()
+                .any(|&m| m > a && m < b)
+        })
     };
     let mut out: Vec<Vec3> = Vec::new();
     let mut s = 0.0;
@@ -308,7 +310,8 @@ pub fn apply_tabs(
         let mut cuts = vec![0.0, 1.0];
         if l > 0.0 {
             let laps = (((s + l) / perimeter).floor().min(MAX_LAPS as f64)) as i64 + 1;
-            for k in 0..=laps {
+            // From the lap before: a tab may run past the ring's end, onto its start.
+            for k in -1..=laps {
                 for &(a, b) in intervals {
                     for e in [a, b] {
                         let se = e + k as f64 * perimeter;
@@ -609,6 +612,29 @@ mod tests {
         );
         // No intervals, or a degenerate ring: the pass unchanged.
         assert_eq!(apply_tabs(&pass, 16.0, &[], 0.5), pass);
+    }
+
+    #[test]
+    fn a_tab_over_the_start_is_held_on_both_sides_of_it() {
+        // A 4 mm tab centred on the ring's first point, and one centred 1 mm before and 1 mm
+        // after it, each given as it falls from the first point: past the end, or before 0.
+        for (a, b) in [
+            (-2.0, 2.0),
+            (14.0, 18.0),
+            (-1.0, 3.0),
+            (15.0, 19.0),
+            (-3.0, 1.0),
+        ] {
+            let out = apply_tabs(&square_pass(), 16.0, &[(a, b)], 0.5);
+            let held: f64 = out
+                .windows(2)
+                .filter(|w| w[0].z == 0.5 && w[1].z == 0.5)
+                .map(|w| det::hypot(w[1].x - w[0].x, w[1].y - w[0].y))
+                .sum();
+            assert!((held - 4.0).abs() < 1e-9, "{a} to {b}: {held} in {out:?}");
+            let end = out.last().unwrap();
+            assert_eq!((out[0].z, end.z), (0.5, 0.5), "{a} to {b}: {out:?}");
+        }
     }
 
     #[test]

@@ -296,7 +296,12 @@ const OPEN_SIDES: &[(&str, &str)] = &[("on", "routing.2d.open_on"), ("left", "ro
 pub(crate) const EDGE_PASSES: &[(&str, &str)] =
     &[("first", "routing.2d.edge_first"), ("last", "routing.2d.edge_last"), ("none", "routing.2d.edge_none")];
 
-pub(crate) const START_DEPTH_ROW: Row = row("start_depth", "routing.2d.start_depth", Input::Length(0.0, 500.0));
+/// The longest length and the largest allowance a form takes, mm: the most the commands do
+/// (`MAX_DISTANCE_MM` and `MAX_ALLOWANCE_MM` in the model).
+pub(crate) const MOST: f64 = 10_000.0;
+pub(crate) const MOST_ALLOWANCE: f64 = 1_000.0;
+
+pub(crate) const START_DEPTH_ROW: Row = row("start_depth", "routing.2d.start_depth", Input::Length(0.0, MOST));
 /// How a Profile's or a Pocket's depth is split into passes, and each choice's own value (#71).
 const PASSES: &[(&str, &str)] = &[
     ("tool", "routing.2d.passes_tool"),
@@ -306,11 +311,11 @@ const PASSES: &[(&str, &str)] = &[
 ];
 const PASSES_ROW: Row = row("passes", "routing.2d.passes", Input::Choice(PASSES));
 const PASS_COUNT_ROW: Row = Row { shown: Shown::WhenIs("passes", "count"), ..row("pass_count", "routing.2d.pass_count", Input::Count(1, 1000)) };
-const LAST_PASS_ROW: Row = Row { shown: Shown::WhenIs("passes", "last"), ..row("last_pass", "routing.2d.last_pass", Input::Length(0.0, 500.0)) };
+const LAST_PASS_ROW: Row = Row { shown: Shown::WhenIs("passes", "last"), ..row("last_pass", "routing.2d.last_pass", Input::Length(0.0, MOST)) };
 const PASS_DEPTHS_ROW: Row = Row { shown: Shown::WhenIs("passes", "each"), ..row("pass_depths", "routing.2d.pass_depths", Input::Lengths) };
 pub(crate) const ORDER_ROW: Row = row("order", "routing.2d.order", Input::Choice(ORDERS));
 pub(crate) const RAMP_DISTANCE_ROW: Row =
-    Row { help: Some("routing.2d.ramp_distance_help"), ..row("ramp_distance", "routing.2d.ramp_distance", Input::Length(0.0, 1000.0)) };
+    Row { help: Some("routing.2d.ramp_distance_help"), ..row("ramp_distance", "routing.2d.ramp_distance", Input::Length(0.0, MOST)) };
 
 /// Where the cuts start: the places picked in the view have their buttons under the choice.
 pub(crate) const fn start_section() -> Section {
@@ -333,13 +338,13 @@ const fn entry(rows: &'static [Row]) -> Section {
 
 const PROFILE_SECTIONS: &[Section] = &[
     cut(&[
-        row("depth", "ui.depth", Input::Length(0.0, 500.0)),
+        row("depth", "ui.depth", Input::Length(0.0, MOST)),
         START_DEPTH_ROW,
         row("side", "routing.2d.cut_side", Input::Choice(SIDES_3)),
         row("open_side", "routing.2d.open_side", Input::Choice(OPEN_SIDES)),
         row("direction", "ui.direction", Input::Choice(DIRECTIONS)),
-        row("allowance", "routing.2d.allowance", Input::Signed(-100.0, 100.0)),
-        row("final_pass", "routing.2d.final_pass", Input::Length(0.0, 50.0)),
+        row("allowance", "routing.2d.allowance", Input::Signed(-MOST_ALLOWANCE, MOST_ALLOWANCE)),
+        row("final_pass", "routing.2d.final_pass", Input::Length(0.0, MOST)),
         Row { shown: Shown::WhenAbove("final_pass"), ..row("final_pass_reversed", "routing.2d.final_pass_reversed", Input::Toggle) },
         PASSES_ROW,
         PASS_COUNT_ROW,
@@ -352,16 +357,16 @@ const PROFILE_SECTIONS: &[Section] = &[
         "routing.2d.tabs",
         &[
             row("tabs", "routing.2d.tabs", Input::Count(0, 10_000)),
-            row("tab_spacing", "routing.2d.tab_spacing", Input::Length(0.0, 1000.0)),
-            row("tab_length", "routing.2d.tab_length", Input::Length(0.0, 500.0)),
-            row("tab_thickness", "routing.2d.tab_thickness", Input::Length(0.0, 100.0)),
+            row("tab_spacing", "routing.2d.tab_spacing", Input::Length(0.0, MOST)),
+            row("tab_length", "routing.2d.tab_length", Input::Length(0.0, MOST)),
+            row("tab_thickness", "routing.2d.tab_thickness", Input::Length(0.0, MOST)),
             row("tab_shape", "routing.2d.tab_shape", Input::Choice(TAB_SHAPES)),
             row("tab_avoid_corners", "routing.2d.tab_avoid_corners", Input::Toggle),
         ],
     ),
     entry(&[
         row("ramp", "routing.2d.ramp", Input::Choice(RAMP_STYLES)),
-        row("ramp_angle_deg", "routing.2d.ramp_angle", Input::Angle(0.0, 89.0)),
+        row("ramp_angle_deg", "routing.2d.ramp_angle", Input::Angle(0.0, 90.0)),
         RAMP_DISTANCE_ROW,
     ]),
     start_section(),
@@ -370,12 +375,12 @@ const PROFILE_SECTIONS: &[Section] = &[
         "routing.2d.lead_section",
         &[
             row("lead", "routing.2d.lead", Input::Choice(LEADS)),
-            Row { shown: Shown::WhenIs("lead", "straight"), ..row("lead_length", "routing.2d.lead_length", Input::Length(0.0, 500.0)) },
+            Row { shown: Shown::WhenIs("lead", "straight"), ..row("lead_length", "routing.2d.lead_length", Input::Length(0.0, MOST)) },
             Row { shown: Shown::WhenIs("lead", "straight"), ..row("lead_angle_deg", "routing.2d.lead_angle", Input::Angle(0.0, 90.0)) },
-            Row { shown: Shown::WhenIs("lead", "arc"), ..row("lead_radius", "routing.2d.lead_radius", Input::Length(0.0, 500.0)) },
+            Row { shown: Shown::WhenIs("lead", "arc"), ..row("lead_radius", "routing.2d.lead_radius", Input::Length(0.0, MOST)) },
             Row { shown: Shown::WhenIsNot("lead", "none"), ..row("lead_out", "routing.2d.lead_out", Input::Toggle) },
             Row { shown: Shown::WhenIsNot("lead", "none"), ..row("ramp_on_lead", "routing.2d.ramp_on_lead", Input::Toggle) },
-            row("overcut", "routing.2d.overcut", Input::Length(0.0, 500.0)),
+            row("overcut", "routing.2d.overcut", Input::Length(0.0, MOST)),
         ],
     ),
     section(
@@ -391,13 +396,13 @@ const PROFILE_SECTIONS: &[Section] = &[
 
 const POCKET_SECTIONS: &[Section] = &[
     cut(&[
-        row("depth", "ui.depth", Input::Length(0.0, 500.0)),
+        row("depth", "ui.depth", Input::Length(0.0, MOST)),
         START_DEPTH_ROW,
         row("style", "routing.2d.style", Input::Choice(POCKET_STYLES)),
         row("direction", "ui.direction", Input::Choice(DIRECTIONS)),
         Row { shown: Shown::WhenIs("style", "raster"), ..row("raster_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 360.0)) },
         Row { shown: Shown::WhenIs("style", "raster"), ..row("edge_pass", "routing.2d.edge_pass", Input::Choice(EDGE_PASSES)) },
-        row("allowance", "routing.2d.allowance", Input::Signed(-100.0, 100.0)),
+        row("allowance", "routing.2d.allowance", Input::Signed(-MOST_ALLOWANCE, MOST_ALLOWANCE)),
         PASSES_ROW,
         PASS_COUNT_ROW,
         LAST_PASS_ROW,
@@ -405,18 +410,18 @@ const POCKET_SECTIONS: &[Section] = &[
         ORDER_ROW,
     ]),
     entry(&[
-        row("ramp_angle_deg", "routing.2d.ramp_angle", Input::Angle(0.0, 89.0)),
+        row("ramp_angle_deg", "routing.2d.ramp_angle", Input::Angle(0.0, 90.0)),
         RAMP_DISTANCE_ROW,
-        row("final_pass", "routing.2d.final_pass", Input::Length(0.0, 50.0)),
+        row("final_pass", "routing.2d.final_pass", Input::Length(0.0, MOST)),
     ]),
     side_section(),
 ];
 
 const DRILL_SECTIONS: &[Section] = &[
     cut(&[
-        row("depth", "ui.depth", Input::Length(0.0, 500.0)),
+        row("depth", "ui.depth", Input::Length(0.0, MOST)),
         START_DEPTH_ROW,
-        row("peck", "routing.2d.peck", Input::Length(0.0, 500.0)),
+        row("peck", "routing.2d.peck", Input::Length(0.0, MOST)),
         row("full_retract", "routing.2d.full_retract", Input::Toggle),
         // The short retract's lift and the re-entry gap (#72): only pecks have them.
         Row { shown: Shown::WhenAbove("peck"), ..row("retract_gap", "routing.2d.retract_gap", Input::Length(0.01, 10.0)) },
@@ -428,8 +433,8 @@ const DRILL_SECTIONS: &[Section] = &[
         HOLES,
         "routing.2d.holes",
         &[
-            row("min_diameter", "routing.2d.min_diameter", Input::Length(0.0, 500.0)),
-            row("max_diameter", "routing.2d.max_diameter", Input::Length(0.0, 500.0)),
+            row("min_diameter", "routing.2d.min_diameter", Input::Length(0.0, MOST)),
+            row("max_diameter", "routing.2d.max_diameter", Input::Length(0.0, MOST)),
         ],
     ),
     side_section(),
@@ -443,8 +448,8 @@ const CHAMFER_LINES: &[(&str, &str)] = &[("bottom", "routing.2d.chamfer_line_bot
 const CHAMFER_SECTIONS: &[Section] = &[
     cut(&[
         row("size_by", "routing.2d.chamfer_size_by", Input::Choice(CHAMFER_SIZES)),
-        Row { shown: Shown::WhenIs("size_by", "width"), ..row("width", "ui.width", Input::Length(0.0, 500.0)) },
-        Row { shown: Shown::WhenIs("size_by", "depth"), ..row("depth", "ui.depth", Input::Length(0.0, 500.0)) },
+        Row { shown: Shown::WhenIs("size_by", "width"), ..row("width", "ui.width", Input::Length(0.0, MOST)) },
+        Row { shown: Shown::WhenIs("size_by", "depth"), ..row("depth", "ui.depth", Input::Length(0.0, MOST)) },
         row("line_at", "routing.2d.chamfer_line_at", Input::Choice(CHAMFER_LINES)),
         Row { shown: Shown::WhenIs("line_at", "bottom"), ..row("overcut", "routing.2d.chamfer_overcut", Input::Length(0.0, 50.0)) },
         Row { shown: Shown::BallNose, ..row("angle_deg", "routing.2d.chamfer_angle", Input::Angle(1.0, 89.0)) },
@@ -458,7 +463,7 @@ const CHAMFER_SECTIONS: &[Section] = &[
 
 const QUICK_ENGRAVE_SECTIONS: &[Section] = &[
     cut(&[
-        row("depth", "ui.depth", Input::Length(0.0, 500.0)),
+        row("depth", "ui.depth", Input::Length(0.0, MOST)),
         START_DEPTH_ROW,
         row("fill", "routing.2d.fill", Input::Choice(FILLS)),
         Row { shown: Shown::WhenIsNot("fill", "none"), ..row("fill_stepover", "routing.2d.fill_stepover", Input::Ratio(0.05, 1.0)) },
@@ -477,11 +482,11 @@ const QUICK_ENGRAVE_SECTIONS: &[Section] = &[
 
 const FLUTING_SECTIONS: &[Section] = &[
     cut(&[
-        row("depth", "ui.depth", Input::Length(0.0, 500.0)),
+        row("depth", "ui.depth", Input::Length(0.0, MOST)),
         START_DEPTH_ROW,
         row("ramp", "routing.2d.ramp", Input::Choice(RAMP_ENDS)),
         Row { shown: Shown::WhenIsNot("ramp", "full"), ..row("ramp_by", "routing.2d.ramp_by", Input::Choice(RAMP_BY)) },
-        Row { shown: Shown::WhenIs("ramp_by", "length"), ..row("ramp_length", "routing.2d.ramp_length", Input::Length(0.0, 500.0)) },
+        Row { shown: Shown::WhenIs("ramp_by", "length"), ..row("ramp_length", "routing.2d.ramp_length", Input::Length(0.0, MOST)) },
         Row { shown: Shown::WhenIs("ramp_by", "percent"), ..row("ramp_pct", "routing.2d.ramp_pct", Input::Percent) },
         row("smooth", "ui.smooth", Input::Toggle),
         ORDER_ROW,
@@ -491,15 +496,15 @@ const FLUTING_SECTIONS: &[Section] = &[
 
 const THREAD_MILL_SECTIONS: &[Section] = &[
     cut(&[
-        row("pitch", "ui.pitch", Input::Length(0.0, 100.0)),
-        row("length", "routing.2d.thread_length", Input::Length(0.0, 500.0)),
+        row("pitch", "ui.pitch", Input::Length(0.0, MOST)),
+        row("length", "routing.2d.thread_length", Input::Length(0.0, MOST)),
         START_DEPTH_ROW,
         row("internal", "routing.2d.internal", Input::Toggle),
         row("right_hand", "routing.2d.right_hand", Input::Toggle),
-        row("major_diameter", "routing.2d.major_diameter", Input::Length(0.0, 500.0)),
-        row("thread_depth", "routing.2d.thread_depth", Input::Length(0.0, 500.0)),
+        row("major_diameter", "routing.2d.major_diameter", Input::Length(0.0, MOST)),
+        row("thread_depth", "routing.2d.thread_depth", Input::Length(0.0, MOST)),
         row("radial_passes", "routing.2d.radial_passes", Input::Count(1, 100)),
-        row("fit_allowance", "routing.2d.fit_allowance", Input::Length(0.0, 5.0)),
+        row("fit_allowance", "routing.2d.fit_allowance", Input::Length(0.0, MOST_ALLOWANCE)),
         row("direction", "ui.direction", Input::Choice(DIRECTIONS)),
         row("tool_points", "routing.2d.tool_points", Input::Count(1, 100)),
         Row { shown: Shown::WhenIsOn("internal"), ..row("clear_first", "routing.2d.clear_first", Input::Toggle) },
@@ -509,8 +514,8 @@ const THREAD_MILL_SECTIONS: &[Section] = &[
         HOLES,
         "routing.2d.holes",
         &[
-            row("min_diameter", "routing.2d.min_diameter", Input::Length(0.0, 500.0)),
-            row("max_diameter", "routing.2d.max_diameter", Input::Length(0.0, 500.0)),
+            row("min_diameter", "routing.2d.min_diameter", Input::Length(0.0, MOST)),
+            row("max_diameter", "routing.2d.max_diameter", Input::Length(0.0, MOST)),
         ],
     ),
     side_section(),
@@ -518,7 +523,7 @@ const THREAD_MILL_SECTIONS: &[Section] = &[
 
 const PRISM_SECTIONS: &[Section] = &[
     cut(&[
-        row("height", "ui.height", Input::Length(0.0, 500.0)),
+        row("height", "ui.height", Input::Length(0.0, MOST)),
         START_DEPTH_ROW,
         row("direction", "ui.direction", Input::Choice(DIRECTIONS)),
         ORDER_ROW,
@@ -539,7 +544,7 @@ const LASER_FILLS: &[(&str, &str)] =
 const LASER_SECTIONS: &[Section] = &[
     cut(&[
         row("side", "routing.2d.cut_side", Input::Choice(SIDES_3)),
-        row("allowance", "routing.2d.allowance", Input::Signed(-100.0, 100.0)),
+        row("allowance", "routing.2d.allowance", Input::Signed(-MOST_ALLOWANCE, MOST_ALLOWANCE)),
         row("order", "routing.laser.order", Input::Choice(LASER_ORDERS)),
     ]),
     section(
@@ -549,9 +554,9 @@ const LASER_SECTIONS: &[Section] = &[
             row("bridges", "routing.laser.bridge_count", Input::Count(0, 10_000)),
             Row {
                 help: Some("routing.laser.bridge_spacing_help"),
-                ..row("bridge_spacing", "routing.laser.bridge_spacing", Input::Length(0.0, 1000.0))
+                ..row("bridge_spacing", "routing.laser.bridge_spacing", Input::Length(0.0, MOST))
             },
-            row("bridge_length", "routing.laser.bridge_length", Input::Length(0.0, 500.0)),
+            row("bridge_length", "routing.laser.bridge_length", Input::Length(0.0, MOST)),
             row("bridge_avoid_corners", "routing.laser.bridge_avoid_corners", Input::Toggle),
         ],
     ),
@@ -561,11 +566,11 @@ const LASER_SECTIONS: &[Section] = &[
         &[
             row("start_at", "routing.2d.start_at", Input::Choice(LASER_STARTS)),
             row("lead", "routing.2d.lead", Input::Choice(LEADS)),
-            Row { shown: Shown::WhenIs("lead", "straight"), ..row("lead_length", "routing.2d.lead_length", Input::Length(0.0, 500.0)) },
+            Row { shown: Shown::WhenIs("lead", "straight"), ..row("lead_length", "routing.2d.lead_length", Input::Length(0.0, MOST)) },
             Row { shown: Shown::WhenIs("lead", "straight"), ..row("lead_angle_deg", "routing.2d.lead_angle", Input::Angle(0.0, 90.0)) },
-            Row { shown: Shown::WhenIs("lead", "arc"), ..row("lead_radius", "routing.2d.lead_radius", Input::Length(0.0, 500.0)) },
+            Row { shown: Shown::WhenIs("lead", "arc"), ..row("lead_radius", "routing.2d.lead_radius", Input::Length(0.0, MOST)) },
             Row { shown: Shown::WhenIsNot("lead", "none"), ..row("lead_out", "routing.2d.lead_out", Input::Toggle) },
-            row("overcut", "routing.2d.overcut", Input::Length(0.0, 500.0)),
+            row("overcut", "routing.2d.overcut", Input::Length(0.0, MOST)),
         ],
     ),
     section(
@@ -573,9 +578,9 @@ const LASER_SECTIONS: &[Section] = &[
         "routing.laser.fill_section",
         &[
             row("fill", "routing.2d.fill", Input::Choice(LASER_FILLS)),
-            Row { shown: Shown::WhenIsNot("fill", "none"), ..row("fill_spacing", "routing.laser.fill_spacing", Input::Length(0.0, 50.0)) },
+            Row { shown: Shown::WhenIsNot("fill", "none"), ..row("fill_spacing", "routing.laser.fill_spacing", Input::Length(0.0, MOST)) },
             Row { shown: Shown::WhenIsNot("fill", "none"), ..row("fill_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 180.0)) },
-            Row { shown: Shown::WhenIsNot("fill", "none"), ..row("overscan", "routing.laser.overscan", Input::Length(0.0, 100.0)) },
+            Row { shown: Shown::WhenIsNot("fill", "none"), ..row("overscan", "routing.laser.overscan", Input::Length(0.0, MOST)) },
             Row { shown: Shown::WhenIsNot("fill", "none"), ..row("fill_only", "routing.laser.fill_only", Input::Toggle) },
         ],
     ),
@@ -796,6 +801,9 @@ pub struct RoutingToolpath {
     /// open unfolded, so an edit never hides one.
     used: Vec<&'static str>,
     slots: Vec<Slot>,
+    /// When editing, each slot as the toolpath holds it (none where it holds no value): while a
+    /// slot is still that, OK sends nothing for it and the toolpath keeps its own.
+    held: Vec<Option<Slot>>,
 }
 
 impl RoutingToolpath {
@@ -804,7 +812,7 @@ impl RoutingToolpath {
         // The V-carve family's engine kinds hold their carve rows under `params` (an inlay's own
         // under `inlay`): flattened, the rows read their keys wherever the design holds them.
         let held = serde_json::to_value((def.default)()).ok().map(flatten_held);
-        let slots = flat_rows(def).map(|r| slot(r, held.as_ref().and_then(|v| v.get(r.key)), units)).collect();
+        let slots: Vec<Slot> = flat_rows(def).map(|r| slot(r, held.as_ref().and_then(|v| v.get(r.key)), units)).collect();
         Self {
             def,
             id: None,
@@ -823,6 +831,7 @@ impl RoutingToolpath {
             places: Places::default(),
             unset: Vec::new(),
             used: Vec::new(),
+            held: vec![None; slots.len()],
             slots,
         }
     }
@@ -838,6 +847,7 @@ impl RoutingToolpath {
         let used = def.sections.iter().filter(|sec| FOLDED.iter().any(|(id, _)| *id == sec.id) && changed(sec)).map(|sec| sec.id).collect();
         let unset = flat_rows(def).filter(|r| matches!(r.input, Input::Choice(_)) && held.get(r.key).is_some_and(Value::is_null)).map(|r| r.key);
         let unset = unset.collect();
+        let own = flat_rows(def).zip(&slots).map(|(r, s)| held.get(r.key).filter(|v| !v.is_null()).map(|_| s.clone())).collect();
         Self {
             def,
             id: Some(id),
@@ -856,6 +866,7 @@ impl RoutingToolpath {
             places: Places::held(&held),
             unset,
             used,
+            held: own,
             slots,
         }
     }
@@ -949,14 +960,15 @@ impl RoutingToolpath {
         spacing.map(|d| json!({"spacing": d})).or_else(|| count.map(|n| json!({"count": n})))
     }
 
-    /// The kind's parameters OK sends: every row shown, and the name when it has one. A tool the
+    /// The kind's parameters OK sends: every row shown (when editing, those changed), and the name
+    /// when it has one. A tool the
     /// picker holds is the picker's selection's name; with no suitable tool there is none, and
     /// the engine refuses the create, "`tool` is required", with the form kept open.
     pub fn params(&self, app: &SolveApp) -> Result<Map<String, Value>, String> {
         let units = job_units(app);
         let mut p = Map::new();
-        for (r, s) in flat_rows(self.def).zip(&self.slots) {
-            if !self.shown(app, r) {
+        for ((r, s), held) in flat_rows(self.def).zip(&self.slots).zip(&self.held) {
+            if !self.shown(app, r) || held.as_ref().is_some_and(|h| untouched(h, s, units)) {
                 continue;
             }
             if let Slot::Number(v) = s
@@ -1104,6 +1116,32 @@ fn slot_value(r: &Row, s: &Slot, units: solidcraft_engine::feature_routing::JobU
         (_, Slot::Toggle(b)) => Value::Bool(*b),
         (_, Slot::Lengths(mm, _)) => json!(mm),
         (_, Slot::Choice(_)) => Value::Null,
+    }
+}
+
+/// Whether a slot still holds what the toolpath does. A list of lengths does while its text reads
+/// as the list was written.
+fn untouched(held: &Slot, now: &Slot, units: solidcraft_engine::feature_routing::JobUnits) -> bool {
+    match (held, now) {
+        (Slot::Lengths(was, _), Slot::Lengths(mm, text)) => was == mm && text.as_ref().is_none_or(|t| *t == lengths_text(was, units)),
+        _ => held == now,
+    }
+}
+
+/// A field's limits, let out to the value the toolpath holds: a field drawn on a value outside its
+/// limits would change it.
+fn limits(least: f64, most: f64, held: Option<&Slot>) -> std::ops::RangeInclusive<f64> {
+    match held {
+        Some(Slot::Number(v)) if v.is_finite() => least.min(*v)..=most.max(*v),
+        _ => least..=most,
+    }
+}
+
+/// [`limits`] for a count.
+fn count_limits(least: u32, most: u32, held: Option<&Slot>) -> std::ops::RangeInclusive<u32> {
+    match held {
+        Some(Slot::Count(n)) => least.min(*n)..=most.max(*n),
+        _ => least..=most,
     }
 }
 
@@ -1378,6 +1416,34 @@ pub fn open_edit(app: &mut SolveApp, toolpath_id: u64) -> bool {
     true
 }
 
+/// For tests: makes a toolpath with `params`, opens its form, draws it and presses OK with nothing
+/// changed. The form shows each value as the toolpath holds it, and the toolpath is left as it was.
+#[cfg(test)]
+pub(crate) fn reopens_unchanged(h: &mut crate::scenario::Harness, command: &str, params: &Value) {
+    let made = h.app.session.execute(command, params).unwrap_or_else(|e| panic!("{command}: {e}"));
+    let id = made["toolpath"]["id"].as_u64().unwrap();
+    let kind = |h: &mut crate::scenario::Harness| {
+        let list = h.app.session.execute("routing.list", &json!({})).unwrap();
+        list["toolpaths"].as_array().unwrap().iter().find(|t| t["id"] == json!(id)).unwrap()["kind"].clone()
+    };
+    let before = kind(h);
+    assert!(open_edit(&mut h.app, id), "{command}: its form opens");
+    h.frames(3);
+    let Some(DialogKind::RoutingToolpath(s)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("{command}: no form") };
+    for ((r, now), held) in flat_rows(s.def).zip(&s.slots).zip(&s.held) {
+        if let Some(held) = held {
+            assert!(untouched(held, now, job_units(&h.app)), "{command}: drawing the form changed `{}` from {held:?} to {now:?}", r.key);
+        }
+    }
+    let sent = s.params(&h.app).unwrap();
+    let extra: Vec<&String> = sent.keys().filter(|k| flat_rows(s.def).any(|r| r.key == k.as_str() && !s.unset.contains(&r.key))).collect();
+    assert!(extra.is_empty(), "{command}: untouched, yet sent: {extra:?}");
+    h.step(&json!({"key": "Enter"})).unwrap();
+    h.settle();
+    assert!(h.app.dialog.is_none(), "{command}: {:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+    assert_eq!(kind(h), before, "{command}: OK with nothing changed");
+}
+
 /// The sources' pick box: many picks, the kind's own geometry.
 fn inputs_for(def: &KindDef) -> Vec<SelInput> {
     let (label, accept) = match def.source {
@@ -1486,17 +1552,22 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
         }
         let (Some(choices), Some(target)) = (row_choices.get(i), targets.get(i)) else { continue };
         let label = tr(r.label);
+        let held = s.held.get(i).and_then(Option::as_ref);
         let field = match (r.input, slot) {
-            (Input::Length(a, b), Slot::Number(v)) => Field::numeric(r.key, Numeric::BoundedLength(label, v, unit_name(units), decimals, a..=b, 0.5)),
-            (Input::Signed(a, b), Slot::Number(v)) => Field::numeric(r.key, Numeric::BoundedLength(label, v, unit_name(units), decimals, a..=b, 0.5)),
-            (Input::Angle(a, b), Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, a..=b, 0.5, "°")),
-            (Input::Seconds, Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, 0.0..=600.0, 0.5, " s")),
-            (Input::Percent, Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, 0.0..=100.0, 1.0, "%")),
-            (Input::Feed, Slot::Number(v)) => {
-                Field::numeric(r.key, Numeric::Number(label, v, 0.0..=100_000.0 * units_per_mm(units), 10.0, &feed_suffix))
+            (Input::Length(a, b), Slot::Number(v)) => {
+                Field::numeric(r.key, Numeric::BoundedLength(label, v, unit_name(units), decimals, limits(a, b, held), 0.5))
             }
-            (Input::Count(a, b), Slot::Count(n)) => Field::numeric(r.key, Numeric::Unsigned(label, n, a..=b, 1.0, "")),
-            (Input::Ratio(a, b), Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, a..=b, 0.05, "")),
+            (Input::Signed(a, b), Slot::Number(v)) => {
+                Field::numeric(r.key, Numeric::BoundedLength(label, v, unit_name(units), decimals, limits(a, b, held), 0.5))
+            }
+            (Input::Angle(a, b), Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, limits(a, b, held), 0.5, "°")),
+            (Input::Seconds, Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, limits(0.0, 600.0, held), 0.5, " s")),
+            (Input::Percent, Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, limits(0.0, 100.0, held), 1.0, "%")),
+            (Input::Feed, Slot::Number(v)) => {
+                Field::numeric(r.key, Numeric::Number(label, v, limits(0.0, 100_000.0 * units_per_mm(units), held), 10.0, &feed_suffix))
+            }
+            (Input::Count(a, b), Slot::Count(n)) => Field::numeric(r.key, Numeric::Unsigned(label, n, count_limits(a, b, held), 1.0, "")),
+            (Input::Ratio(a, b), Slot::Number(v)) => Field::numeric(r.key, Numeric::Number(label, v, limits(a, b, held), 0.05, "")),
             (Input::Toggle, Slot::Toggle(b)) => Field::toggle(r.key, label, b),
             (Input::Lengths, Slot::Lengths(mm, text)) => {
                 let text = text.get_or_insert_with(|| lengths_text(mm, units));
@@ -2149,6 +2220,50 @@ mod tests {
         p.insert("sources".into(), json!([{"type": "profiles", "sketch": sketch, "loops": []}]));
         let made = h.app.session.execute(POCKET, &Value::Object(p)).unwrap();
         assert_eq!(made["toolpath"]["kind"]["direction"], "conventional");
+    }
+
+    /// CAMCarve/routing#112: opening a form and pressing OK changes no value, however large (or, for
+    /// an angle, below 0): the limits are the commands', and an untouched field is not sent.
+    #[test]
+    fn a_form_opened_and_closed_changes_no_large_value() {
+        let (mut h, sketch) = routed();
+        let hole = h.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Hole"})).unwrap()["sketch"].as_u64().unwrap();
+        h.app.session.execute("sketch.circle.center", &json!({"center": [70, 30], "radius": 6})).unwrap();
+        h.app.session.execute("sketch.finish", &json!({})).unwrap();
+        let line = h.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Line"})).unwrap()["sketch"].as_u64().unwrap();
+        h.app.session.execute("sketch.line", &json!({"points": [[0, 80], [60, 80]]})).unwrap();
+        h.app.session.execute("sketch.finish", &json!({})).unwrap();
+        let of = |id: u64| json!([{"type": "profiles", "sketch": id, "loops": []}]);
+        for (command, tool, sketch, more) in [
+            (
+                PROFILE,
+                "Bit",
+                sketch,
+                json!({"depth": 4.0, "allowance": 150.0, "start_depth": 600.0, "ramp_distance": 1500.0, "tab_spacing": 1500.0, "lead": "straight", "lead_length": 600.0}),
+            ),
+            (
+                POCKET,
+                "Bit",
+                sketch,
+                json!({"depth": 4.0, "start_depth": 600.0, "ramp_distance": 1500.0, "style": "raster", "raster_angle_deg": -30.0}),
+            ),
+            (DRILL, "Drill", hole, json!({"depth": 600.0, "start_depth": 600.0, "max_diameter": 700.0, "dwell_s": 700.0})),
+            (CHAMFER, "V", sketch, json!({"width": 2.0, "start_depth": 600.0})),
+            (QUICK_ENGRAVE, "V", sketch, json!({"start_depth": 600.0})),
+            (FLUTING, "V", line, json!({"start_depth": 600.0, "ramp_length": 600.0})),
+            (THREAD_MILL, "TM", hole, json!({"start_depth": 600.0, "max_diameter": 700.0})),
+            (PRISM, "V", sketch, json!({"start_depth": 600.0})),
+            (
+                LASER_PROFILE,
+                "Laser",
+                sketch,
+                json!({"bridge_spacing": 1500.0, "overcut": 600.0, "fill": "hatch", "fill_spacing": 60.0, "overscan": 150.0, "feed": 200000.0}),
+            ),
+        ] {
+            let mut params = json!({"tool": tool, "sources": of(sketch)});
+            params.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            reopens_unchanged(&mut h, command, &params);
+        }
     }
 
     /// A design with no suitable tool shows the line saying so, and OK's refusal is the engine's.
