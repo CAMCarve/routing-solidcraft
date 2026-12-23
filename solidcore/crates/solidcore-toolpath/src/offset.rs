@@ -41,7 +41,7 @@ use cavalier_contours::polyline::{
 };
 use cavalier_contours::shape_algorithms::{Shape, ShapeOffsetOptions};
 
-use super::region::{signed_area, Region};
+use super::region::{distance_to_loops, signed_area, Region};
 
 /// Which side of the region a cut is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -274,6 +274,11 @@ pub fn inset(outer: &[Vec2], holes: &[Ring<Vec2>], d: f64, step: f64) -> Vec<Rin
 /// Concentric pocketing loops for a flat end mill of radius `r`, starting at `start` inside the
 /// region (the floor's edge) and stepping `stepover` inward until nothing is left. Innermost
 /// loops come first (cut from the middle out).
+///
+/// With loops more than `r` apart the tool does not reach the middle of the last one, nor all of a
+/// lobe or a corner the next loop is not in: a loop `r` further in goes round what would be left
+/// standing (CAMCarve/routing#115). Loops further apart than the tool is wide are an open fill:
+/// they are left as asked.
 pub fn concentric_loops(
     outer: &[Vec2],
     holes: &[Ring<Vec2>],
@@ -291,7 +296,16 @@ pub fn concentric_loops(
         if loops.is_empty() {
             break;
         }
+        let gap = if stepover > r + 1e-9 && stepover <= 2.0 * r + 1e-9 {
+            let next = inset(outer, holes, d + stepover, step);
+            let mut left = inset(outer, holes, d + r, step);
+            left.retain(|l| l.iter().any(|&q| distance_to_loops(q, &next) > r + 1e-6));
+            left
+        } else {
+            Vec::new()
+        };
         rings.push(loops);
+        rings.push(gap);
         d += stepover;
     }
     rings.into_iter().rev().flatten().collect()
@@ -443,6 +457,51 @@ mod tests {
             loops.iter().all(|l| l.signed_area() > 0.0),
             "all anticlockwise"
         );
+    }
+
+    /// CAMCarve/routing#115: whatever the stepover, the tool passes over every point it can get to.
+    /// Measured on a grid over a square whose middle the last loop stopped 3 mm short of, a round
+    /// pocket, and two rooms with a neck between, one of which runs out of loops first.
+    #[test]
+    fn the_loops_leave_nothing_standing_at_any_stepover() {
+        let round = Ring::new(
+            (0..90)
+                .map(|k| cad_geom::det::sin_cos(f64::from(k) * 4f64.to_radians()))
+                .map(|(s, c)| v2(20.0 + 14.3 * c, 20.0 + 14.3 * s))
+                .collect(),
+        );
+        let rooms = Ring::new(vec![
+            v2(0.0, 0.0),
+            v2(16.0, 0.0),
+            v2(16.0, 5.0),
+            v2(20.0, 5.0),
+            v2(20.0, 0.0),
+            v2(45.0, 0.0),
+            v2(45.0, 25.0),
+            v2(20.0, 25.0),
+            v2(20.0, 12.0),
+            v2(16.0, 12.0),
+            v2(16.0, 17.0),
+            v2(0.0, 17.0),
+        ]);
+        let r = 3.0;
+        for shape in [square(0.0, 0.0, 30.0, 30.0), round, rooms] {
+            // Where the tool's middle can go: a point nearer than `r` to one is reached.
+            let edge = inset(&shape, &[], r, 0.05);
+            for part in [0.4, 0.5, 0.6, 0.75, 0.9, 1.0] {
+                let loops = concentric_loops(&shape, &[], 0.0, r, part * 2.0 * r, 0.05);
+                for (i, j) in (0..90).flat_map(|i| (0..60).map(move |j| (i, j))) {
+                    let q = v2(f64::from(i) * 0.5 + 0.1, f64::from(j) * 0.5 + 0.1);
+                    if edge.iter().any(|l| l.contains(q)) {
+                        let d = distance_to_loops(q, &loops);
+                        assert!(
+                            d <= r + 0.02,
+                            "{part}: {q:?} is {d:.2} mm from the nearest loop"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

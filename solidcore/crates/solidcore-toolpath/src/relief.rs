@@ -53,7 +53,7 @@ use super::heightmap::{Heightmap, MapError};
 use super::offset::{concentric_loops, inset};
 use super::pocket::{link_stays_in, raster_paths, start_nearest, EdgePass, Piece};
 use super::profile::{orient, Direction};
-use super::ramp::{back_and_forth, ramp_closed, ramp_open};
+use super::ramp::{back_and_forth, can_ramp_on, ramp_closed, ramp_open};
 use super::region::{signed_area, Region};
 use super::rest::Near;
 use super::{Move, Pass, Toolpath};
@@ -1014,6 +1014,7 @@ fn level_area(
         pieces.extend(
             raster_paths(&loops, p.raster_angle_deg, so)
                 .into_iter()
+                .filter(|run| p.edge_pass == EdgePass::None || can_ramp_on(run))
                 .map(Piece::Open),
         );
         if p.edge_pass == EdgePass::Last {

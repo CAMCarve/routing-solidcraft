@@ -53,7 +53,7 @@ use super::depth::{depths_of, Passes, PassesError};
 use super::offset::{concentric_loops, inset, ToolError, ToolSpec};
 use super::order::{region_order, CutOrder};
 use super::profile::{orient, Direction};
-use super::ramp::{ramp_angle, ramp_closed, ramp_open};
+use super::ramp::{can_ramp_on, ramp_angle, ramp_closed, ramp_open};
 use super::region::{seg_dist, signed_area, Region};
 use super::rest::{left_over, strays, Cleared};
 use super::{Pass, Toolpath};
@@ -359,6 +359,8 @@ fn clear_region(
             pieces.extend(
                 raster_paths(&edge, p.raster_angle_deg, spacing)
                     .into_iter()
+                    // The lap cuts a sliver at the rim, which is too short to go down along.
+                    .filter(|run| p.edge_pass == EdgePass::None || can_ramp_on(run))
                     .map(Piece::Open),
             );
             if p.edge_pass == EdgePass::Last {
@@ -1746,6 +1748,50 @@ mod tests {
                 || last.y > 17.0 - 1e-6,
             "{last:?}"
         );
+    }
+
+    /// CAMCarve/routing#115: a raster's first line in a round pocket is a sliver at the rim, too
+    /// short to ramp on. The tool still goes into the material no steeper than asked, at every
+    /// angle of the lines.
+    #[test]
+    fn a_round_raster_pocket_never_goes_in_steeper_than_its_ramp() {
+        let steepest = det::tan(3f64.to_radians());
+        // Where the first line falls against the rim goes by the pocket's size.
+        for (size, angle) in (0..12).flat_map(|k| [(k, 0.0), (k, 17.0)]) {
+            let radius = 18.0 + 0.2 * f64::from(size);
+            let outer = (0..120)
+                .map(|k| det::sin_cos((f64::from(k) * 3.0).to_radians()))
+                .map(|(s, c)| [30.0 + radius * c, 30.0 + radius * s])
+                .collect::<Vec<_>>();
+            let region = Region {
+                outer: ring(&outer),
+                holes: vec![],
+            };
+            let p = PocketSpec {
+                tool: end_mill(6.0),
+                depth: 2.0,
+                style: PocketStyle::Raster,
+                raster_angle_deg: angle,
+                ramp_angle_deg: 3.0,
+                ..PocketSpec::default()
+            };
+            let op = pocket(std::slice::from_ref(&region), &p).unwrap();
+            // The tool comes down to the first point of each pass: at the top, or at a depth cut.
+            let starts = op.passes.iter().filter_map(|q| q.moves.first());
+            assert!(
+                starts.clone().all(|m| m.to.z >= -1e-9),
+                "{radius} {angle}: {:?}",
+                starts.map(|m| m.to).collect::<Vec<_>>()
+            );
+            for w in op.passes.iter().flat_map(|q| q.moves.windows(2)) {
+                let (a, b) = (w[0].to, w[1].to);
+                let run = det::hypot(b.x - a.x, b.y - a.y);
+                assert!(
+                    a.z - b.z <= run * steepest * 1.01 + 0.002,
+                    "{radius} {angle}: {a:?} to {b:?}"
+                );
+            }
+        }
     }
 
     #[test]

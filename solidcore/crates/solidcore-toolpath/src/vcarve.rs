@@ -55,6 +55,11 @@ pub struct VCarveSpec {
     pub bit_angle_deg: f64,
     /// Deepest the bit may go, mm (positive). Wider areas are left flat-capped.
     pub max_depth: f64,
+    /// How far below the surface the carve starts, mm: an inlay's plug seats that deep in its
+    /// pocket. The floor's clearing goes down through it in its own layers, so its first is no
+    /// deeper than the others (CAMCarve/routing#115); the V-bit's passes and the depths they
+    /// report are from the carve's own top. 0: from the surface.
+    pub start_depth: f64,
     /// Boundary sampling step, mm. Smaller = more accurate, slower.
     pub step: f64,
     /// Leaf branches shorter than this are pruned as sampling noise, mm.
@@ -116,6 +121,7 @@ impl Default for VCarveSpec {
         VCarveSpec {
             bit_angle_deg: 60.0,
             max_depth: 3.0,
+            start_depth: 0.0,
             step: 0.15,
             spur_len: 0.45,
             simplify_tol: 0.005,
@@ -145,6 +151,8 @@ impl VCarveSpec {
         }
         if !(self.max_depth > 0.0
             && self.max_depth.is_finite()
+            && self.start_depth >= 0.0
+            && self.start_depth.is_finite()
             && self.step > 0.0
             && self.step.is_finite())
         {
@@ -339,14 +347,15 @@ pub fn vcarve_regions(regions: &[Region], p: &VCarveSpec) -> Result<VCarveResult
                     p.step,
                 );
                 pocketed = !mill_loops.is_empty();
+                let deepest = p.max_depth + p.start_depth;
                 let layers = if p.stepdown > 0.0 {
-                    (p.max_depth / p.stepdown).ceil().max(1.0) as usize
+                    (deepest / p.stepdown).ceil().max(1.0) as usize
                 } else {
                     1
                 };
                 let layers = if p.clearing.is_some() { 0 } else { layers };
                 for k in 1..=layers {
-                    let z = -p.max_depth * k as f64 / layers as f64;
+                    let z = -deepest * k as f64 / layers as f64;
                     for l in &mill_loops {
                         let mut pass: Vec<Vec3> =
                             l.iter().map(|q| Vec3::new(q.x, q.y, z)).collect();
@@ -475,7 +484,7 @@ pub fn vcarve_regions(regions: &[Region], p: &VCarveSpec) -> Result<VCarveResult
         None => Vec::new(),
         Some(c) => {
             let spec = PocketSpec {
-                depth: p.max_depth,
+                depth: p.max_depth + p.start_depth,
                 allowance: p.max_depth * tan_half,
                 order: p.order,
                 ..c.pocket.clone()

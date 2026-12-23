@@ -24,6 +24,7 @@
 //! structure and tolerances are upstream's otherwise.
 
 use cad_geom::det;
+use cad_geom::vec_geom::Vec2Geom;
 use cad_values::{Vec2, Vec3};
 
 /// The most points a ramp may lay down before it is refused: an angle so shallow that the
@@ -121,9 +122,11 @@ pub fn ramp_closed(ring: &[Vec2], z: f64, start_z: f64, angle_deg: f64) -> Optio
 }
 
 /// Cut along an open polyline at depth `z`, entering from `start_z` (`start_z >= z`) by ramping
-/// back and forth along its first segment, then returning to its start at depth. Angle 0, or
-/// 90° or more (a vertical entry), or a first segment shorter than 0.5 mm, or a non-finite
-/// angle: start at depth. `None` when the ramp would need more than the point cap to reach
+/// back and forth along its first segment, then returning to its start at depth. A first segment
+/// shorter than 0.5 mm is too short to ramp on, so the ramp runs on over the ones after it, as far
+/// as it needs (CAMCarve/routing#115: a round pocket's first raster line is one). Angle 0, or 90°
+/// or more (a vertical entry), or a whole path shorter than 0.5 mm, or a non-finite angle: start
+/// at depth. `None` when the ramp would need more than the point cap to reach
 /// depth — an angle so shallow the travel is unbounded.
 pub fn ramp_open(poly: &[Vec2], z: f64, start_z: f64, angle_deg: f64) -> Option<Vec<Vec3>> {
     let at = |q: Vec2, zz: f64| Vec3::new(q.x, q.y, zz);
@@ -143,10 +146,13 @@ pub fn ramp_open(poly: &[Vec2], z: f64, start_z: f64, angle_deg: f64) -> Option<
         return Some(plain());
     };
     let seg = det::hypot(b.x - a.x, b.y - a.y);
-    if !seg.is_finite() || seg < 0.5 {
+    let slope = det::tan(angle_deg.to_radians());
+    if !seg.is_finite() {
         return Some(plain());
     }
-    let slope = det::tan(angle_deg.to_radians());
+    if seg < LEAST_RAMP {
+        return ramp_along(poly, z, start_z, slope);
+    }
     let mut out = vec![at(a, start_z)];
     let mut zc = start_z;
     let mut forward = true;
@@ -172,6 +178,67 @@ pub fn ramp_open(poly: &[Vec2], z: f64, start_z: f64, angle_deg: f64) -> Option<
         forward = !forward;
     }
     out.push(at(a, z));
+    out.extend(poly.iter().skip(1).map(|&q| at(q, z)));
+    Some(out)
+}
+
+/// The shortest path a ramp runs back and forth on, mm: on less, it is a plunge.
+const LEAST_RAMP: f64 = 0.5;
+
+/// Whether an open path is long enough to go down along ([`ramp_open`]). One that is not is a
+/// raster's sliver at the rim, which the lap of the edge cuts where there is one.
+pub(crate) fn can_ramp_on(path: &[Vec2]) -> bool {
+    path_run(path) >= LEAST_RAMP
+}
+
+fn path_run(path: &[Vec2]) -> f64 {
+    path.iter()
+        .zip(path.iter().skip(1))
+        .map(|(a, b)| a.dist(*b))
+        .sum()
+}
+
+/// [`ramp_open`] for a path that starts with a short segment: down the slope along the path until
+/// deep enough, or back and forth over as much of it as there is, then back over it at depth to
+/// the start and on along the whole path. The path's own start is cut to depth on the way back.
+fn ramp_along(poly: &[Vec2], z: f64, start_z: f64, slope: f64) -> Option<Vec<Vec3>> {
+    let at = |q: Vec2, zz: f64| Vec3::new(q.x, q.y, zz);
+    let length = path_run(poly);
+    if !length.is_finite() || length < LEAST_RAMP {
+        return Some(poly.iter().map(|&q| at(q, z)).collect());
+    }
+    let mut out: Vec<Vec3> = Vec::new();
+    let mut zc = start_z;
+    let (mut i, mut forward) = (0usize, true);
+    out.extend(poly.first().map(|&q| at(q, zc)));
+    // `i` is the point the ramp has got to; each step goes on to the next, turning at the ends.
+    while zc > z + 1e-12 {
+        if out.len() >= MAX_RAMP_POINTS {
+            return None;
+        }
+        if i + 1 >= poly.len() {
+            forward = false;
+        } else if i == 0 {
+            forward = true;
+        }
+        let j = if forward { i + 1 } else { i - 1 };
+        let (from, to) = (*poly.get(i)?, *poly.get(j)?);
+        let drop = from.dist(to) * slope;
+        if zc - drop <= z {
+            let t = if drop > 0.0 { (zc - z) / drop } else { 0.0 };
+            out.push(at(from + (to - from) * t, z));
+            zc = z;
+            if !forward {
+                i = j;
+            }
+        } else {
+            zc -= drop;
+            out.push(at(to, zc));
+            i = j;
+        }
+    }
+    // Back to the start at depth: over the points between, then the whole path.
+    out.extend(poly.iter().take(i + 1).rev().map(|&q| at(q, z)));
     out.extend(poly.iter().skip(1).map(|&q| at(q, z)));
     Some(out)
 }
@@ -512,12 +579,35 @@ mod tests {
             flat,
             vec![p3(0.0, 0.0, -1.0), p3(10.0, 0.0, -1.0), p3(10.0, 5.0, -1.0)]
         );
-        let short = [p2(0.0, 0.0), p2(0.2, 0.0), p2(0.2, 5.0)];
+        let short = [p2(0.0, 0.0), p2(0.2, 0.0), p2(0.2, 0.2)];
         let flat = ramp_open(&short, -1.0, 0.0, 3.0).expect("a plunge always succeeds");
         assert_eq!(
             flat,
-            vec![p3(0.0, 0.0, -1.0), p3(0.2, 0.0, -1.0), p3(0.2, 5.0, -1.0)]
+            vec![p3(0.0, 0.0, -1.0), p3(0.2, 0.0, -1.0), p3(0.2, 0.2, -1.0)]
         );
+    }
+
+    /// CAMCarve/routing#115: a path whose first segment is too short to ramp on ramps over the
+    /// ones after it, never steeper than asked, and then cuts the whole path at depth. 1 mm at 3°
+    /// is 19.08 mm of ramp: three trips over a 5.2 mm path and part of a fourth.
+    #[test]
+    fn a_short_first_segment_ramps_on_over_the_next() {
+        let poly = [p2(0.0, 0.0), p2(0.2, 0.0), p2(0.2, 5.0)];
+        let slope = det::tan(3f64.to_radians());
+        for depth in [0.1, 0.27, 1.0] {
+            let out = ramp_open(&poly, -depth, 0.0, 3.0).expect("a 3° ramp fits its cap");
+            assert_eq!(out[0], p3(0.0, 0.0, 0.0));
+            for w in out.windows(2) {
+                let run = det::hypot(w[1].x - w[0].x, w[1].y - w[0].y);
+                assert!(w[0].z - w[1].z <= run * slope + 1e-9, "{depth}: {w:?}");
+            }
+            let n = out.len();
+            assert_eq!(
+                out[n - 3..],
+                poly.map(|q| p3(q.x, q.y, -depth)),
+                "the whole path at depth, from its start"
+            );
+        }
     }
 
     #[test]
