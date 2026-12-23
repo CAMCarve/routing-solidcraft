@@ -327,6 +327,13 @@ pub(crate) const fn start_section() -> Section {
 pub(crate) const OPEN_LINES: &str = "routing.2d.open_lines";
 pub(crate) const CROSSING_LINES: &str = "routing.2d.crossing_lines";
 pub(crate) const BOUNDARY_SHAPES: &str = "routing.3d.boundary_shapes";
+/// The pick box of the body a 2D or V-carve cut is laid onto (#104): one body, or none to cut flat.
+pub(crate) const LAY_ONTO: &str = "routing.2d.lay_onto";
+
+/// Whether the kind's cut can be laid onto a body's surface: the engine's rule (#81).
+fn lays_onto(def: &KindDef) -> bool {
+    solidcraft_engine::feature_routing::compute::projects(&(def.default)())
+}
 
 pub(crate) const fn cut(rows: &'static [Row]) -> Section {
     section(CUT, "routing.2d.cut", rows)
@@ -1366,10 +1373,15 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
         Source::Body => matches!(sel, Sel::Profile { .. }),
         _ => false,
     };
+    // The body a 2D or V-carve cut is laid onto has its own box (#104).
+    let (onto, picks): (Vec<Sel>, Vec<Sel>) = picks.into_iter().partition(|sel| lays_onto(def) && matches!(sel, Sel::Body { .. }));
     let (beside, first): (Vec<Sel>, Vec<Sel>) = picks.into_iter().partition(second);
-    s.held_picks = first.iter().chain(&beside).cloned().collect();
-    for (input, items) in inputs.iter_mut().zip([first, beside]) {
+    s.held_picks = first.iter().chain(&beside).chain(&onto).cloned().collect();
+    for (input, items) in inputs.iter_mut().filter(|i| i.label != LAY_ONTO).zip([first, beside]) {
         input.items = items;
+    }
+    if let Some(input) = inputs.iter_mut().find(|i| i.label == LAY_ONTO) {
+        input.items = onto;
     }
     Some((DialogKind::RoutingToolpath(s), inputs))
 }
@@ -1464,6 +1476,10 @@ fn inputs_for(def: &KindDef) -> Vec<SelInput> {
     if def.tabs {
         inputs.push(SelInput::new(OPEN_LINES, selection::CURVES, true).follows_control());
         inputs.push(SelInput::new(CROSSING_LINES, selection::CURVES, true).follows_control());
+    }
+    // Last: the body the cut is laid onto, optional (#104).
+    if lays_onto(def) {
+        inputs.push(SelInput::new(LAY_ONTO, selection::BODIES, false));
     }
     inputs
 }
@@ -1736,7 +1752,8 @@ pub(crate) fn adopt_command(cmds: &[(String, Value)]) -> Option<(String, Value)>
 /// its shapes while the boundary is one.
 fn cut_picks(s: &RoutingToolpath, inputs: &[SelInput]) -> Vec<Sel> {
     let beside = s.def.tabs || (s.def.source == Source::Body && s.follows_shape());
-    selection::items(inputs, 0).iter().chain(if beside { selection::items(inputs, 1) } else { &[] }).cloned().collect()
+    let onto = inputs.iter().find(|i| i.label == LAY_ONTO).map_or(&[][..], |i| i.items.as_slice());
+    selection::items(inputs, 0).iter().chain(if beside { selection::items(inputs, 1) } else { &[] }).chain(onto).cloned().collect()
 }
 
 /// The sources the form's picks make now.
@@ -1776,6 +1793,8 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
     }
     let mut loops: Vec<(u64, Vec<Vec<String>>)> = Vec::new();
     let mut curves: Vec<(u64, Vec<String>)> = Vec::new();
+    // The body the cut is laid onto, after the sketch sources (#104).
+    let mut onto: Option<Value> = None;
     let add_loop =
         |by_sketch: &mut Vec<(u64, Vec<Vec<String>>)>, sketch: u64, ids: Vec<String>| match by_sketch.iter_mut().find(|(s, _)| *s == sketch) {
             Some((_, ls)) => ls.push(ids),
@@ -1799,6 +1818,9 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
                 let Some(sketch) = sketch.or(app.session.active_sketch) else { continue };
                 add_curve(&mut curves, sketch, id.clone());
             }
+            Sel::Body { name } if lays_onto(def) && !matches!(def.source, Source::Body | Source::Canvas) => {
+                onto = Some(json!({"type": "body", "name": name}));
+            }
             _ => {}
         }
     }
@@ -1808,6 +1830,7 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
     for (sketch, curves) in curves {
         out.push(json!({"type": "curves", "sketch": sketch, "curves": curves}));
     }
+    out.extend(onto);
     out
 }
 
@@ -2430,6 +2453,45 @@ mod tests {
         let Some((DialogKind::RoutingToolpath(s), inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
         assert!(inputs.iter().any(|i| i.label == OPEN_LINES && i.items.len() == 1), "an edit opens on its line");
         assert!(commands(&h.app, &s, &inputs).unwrap()[0].1.get("sources").is_none());
+    }
+
+    /// CAMCarve/routing#104: a 2D or V-carve cut laid onto a body. The forms of the kinds the engine
+    /// lays onto one have the optional box, and no other; the body picked is sent beside the
+    /// sketch, an edit opens on it and keeps it, and the box cleared cuts flat again.
+    #[test]
+    fn a_cut_is_laid_onto_the_body_picked() {
+        for def in KINDS.iter().chain(crate::dialogs_routing_vcarve::KINDS.iter()).chain(crate::dialogs_routing_3d::KINDS.iter()) {
+            let has = inputs_for(def).iter().any(|i| i.label == LAY_ONTO);
+            assert_eq!(has, lays_onto(def), "{}", def.command);
+        }
+        for command in [PROFILE, POCKET, DRILL, CHAMFER, QUICK_ENGRAVE, FLUTING, crate::dialogs_routing_vcarve::VCARVE] {
+            assert!(lays_onto(def_of_command(command).unwrap()), "{command}");
+        }
+        let (mut h, sketch) = routed();
+        h.app.session.execute("solid.box", &json!({"length": 60.0, "width": 30.0, "height": 10.0, "corner": [0, 0, 0], "body_name": "Block"})).unwrap();
+        h.app.start(POCKET);
+        h.frames(3);
+        let dialog = h.app.dialog.as_mut().unwrap();
+        dialog.inputs[0].items = vec![Sel::Profile { sketch, index: 0 }];
+        dialog.inputs.iter_mut().find(|i| i.label == LAY_ONTO).unwrap().items = vec![Sel::Body { name: "Block".into() }];
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let tp = &h.app.session.doc.routing.as_ref().unwrap().job.toolpaths[0];
+        let held = serde_json::to_value(&tp.sources).unwrap();
+        assert_eq!(held.as_array().map(Vec::len), Some(2), "the sketch, and the body beside it: {held}");
+        assert_eq!((&held[1]["type"], &held[1]["name"]), (&json!("body"), &json!("Block")), "{held}");
+        let id = tp.id.0;
+        let Some((DialogKind::RoutingToolpath(s), mut inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
+        let onto = inputs.iter().position(|i| i.label == LAY_ONTO).unwrap();
+        assert_eq!(inputs[onto].items, [Sel::Body { name: "Block".into() }], "an edit opens on its body");
+        assert_eq!(inputs[0].items.len(), 1, "and on its shape");
+        assert!(commands(&h.app, &s, &inputs).unwrap()[0].1.get("sources").is_none(), "kept, so not sent again");
+        // Cleared: the shape alone, cut flat.
+        inputs[onto].items.clear();
+        let sent = commands(&h.app, &s, &inputs).unwrap()[0].1["sources"].clone();
+        assert!(sent.as_array().is_some_and(|a| a.len() == 1 && a[0]["type"] == "profiles"), "{sent}");
     }
 
     /// CAMCarve/routing#57: the even tabs become placed ones, one for each.
