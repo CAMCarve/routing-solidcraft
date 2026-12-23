@@ -52,7 +52,7 @@
 
 use crate::laser::LaserSetup;
 use crate::setup::{Comment, Pause, Post, SpindleStart, ToolChange, Units, ZZero};
-use crate::{JobSetup, RoutingError, Tool, ToolKind, err};
+use crate::{JobSetup, RoutingError, Tool, err};
 use cad_values::Vec3;
 use solidcore_toolpath::{
     ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM, DwellWord, Estimate, RAPID, Toolpath, arc_offsets, estimate, fit_arc, straight_down,
@@ -370,7 +370,7 @@ pub fn job_gcode_notes(ops: &[Op], title: &str, post: &Post, only_tool: Option<&
                 } else {
                     let f = if vertical_down { o.tool.plunge_feed } else { o.tool.feed };
                     out.line(&format!("G1 X{:.4} Y{:.4} Z{:.4} F{}", u(q.x), u(q.y), u(q.z), feed(f)));
-                    if let (Some(s), true) = (dwell, vertical_down && o.tool.kind == ToolKind::Drill) {
+                    if let (Some(s), true) = (dwell, vertical_down) {
                         // At the bottom of the hole, or after every peck when asked (#72).
                         let deepest_of_pass = pass.moves.iter().map(|m| m.to.z).fold(f64::MAX, f64::min);
                         if o.toolpath.dwell_each_peck || (q.z - deepest_of_pass).abs() < 1e-9 {
@@ -639,7 +639,7 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::float_cmp)]
     use super::*;
     use crate::setup::{Dialect, Syntax};
-    use crate::{JobSetup, Setup};
+    use crate::{JobSetup, Setup, ToolKind};
     use cad_values::Vec3;
     use solidcore_toolpath::{Move, Pass};
 
@@ -747,6 +747,9 @@ mod tests {
         assert_eq!(dwells(&ops), 1, "at the bottom alone");
         ops[0].toolpath.dwell_each_peck = true;
         assert_eq!(dwells(&ops), 2, "after each of the two pecks");
+        // An end mill drills the same holes, and dwells the same.
+        ops[0].tool.kind = ToolKind::EndMill;
+        assert_eq!(dwells(&ops), 2);
         // No dwell time, no dwell, whichever way.
         ops[0].toolpath.dwell_s = 0.0;
         assert_eq!(dwells(&ops), 0);

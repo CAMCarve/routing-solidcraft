@@ -127,8 +127,8 @@ pub use ramp::{
     back_and_forth, layer_step, ramp_angle, ramp_closed, ramp_loop, ramp_open, spiral, RampShape,
 };
 pub use region::{
-    distance_to_loops, inked_profiles, inked_regions, signed_area, sketch_circles, Region,
-    SketchProfile,
+    distance_to_loops, inked_profiles, inked_regions, narrowest_gap, signed_area, sketch_circles,
+    Region, SketchProfile,
 };
 pub use relief::{
     contours, finishing, finishing_tools, level_regions, outline_of, roughing, Bounds,
