@@ -1,0 +1,56 @@
+{
+  "en": {
+    "routing_panel.templates": "Templates",
+    "routing_panel.save_template_one": "Save “{name}” as a template…",
+    "routing_panel.save_template_all": "Save all toolpaths as a template…",
+    "routing_panel.load_template": "Load template onto picked shapes…",
+    "routing_panel.template_pick_shapes": "Pick the shapes the template's toolpaths cut in the view first",
+    "routing_panel.template_not_written": "The template was not written: {why}",
+    "routing_panel.template_not_read": "The template file could not be read: {why}"
+  },
+  "ar": {
+    "routing_panel.templates": "القوالب",
+    "routing_panel.save_template_one": "حفظ “{name}” كقالب…",
+    "routing_panel.save_template_all": "حفظ كل المسارات كقالب…",
+    "routing_panel.load_template": "تحميل قالب على الأشكال المختارة…",
+    "routing_panel.template_pick_shapes": "اختر أولًا في العرض الأشكال التي تقطعها مسارات القالب",
+    "routing_panel.template_not_written": "لم يُكتب القالب: {why}",
+    "routing_panel.template_not_read": "تعذّرت قراءة ملف القالب: {why}"
+  },
+  "he": {
+    "routing_panel.templates": "תבניות",
+    "routing_panel.save_template_one": "שמור את “{name}” כתבנית…",
+    "routing_panel.save_template_all": "שמור את כל המסלולים כתבנית…",
+    "routing_panel.load_template": "טען תבנית על הצורות שנבחרו…",
+    "routing_panel.template_pick_shapes": "בחר תחילה בתצוגה את הצורות שמסלולי התבנית חותכים",
+    "routing_panel.template_not_written": "התבנית לא נכתבה: {why}",
+    "routing_panel.template_not_read": "לא ניתן לקרוא את קובץ התבנית: {why}"
+  },
+  "ja": {
+    "routing_panel.templates": "テンプレート",
+    "routing_panel.save_template_one": "「{name}」をテンプレートとして保存…",
+    "routing_panel.save_template_all": "すべてのツールパスをテンプレートとして保存…",
+    "routing_panel.load_template": "選択した形状にテンプレートを読み込む…",
+    "routing_panel.template_pick_shapes": "先にビューで、テンプレートのツールパスが切削する形状を選択してください",
+    "routing_panel.template_not_written": "テンプレートを書き込めませんでした: {why}",
+    "routing_panel.template_not_read": "テンプレートファイルを読み込めませんでした: {why}"
+  },
+  "vi": {
+    "routing_panel.templates": "Mẫu",
+    "routing_panel.save_template_one": "Lưu “{name}” thành mẫu…",
+    "routing_panel.save_template_all": "Lưu mọi đường chạy dao thành mẫu…",
+    "routing_panel.load_template": "Tải mẫu lên các hình đã chọn…",
+    "routing_panel.template_pick_shapes": "Trước hết hãy chọn trong khung nhìn các hình mà đường chạy dao của mẫu sẽ cắt",
+    "routing_panel.template_not_written": "Không ghi được mẫu: {why}",
+    "routing_panel.template_not_read": "Không đọc được tệp mẫu: {why}"
+  },
+  "zh": {
+    "routing_panel.templates": "模板",
+    "routing_panel.save_template_one": "将“{name}”另存为模板…",
+    "routing_panel.save_template_all": "将所有刀路另存为模板…",
+    "routing_panel.load_template": "将模板加载到所选形状…",
+    "routing_panel.template_pick_shapes": "请先在视图中选取模板刀路要切削的形状",
+    "routing_panel.template_not_written": "未能写入模板：{why}",
+    "routing_panel.template_not_read": "无法读取模板文件：{why}"
+  }
+}
