@@ -2922,7 +2922,7 @@ mod tests {
         let paths = h.app.session.execute("routing.toolpath.paths", &json!({"toolpath": id})).unwrap();
         let least = paths["ops"][0]["passes"].as_array().unwrap().iter().flat_map(|p| p["moves"].as_array().unwrap()).map(|m| {
             let at = |k: usize| m["to"][k].as_f64().unwrap();
-            [200.0, 212.0].into_iter().map(|x| (at(0) - x).hypot(at(1))).fold(f64::INFINITY, f64::min)
+            [200.0, 212.0].into_iter().map(|x| ((at(0) - x) * (at(0) - x) + at(1) * at(1)).sqrt()).fold(f64::INFINITY, f64::min)
         });
         assert!(least.fold(f64::INFINITY, f64::min) > 10.0, "no cut inside either circle");
         let Some((_, inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
