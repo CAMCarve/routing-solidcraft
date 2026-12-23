@@ -960,7 +960,9 @@ impl<'a> Job<'a> {
                 _ => {}
             }
         }
-        let near = self.skin + p.step + 1e-3;
+        // Beside: near enough for the tool to cut into the tab. In a corner the passes down turn
+        // further from the final one than the skin between them.
+        let near = p.cut_diameter().max(self.skin + p.step) + 1e-3;
         for track in &shape.down {
             let pts = self.begun(track.run(p.direction), track.closed, shape, Some(*at));
             let mut held = if two {
@@ -2171,6 +2173,105 @@ mod tests {
             assert!(
                 near < 0.5,
                 "a final-pass tab at {c:?} has no tab beside it in the passes down"
+            );
+        }
+    }
+
+    /// The bottom of the material a tool of radius `r` leaves at (x, y): the lowest it goes there.
+    fn left_at(op: &Toolpath, r: f64, x: f64, y: f64) -> f64 {
+        let at = v2(x, y);
+        op.passes
+            .iter()
+            .flat_map(|p| p.moves.windows(2))
+            .filter(|w| seg_dist(at, v2(w[0].to.x, w[0].to.y), v2(w[1].to.x, w[1].to.y)) < r)
+            .map(|w| w[0].to.z.min(w[1].to.z))
+            .fold(0.0, f64::min)
+    }
+
+    #[test]
+    fn a_tab_at_the_start_or_in_a_corner_is_left_whole() {
+        // A 40 mm square cut out from inside, 6 mm deep, with 2 mm thick, 5 mm long tabs. The
+        // cut's corner is the ring's first point: a tab is placed on it, 1 mm to each side of it
+        // and in the middle of an edge. What is left there is measured from every pass.
+        let part = vec![Region {
+            outer: rect(0.0, 0.0, 40.0, 40.0),
+            holes: vec![],
+        }];
+        let r = 1.5;
+        for final_pass in [0.0, 1.0] {
+            for ramp_angle_deg in [0.0, 5.0] {
+                for tab_shape in [TabShape::Flat, TabShape::Ramped] {
+                    for (x, y) in [(0.0, 0.0), (2.5, 0.0), (0.0, 2.5), (20.0, 0.0)] {
+                        let p = ProfileSpec {
+                            tool: end_mill(2.0 * r),
+                            depth: 6.0,
+                            side: Side::Inside,
+                            tab_length: 5.0,
+                            tab_thickness: 2.0,
+                            tab_shape,
+                            ramp_angle_deg,
+                            final_pass,
+                            placed_tabs: vec![Some(v2(x, y))],
+                            order: Some(CutOrder::AsSelected),
+                            ..ProfileSpec::default()
+                        };
+                        let op = profile(&part, &p).unwrap();
+                        let what = format!(
+                            "({x}, {y}) final {final_pass} ramp {ramp_angle_deg} {tab_shape:?}"
+                        );
+                        // On the cut's own line, a tool's radius inside the edge.
+                        let (cx, cy) = (x.max(r), y.max(r));
+                        let up = left_at(&op, r, cx, cy);
+                        assert!((up + 4.0).abs() < 1e-6, "{what}: cut to {up}");
+                        // Its length, along the edge it is on: 5 mm, less where the corner is.
+                        if x == 20.0 {
+                            for dx in [-2.4, 2.4] {
+                                let up = left_at(&op, r, cx + dx, cy);
+                                assert!((up + 4.0).abs() < 1e-6, "{what} at {dx}: cut to {up}");
+                            }
+                        }
+                        assert!(op.warnings.is_empty(), "{what}: {:?}", op.warnings);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn even_tabs_in_the_corners_are_held_on_every_pass() {
+        // Two even tabs on a square's inside cut fall in opposite corners. With a 1 mm final pass
+        // the passes down turn 1.41 mm from the final one's corners.
+        let part = vec![Region {
+            outer: rect(0.0, 0.0, 40.0, 40.0),
+            holes: vec![],
+        }];
+        let tabs_on = |final_pass: f64| {
+            let p = ProfileSpec {
+                tool: end_mill(3.0),
+                depth: 6.0,
+                side: Side::Inside,
+                tabs: 2,
+                tab_length: 5.0,
+                tab_thickness: 2.0,
+                ramp_angle_deg: 0.0,
+                final_pass,
+                ..ProfileSpec::default()
+            };
+            let op = profile(&part, &p).unwrap();
+            let deep = |pass: &&Pass| pass.moves.iter().any(|m| m.to.z < -6.0 + 1e-6);
+            op.passes
+                .iter()
+                .filter(deep)
+                .map(|pass| length_at(pass, -4.0))
+                .collect::<Vec<f64>>()
+        };
+        for final_pass in [0.0, 1.0] {
+            let held = tabs_on(final_pass);
+            assert_eq!(held.len(), if final_pass > 0.0 { 2 } else { 1 });
+            // Each tab: 5 mm and the tool's 3 mm.
+            assert!(
+                held.iter().all(|l| (l - 16.0).abs() < 1e-6),
+                "final {final_pass}: {held:?}"
             );
         }
     }
