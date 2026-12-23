@@ -136,6 +136,15 @@ fn the_rows_menu_commands_act_on_the_toolpath() {
     let items = menu_of(&mut h, second);
     let item = |want: &str| items.iter().find(|i| i.label == want).unwrap_or_else(|| panic!("`{want}`"));
     assert!(item("Move Up").enabled && !item("Move Down").enabled, "the last toolpath cannot move down");
+    // Delete asks first.
+    for (button, left) in [("dialog:cancel", 2), ("dialog:ok", 1)] {
+        menu_of(&mut h, second);
+        h.call("ui.menuPick", json!({"item": "Delete"}));
+        h.frames(2);
+        h.step(&json!({"click": {"handle": button}})).unwrap();
+        h.frames(2);
+        assert_eq!(h.app.session.doc.routing.as_ref().unwrap().job.toolpaths.len(), left, "{button}");
+    }
 }
 
 /// A double-click on a row opens Edit: the toolpath dialog's form on its own parameters.

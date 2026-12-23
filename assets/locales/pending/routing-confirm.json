@@ -1,0 +1,74 @@
+{
+  "en": {
+    "routing_confirm.delete_title": "Delete {name}?",
+    "routing_confirm.discard": "Discard changes",
+    "routing_confirm.machine": "It is deleted from your machines. Jobs on it keep their settings.",
+    "routing_confirm.material": "It is deleted from your materials. Jobs that use it keep its name.",
+    "routing_confirm.open": "What you changed in the form that is open will be lost.",
+    "routing_confirm.open_title": "Open {name}?",
+    "routing_confirm.save": "Save",
+    "routing_confirm.save_title": "Save to {name}?",
+    "routing_confirm.tool": "Toolpaths that use it keep their own copy.",
+    "routing_confirm.toolpath": "It is removed from the job. Undo brings it back."
+  },
+  "ar": {
+    "routing_confirm.delete_title": "حذف {name}؟",
+    "routing_confirm.discard": "تجاهل التغييرات",
+    "routing_confirm.machine": "تُحذف من آلاتك. تحتفظ المهام التي تستخدمها بإعداداتها.",
+    "routing_confirm.material": "تُحذف من خاماتك. تحتفظ المهام التي تستخدمها باسمها.",
+    "routing_confirm.open": "ستفقد ما غيّرته في النموذج المفتوح.",
+    "routing_confirm.open_title": "فتح {name}؟",
+    "routing_confirm.save": "حفظ",
+    "routing_confirm.save_title": "الحفظ في {name}؟",
+    "routing_confirm.tool": "تحتفظ المسارات التي تستخدمها بنسختها.",
+    "routing_confirm.toolpath": "يُزال من المهمة. يعيده التراجع."
+  },
+  "he": {
+    "routing_confirm.delete_title": "למחוק את {name}?",
+    "routing_confirm.discard": "בטל שינויים",
+    "routing_confirm.machine": "היא תימחק מהמכונות שלך. עבודות שמשתמשות בה שומרות על ההגדרות שלהן.",
+    "routing_confirm.material": "הוא יימחק מהחומרים שלך. עבודות שמשתמשות בו שומרות את שמו.",
+    "routing_confirm.open": "מה ששינית בטופס הפתוח יאבד.",
+    "routing_confirm.open_title": "לפתוח את {name}?",
+    "routing_confirm.save": "שמור",
+    "routing_confirm.save_title": "לשמור ב־{name}?",
+    "routing_confirm.tool": "מסלולים שמשתמשים בו שומרים על עותק משלהם.",
+    "routing_confirm.toolpath": "הוא יוסר מהעבודה. ביטול מחזיר אותו."
+  },
+  "ja": {
+    "routing_confirm.delete_title": "{name} を削除しますか？",
+    "routing_confirm.discard": "変更を破棄",
+    "routing_confirm.machine": "マシン一覧から削除します。このマシンを使うジョブは設定を保持します。",
+    "routing_confirm.material": "材料一覧から削除します。この材料を使うジョブには名前が残ります。",
+    "routing_confirm.open": "開いているフォームでの変更は失われます。",
+    "routing_confirm.open_title": "{name} を開きますか？",
+    "routing_confirm.save": "保存",
+    "routing_confirm.save_title": "{name} に保存しますか？",
+    "routing_confirm.tool": "この工具を使う加工経路には、それぞれの控えが残ります。",
+    "routing_confirm.toolpath": "ジョブから削除します。元に戻すと復元できます。"
+  },
+  "vi": {
+    "routing_confirm.delete_title": "Xóa {name}?",
+    "routing_confirm.discard": "Bỏ thay đổi",
+    "routing_confirm.machine": "Máy bị xóa khỏi danh sách máy. Các công việc dùng máy này giữ cài đặt của mình.",
+    "routing_confirm.material": "Vật liệu bị xóa khỏi danh sách. Các công việc dùng nó giữ lại tên.",
+    "routing_confirm.open": "Những gì bạn đã thay đổi trong biểu mẫu đang mở sẽ mất.",
+    "routing_confirm.open_title": "Mở {name}?",
+    "routing_confirm.save": "Lưu",
+    "routing_confirm.save_title": "Lưu vào {name}?",
+    "routing_confirm.tool": "Các đường chạy dao dùng nó vẫn giữ bản sao riêng.",
+    "routing_confirm.toolpath": "Nó bị bỏ khỏi công việc. Hoàn tác sẽ đưa nó trở lại."
+  },
+  "zh": {
+    "routing_confirm.delete_title": "删除 {name}？",
+    "routing_confirm.discard": "放弃更改",
+    "routing_confirm.machine": "它将从您的机床中删除。使用它的作业保留其设置。",
+    "routing_confirm.material": "它将从您的材料中删除。使用它的作业保留其名称。",
+    "routing_confirm.open": "您在已打开表单中的更改将丢失。",
+    "routing_confirm.open_title": "打开 {name}？",
+    "routing_confirm.save": "保存",
+    "routing_confirm.save_title": "保存到 {name}？",
+    "routing_confirm.tool": "使用它的刀路会保留各自的副本。",
+    "routing_confirm.toolpath": "它将从作业中移除。撤销可恢复。"
+  }
+}

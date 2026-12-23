@@ -129,6 +129,11 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
                 crate::dialogs_routing_2d::open_edit(app, id);
             }
         }
+        "ui.toolpathDelete" => {
+            if let Some(id) = id_of(p, "toolpath") {
+                crate::routing_confirm::delete_toolpath(app, id);
+            }
+        }
         "ui.toolEdit" => {
             // The Tool Database panel's row menu: the Edit Tool form on the tool's own values.
             if let Some(id) = p.get("tool").and_then(Value::as_str) {
@@ -150,8 +155,6 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
             }
         }
         "ui.toolDelete" => {
-            // Asked twice, as the panel's own keyboard Delete: the first press arms the row, the
-            // second removes it.
             if let Some(id) = p.get("tool").and_then(Value::as_str) {
                 crate::routing_tools_panel::delete_asked(app, id);
             }

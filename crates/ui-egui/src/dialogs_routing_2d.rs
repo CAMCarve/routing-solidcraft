@@ -825,6 +825,8 @@ pub struct RoutingToolpath {
     unset: Vec<&'static str>,
     /// What a button asked for when the design has no suitable tool.
     pub(crate) tool_ask: Option<crate::routing_form_tools::Ask>,
+    /// What OK would have sent as the form opened: while it still is that, nothing was changed.
+    opened: Option<Value>,
     /// The folded sections ([`FOLDED`]) that held a choice of their own as the form opened: they
     /// open unfolded, so an edit never hides one.
     used: Vec<&'static str>,
@@ -885,6 +887,7 @@ impl RoutingToolpath {
             places: Places::default(),
             unset: Vec::new(),
             tool_ask: None,
+            opened: None,
             used: Vec::new(),
             held: vec![None; slots.len()],
             thread: ThreadPick::default(),
@@ -923,12 +926,28 @@ impl RoutingToolpath {
             places: Places::held(&held),
             unset,
             tool_ask: None,
+            opened: None,
             used,
             held: own,
             thread: ThreadPick::default(),
             filter: SourceFilter::default(),
             slots,
         }
+    }
+
+    /// What OK would send for the form's own fields, and for an edited toolpath its picks too.
+    /// Picks alone in a new toolpath's form are not a change: they are in the view already.
+    fn sends(&self, app: &SolveApp, inputs: &[SelInput]) -> Option<Value> {
+        let mut p = self.params(app).ok()?;
+        if self.id.is_some() && cut_picks(self, inputs) != self.held_picks {
+            p.insert("sources".into(), Value::Array(sources_now(app, self, inputs)));
+        }
+        Some(Value::Object(p))
+    }
+
+    /// Whether the form holds changes that closing it would drop.
+    pub(crate) fn changed(&self, app: &SolveApp, inputs: &[SelInput]) -> bool {
+        self.sends(app, inputs) != self.opened
     }
 
     /// The kind of tool New Tool opens on for this form: the first the toolpath cuts with.
@@ -1497,7 +1516,9 @@ fn tool_kind_names(kinds: &[ToolKind]) -> String {
 /// The form a ribbon click opens, on the engine's defaults.
 pub fn start(app: &SolveApp, id: &str) -> Option<(DialogKind, Vec<SelInput>)> {
     let def = def_of_command(id)?;
-    Some((DialogKind::RoutingToolpath(RoutingToolpath::fresh(def, job_units(app))), inputs_for(def)))
+    let (mut s, inputs) = (RoutingToolpath::fresh(def, job_units(app)), inputs_for(def));
+    s.opened = s.sends(app, &inputs);
+    Some((DialogKind::RoutingToolpath(s), inputs))
 }
 
 /// The form editing a toolpath opens on: its definition's keys are the commands' keys. `None`
@@ -1606,6 +1627,7 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
     if let Some(input) = inputs.iter_mut().find(|i| i.label == LAY_ONTO) {
         input.items = onto;
     }
+    s.opened = s.sends(app, &inputs);
     Some((DialogKind::RoutingToolpath(s), inputs))
 }
 
@@ -1743,7 +1765,21 @@ fn sketch_of(sel: &Sel) -> Option<u64> {
 /// Opens the Edit form for a toolpath — the Toolpaths folder's double-click and row menu (P6.2):
 /// the toolpath's kind's form on its own parameters. False when the design holds no such
 /// toolpath, or it is not one the toolpath dialogs make.
+///
+/// Over another toolpath's form with changes it asks first; over this one's own it leaves that as
+/// it is (CAMCarve/routing#117).
 pub fn open_edit(app: &mut SolveApp, toolpath_id: u64) -> bool {
+    if let Some(d) = &app.dialog
+        && let DialogKind::RoutingToolpath(s) = &d.kind
+        && s.changed(app, &d.inputs)
+    {
+        if s.id == Some(toolpath_id) {
+            return true;
+        }
+        let Some(name) = crate::routing_confirm::toolpath_name(app, toolpath_id) else { return false };
+        crate::routing_confirm::ask(app, crate::routing_confirm::Ask::OpenToolpath(toolpath_id), &name, tr!("routing_confirm.open").to_string());
+        return true;
+    }
     let Some((kind, inputs)) = edit(app, toolpath_id) else {
         return false;
     };
@@ -2777,6 +2813,39 @@ mod tests {
             assert_eq!(tool_options(&h.app, s.def).len(), made, "{key}");
         }
         assert_eq!(form(&h).params(&h.app).unwrap()["tool"], json!("New tool"), "the tool made is the one picked");
+    }
+
+    /// Opening another toolpath over a form with changes asks: Cancel keeps the form, Discard opens
+    /// the other. With nothing changed it opens at once (CAMCarve/routing#117).
+    #[test]
+    fn opening_another_toolpath_asks_before_dropping_changes() {
+        let (mut h, sketch) = routed();
+        let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
+        let mut make = |name: &str| {
+            let p = json!({"tool": "Bit", "name": name, "sources": sources, "depth": 4.0});
+            h.app.session.execute(PROFILE, &p).unwrap()["toolpath"]["id"].as_u64().unwrap()
+        };
+        let (first, second) = (make("First"), make("Second"));
+        assert!(open_edit(&mut h.app, first));
+        h.frames(3);
+        assert!(open_edit(&mut h.app, second));
+        assert!(h.app.routing_confirm.is_none(), "nothing changed, nothing asked");
+        h.frames(3);
+        assert_eq!(form(&h).id, Some(second));
+        // By key and label: the form under the question has an OK and a Cancel too.
+        let (stay, leave) = (json!({"key": "Escape"}), json!({"click": {"handle": "dialog:Discard changes"}}));
+        for (answer, open, depth) in [(stay, second, 7.0), (leave, first, 4.0)] {
+            if let Some(DialogKind::RoutingToolpath(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+                s.set_slot("depth", Slot::Number(7.0));
+            }
+            assert!(open_edit(&mut h.app, first));
+            h.frames(3);
+            assert!(h.app.routing_confirm.is_some() && form(&h).id == Some(second), "it asks first");
+            h.step(&answer).unwrap();
+            h.frames(3);
+            assert!(h.app.routing_confirm.is_none());
+            assert_eq!((form(&h).id, form(&h).value_of("depth")), (Some(open), Some(json!(depth))), "{answer}");
+        }
     }
 
     /// The starter tools open beside the form, into a design with no tool library.

@@ -112,10 +112,8 @@ pub(crate) struct RowEvents {
     pub edit: Option<String>,
     /// A right-click, or the row's dots: the row menu opens there.
     pub menu: Option<(egui::Pos2, String)>,
-    /// Delete pressed on the picked row: the first press arms it, the second removes it.
+    /// Delete pressed on the picked row: it is asked about.
     pub delete: Option<String>,
-    /// Escape while a row holds the keyboard: the armed delete stands down.
-    pub stand_down: bool,
     /// The rows in the order they were drawn, for the arrows to walk.
     pub visible: Vec<String>,
     /// A row holds the keyboard.
@@ -123,19 +121,18 @@ pub(crate) struct RowEvents {
 }
 
 impl RowEvents {
-    /// The keyboard on the rows: Enter edits the pick, Delete asks, Escape stands the ask down, and
-    /// the arrows walk it. The row the arrows moved to, which takes the keyboard next frame.
+    /// The keyboard on the rows: Enter edits the pick, Delete asks, and the arrows
+    /// walk it. The row the arrows moved to, which takes the keyboard next frame.
     pub(crate) fn keys(&mut self, ui: &egui::Ui, picked: Option<&str>) -> Option<String> {
         if !self.row_focused {
             return None;
         }
-        let (down, up, enter, del, escape) = ui.input(|i| {
+        let (down, up, enter, del) = ui.input(|i| {
             (
                 i.key_pressed(egui::Key::ArrowDown),
                 i.key_pressed(egui::Key::ArrowUp),
                 i.key_pressed(egui::Key::Enter),
                 i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
-                i.key_pressed(egui::Key::Escape),
             )
         });
         if enter {
@@ -144,7 +141,6 @@ impl RowEvents {
         if del {
             self.delete = picked.map(str::to_string);
         }
-        self.stand_down |= escape;
         if !down && !up {
             return None;
         }

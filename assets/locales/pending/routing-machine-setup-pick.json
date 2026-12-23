@@ -4,7 +4,7 @@
     "routing_machine_setup.changed": "The machine has changed since this job picked it.",
     "routing_machine_setup.create": "Make the machine",
     "routing_machine_setup.delete": "Delete machine",
-    "routing_machine_setup.delete_ask": "Press Delete machine again to delete {name} from your machines. This job keeps its settings.",
+    "routing_machine_setup.delete_ask": "It is deleted from your machines. This job keeps its settings.",
     "routing_machine_setup.manage": "Manage machines…",
     "routing_machine_setup.new": "New machine…",
     "routing_machine_setup.new_name": "Name of the new machine",
@@ -15,7 +15,7 @@
     "routing_machine_setup.reset_all": "Reset all to machine",
     "routing_machine_setup.reset_row": "Reset to machine",
     "routing_machine_setup.save": "Save to machine",
-    "routing_machine_setup.save_ask": "Press Save to machine again to write these settings into {name}. Jobs already on it keep their own.",
+    "routing_machine_setup.save_ask": "These settings are written into the machine. Jobs already on it keep their own.",
     "routing_machine_setup.update": "Update"
   },
   "ar": {
@@ -23,7 +23,7 @@
     "routing_machine_setup.changed": "تغيّرت الآلة منذ أن اختارتها هذه المهمة.",
     "routing_machine_setup.create": "أنشئ الآلة",
     "routing_machine_setup.delete": "احذف الآلة",
-    "routing_machine_setup.delete_ask": "اضغط «احذف الآلة» مرة أخرى لحذف {name} من آلاتك. تحتفظ هذه المهمة بإعداداتها.",
+    "routing_machine_setup.delete_ask": "تُحذف من آلاتك. تحتفظ هذه المهمة بإعداداتها.",
     "routing_machine_setup.manage": "إدارة الآلات…",
     "routing_machine_setup.new": "آلة جديدة…",
     "routing_machine_setup.new_name": "اسم الآلة الجديدة",
@@ -34,7 +34,7 @@
     "routing_machine_setup.reset_all": "أعِد الكل إلى قيم الآلة",
     "routing_machine_setup.reset_row": "أعِده إلى قيمة الآلة",
     "routing_machine_setup.save": "احفظ في الآلة",
-    "routing_machine_setup.save_ask": "اضغط «احفظ في الآلة» مرة أخرى لكتابة هذه الإعدادات في {name}. تحتفظ المهام التي تستخدمها بإعداداتها.",
+    "routing_machine_setup.save_ask": "تُكتب هذه الإعدادات في الآلة. تحتفظ المهام التي تستخدمها بإعداداتها.",
     "routing_machine_setup.update": "تحديث"
   },
   "he": {
@@ -42,7 +42,7 @@
     "routing_machine_setup.changed": "המכונה השתנתה מאז שהעבודה הזו בחרה בה.",
     "routing_machine_setup.create": "צור את המכונה",
     "routing_machine_setup.delete": "מחק מכונה",
-    "routing_machine_setup.delete_ask": "לחץ שוב על „מחק מכונה” כדי למחוק את {name} מהמכונות שלך. העבודה הזו שומרת על ההגדרות שלה.",
+    "routing_machine_setup.delete_ask": "היא תימחק מהמכונות שלך. העבודה הזו שומרת על ההגדרות שלה.",
     "routing_machine_setup.manage": "ניהול מכונות…",
     "routing_machine_setup.new": "מכונה חדשה…",
     "routing_machine_setup.new_name": "שם המכונה החדשה",
@@ -53,7 +53,7 @@
     "routing_machine_setup.reset_all": "החזר הכול לערכי המכונה",
     "routing_machine_setup.reset_row": "החזר לערך המכונה",
     "routing_machine_setup.save": "שמור במכונה",
-    "routing_machine_setup.save_ask": "לחץ שוב על „שמור במכונה” כדי לכתוב את ההגדרות האלה ב־{name}. עבודות שכבר משתמשות בה שומרות על שלהן.",
+    "routing_machine_setup.save_ask": "ההגדרות האלה ייכתבו במכונה. עבודות שכבר משתמשות בה שומרות על שלהן.",
     "routing_machine_setup.update": "עדכן"
   },
   "ja": {
@@ -61,7 +61,7 @@
     "routing_machine_setup.changed": "このジョブが選んだ後にマシンが変更されました。",
     "routing_machine_setup.create": "マシンを作成",
     "routing_machine_setup.delete": "マシンを削除",
-    "routing_machine_setup.delete_ask": "もう一度「マシンを削除」を押すと、{name}をマシン一覧から削除します。このジョブは設定を保持します。",
+    "routing_machine_setup.delete_ask": "マシン一覧から削除します。このジョブは設定を保持します。",
     "routing_machine_setup.manage": "マシンを管理…",
     "routing_machine_setup.new": "新しいマシン…",
     "routing_machine_setup.new_name": "新しいマシンの名前",
@@ -72,7 +72,7 @@
     "routing_machine_setup.reset_all": "すべてマシンの値に戻す",
     "routing_machine_setup.reset_row": "マシンの値に戻す",
     "routing_machine_setup.save": "マシンに保存",
-    "routing_machine_setup.save_ask": "もう一度「マシンに保存」を押すと、これらの設定を{name}に書き込みます。既にそのマシンを使うジョブは独自の設定を保持します。",
+    "routing_machine_setup.save_ask": "これらの設定をマシンに書き込みます。既にそのマシンを使うジョブは独自の設定を保持します。",
     "routing_machine_setup.update": "更新"
   },
   "vi": {
@@ -80,7 +80,7 @@
     "routing_machine_setup.changed": "Máy đã thay đổi kể từ khi công việc này chọn nó.",
     "routing_machine_setup.create": "Tạo máy",
     "routing_machine_setup.delete": "Xóa máy",
-    "routing_machine_setup.delete_ask": "Nhấn Xóa máy lần nữa để xóa {name} khỏi danh sách máy. Công việc này giữ nguyên cài đặt.",
+    "routing_machine_setup.delete_ask": "Máy sẽ bị xóa khỏi danh sách máy. Công việc này giữ nguyên cài đặt.",
     "routing_machine_setup.manage": "Quản lý máy…",
     "routing_machine_setup.new": "Máy mới…",
     "routing_machine_setup.new_name": "Tên máy mới",
@@ -91,7 +91,7 @@
     "routing_machine_setup.reset_all": "Đặt lại tất cả theo máy",
     "routing_machine_setup.reset_row": "Đặt lại theo máy",
     "routing_machine_setup.save": "Lưu vào máy",
-    "routing_machine_setup.save_ask": "Nhấn Lưu vào máy lần nữa để ghi các cài đặt này vào {name}. Các công việc đã dùng máy này giữ cài đặt riêng.",
+    "routing_machine_setup.save_ask": "Các cài đặt này được ghi vào máy. Các công việc đã dùng máy này giữ cài đặt riêng.",
     "routing_machine_setup.update": "Cập nhật"
   },
   "zh": {
@@ -99,7 +99,7 @@
     "routing_machine_setup.changed": "此作业选择该机器后，机器已更改。",
     "routing_machine_setup.create": "创建机器",
     "routing_machine_setup.delete": "删除机器",
-    "routing_machine_setup.delete_ask": "再次按“删除机器”将从你的机器中删除 {name}。此作业保留其设置。",
+    "routing_machine_setup.delete_ask": "它将从您的机床中删除。此作业保留其设置。",
     "routing_machine_setup.manage": "管理机器…",
     "routing_machine_setup.new": "新建机器…",
     "routing_machine_setup.new_name": "新机器的名称",
@@ -110,7 +110,7 @@
     "routing_machine_setup.reset_all": "全部恢复为机器的值",
     "routing_machine_setup.reset_row": "恢复为机器的值",
     "routing_machine_setup.save": "保存到机器",
-    "routing_machine_setup.save_ask": "再次按“保存到机器”将把这些设置写入 {name}。已使用它的作业保留各自的设置。",
+    "routing_machine_setup.save_ask": "这些设置将写入机床。已使用它的作业保留各自的设置。",
     "routing_machine_setup.update": "更新"
   }
 }

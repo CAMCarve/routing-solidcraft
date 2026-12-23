@@ -53,7 +53,6 @@
     "routing_tools_panel.no_matches": "No tools match the filters",
     "routing_tools_panel.no_tools_to_save": "The design has no tools to save",
     "routing_tools_panel.open_starters": "Open starter tools",
-    "routing_tools_panel.press_again": "Press Delete again to remove {name}",
     "routing_tools_panel.save_to": "Save to “{name}”"
   },
   "ar": {
@@ -110,7 +109,6 @@
     "routing_tools_panel.no_matches": "لا توجد أدوات تطابق عوامل التصفية",
     "routing_tools_panel.no_tools_to_save": "لا توجد أدوات في التصميم لحفظها",
     "routing_tools_panel.open_starters": "فتح الأدوات الأولية",
-    "routing_tools_panel.press_again": "اضغط حذف مرة أخرى لإزالة {name}",
     "routing_tools_panel.save_to": "حفظ إلى “{name}”"
   },
   "he": {
@@ -167,7 +165,6 @@
     "routing_tools_panel.no_matches": "אין כלים התואמים את המסננים",
     "routing_tools_panel.no_tools_to_save": "אין בעיצוב כלים לשמירה",
     "routing_tools_panel.open_starters": "פתח כלים התחלתיים",
-    "routing_tools_panel.press_again": "לחץ מחיקה שוב כדי להסיר את {name}",
     "routing_tools_panel.save_to": "שמירה ל־{name}"
   },
   "ja": {
@@ -224,7 +221,6 @@
     "routing_tools_panel.no_matches": "フィルターに一致する工具がありません",
     "routing_tools_panel.no_tools_to_save": "デザインに保存する工具がありません",
     "routing_tools_panel.open_starters": "基本の工具を開く",
-    "routing_tools_panel.press_again": "もう一度削除を押すと {name} を削除します",
     "routing_tools_panel.save_to": "「{name}」に保存"
   },
   "vi": {
@@ -281,7 +277,6 @@
     "routing_tools_panel.no_matches": "Không có dụng cụ nào khớp với bộ lọc",
     "routing_tools_panel.no_tools_to_save": "Thiết kế không có dao để lưu",
     "routing_tools_panel.open_starters": "Mở bộ dao cơ bản",
-    "routing_tools_panel.press_again": "Nhấn Xóa lần nữa để bỏ {name}",
     "routing_tools_panel.save_to": "Lưu vào “{name}”"
   },
   "zh": {
@@ -338,7 +333,6 @@
     "routing_tools_panel.no_matches": "没有符合筛选条件的刀具",
     "routing_tools_panel.no_tools_to_save": "设计中没有可保存的刀具",
     "routing_tools_panel.open_starters": "打开入门刀具",
-    "routing_tools_panel.press_again": "再次按删除以移除 {name}",
     "routing_tools_panel.save_to": "保存到“{name}”"
   }
 }

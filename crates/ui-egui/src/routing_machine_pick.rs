@@ -40,14 +40,7 @@ impl Link {
     }
 }
 
-/// A machine action that asks first: the second press does it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Ask {
-    Delete,
-    Save,
-}
-
-/// The form's machine buttons, pressed this frame, and what waits on a second press.
+/// The form's machine buttons, pressed this frame, and the name being typed for a new machine.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct MachineUi {
     pub reset_all: bool,
@@ -63,7 +56,6 @@ pub(crate) struct MachineUi {
     /// New machine… was pressed: the name row and Make the machine show.
     pub naming: bool,
     pub new_name: String,
-    pub ask: Option<Ask>,
 }
 
 /// Read the user's machines and the job's link to them. A list that can't be read offers none
@@ -113,15 +105,10 @@ pub(crate) fn tick(app: &mut SolveApp) {
     let units = crate::dialogs_routing_setup::job_gcode_units(app);
     let Some(s) = form(app) else { return };
     let ui = std::mem::take(&mut s.machine_ui);
-    // What stays from frame to frame: the name being typed, and an ask waiting.
-    s.machine_ui =
-        MachineUi { naming: ui.naming, new_name: ui.new_name.clone(), ask: ui.ask, resets: vec![false; ui.resets.len()], ..MachineUi::default() };
-    let known = s.known().map(|m| m.id.clone());
+    // What stays from frame to frame: the name being typed.
+    s.machine_ui = MachineUi { naming: ui.naming, new_name: ui.new_name.clone(), resets: vec![false; ui.resets.len()], ..MachineUi::default() };
+    let known = s.known().map(|m| (m.id.clone(), m.name.clone()));
     let rows: Vec<&'static str> = s.row_keys();
-    let pressed_ask = ui.delete || ui.save;
-    if !pressed_ask && (ui.reset_all || ui.update || ui.new || ui.create || ui.add || ui.manage || ui.resets.iter().any(|r| *r)) {
-        s.machine_ui.ask = None;
-    }
     if ui.manage {
         app.start("routing.machine.list");
         return;
@@ -132,15 +119,15 @@ pub(crate) fn tick(app: &mut SolveApp) {
         return;
     }
     if let Some(key) = ui.resets.iter().position(|r| *r).and_then(|i| rows.get(i)) {
-        reload_after(app, json!({ "reset": [key.replace('.', "_")] }));
+        s.reset(|k| k == *key, units);
         return;
     }
     if ui.reset_all {
-        reload_after(app, json!({ "reset": "all" }));
+        s.reset(|_| true, units);
         return;
     }
     if ui.update {
-        reload_after(app, json!({ "update": true }));
+        s.update(units);
         return;
     }
     if ui.create {
@@ -151,29 +138,31 @@ pub(crate) fn tick(app: &mut SolveApp) {
         add_copy(app);
         return;
     }
-    let Some(id) = known else { return };
-    let asked = |ask: Ask| ui.ask == Some(ask);
+    let Some((id, name)) = known else { return };
     if ui.delete {
-        if !asked(Ask::Delete) {
-            s.machine_ui.ask = Some(Ask::Delete);
-            return;
-        }
-        s.machine_ui.ask = None;
-        run(app, "routing.machine.delete", json!({ "machine": id }));
+        let text = tr!("routing_machine_setup.delete_ask").to_string();
+        crate::routing_confirm::ask(app, crate::routing_confirm::Ask::DeleteMachine { id, form: true }, &name, text);
     } else if ui.save {
-        if !asked(Ask::Save) {
-            s.machine_ui.ask = Some(Ask::Save);
-            return;
-        }
-        s.machine_ui.ask = None;
-        let follows = s.known().is_some_and(|m| m.units.is_none());
-        let mut p = s.settings();
-        p.insert("machine".into(), json!(id));
-        if follows {
-            keep_following_units(&mut p, units);
-        }
-        run(app, "routing.machine.edit", Value::Object(p));
+        crate::routing_confirm::ask(app, crate::routing_confirm::Ask::SaveMachine(id), &name, tr!("routing_machine_setup.save_ask").to_string());
     }
+}
+
+/// Deletes the machine `id` from the open form, once that was confirmed.
+pub(crate) fn delete(app: &mut SolveApp, id: &str) {
+    run(app, "routing.machine.delete", json!({ "machine": id }));
+}
+
+/// Writes the open form's settings into the machine `id`, once that was confirmed.
+pub(crate) fn save(app: &mut SolveApp, id: &str) {
+    let units = crate::dialogs_routing_setup::job_gcode_units(app);
+    let Some(s) = form(app) else { return };
+    let follows = s.machines.iter().any(|m| m.id == id && m.units.is_none());
+    let mut p = s.settings();
+    p.insert("machine".into(), json!(id));
+    if follows {
+        keep_following_units(&mut p, units);
+    }
+    run(app, "routing.machine.edit", Value::Object(p));
 }
 
 /// A command for the library, run from the form: a refusal stands on the form, and the list and
@@ -192,24 +181,6 @@ fn run(app: &mut SolveApp, command: &str, params: Value) -> Option<Value> {
     refresh(app);
     sync(app);
     reply
-}
-
-/// `routing.machine_setup` with `params` — a reset or an update, which writes the job — and the
-/// form opened again on what it wrote.
-fn reload_after(app: &mut SolveApp, params: Value) {
-    if let Err(e) = app.run(MACHINE, params) {
-        if let Some(d) = app.dialog.as_mut() {
-            d.error = Some(e);
-        }
-        return;
-    }
-    refresh(app);
-    if let Some((Kind::RoutingSetup(fresh), _)) = crate::dialogs_routing_setup::start(app, MACHINE)
-        && let Some(d) = app.dialog.as_mut()
-    {
-        d.kind = Kind::RoutingSetup(fresh);
-        d.error = None;
-    }
 }
 
 /// New machine… then Make the machine: a machine made from the form's settings under the name

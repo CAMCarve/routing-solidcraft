@@ -123,11 +123,15 @@ fn delete_asks_first_and_names_the_tools_with_data() {
     pick(&mut h, "ui.materialDelete", &id);
     let m = listed(&mut h).into_iter().find(|m| m.id == id).expect("the first Delete only asks");
     let ask = super::delete_ask(&h.app, &m);
-    assert!(ask.contains("Flat") && ask.contains("Panel test slate"), "{ask}");
-    assert_eq!(super::strip(&h.app, h.app.routing_materials_panel.as_ref().unwrap())[0].0, ask, "the panel shows it");
+    assert!(ask.contains("Flat"), "{ask}");
     let tools = h.app.session.doc.routing.as_ref().unwrap().tools.clone();
+    h.step(&json!({"click": {"handle": "dialog:cancel"}})).unwrap();
+    h.frames(2);
+    assert!(listed(&mut h).iter().any(|m| m.id == id), "Cancel keeps it");
     pick(&mut h, "ui.materialDelete", &id);
-    assert!(listed(&mut h).iter().all(|m| m.id != id), "the second removes it");
+    h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
+    h.frames(2);
+    assert!(listed(&mut h).iter().all(|m| m.id != id), "the confirmation removes it");
     assert_eq!(h.app.session.doc.routing.as_ref().unwrap().tools, tools, "the tools keep their data");
 }
 

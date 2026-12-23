@@ -76,8 +76,6 @@ pub struct MaterialsPanel {
     pub error: Option<String>,
     /// What Import or Restore Starters did, until the next command.
     note: Option<String>,
-    /// The material a first Delete asked about: a second Delete removes it.
-    pending_delete: Option<String>,
     /// The New or Edit form is open: once it closes the database is read again, and a material it
     /// made is picked.
     form_open: bool,
@@ -201,15 +199,18 @@ fn edit(app: &mut SolveApp, d: &mut MaterialsPanel, id: &str) {
     }
 }
 
-/// One Delete on `id`: the first press arms the row and picks it, the second removes it.
+/// Asks before the material `id` is deleted.
 fn delete_asked(app: &mut SolveApp, d: &mut MaterialsPanel, id: &str) {
-    if d.pending_delete.as_deref() != Some(id) {
-        d.picked = Some(id.to_string());
-        d.pending_delete = Some(id.to_string());
-        return;
+    d.picked = Some(id.to_string());
+    if let Some(m) = d.find_id(id) {
+        let text = delete_ask(app, m);
+        crate::routing_confirm::ask(app, crate::routing_confirm::Ask::DeleteMaterial(id.to_string()), &m.name, text);
     }
-    d.pending_delete = None;
-    run(app, d, "routing.material.delete", json!({ "material": id }));
+}
+
+/// Deletes the material `id`, once that was confirmed.
+pub(crate) fn delete(app: &mut SolveApp, id: &str) {
+    with_panel(app, |app, d| run(app, d, "routing.material.delete", json!({ "material": id })));
 }
 
 /// The names of the design's tools that have cutting data for `m`, under any of its names.
@@ -226,13 +227,13 @@ fn tools_with_data(app: &SolveApp, m: &Material) -> Vec<String> {
 fn delete_ask(app: &SolveApp, m: &Material) -> String {
     let tools = tools_with_data(app, m);
     if tools.is_empty() {
-        return tr!("routing_tools_panel.press_again", name = &m.name);
+        return tr!("routing_confirm.material").to_string();
     }
     let mut names = tools.iter().take(NAMED_TOOLS).cloned().collect::<Vec<_>>().join(", ");
     if tools.len() > NAMED_TOOLS {
         names.push_str(&format!(", … ({})", tools.len()));
     }
-    tr!("routing_materials_panel.delete_used", name = &m.name, tools = &names)
+    tr!("routing_materials_panel.delete_used", tools = &names)
 }
 
 /// The units the panel and the form show thicknesses in: the job's.
@@ -277,12 +278,9 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel) -> Option
         // The file could not be made: the starter materials are listed, with the reason.
         d.error = reply["starter_error"].as_str().map(str::to_string);
     }
-    // A picked material that is gone takes the pick away, and the delete waiting on it.
+    // A picked material that is gone takes the pick away.
     if d.picked.as_ref().is_some_and(|id| d.find_id(id).is_none()) {
         d.picked = None;
-    }
-    if d.pending_delete != d.picked {
-        d.pending_delete = None;
     }
     let row_focus = d.request_row_focus.take();
     toolbar(app, ui, d);
@@ -291,7 +289,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel) -> Option
     // The rows scroll; what there is to say keeps its own room below them.
     let t = Tokens::get();
     let gap = ui.spacing().item_spacing.y;
-    let says = strip(app, d);
+    let says = strip(d);
     let available = ui.available_height().max(1.0);
     let room: f32 = says
         .iter()
@@ -319,9 +317,6 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel) -> Option
         d.picked = Some(id.clone());
         d.request_row_focus = Some(id);
     }
-    if events.stand_down {
-        d.pending_delete = None;
-    }
     if let Some(id) = events.click {
         d.picked = Some(id);
         d.note = None;
@@ -337,17 +332,15 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel) -> Option
     events.menu
 }
 
-/// What the panel says under its rows: the refusal, the delete ask or what Import or Restore did; else the
+/// What the panel says under its rows: the refusal or what Import or Restore did; else the
 /// picked material's warning and notes.
-fn strip(app: &SolveApp, d: &MaterialsPanel) -> Vec<(String, egui::Color32)> {
+fn strip(d: &MaterialsPanel) -> Vec<(String, egui::Color32)> {
     let t = Tokens::get();
     let mut says = Vec::new();
     if let Some(e) = &d.error {
         says.push((e.clone(), t.error));
     }
-    if let Some(m) = d.pending_delete.as_deref().and_then(|id| d.find_id(id)) {
-        says.push((delete_ask(app, m), t.form_ink));
-    } else if let Some(note) = &d.note {
+    if let Some(note) = &d.note {
         says.push((note.clone(), t.form_ink));
     } else if let Some(m) = d.picked.as_deref().and_then(|id| d.find_id(id)) {
         if !m.warning.is_empty() {

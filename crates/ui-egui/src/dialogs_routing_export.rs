@@ -166,11 +166,15 @@ pub fn run(app: &mut SolveApp, f: &RoutingExport) -> Result<(), String> {
     let form = f.clone();
     let document = app.session.document_id.clone();
     app.pick_folder("", move |app, path| {
-        let Some(path) = path else { return };
         if app.session.document_id != document {
             return;
         }
-        start(app, form, path);
+        match path {
+            Some(path) => start(app, form, path),
+            // No folder chosen: the form is back, with what was ticked.
+            None if app.dialog.is_none() => app.dialog = Some(crate::dialogs::Dialog::new(Kind::RoutingExport(form), Vec::new())),
+            None => {}
+        }
     });
     Ok(())
 }
@@ -706,6 +710,21 @@ mod tests {
             assert!(h.app.routing_export_ask.is_none());
             assert_eq!(files(&out), written, "{button}: {:?}", statuses(&h));
         }
+    }
+
+    /// No folder chosen: the form is back with its ticks, and nothing is written.
+    #[test]
+    fn cancelling_the_folder_picker_returns_to_the_form() {
+        let (mut h, sketch) = routed();
+        make_profile(&mut h, sketch, "Cut", 4.0);
+        let spare = make_profile(&mut h, sketch, "Spare", 2.0);
+        h.app.services.pick_folder = Some(Box::new(|_: &str| Box::pin(std::future::ready(None))));
+        assert!(open(&mut h.app));
+        h.frames(3);
+        h.step(&json!({"click": {"handle": format!("dialog:routing_export:toolpath:{spare}")}})).unwrap();
+        h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
+        h.frames(4);
+        assert_eq!(form(&h).rows.iter().map(|r| r.checked).collect::<Vec<_>>(), [true, false]);
     }
 
     /// Stopping the regeneration stops the export: nothing is written.

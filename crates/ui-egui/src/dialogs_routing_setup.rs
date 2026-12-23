@@ -19,7 +19,7 @@ use solidcraft_ui_text::tr;
 use crate::SolveApp;
 use crate::dialogs::Kind;
 use crate::dialogs::tool_body::ToolBody;
-use crate::routing_machine_pick::{Ask, Choices, Link, MachineUi};
+use crate::routing_machine_pick::{Choices, Link, MachineUi};
 use crate::selection::SelInput;
 use crate::tool_form::{Content, Field, Numeric};
 use solidcraft_engine::schema::routing::MachineState;
@@ -181,6 +181,14 @@ pub struct RoutingSetup {
     pub(crate) filled: Option<Vec<Slot>>,
     /// The machine buttons pressed, run by [`crate::routing_machine_pick::tick`].
     pub(crate) machine_ui: MachineUi,
+    /// Every row as the form opened: Update leaves the ones changed since.
+    opened: Vec<Slot>,
+    /// Each row's machine value, once Reset or Update put it there: OK leaves the row out while it
+    /// is still that, and the machine's own value stands.
+    back: Vec<Option<Slot>>,
+    /// The rows reset, and whether the machine's changes were taken: OK's `reset` and `update`.
+    reset_keys: Vec<&'static str>,
+    updated: bool,
 }
 
 impl RoutingSetup {
@@ -204,7 +212,7 @@ impl RoutingSetup {
         let held = state.get(part).and_then(Value::as_object);
         let rows = if machine { MACHINE_ROWS } else { JOB_ROWS };
         let laser = laser_defaults();
-        let slots = rows
+        let slots: Vec<Slot> = rows
             .iter()
             .map(|r| {
                 if let Some(key) = r.key.strip_prefix("laser.") {
@@ -217,7 +225,6 @@ impl RoutingSetup {
             .collect();
         Self {
             machine,
-            slots,
             name: state.get(name).and_then(Value::as_str).unwrap_or_default().to_string(),
             manage: false,
             laser: false,
@@ -226,6 +233,11 @@ impl RoutingSetup {
             link: None,
             picked: None,
             filled: None,
+            opened: slots.clone(),
+            slots,
+            back: vec![None; rows.len()],
+            reset_keys: Vec::new(),
+            updated: false,
             machine_ui: MachineUi { resets: vec![false; rows.len()], ..MachineUi::default() },
         }
     }
@@ -237,8 +249,45 @@ impl RoutingSetup {
 
     /// The machine the form is on: the one picked here, else the list's machine the job links to.
     pub(crate) fn known(&self) -> Option<&MachineState> {
-        let id = self.picked.as_deref().or_else(|| self.link.as_ref().filter(|l| l.in_list).and_then(|l| l.id.as_deref()))?;
+        let id = self.picked.as_deref().or_else(|| self.linked().and_then(|l| l.id.as_deref()))?;
         self.machines.iter().find(|m| m.id == id)
+    }
+
+    /// The job's link to a machine of the list, while the form is still on it: another pick, No
+    /// machine among them, leaves it.
+    fn linked(&self) -> Option<&Link> {
+        self.link.as_ref().filter(|l| l.in_list && self.picked.is_none() && !self.name.trim().is_empty())
+    }
+
+    /// Put the rows `which` takes back to the machine's values, in the form only: OK writes them.
+    pub(crate) fn reset(&mut self, which: impl Fn(&str) -> bool, job_units: &str) {
+        let Some(m) = self.known().cloned() else { return };
+        let keys: Vec<&'static str> = self.row_keys().into_iter().filter(|k| which(k) && self.overridden(k)).collect();
+        for key in keys {
+            self.take_row(&m, key, job_units);
+            self.reset_keys.push(key);
+        }
+    }
+
+    /// Bring the machine's values as they are now to every row the job does not hold as its own
+    /// and that was not changed in the form, in the form only: OK writes them.
+    pub(crate) fn update(&mut self, job_units: &str) {
+        let Some(m) = self.known().cloned() else { return };
+        for (i, key) in self.row_keys().into_iter().enumerate() {
+            if !self.overridden(key) && self.opened.get(i) == self.slots.get(i) {
+                self.take_row(&m, key, job_units);
+            }
+        }
+        self.updated = true;
+    }
+
+    /// The row `key` as the machine has it, left out of what OK sends while it is still that.
+    fn take_row(&mut self, m: &MachineState, key: &str, job_units: &str) {
+        let Some((i, row)) = self.rows().iter().enumerate().find(|(_, r)| r.key == key) else { return };
+        if let (Some(value), Some(at), Some(back)) = (machine_slot(m, row, job_units), self.slots.get_mut(i), self.back.get_mut(i)) {
+            *at = value.clone();
+            *back = Some(value);
+        }
     }
 
     /// The rows that follow the machine: the laser's with a laser, the spindle's with a spindle;
@@ -252,29 +301,25 @@ impl RoutingSetup {
     /// Pick `id` from the list: every row filled from the machine — the G-code units the job's
     /// (`job_units`, `mm` or `inch`) where the machine pins none — and its name.
     pub(crate) fn pick(&mut self, id: &str, job_units: &str) {
-        // An ask waiting was about the machine shown before.
-        self.machine_ui.ask = None;
         let Some(m) = self.machines.iter().find(|m| m.id == id).cloned() else { return };
-        let Some(obj) = serde_json::to_value(&m).ok().and_then(|v| v.as_object().cloned()) else { return };
         for (r, at) in MACHINE_ROWS.iter().zip(self.slots.iter_mut()) {
-            let value = if let Some(k) = r.key.strip_prefix("laser.") {
-                obj.get("laser_setup").and_then(|l| l.get(k)).cloned()
-            } else if r.key == "units" {
-                Some(obj.get("units").filter(|u| !u.is_null()).cloned().unwrap_or_else(|| json!(job_units)))
-            } else {
-                obj.get(r.key).cloned()
-            };
-            // The summary line is the job's, not the machine's.
-            if r.key == "summary" || (value.as_ref().is_none_or(Value::is_null) && r.key != "spindle_start") {
-                continue;
+            if let Some(value) = machine_slot(&m, r, job_units) {
+                *at = value;
             }
-            *at = slot(r, value.as_ref().filter(|v| !v.is_null()), Some(&obj));
         }
+        self.leave_link();
         self.name = m.name.clone();
         self.picked = Some(m.id.clone());
         self.filled = Some(self.slots.clone());
         self.laser = m.laser;
         self.spindle = m.spindle;
+    }
+
+    /// The resets and the update waiting for OK belong to the machine the form was on.
+    fn leave_link(&mut self) {
+        self.back.fill(None);
+        self.reset_keys.clear();
+        self.updated = false;
     }
 
     /// The form's settings as `routing.machine.add` and `routing.machine.edit` take them.
@@ -283,9 +328,9 @@ impl RoutingSetup {
     }
 
     /// Whether the row is one the job holds as its own: a setting that differs from the machine's,
-    /// as the link reports it. Not while a pick in this form waits for OK.
+    /// as the link reports it. Not while a pick in this form waits for OK, nor once it was reset.
     fn overridden(&self, key: &str) -> bool {
-        self.picked.is_none() && self.link.as_ref().is_some_and(|l| l.in_list && l.overrides.iter().any(|o| *o == key.replace('.', "_")))
+        !self.reset_keys.contains(&key) && self.linked().is_some_and(|l| l.overrides.iter().any(|o| *o == key.replace('.', "_")))
     }
 
     fn value_of(&self, key: &str) -> Option<Value> {
@@ -325,6 +370,15 @@ impl RoutingSetup {
             if self.picked.is_some() && self.filled.as_ref().and_then(|f| f.get(i)) == Some(s) {
                 continue;
             }
+            let back = self.back.get(i).and_then(Option::as_ref);
+            if back == Some(s) {
+                continue;
+            }
+            // On a machine, a row left as it opened keeps following it: sending what the form shows
+            // for a setting the machine leaves open would make it the job's own.
+            if back.is_none() && self.linked().is_some() && self.opened.get(i) == Some(s) {
+                continue;
+            }
             if let Slot::Number(v) = s
                 && !v.is_finite()
             {
@@ -339,12 +393,39 @@ impl RoutingSetup {
             }
             p.insert(r.key.into(), slot_value(Some(r), s));
         }
+        // The machine's values the form took, by the command's own reset and update: they also
+        // bring the design's copy of the machine along.
+        if self.updated {
+            p.insert("update".into(), Value::Bool(true));
+        }
+        if !self.reset_keys.is_empty() {
+            p.insert("reset".into(), self.reset_keys.iter().map(|k| json!(k.replace('.', "_"))).collect());
+        }
         // A pick names the job's machine itself.
         if self.picked.is_none() {
             p.insert(self.name_key().into(), Value::String(self.name.trim().to_string()));
         }
         Ok(Value::Object(p))
     }
+}
+
+/// A row's slot as the machine has it: the G-code units are the job's (`job_units`, `mm` or `inch`)
+/// where the machine pins none. `None` for a row that is the job's (the summary line) or that the
+/// machine does not say.
+fn machine_slot(m: &MachineState, r: &Row, job_units: &str) -> Option<Slot> {
+    let machine = serde_json::to_value(m).ok()?;
+    let obj = machine.as_object()?;
+    let value = if let Some(k) = r.key.strip_prefix("laser.") {
+        obj.get("laser_setup").and_then(|l| l.get(k)).cloned()
+    } else if r.key == "units" {
+        Some(obj.get("units").filter(|u| !u.is_null()).cloned().unwrap_or_else(|| json!(job_units)))
+    } else {
+        obj.get(r.key).cloned()
+    };
+    if r.key == "summary" || (value.as_ref().is_none_or(Value::is_null) && r.key != "spindle_start") {
+        return None;
+    }
+    Some(slot(r, value.as_ref().filter(|v| !v.is_null()), Some(obj)))
 }
 
 /// The engine's defaults for a design with no Job Setup (`JobSetup::default`); the test
@@ -417,6 +498,7 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(Kind, Vec<SelInput>)> {
         form.machines = app.routing_machines.clone();
         form.link = app.routing_machine_link.clone();
         form.follow_machine(has_laser(app));
+        form.opened = form.slots.clone();
     }
     Some((Kind::RoutingSetup(form), vec![]))
 }
@@ -495,19 +577,14 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
     // The Machine Setup's machine (#91), read before the rows borrow the form.
     let machines = Choices::new(&s.machines, &s.name);
     let machine_labels: Vec<&str> = machines.labels.iter().map(String::as_str).collect();
-    let linked = s.link.as_ref().filter(|l| l.in_list).and_then(|l| l.id.clone());
+    let linked = s.linked().and_then(|l| l.id.clone());
     let machine_opened = machines.place(s.picked.as_deref(), linked.as_deref(), &s.name);
     let mut machine_picked = machine_opened;
-    let known = s.known().map(|m| m.name.clone());
+    let in_list = s.known().is_some();
     let on_link = s.picked.is_none();
     let orphan = on_link && !s.name.trim().is_empty() && !s.link.as_ref().is_some_and(|l| l.in_list);
-    let changed = on_link && s.link.as_ref().is_some_and(|l| l.in_list && l.changed);
+    let changed = !s.updated && s.linked().is_some_and(|l| l.changed);
     let any_marked = marked.iter().any(|m| *m);
-    let ask = match (s.machine_ui.ask, &known) {
-        (Some(Ask::Delete), Some(name)) => Some(tr!("routing_machine_setup.delete_ask", name = name)),
-        (Some(Ask::Save), Some(name)) => Some(tr!("routing_machine_setup.save_ask", name = name)),
-        _ => None,
-    };
     let mut fields = Vec::new();
     let mut laser = Vec::new();
     let resets = s.machine_ui.resets.iter_mut();
@@ -550,9 +627,6 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
             ..
         } = s.machine_ui;
         let mut head = vec![Field::choice(name_key, name_label, &mut machine_picked, &machine_labels).target(&name_target)];
-        if let Some(ask) = &ask {
-            head.push(Field::hint("machine_ask", ask));
-        }
         if orphan {
             head.push(Field::hint("machine_not_in_list", tr!("routing_machine_setup.not_in_list")));
             head.push(Field::action("machine_add", tr!("routing_machine_setup.add_it"), true, add).target("dialog:routing_machine:add"));
@@ -571,7 +645,6 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
                     .target("dialog:routing_machine:reset_all"),
             );
         }
-        let in_list = known.is_some();
         fields.push(Field::action("machine_new", tr!("routing_machine_setup.new"), true, new).target("dialog:routing_machine:new"));
         if *naming {
             let can_make = !new_name.trim().is_empty();
@@ -585,9 +658,6 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
         fields.push(Field::action("machine_manage", tr!("routing_machine_setup.manage"), true, manage).target("dialog:routing_machine:manage"));
         host.show(fields);
         if machine_picked != machine_opened {
-            // An ask was about the machine shown when it was asked: another pick (No machine too)
-            // drops it, so a single press never deletes or saves into a machine it did not ask about.
-            s.machine_ui.ask = None;
             match (machines.ids.get(machine_picked), machines.names.get(machine_picked)) {
                 (Some(Some(id)), _) => s.pick(id, job_gcode_units(app)),
                 (Some(None), Some(name)) => {
@@ -595,6 +665,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
                     s.name = name.clone();
                     s.picked = None;
                     s.filled = None;
+                    s.leave_link();
                     s.laser = has_laser(app);
                     s.spindle = true;
                 }
@@ -978,7 +1049,7 @@ mod tests {
     }
 
     /// A row the job holds as its own is marked, with Reset to machine; Reset all puts every row
-    /// back. Each runs `routing.machine_setup`'s reset and the form opens again on it.
+    /// back. Both change the form only: OK writes them, with what else was changed.
     #[test]
     fn an_overridden_row_is_marked_and_resets_to_the_machine() {
         let Some((mut h, _turn, _held)) = on_machines() else { return };
@@ -993,13 +1064,18 @@ mod tests {
             "the row reads as the job's own"
         );
         click(&mut h, "dialog:routing_machine:reset:safe_z");
-        let read = machine_read(&mut h);
-        assert_eq!(read["machine"]["safe_z"], json!(router.safe_z), "the row is the machine's again");
-        assert_eq!(read["machine_link"]["overrides"], json!(["home_z"]));
-        assert_eq!(form(&h).value_of("safe_z"), Some(json!(router.safe_z)), "and the form shows it");
+        assert_eq!(form(&h).value_of("safe_z"), Some(json!(router.safe_z)), "the form shows the machine's");
+        assert_eq!(machine_read(&mut h)["machine"]["safe_z"], json!(11.0), "nothing is written before OK");
+        assert!(handle_at("dialog:routing_machine:reset:safe_z").is_none() && handle_at("dialog:routing_machine:reset:home_z").is_some());
+        set(&mut h, "home_x", Slot::Number(3.0));
         click(&mut h, "dialog:routing_machine:reset_all");
-        assert_eq!(machine_read(&mut h)["machine_link"]["overrides"], json!([]));
+        assert_eq!(form(&h).value_of("home_x"), Some(json!(3.0)), "what was typed stays");
         assert!(handle_at("dialog:routing_machine:reset_all").is_none(), "nothing left to reset");
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        let read = machine_read(&mut h);
+        assert_eq!((&read["machine"]["safe_z"], &read["machine"]["home_z"]), (&json!(router.safe_z), &json!(router.home_z)));
+        assert_eq!(read["machine_link"]["overrides"], json!(["home_x"]), "OK writes the resets and the row typed");
     }
 
     /// A machine edited since the job picked it: a line says so, and Update brings over its new
@@ -1016,9 +1092,13 @@ mod tests {
         open_machine(&mut h);
         assert!(handle_at("dialog:routing_machine:update").is_some(), "the machine has changed");
         click(&mut h, "dialog:routing_machine:update");
+        assert!(handle_at("dialog:routing_machine:update").is_none(), "the form has the new values");
+        assert_ne!(machine_read(&mut h)["machine"]["home_z"], json!(33.0), "nothing is written before OK");
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
         let read = machine_read(&mut h);
         assert_eq!((&read["machine"]["home_z"], &read["machine"]["safe_z"]), (&json!(33.0), &json!(11.0)), "the new value, and the override kept");
-        assert!(handle_at("dialog:routing_machine:update").is_none());
+        assert_eq!(read["machine_link"]["changed"], false);
     }
 
     /// New machine… makes a machine of the form's settings under the name typed and picks it.
@@ -1044,10 +1124,14 @@ mod tests {
         open_machine(&mut h);
         click(&mut h, "dialog:routing_machine:delete");
         assert!(listed(&mut h).iter().any(|m| m.id == made.id), "the first press only asks");
-        assert!(!h.widgets(&tr!("routing_machine_setup.delete_ask", name = "Shop router")).is_empty(), "and says what it will do");
         let settings = machine_read(&mut h)["machine"].clone();
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.frames(3);
+        assert!(h.app.dialog.is_some() && listed(&mut h).iter().any(|m| m.id == made.id), "Cancel keeps the machine and the form");
         click(&mut h, "dialog:routing_machine:delete");
-        assert!(listed(&mut h).iter().all(|m| m.id != made.id), "the second deletes it");
+        // By its label: the form under it has an OK too.
+        click(&mut h, "dialog:Delete");
+        assert!(listed(&mut h).iter().all(|m| m.id != made.id), "the confirmation deletes it");
         let read = machine_read(&mut h);
         assert_eq!((&read["machine"], &read["machine_link"]["in_list"]), (&settings, &json!(false)), "the job keeps its settings");
         assert!(handle_at("dialog:routing_machine:add").is_some(), "the job's machine is not in the list");
@@ -1066,23 +1150,29 @@ mod tests {
         set(&mut h, "home_z", Slot::Number(51.0));
         let before = library();
         click(&mut h, "dialog:routing_machine:save");
-        assert_eq!(library(), before, "the first press only asks");
-        click(&mut h, "dialog:routing_machine:save");
+        assert_eq!(library(), before, "the press only asks");
+        click(&mut h, "dialog:Save");
         let router = listed(&mut h).into_iter().find(|m| m.id == starter_machine::GENERIC_GRBL_ROUTER).unwrap();
-        assert_eq!(router.home_z, 51.0, "the second writes the machine");
+        assert_eq!(router.home_z, 51.0, "the confirmation writes the machine");
     }
 
-    /// An ask is about the machine shown when it was asked: picking another drops it, so the next
-    /// press asks again rather than deleting the machine picked since.
+    /// No machine picked on a job that has one shows as picked, leaves no machine for Delete or
+    /// Save to act on, and OK takes the job off its machine.
     #[test]
-    fn picking_another_machine_drops_an_ask() {
+    fn no_machine_shows_as_chosen_and_ok_leaves_the_machine() {
         let Some((mut h, _turn, _held)) = on_machines() else { return };
         h.app.session.execute(MACHINE, &json!({"machine": starter_machine::GENERIC_GRBL_ROUTER})).unwrap();
         open_machine(&mut h);
-        click(&mut h, "dialog:routing_machine:delete");
-        pick_in_form(&mut h, starter_machine::XTOOL_D1_PRO);
-        click(&mut h, "dialog:routing_machine:delete");
-        assert!(listed(&mut h).iter().any(|m| m.id == starter_machine::XTOOL_D1_PRO), "the press after the pick only asks");
+        click(&mut h, "dialog:routing_machine:machine_name");
+        let none = tr!("routing_machine_setup.none");
+        h.step(&json!({"click": {"handle": format!("dialog:{}:{none}", tr!("routing.setup.machine_name"))}})).unwrap();
+        h.frames(3);
+        let s = form(&h);
+        assert!(s.name.is_empty() && s.known().is_none(), "{:?}", s.name);
+        assert_eq!(Choices::new(&s.machines, &s.name).place(s.picked.as_deref(), s.linked().and_then(|l| l.id.as_deref()), &s.name), 0);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert_eq!(machine_read(&mut h)["machine_link"], Value::Null);
     }
 
     /// A laser-only machine hides the spindle's rows; a machine with no laser hides the laser's.

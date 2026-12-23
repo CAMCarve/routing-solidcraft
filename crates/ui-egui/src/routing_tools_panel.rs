@@ -109,8 +109,6 @@ pub struct ToolsPanel {
     /// The last refusal and the revision it ran on: it stays while the design is as it was.
     pub error: Option<String>,
     refused_at: Option<u64>,
-    /// The tool a first Delete asked about: a second Delete removes it.
-    pending_delete: Option<String>,
     /// Create mode's watch: the tool count before the form opened, so the pick can follow the tool
     /// OK creates.
     create_watch: Option<usize>,
@@ -335,38 +333,19 @@ pub(crate) fn note_copied(app: &mut SolveApp, copy_id: &str) {
     }
 }
 
-/// The row menu's Delete, from the Browser-style menu handler: asked twice — the first press arms
-/// the row, the second removes it, as the panel's own keyboard Delete does.
+/// Asks before the tool `id` is deleted.
 pub(crate) fn delete_asked(app: &mut SolveApp, id: &str) {
-    let Some(mut d) = take_current(app) else {
-        return;
-    };
-    apply_delete(&mut d, app, id);
-    app.routing_tools_panel = Some(d);
+    if let Some(d) = app.routing_tools_panel.as_mut() {
+        d.picked = Some(id.to_string());
+    }
+    let name = tool_name(app, id);
+    crate::routing_confirm::ask(app, crate::routing_confirm::Ask::DeleteTool(id.to_string()), &name, tr!("routing_confirm.tool").to_string());
 }
 
-/// One Delete on `id`: the first press arms the row (and picks it, so the strip below names what
-/// the second will remove), the second runs the engine's command.
-fn apply_delete(d: &mut ToolsPanel, app: &mut SolveApp, id: &str) {
-    let armed = d.pending_delete.as_deref() == Some(id);
-    if !armed {
-        d.picked = Some(id.to_string());
-        d.pending_delete = Some(id.to_string());
-        return;
-    }
-    match app.run("routing.tool.delete", json!({"tool": id})) {
-        Ok(_) => {
-            if d.picked.as_deref() == Some(id) {
-                d.picked = None;
-            }
-            d.pending_delete = None;
-            d.error = None;
-            d.refused_at = None;
-        }
-        Err(e) => {
-            d.pending_delete = None;
-            refuse(d, app, e);
-        }
+/// Deletes the tool `id`, once that was confirmed. A refusal stands on the panel.
+pub(crate) fn delete(app: &mut SolveApp, id: &str) {
+    if let Err(e) = app.run("routing.tool.delete", json!({"tool": id})) {
+        note_refusal(app, e);
     }
 }
 
@@ -393,9 +372,6 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
     if d.picked.as_ref().is_some_and(|id| !gate.ids.contains(id)) {
         d.picked = None;
     }
-    if d.pending_delete.as_ref().is_some_and(|id| !gate.ids.contains(id) || d.picked.as_deref() != Some(id.as_str())) {
-        d.pending_delete = None;
-    }
     // The row the arrows moved to last frame takes the keyboard this frame.
     let row_focus = d.request_row_focus.take();
 
@@ -405,7 +381,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
     toolbar(app, ui, d, &gate, &mut action);
     let rows_top = ui.cursor().top();
 
-    // The rows scroll; the refusal and the delete ask keep their own room below, as the BOM panel
+    // The rows scroll; the refusal keeps its own room below, as the BOM panel
     // keeps its editor's. Each line is a separator and a label: its room is the separator's, the
     // label's real height however many lines the text wraps to at the panel's width — measured as
     // the Materials panel measures its strip's — and the spacing around it. A line of body text's
@@ -416,15 +392,11 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
     let available = ui.available_height().max(1.0);
     let gap = ui.spacing().item_spacing.y;
     let refusal = d.error.clone();
-    let ask = d.pending_delete.as_ref().map(|id| tr!("routing_tools_panel.press_again", name = &tool_name(app, id)));
     let mut strip = 0.0;
     if let Some(text) = &refusal {
         strip += SEPARATOR + crate::routing_shared::wrapped_height(ui, text) + gap * 2.0;
     }
-    if let Some(text) = &ask {
-        strip += SEPARATOR + crate::routing_shared::wrapped_height(ui, text) + gap * 2.0;
-    }
-    let strip = if refusal.is_none() && ask.is_none() { 0.0 } else { (strip + gap).min(available * 0.5) };
+    let strip = if refusal.is_none() { 0.0 } else { (strip + gap).min(available * 0.5) };
     let mut events = RowEvents::default();
     let scroll =
         egui::ScrollArea::vertical().id_salt("routing-tools").min_scrolled_height(0.0).max_height((available - strip).max(1.0)).show(ui, |ui| {
@@ -437,7 +409,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
     // All the rows, not the room they have now: capped at that, the panel would never grow to show them.
     // The lines below take the room kept for each, the spacing before it included.
     let natural = scroll.content_size.y + strip;
-    if refusal.is_some() || ask.is_some() {
+    if refusal.is_some() {
         // The strip has its own scroll: at the cap, a line's last pixels stay reachable.
         egui::ScrollArea::vertical().id_salt("routing-tools-says").min_scrolled_height(0.0).show(ui, |ui| {
             if let Some(e) = &refusal {
@@ -445,16 +417,10 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
                 let r = ui.label(egui::RichText::new(e).color(Tokens::get().error));
                 solidcraft_ui_registry::publish_target("routing-tools:error", r.rect);
             }
-            if let Some(text) = &ask {
-                ui.separator();
-                let r = ui.label(text.as_str());
-                solidcraft_ui_registry::publish_target("routing-tools:delete", r.rect);
-            }
         });
     }
 
-    // The keyboard on the rows: the arrows walk the pick, Enter edits it, Delete asks, Escape
-    // stands the ask down.
+    // The keyboard on the rows: the arrows walk the pick, Enter edits it, Delete asks.
     if let Some(id) = events.keys(ui, d.picked.as_deref()) {
         d.picked = Some(id.clone());
         d.request_row_focus = Some(id);
@@ -470,11 +436,8 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
     if let Some(id) = events.click {
         d.picked = Some(id);
     }
-    if events.stand_down {
-        d.pending_delete = None;
-    }
     if let Some(id) = events.delete {
-        apply_delete(d, app, &id);
+        delete_asked(app, &id);
     }
     if let Some(action) = action {
         act(app, d, action);
@@ -885,50 +848,27 @@ mod tests {
         assert!(grown > 350.0, "{grown} once 20 tools are added to the open panel's three, {few} before");
     }
 
-    /// CAMCarve/routing#44: the refusal and the delete ask are whole with more tools than fit.
-    /// Each is a separator and a label under the scrolling rows; the room kept for them was a
-    /// line of body text's height however many there were, and the panel's edge cut their last
-    /// pixels. Both at once: the room is each line's, separator, real height and spacing — and
-    /// the text's real height however many lines it wraps to at the panel's width, measured as
-    /// the Materials panel measures its strip's, so a wrapped line is whole too.
+    /// CAMCarve/routing#44: a refusal is whole with more tools than fit. It is a separator and a
+    /// label under the scrolling rows, and the room kept for it is the text's real height however
+    /// many lines it wraps to at the panel's width.
     #[test]
-    fn the_error_and_delete_lines_are_whole_with_more_tools_than_fit() {
+    fn the_error_line_is_whole_with_more_tools_than_fit() {
         let mut h = tooled();
         for i in 0..20 {
             h.app.session.execute("routing.tool.add", &json!({"name": format!("Bit {i}"), "kind": "end_mill", "diameter": 6.0})).unwrap();
         }
         open_panel(&mut h);
-        crate::routing_tools_panel::note_refusal(&mut h.app, "the library could not be written: the folder is read-only".into());
-        let tools = h.app.session.execute("routing.list", &json!({})).unwrap()["tools"].as_array().unwrap().clone();
-        let flat = tools.iter().find(|t| t["name"] == "Flat").expect("the Flat tool is there")["id"].as_str().unwrap().to_string();
-        crate::routing_tools_panel::delete_asked(&mut h.app, &flat);
-        h.frames(4);
-        let error = solidcraft_ui_registry::rect_of("routing-tools:error").expect("the refusal's line is published");
-        let ask = solidcraft_ui_registry::rect_of("routing-tools:delete").expect("the delete ask's line is published");
-        let panel = panel_rect(&h);
-        assert!(error.bottom() <= panel.bottom(), "the refusal ends at {}, the panel at {}", error.bottom(), panel.bottom());
-        assert!(ask.bottom() <= panel.bottom(), "the delete ask ends at {}, the panel at {}", ask.bottom(), panel.bottom());
-
-        // Both lines wrap: the refusal is 134 characters, three lines at the panel's width, and
-        // the tool name is 70, which makes the ask two. The one-line room cut 32 pixels off the
-        // refusal and 49 off the ask (measured at this panel's width); each line's measured room
-        // keeps both whole.
-        let long =
-            "T3 on Shop would be both the 6 mm end mill and the 6 mm ball nose: give one of them another number (routing.tool.edit), then try again";
-        let name = "Ball nose 6 mm with 3 mm radius for finishing and deep pocket work (1)";
-        assert_eq!(long.chars().count(), 134);
-        assert_eq!(name.chars().count(), 70);
-        h.app.session.execute("routing.tool.add", &json!({"name": name, "kind": "end_mill", "diameter": 6.0})).unwrap();
-        let tools = h.app.session.execute("routing.list", &json!({})).unwrap()["tools"].as_array().unwrap().clone();
-        let long_id = tools.iter().find(|t| t["name"] == name).expect("the long-named tool is there")["id"].as_str().unwrap().to_string();
-        crate::routing_tools_panel::note_refusal(&mut h.app, long.into());
-        crate::routing_tools_panel::delete_asked(&mut h.app, &long_id);
-        h.frames(4);
-        let error = solidcraft_ui_registry::rect_of("routing-tools:error").expect("the refusal's line is published");
-        let ask = solidcraft_ui_registry::rect_of("routing-tools:delete").expect("the delete ask's line is published");
-        let panel = panel_rect(&h);
-        assert!(error.bottom() <= panel.bottom(), "the wrapped refusal ends at {}, the panel at {}", error.bottom(), panel.bottom());
-        assert!(ask.bottom() <= panel.bottom(), "the wrapped ask ends at {}, the panel at {}", ask.bottom(), panel.bottom());
+        // The second is three lines at the panel's width.
+        for text in [
+            "the library could not be written: the folder is read-only",
+            "T3 on Shop would be both the 6 mm end mill and the 6 mm ball nose: give one of them another number (routing.tool.edit), then try again",
+        ] {
+            crate::routing_tools_panel::note_refusal(&mut h.app, text.into());
+            h.frames(4);
+            let error = solidcraft_ui_registry::rect_of("routing-tools:error").expect("the refusal's line is published");
+            let panel = panel_rect(&h);
+            assert!(error.bottom() <= panel.bottom(), "the refusal ends at {}, the panel at {}", error.bottom(), panel.bottom());
+        }
     }
 
     /// The tools panel's rect as it was last laid out.
@@ -1070,7 +1010,7 @@ mod tests {
     }
 
     #[test]
-    fn delete_asks_twice_and_the_toolpath_keeps_its_copy() {
+    fn delete_asks_first_and_the_toolpath_keeps_its_copy() {
         // The shipped contract: a toolpath keeps its own `Tool` copy, so deleting the design's tool
         // succeeds while toolpaths cut on. The first Delete arms the row, the second removes it.
         let mut h = tooled();
@@ -1088,12 +1028,10 @@ mod tests {
         h.frames(2);
         h.call("ui.menuPick", json!({"item": "ui.toolDelete"}));
         h.frames(2);
-        assert_eq!(tools(&mut h).len(), 3, "the first Delete only arms the row");
-        h.call("ui.menu", json!({"x": 400.0, "y": 400.0, "target": {"type": "tool", "id": flat.clone()}}));
+        assert_eq!(tools(&mut h).len(), 3, "Delete only asks");
+        h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
         h.frames(2);
-        h.call("ui.menuPick", json!({"item": "ui.toolDelete"}));
-        h.frames(2);
-        assert_eq!(tools(&mut h).len(), 2, "the second removes it");
+        assert_eq!(tools(&mut h).len(), 2, "the confirmation removes it");
         let list = h.app.session.execute("routing.list", &json!({})).unwrap();
         assert!(list["toolpaths"].as_array().unwrap().iter().any(|tp| tp["id"].as_u64() == Some(toolpath)), "the toolpath stays");
     }

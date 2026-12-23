@@ -47,8 +47,6 @@ pub struct MachinesPanel {
     pub error: Option<String>,
     /// What Restore Starters did, until the next command.
     note: Option<String>,
-    /// The machine a first Delete asked about: a second Delete removes it.
-    pending_delete: Option<String>,
     /// The New or Edit form is open: once it closes the library is read again, and a machine it
     /// made is picked.
     form_open: bool,
@@ -193,15 +191,18 @@ fn edit(app: &mut SolveApp, d: &mut MachinesPanel, id: &str) {
     }
 }
 
-/// One Delete on `id`: the first press arms the row and picks it, the second removes it.
+/// Asks before the machine `id` is deleted.
 fn delete_asked(app: &mut SolveApp, d: &mut MachinesPanel, id: &str) {
-    if d.pending_delete.as_deref() != Some(id) {
-        d.picked = Some(id.to_string());
-        d.pending_delete = Some(id.to_string());
-        return;
+    d.picked = Some(id.to_string());
+    if let Some(m) = d.find_id(id) {
+        let text = delete_ask(app, m);
+        crate::routing_confirm::ask(app, crate::routing_confirm::Ask::DeleteMachine { id: id.to_string(), form: false }, &m.name, text);
     }
-    d.pending_delete = None;
-    run(app, d, "routing.machine.delete", json!({ "machine": id }));
+}
+
+/// Deletes the machine `id`, once that was confirmed.
+pub(crate) fn delete(app: &mut SolveApp, id: &str) {
+    with_panel(app, |app, d| run(app, d, "routing.machine.delete", json!({ "machine": id })));
 }
 
 /// Whether `held` names `m`, by its name or its id, in any case — the library's own folding
@@ -225,13 +226,13 @@ fn tools_with_data(app: &SolveApp, m: &MachineState) -> Vec<String> {
 fn delete_ask(app: &SolveApp, m: &MachineState) -> String {
     let tools = tools_with_data(app, m);
     if tools.is_empty() {
-        return tr!("routing_tools_panel.press_again", name = &m.name);
+        return tr!("routing_confirm.machine").to_string();
     }
     let mut names = tools.iter().take(NAMED_TOOLS).cloned().collect::<Vec<_>>().join(", ");
     if tools.len() > NAMED_TOOLS {
         names.push_str(&format!(", … ({})", tools.len()));
     }
-    tr!("routing_machines_panel.delete_used", name = &m.name, tools = &names)
+    tr!("routing_machines_panel.delete_used", tools = &names)
 }
 
 fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MachinesPanel) -> Option<(egui::Pos2, String)> {
@@ -259,12 +260,9 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MachinesPanel) -> Option<
         // The file could not be made: the starter machines are listed, with the reason.
         d.error = reply["starter_error"].as_str().map(str::to_string);
     }
-    // A picked machine that is gone takes the pick away, and the delete waiting on it.
+    // A picked machine that is gone takes the pick away.
     if d.picked.as_ref().is_some_and(|id| d.find_id(id).is_none()) {
         d.picked = None;
-    }
-    if d.pending_delete != d.picked {
-        d.pending_delete = None;
     }
     // The job's machine, from the design itself: a pick, a rename, an undo or a plugin's change
     // moves the "this job" chip on the next frame.
@@ -276,7 +274,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MachinesPanel) -> Option<
     // The rows scroll; what there is to say keeps its own room below them.
     let t = Tokens::get();
     let gap = ui.spacing().item_spacing.y;
-    let says = strip(app, d);
+    let says = strip(d);
     let available = ui.available_height().max(1.0);
     let room: f32 = says
         .iter()
@@ -304,9 +302,6 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MachinesPanel) -> Option<
         d.picked = Some(id.clone());
         d.request_row_focus = Some(id);
     }
-    if events.stand_down {
-        d.pending_delete = None;
-    }
     if let Some(id) = events.click {
         d.picked = Some(id);
         d.note = None;
@@ -322,17 +317,15 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MachinesPanel) -> Option<
     events.menu
 }
 
-/// What the panel says under its rows: the refusal, the delete ask or what Restore Starters did;
+/// What the panel says under its rows: the refusal or what Restore Starters did;
 /// else the picked machine's notes.
-fn strip(app: &SolveApp, d: &MachinesPanel) -> Vec<(String, egui::Color32)> {
+fn strip(d: &MachinesPanel) -> Vec<(String, egui::Color32)> {
     let t = Tokens::get();
     let mut says = Vec::new();
     if let Some(e) = &d.error {
         says.push((e.clone(), t.error));
     }
-    if let Some(m) = d.pending_delete.as_deref().and_then(|id| d.find_id(id)) {
-        says.push((delete_ask(app, m), t.form_ink));
-    } else if let Some(note) = &d.note {
+    if let Some(note) = &d.note {
         says.push((note.clone(), t.form_ink));
     } else if let Some(m) = d.picked.as_deref().and_then(|id| d.find_id(id))
         && !m.notes.is_empty()
