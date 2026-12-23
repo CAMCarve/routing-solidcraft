@@ -104,6 +104,10 @@ enum Action {
     Material(crate::routing_material_pick::Pick),
     /// The job's machine chip: the machine setup form opens.
     MachineSetup,
+    /// Templates: the picked toolpath, or every one, kept as a file (#105).
+    SaveTemplate,
+    /// Templates: a file's toolpaths made over the shapes picked in the view (#105).
+    LoadTemplate,
 }
 
 /// What the panel can act on now: the toolpaths a regeneration would compute, how many need
@@ -120,11 +124,14 @@ struct Gate {
     job: bool,
     material: String,
     machine: String,
+    /// The shapes picked in the view, as toolpath sources: what a template loaded cuts.
+    shapes: Vec<Value>,
 }
 
 impl Gate {
     fn new(app: &SolveApp) -> Self {
-        let Some(routing) = app.session.doc.routing.as_ref() else { return Self::default() };
+        let shapes = crate::dialogs_routing_2d::view_sources(app, &app.session.selection);
+        let Some(routing) = app.session.doc.routing.as_ref() else { return Self { shapes, ..Self::default() } };
         let statuses = crate::routing_overlay::statuses(app);
         let ids: Vec<u64> = routing.job.toolpaths.iter().map(|tp| tp.id.0).collect();
         let stale = routing
@@ -143,6 +150,7 @@ impl Gate {
             job: routing.setup.job.is_some(),
             material: routing.setup.material_name.clone().unwrap_or_default(),
             machine: routing.setup.machine_name.clone().unwrap_or_default(),
+            shapes,
         }
     }
 }
@@ -161,7 +169,9 @@ fn can(action: &Action, g: &Gate) -> (bool, Option<String>) {
         Action::Export if g.ids.is_empty() => (false, Some(tr!("routing_panel.no_toolpaths").to_string())),
         Action::Export if !g.job => (false, Some(tr!("routing_panel.no_job_setup").to_string())),
         Action::Export => (true, None),
-        Action::New(_) | Action::Material(_) | Action::MachineSetup => (true, None),
+        Action::SaveTemplate if g.ids.is_empty() => (false, Some(tr!("routing_panel.no_toolpaths").to_string())),
+        Action::LoadTemplate if g.shapes.is_empty() => (false, Some(tr!("routing_panel.template_pick_shapes").to_string())),
+        Action::New(_) | Action::Material(_) | Action::MachineSetup | Action::SaveTemplate | Action::LoadTemplate => (true, None),
     }
 }
 
@@ -182,7 +192,59 @@ fn act(app: &mut SolveApp, d: &mut ToolpathsPanel, action: Action) {
             }
         }
         Action::MachineSetup => app.start("routing.machine_setup"),
+        Action::SaveTemplate => save_template(app, d),
+        Action::LoadTemplate => load_template(app, d),
     }
+}
+
+/// The panel of this document, for a file picker's answer: none once another document is open.
+fn with_panel(app: &mut SolveApp, document: &str, f: impl FnOnce(&mut SolveApp, &mut ToolpathsPanel)) {
+    if app.session.document_id != document {
+        return;
+    }
+    if let Some(mut d) = take_current(app) {
+        f(app, &mut d);
+        app.routing_panel = Some(d);
+    }
+}
+
+/// Save as template (#105): the picked toolpath, or every one, as `routing.template.save` gives
+/// it, written where the user says. Nothing in the design changes.
+fn save_template(app: &mut SolveApp, d: &mut ToolpathsPanel) {
+    let params = d.picked.map_or_else(|| json!({}), |id| json!({"toolpaths": [id]}));
+    let template = match app.run("routing.template.save", params) {
+        Ok(reply) => reply["template"].clone(),
+        Err(e) => return refuse(d, app, e),
+    };
+    let document = d.document.clone();
+    app.pick_save("toolpaths.json", &["json"], move |app, path| {
+        let Some(path) = path else { return };
+        let text = serde_json::to_string_pretty(&template).unwrap_or_default();
+        with_panel(app, &document, |app, d| match std::fs::write(&path, text) {
+            Ok(()) => {
+                d.error = None;
+                d.refused_at = None;
+            }
+            Err(e) => refuse(d, app, tr!("routing_panel.template_not_written", why = &e.to_string())),
+        });
+    });
+}
+
+/// Load template (#105): a template file's toolpaths, made over the shapes picked in the view now,
+/// in one undo step. A template naming a tool the design lacks is refused as the engine words it.
+fn load_template(app: &mut SolveApp, d: &mut ToolpathsPanel) {
+    let sources = crate::dialogs_routing_2d::view_sources(app, &app.session.selection);
+    let document = d.document.clone();
+    app.pick_file(tr!("routing_panel.load_template"), &["json"], move |app, path| {
+        let Some(path) = path else { return };
+        with_panel(app, &document, |app, d| {
+            let template = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string()));
+            match template {
+                Ok(template) => run(app, d, "routing.template.load", json!({"template": template, "sources": sources})),
+                Err(why) => refuse(d, app, tr!("routing_panel.template_not_read", why = &why)),
+            }
+        });
+    });
 }
 
 fn run(app: &mut SolveApp, d: &mut ToolpathsPanel, command: &str, params: Value) {
@@ -339,7 +401,35 @@ fn toolbar(ui: &mut egui::Ui, d: &mut ToolpathsPanel, gate: &Gate, action: &mut 
                 *action = Some(Action::Export);
             }
             new_menu(ui, action);
+            templates_menu(ui, gate, action);
         });
+    });
+}
+
+/// The Templates menu (#105): save toolpaths as a template file, and load one onto the shapes
+/// picked in the view. An item that can't act now is greyed out with the reason on hover.
+fn templates_menu(ui: &mut egui::Ui, gate: &Gate, action: &mut Option<Action>) {
+    let response = ui_kit::button(ui, format!("{} ▾", tr!("routing_panel.templates")), ui_kit::Button::Ghost);
+    solidcraft_ui_registry::publish_target("routing-panel:templates", response.rect);
+    let popup =
+        ui_kit::Container::new(ui.ctx(), ui_kit::Surface::Popup).menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    popup.show(|ui| {
+        ui.set_min_width(190.0);
+        for (which, label, handle) in [
+            (Action::SaveTemplate, tr!("routing_panel.save_template"), "routing-panel:templates:save"),
+            (Action::LoadTemplate, tr!("routing_panel.load_template"), "routing-panel:templates:load"),
+        ] {
+            let (enabled, why) = can(&which, gate);
+            let item = ui_kit::text_button(ui, label, enabled);
+            let item = match &why {
+                Some(why) => item.backing_on_disabled_hover_text(why),
+                None => item,
+            };
+            solidcraft_ui_registry::publish_target(handle, item.rect);
+            if enabled && item.clicked() {
+                *action = Some(which);
+            }
+        }
     });
 }
 
@@ -1247,6 +1337,72 @@ mod tests {
         assert!(enabled);
         let (enabled, _) = super::can(&super::Action::Export, &gate);
         assert!(enabled, "the job has a setup and a toolpath on, so Export can act");
+    }
+
+    /// CAMCarve/routing#105: the Templates menu saves the toolpaths as a file and loads one onto
+    /// the shapes picked in the view. Load is greyed out with nothing picked, and a template naming
+    /// a tool the design lacks is refused in the engine's words.
+    #[test]
+    fn a_template_is_saved_and_loaded_onto_the_shapes_picked() {
+        let dir = std::env::temp_dir().join(format!("solidcraft-routing-template-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("toolpaths.json");
+        let (mut h, sketch) = routed();
+        make_profile(&mut h, sketch, "Edge", 4.0);
+        open_panel(&mut h);
+        let gate = super::Gate::new(&h.app);
+        let (enabled, why) = super::can(&super::Action::LoadTemplate, &gate);
+        assert!(!enabled, "nothing picked to load onto");
+        assert_eq!(why.as_deref(), Some(solidcraft_ui_text::tr_by_id("routing_panel.template_pick_shapes")));
+        let chosen = file.to_string_lossy().into_owned();
+        let to = chosen.clone();
+        h.app.services.pick_save = Some(Box::new(move |_, _| {
+            let result = Some(to.clone());
+            Box::pin(async move { result })
+        }));
+        let menu = |h: &mut Harness, item: &str| {
+            h.step(&json!({"click": {"handle": "routing-panel:templates"}})).unwrap();
+            h.frames(2);
+            h.step(&json!({"click": {"handle": item}})).unwrap();
+            h.frames(4);
+        };
+        menu(&mut h, "routing-panel:templates:save");
+        let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).expect("the template file")).unwrap();
+        assert_eq!(saved["format"], "solidcraft-routing-template", "{saved}");
+        assert_eq!(saved["toolpaths"][0]["name"], "Edge");
+        // Another shape, picked in the view: the template's toolpath is made over it.
+        let other = h.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Other"})).unwrap()["sketch"].as_u64().unwrap();
+        h.app.session.execute("sketch.rectangle.two_point", &json!({"p0": [60, 10], "p1": [90, 40]})).unwrap();
+        h.app.session.execute("sketch.finish", &json!({})).unwrap();
+        h.app.session.selection = vec![solidcraft_engine::Sel::Profile { sketch: other, index: 0 }];
+        let from = chosen.clone();
+        h.app.services.pick_file = Some(Box::new(move |_, _, _| {
+            let result = Some(from.clone());
+            Box::pin(async move { result })
+        }));
+        h.frames(2);
+        menu(&mut h, "routing-panel:templates:load");
+        let toolpaths = h.app.session.doc.routing.as_ref().unwrap().job.toolpaths.clone();
+        assert_eq!(toolpaths.len(), 2, "{:?}", h.app.routing_panel.as_ref().and_then(|d| d.error.clone()));
+        let held = serde_json::to_value(&toolpaths[1].sources).unwrap();
+        assert_eq!(held[0]["sketch"], json!(other), "made over the shape picked: {held}");
+        // In a design without the template's tool: the engine's refusal, as it words it.
+        let mut bare = Harness::new();
+        bare.app.session.execute("routing.job_setup", &json!({"width": 100.0, "height": 50.0, "thickness": 18.0})).unwrap();
+        let part = bare.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Part"})).unwrap()["sketch"].as_u64().unwrap();
+        bare.app.session.execute("sketch.rectangle.two_point", &json!({"p0": [10, 10], "p1": [50, 20]})).unwrap();
+        bare.app.session.execute("sketch.finish", &json!({})).unwrap();
+        open_panel(&mut bare);
+        bare.app.session.selection = vec![solidcraft_engine::Sel::Profile { sketch: part, index: 0 }];
+        bare.app.services.pick_file = Some(Box::new(move |_, _, _| {
+            let result = Some(chosen.clone());
+            Box::pin(async move { result })
+        }));
+        bare.frames(2);
+        menu(&mut bare, "routing-panel:templates:load");
+        let said = bare.app.routing_panel.as_ref().and_then(|d| d.error.clone()).unwrap_or_default();
+        assert!(said.contains("add them first") && said.contains("Bit"), "{said}");
+        assert!(bare.app.session.doc.routing.as_ref().unwrap().job.toolpaths.is_empty(), "nothing is made");
     }
 
     /// The toolbar's Export opens the export form over the job's toolpaths, as the File menu's row

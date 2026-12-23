@@ -1405,6 +1405,40 @@ fn held_picks(app: &SolveApp, sources: &[SourceRef]) -> Vec<Sel> {
     out
 }
 
+/// The shapes picked in the view as toolpath `sources` (#105): a profile pick its outer loop's
+/// curves, a curve pick its curve, grouped per sketch as `SourceRef` holds them. Picks of anything
+/// else, and picks the design can no longer resolve, are left out.
+pub(crate) fn view_sources(app: &SolveApp, picks: &[Sel]) -> Vec<Value> {
+    let model = app.session.model.state();
+    let mut loops: Vec<(u64, Vec<Vec<String>>)> = Vec::new();
+    let mut curves: Vec<(u64, Vec<String>)> = Vec::new();
+    for sel in picks {
+        match sel {
+            Sel::Profile { sketch, index } => {
+                let Some(ids) = model.sketch(*sketch).and_then(|ss| ss.profiles.get(*index)).map(|pr| pr.outer_curves.clone()) else { continue };
+                if ids.is_empty() {
+                    continue;
+                }
+                match loops.iter_mut().find(|(s, _)| s == sketch) {
+                    Some((_, ls)) => ls.push(ids),
+                    None => loops.push((*sketch, vec![ids])),
+                }
+            }
+            Sel::SketchCurve { id, sketch } => {
+                let Some(sketch) = sketch.or(app.session.active_sketch) else { continue };
+                match curves.iter_mut().find(|(s, _)| *s == sketch) {
+                    Some((_, cs)) => cs.push(id.clone()),
+                    None => curves.push((sketch, vec![id.clone()])),
+                }
+            }
+            _ => {}
+        }
+    }
+    let loops = loops.into_iter().map(|(sketch, loops)| json!({"type": "profiles", "sketch": sketch, "loops": loops}));
+    let curves = curves.into_iter().map(|(sketch, curves)| json!({"type": "curves", "sketch": sketch, "curves": curves}));
+    loops.chain(curves).collect()
+}
+
 /// Opens the Edit form for a toolpath — the Toolpaths folder's double-click and row menu (P6.2):
 /// the toolpath's kind's form on its own parameters. False when the design holds no such
 /// toolpath, or it is not one the toolpath dialogs make.
