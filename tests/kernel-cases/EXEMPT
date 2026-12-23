@@ -597,7 +597,6 @@ route.delete                      saved assembly route lifecycle: crates/engine/
 route.edit                        saved assembly route lifecycle: crates/engine/src/cmd/motion_tests.rs
 route.list                        saved assembly route and anchor diagnostics: crates/engine/src/cmd/motion_tests.rs
 routing.export_gcode              routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
-routing.import_carvepath          imports a Carvepath job file's toolpaths and records into the design, nothing built: crates/engine/tests/unit/cmd/routing_import_tests.rs
 routing.job_setup                 routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.library.import            routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.library.list              routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs

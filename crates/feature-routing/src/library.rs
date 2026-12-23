@@ -11,8 +11,6 @@ use serde::{Deserialize, Serialize};
 use crate::tool::{Tool, ToolKind};
 use crate::{RoutingError, err};
 
-/// The library file's name in its folder.
-pub const FILE_NAME: &str = "carvepath-tools.json";
 /// The format version written; older files are read and upgraded.
 pub const VERSION: u32 = 1;
 
