@@ -13,6 +13,7 @@ flat, or the plug cannot go in.
 | Pocket depth | how deep the pocket is | 5 mm |
 | Start depth | how deep the plug's face goes into the pocket | 2.5 mm |
 | Plug depth | how far the plug's carving goes on below its start depth | 5 mm |
+| Pocket start depth | how far below the top the pocket starts: leave it at 0 unless the surface there is cut away first | 0 mm |
 | Margin | the background cleared round the plug | 20 mm |
 
 The gap left for glue under the plug's face is the pocket depth less the start depth: 2.5 mm for a

@@ -12,13 +12,13 @@ In the Profile's **Tabs** section, give either:
 
 **Tab length** is how much is left along the cut, and **Tab thickness** how much is left above the
 bottom. **Avoid corners** moves each tab, where there is room, to a straight stretch, where it is
-easier to sand off. **Ramped** tabs rise and fall along a slope, which is easier on the tool than
-the steps of flat ones.
+easier to sand off. Set **Tab shape** to *Ramped* for tabs that rise and fall along a slope, which is
+easier on the tool than the steps of *Flat* ones.
 
 ## Placed by hand
 
-- **Place in the view**: click an outline to add a tab. Click a tab to move it, and again to remove
-  it.
+- **Place in the view**: click an outline to add a tab. To move a tab, click it, then click where it
+  should go. To remove it, click it twice.
 - **Place the even ones** turns the evenly spaced tabs into placed ones, for you to move.
 - **Place where lines cross**: pick lines drawn across the parts, and a tab goes wherever one
   crosses a cut. One line across a row of parts places a tab on each of them.
