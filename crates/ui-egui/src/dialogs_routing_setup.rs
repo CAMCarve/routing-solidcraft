@@ -212,7 +212,7 @@ impl RoutingSetup {
         let held = state.get(part).and_then(Value::as_object);
         let rows = if machine { MACHINE_ROWS } else { JOB_ROWS };
         let laser = laser_defaults();
-        let slots = rows
+        let slots: Vec<Slot> = rows
             .iter()
             .map(|r| {
                 if let Some(key) = r.key.strip_prefix("laser.") {
