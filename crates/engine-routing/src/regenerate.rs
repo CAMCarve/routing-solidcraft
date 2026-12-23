@@ -4,12 +4,13 @@
 //!
 //! A call first adopts the session's finished regeneration: each result whose toolpath's inputs
 //! still match the fingerprint it was computed from is kept (`RoutingPaths`) and its fingerprint
-//! written into the design, one undo step; a result from inputs that changed since is dropped,
-//! and the toolpath is queued again. Then it queues the toolpaths asked for (one, or all) that are
+//! written into the design; a result from inputs that changed since is dropped,
+//! and the toolpath is queued again. A fingerprint is what was computed, not an edit: writing it
+//! is no undo step, and what could be redone still can be (CAMCarve/routing#120). Then it queues the toolpaths asked for (one, or all) that are
 //! stale, never computed, or up to date with no kept result, skips those up to date and those
 //! that need attention (a lost source is never computed from a guess), and starts a worker on a
 //! snapshot of the design: the design's `Arc` and the model's, so an edit made meanwhile never
-//! reaches it. The worker checks a cancel flag before each toolpath; a cancelled or failed result
+//! reaches it. The worker checks a cancel flag before each toolpath and during a 3D one; a cancelled or failed result
 //! is never adopted. `wait` runs the queue in place and adopts it in the same call (scripts and
 //! tests, and a toolpath form's OK, whose moves its preview kept already; the window otherwise never
 //! waits), as does a build with no threads (the browser). With a regeneration under way a call
@@ -123,7 +124,7 @@ pub(crate) fn run_regenerate(s: &mut Session, p: &Value) -> Result<Value> {
     let work = move || {
         job.run(&queue, |tp| {
             paths.counted();
-            computed_in(&model, &doc.canvases, &setup, tp, REGENERATE).map_err(|e| e.to_string())
+            computed_in(&model, &doc.canvases, &setup, tp, REGENERATE, &|| job.is_cancelled()).map_err(|e| e.to_string())
         })
     };
     if wait || !spawn(work.clone()) {
@@ -161,8 +162,7 @@ fn spawn(_work: impl FnOnce() + Send + 'static) -> bool {
 }
 
 /// Adopts the session's finished regeneration into the design and the kept results: a result
-/// whose toolpath's inputs still match is kept and its fingerprint written (one undo step for the
-/// call, only when a fingerprint changes); a result from changed inputs is dropped (the toolpath
+/// whose toolpath's inputs still match is kept and its fingerprint written; a result from changed inputs is dropped (the toolpath
 /// stays stale, and is queued again); a failure is reported. A cancelled run adopts nothing.
 fn adopt_finished(s: &mut Session, reply: &mut RegenerateResult) {
     let Some(job) = s.routing_paths.take_finished() else {
@@ -203,8 +203,7 @@ fn adopt_finished(s: &mut Session, reply: &mut RegenerateResult) {
     write_inputs(s, writes);
 }
 
-/// Writes each toolpath's adopted fingerprint into the design: the call's one undo step, made
-/// only when one changes.
+/// Writes each toolpath's adopted fingerprint into the design.
 fn write_inputs(s: &mut Session, writes: Vec<(ToolpathId, Fingerprint)>) {
     if writes.is_empty() {
         return;

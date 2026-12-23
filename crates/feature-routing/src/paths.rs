@@ -9,10 +9,12 @@
 //! recent results of each toolpath.
 //!
 //! A [`Regeneration`] is the shared state of one background run: the queue's results as they
-//! finish, a cancel flag the worker reads before each toolpath, and whether it has finished.
+//! finish, a cancel flag the worker reads before each toolpath and during a 3D one, and whether it has finished.
 //! The worker and the adoption (which writes a result's fingerprint into the design only if the
 //! toolpath's inputs still match) are the command family's; this crate keeps the data.
 
+use std::any::Any;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -172,7 +174,7 @@ impl Regeneration {
         (self.results.lock().unwrap_or_else(PoisonError::into_inner).len(), self.total)
     }
 
-    /// Stop before the next toolpath; the one under way runs to its end and is not adopted.
+    /// Stop before the next toolpath, and a 3D one under way where it is; nothing more is adopted.
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
     }
@@ -193,21 +195,36 @@ impl Regeneration {
     }
 
     /// Runs the queue in order with `compute`, checking the cancel flag before each toolpath (a
-    /// cancelled run records nothing more), then marks it finished. The worker thread's body,
-    /// and the whole run where no thread is to be had.
+    /// cancelled run records nothing more), then marks it finished, whatever happens: one left
+    /// running would keep every later one from starting. A toolpath whose computation panics is
+    /// that toolpath's failure. The worker thread's body, and the whole run where no thread is to
+    /// be had.
     pub fn run<T>(&self, queue: &[(ToolpathId, Fingerprint, T)], compute: impl Fn(&T) -> Result<Vec<Op>, String>) {
+        struct Finish<'a>(&'a Regeneration);
+        impl Drop for Finish<'_> {
+            fn drop(&mut self) {
+                self.0.finish();
+            }
+        }
+        let _finish = Finish(self);
         for (id, inputs, what) in queue {
             if self.is_cancelled() {
                 break;
             }
-            let outcome = compute(what).map(Arc::new);
+            let outcome = catch_unwind(AssertUnwindSafe(|| compute(what)))
+                .unwrap_or_else(|why| Err(format!("an error in SolidCraft stopped it: {}", said(&*why))))
+                .map(Arc::new);
             if self.is_cancelled() {
                 break;
             }
             self.record(Regenerated { id: *id, inputs: inputs.clone(), outcome });
         }
-        self.finish();
     }
+}
+
+/// What a panic said.
+fn said(why: &(dyn Any + Send)) -> &str {
+    why.downcast_ref::<&str>().copied().or_else(|| why.downcast_ref::<String>().map(String::as_str)).unwrap_or("no reason given")
 }
 
 #[cfg(test)]
@@ -252,6 +269,23 @@ mod tests {
             Ok(Vec::new())
         });
         assert!(job.finished() && job.results().is_empty());
+    }
+
+    /// CAMCarve/routing#120: a toolpath whose computation panics fails with what the panic said,
+    /// the ones after it are computed, and the run ends, so another can start.
+    #[test]
+    fn a_panic_fails_its_toolpath_and_the_run_still_ends() {
+        let queue: Vec<(ToolpathId, Fingerprint, u8)> = (0..3).map(|n| (ToolpathId(u64::from(n)), print(n), n)).collect();
+        let (paths, job) = (RoutingPaths::default(), Arc::new(Regeneration::from_queue(&queue)));
+        paths.start(Arc::clone(&job));
+        job.run(&queue, |n| {
+            assert!(*n != 1, "toolpath {n} broke");
+            Ok(Vec::new())
+        });
+        let failed: Vec<Option<String>> = job.results().into_iter().map(|r| r.outcome.err()).collect();
+        assert!(failed[0].is_none() && failed[2].is_none(), "{failed:?}");
+        assert!(failed[1].as_ref().is_some_and(|why| why.contains("toolpath 1 broke")), "{failed:?}");
+        assert!(paths.take_finished().is_some() && paths.running().is_none());
     }
 
     /// `from_queue` keeps the ids the regeneration will reach, in the order it computes them —

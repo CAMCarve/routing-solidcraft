@@ -226,6 +226,8 @@ pub enum ReliefOpError {
     NothingInside,
     /// The least detail or the margin round what is left is negative.
     RestNegative,
+    /// The caller's `stop` ended it.
+    Stopped,
 }
 
 impl std::fmt::Display for ReliefOpError {
@@ -255,6 +257,7 @@ impl std::fmt::Display for ReliefOpError {
             ReliefOpError::RestNegative => f.write_str(
                 "3D finishing: the least detail and the margin round what is left can't be negative",
             ),
+            ReliefOpError::Stopped => f.write_str("3D: stopped before it was done"),
             ReliefOpError::RampTooShallow => {
                 f.write_str("3D roughing: the ramp angle is too shallow to reach depth")
             }
@@ -369,14 +372,21 @@ pub fn outline_of(g: &Heightmap, there: impl Fn(usize, usize) -> bool) -> Vec<Re
 }
 
 /// Where the tool's tip goes over the surface, safe between samples.
-fn finish_surface(hm: &Heightmap, tool: &Cutter, allowance: f64) -> Heightmap {
+fn finish_surface(
+    hm: &Heightmap,
+    tool: &Cutter,
+    allowance: f64,
+    stop: &dyn Fn() -> bool,
+) -> Result<Heightmap, ReliefOpError> {
     // Crests kept (crest_safe), and on slopes steeper than 45 degrees, kept within one sample's
     // height of the neighbourhood's highest point (a wall's top edge can fall anywhere between
     // samples).
-    let raw = hm.compensate(tool, allowance);
+    let raw = hm
+        .compensate_until(tool, allowance, stop)
+        .ok_or(ReliefOpError::Stopped)?;
     let crest = raw.crest_safe();
     let dil = raw.dilated();
-    Heightmap {
+    Ok(Heightmap {
         z: crest
             .z
             .iter()
@@ -384,23 +394,29 @@ fn finish_surface(hm: &Heightmap, tool: &Cutter, allowance: f64) -> Heightmap {
             .map(|(c, m)| c.max(m - raw.d))
             .collect(),
         ..raw
-    }
+    })
 }
 
 /// The surface a tool leaves when its tip goes everywhere over `tips`.
-fn left_by(tips: &Heightmap, tool: &Cutter) -> Heightmap {
+fn left_by(
+    tips: &Heightmap,
+    tool: &Cutter,
+    stop: &dyn Fn() -> bool,
+) -> Result<Heightmap, ReliefOpError> {
     let turned = Heightmap {
         z: tips.z.iter().map(|z| -z).collect(),
         // Off the map the tool never goes.
         floor: -1e6,
         ..tips.clone()
     };
-    let cut = turned.compensate(tool, 0.0);
-    Heightmap {
+    let cut = turned
+        .compensate_until(tool, 0.0, stop)
+        .ok_or(ReliefOpError::Stopped)?;
+    Ok(Heightmap {
         z: cut.z.iter().map(|z| -z).collect(),
         floor: tips.floor,
         ..tips.clone()
-    }
+    })
 }
 
 impl FinishSpec {
@@ -458,6 +474,17 @@ pub fn finishing_tools(
     more: &[(Cutter, f64)],
     p: &FinishSpec,
 ) -> Result<Vec<Toolpath>, ReliefOpError> {
+    finishing_tools_until(hm, more, p, &|| false)
+}
+
+/// [`finishing_tools`], asking `stop` as it goes whether to go on: [`ReliefOpError::Stopped`]
+/// once it says so.
+pub fn finishing_tools_until(
+    hm: &Heightmap,
+    more: &[(Cutter, f64)],
+    p: &FinishSpec,
+    stop: &dyn Fn() -> bool,
+) -> Result<Vec<Toolpath>, ReliefOpError> {
     p.validate()?;
     for &(tool, stepover) in more {
         FinishSpec {
@@ -469,8 +496,19 @@ pub fn finishing_tools(
     }
     hm.check().map_err(ReliefOpError::Map)?;
     let mask = p.bounds.as_ref().map(|b| outside_of(hm, b));
-    let zc = finish_surface(hm, &p.tool, p.allowance);
-    let first = cover(&zc, mask.as_ref(), &p.tool, p.stepover, p);
+    let surface = |tool: &Cutter| finish_surface(hm, tool, p.allowance, stop);
+    let leaves = |tool: &Cutter| {
+        let tips = hm.compensate_until(tool, p.allowance, stop);
+        left_by(&tips.ok_or(ReliefOpError::Stopped)?, tool, stop)
+    };
+    let first = cover(
+        &surface(&p.tool)?,
+        mask.as_ref(),
+        &p.tool,
+        p.stepover,
+        p,
+        stop,
+    )?;
     if first.is_empty() {
         return Err(ReliefOpError::NothingInside);
     }
@@ -481,9 +519,9 @@ pub fn finishing_tools(
     if more.is_empty() {
         return Ok(out);
     }
-    let mut left = left_by(&hm.compensate(&p.tool, p.allowance), &p.tool);
+    let mut left = leaves(&p.tool)?;
     for &(tool, stepover) in more {
-        let next = left_by(&hm.compensate(&tool, p.allowance), &tool);
+        let next = leaves(&tool)?;
         let takes = |i: usize, j: usize| {
             let (i, j) = (i as i64, j as i64);
             p.least_detail - (left.at(i, j) - next.at(i, j)) + 1e-6
@@ -511,8 +549,7 @@ pub fn finishing_tools(
         let passes = if places.is_empty() {
             Vec::new()
         } else {
-            let zc = finish_surface(hm, &tool, p.allowance);
-            cover(&zc, Some(&area), &tool, stepover, p)
+            cover(&surface(&tool)?, Some(&area), &tool, stepover, p, stop)?
         };
         let notes = if passes.is_empty() {
             vec![format!(
@@ -543,7 +580,15 @@ fn cover(
     tool: &Cutter,
     stepover: f64,
     p: &FinishSpec,
-) -> Vec<Pass> {
+    stop: &dyn Fn() -> bool,
+) -> Result<Vec<Pass>, ReliefOpError> {
+    let go_on = || {
+        if stop() {
+            Err(ReliefOpError::Stopped)
+        } else {
+            Ok(())
+        }
+    };
     let s = stepover * tool.stepover_base();
     let tol = p.tolerance.max(1e-4);
     let flat = |pts: &[Vec2]| Pass::cut(simplify(&drape(zc, pts), tol));
@@ -557,7 +602,10 @@ fn cover(
         };
         return dirs
             .iter()
-            .map(|&along_y| Pass::cut(simplify(&raster(zc, s, along_y), tol)))
+            .map(|&along_y| {
+                go_on()?;
+                Ok(Pass::cut(simplify(&raster(zc, s, along_y), tol)))
+            })
             .collect();
     }
     let areas = match mask {
@@ -575,16 +623,20 @@ fn cover(
         for &angle in angles {
             for area in &areas {
                 let loops: Vec<Ring<Vec2>> = area.loops().cloned().collect();
-                passes.extend(raster_paths(&loops, angle, s).iter().map(|l| flat(l)));
+                for line in raster_paths(&loops, angle, s) {
+                    go_on()?;
+                    passes.push(flat(&line));
+                }
             }
         }
-        return passes;
+        return Ok(passes);
     }
     for area in &areas {
         let loops: Vec<Ring<Vec2>> = area.loops().cloned().collect();
         let r = tool.radius();
         let mut current: Vec<Vec2> = Vec::new();
         for ring in concentric_loops(&area.outer, &area.holes, -r, r, s, 0.1) {
+            go_on()?;
             let island = signed_area(&ring) < 0.0;
             let mut ring = orient(ring.to_vec(), island, p.cut);
             if let Some(&at) = current.last() {
@@ -605,7 +657,7 @@ fn cover(
             passes.push(flat(&current));
         }
     }
-    passes
+    Ok(passes)
 }
 
 /// A path laid on a surface: its points with more between them, a sample apart, at the
@@ -896,9 +948,22 @@ impl RoughSpec {
 /// the tool fits in are cleared (with concentric rings, or in lines), linked at depth where the
 /// link stays clear of the compensated surface and ramped into otherwise.
 pub fn roughing(hm: &Heightmap, p: &RoughSpec) -> Result<Toolpath, ReliefOpError> {
+    roughing_until(hm, p, &|| false)
+}
+
+/// [`roughing`], asking `stop` as it goes whether to go on: [`ReliefOpError::Stopped`] once it
+/// says so.
+pub fn roughing_until(
+    hm: &Heightmap,
+    p: &RoughSpec,
+    stop: &dyn Fn() -> bool,
+) -> Result<Toolpath, ReliefOpError> {
     p.validate()?;
     hm.check().map_err(ReliefOpError::Map)?;
-    let zc = hm.compensate(&p.tool, p.allowance).dilated();
+    let zc = hm
+        .compensate_until(&p.tool, p.allowance, stop)
+        .ok_or(ReliefOpError::Stopped)?
+        .dilated();
     let lowest = zc.lowest();
     if lowest > -1e-6 {
         return Err(ReliefOpError::NothingBelowTop);
@@ -908,6 +973,9 @@ pub fn roughing(hm: &Heightmap, p: &RoughSpec) -> Result<Toolpath, ReliefOpError
     let mut levels: Vec<Level> = Vec::new();
     let mut above = 0.0;
     for depth in pass_depths(-lowest, p.stepdown) {
+        if stop() {
+            return Err(ReliefOpError::Stopped);
+        }
         // Lines that follow the surface cover all that is still standing below the level above.
         let edge = match p.pattern {
             RoughPattern::Surface => above,
@@ -922,6 +990,9 @@ pub fn roughing(hm: &Heightmap, p: &RoughSpec) -> Result<Toolpath, ReliefOpError
     }
     let mut passes: Vec<Pass> = Vec::new();
     for (k, i) in cutting_levels(&levels, p.each_area) {
+        if stop() {
+            return Err(ReliefOpError::Stopped);
+        }
         let Some(level) = levels.get(k) else { continue };
         let Some(region) = level.regions.get(i) else {
             continue;
@@ -1971,6 +2042,59 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// Told to stop, a 3D toolpath stops there, however far it has come: with nothing, never with
+    /// part of its cut. Never told to, it is the same cut.
+    #[test]
+    fn a_3d_toolpath_stops_where_it_is_told_to() {
+        use std::cell::Cell;
+        let hm = Heightmap::from_fn(81, 81, 0.0, 0.0, 0.25, |x, y| {
+            -4.0 + det::hypot(x - 10.0, y - 10.0) * 0.2
+        });
+        let rough = RoughSpec {
+            tool: flat(3.0),
+            stepdown: 1.0,
+            ..RoughSpec::default()
+        };
+        let finish = FinishSpec {
+            tool: ball(3.0),
+            ..FinishSpec::default()
+        };
+        let more = [(ball(1.0), 0.1)];
+        let asked = Cell::new(0);
+        let until = |n: usize| {
+            let asked = &asked;
+            asked.set(0);
+            move || {
+                asked.set(asked.get() + 1);
+                asked.get() > n
+            }
+        };
+        assert_eq!(
+            super::roughing_until(&hm, &rough, &until(usize::MAX)),
+            roughing(&hm, &rough)
+        );
+        let rows = asked.get();
+        assert!(rows > hm.ny, "asked at each row, and at each level: {rows}");
+        for n in [0, 40, rows - 1] {
+            assert_eq!(
+                super::roughing_until(&hm, &rough, &until(n)),
+                Err(ReliefOpError::Stopped),
+                "after {n}"
+            );
+            assert_eq!(asked.get(), n + 1, "it goes no further");
+        }
+        let all = super::finishing_tools_until(&hm, &more, &finish, &until(usize::MAX));
+        assert_eq!(all, finishing_tools(&hm, &more, &finish));
+        let rows = asked.get();
+        for n in [0, 100, rows - 1] {
+            assert_eq!(
+                super::finishing_tools_until(&hm, &more, &finish, &until(n)),
+                Err(ReliefOpError::Stopped),
+                "after {n}"
+            );
         }
     }
 }

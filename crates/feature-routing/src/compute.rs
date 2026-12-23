@@ -20,8 +20,8 @@ use solidcore_toolpath::{
 
 use solidcore_toolpath::{
     Cutter, CutterShape, FinishSpec, Gray, GridSpec, Heightmap, ImageError, ImagePlace as SpecPlace, ImageRelief as SpecRelief,
-    LineDir as SpecLineDir, PhotoSpec, RasterDir as SpecRasterDir, ReliefOpError, ReliefSource as SpecSource, RoughSpec, TurnOver, finishing_tools,
-    photo_vcarve, roughing,
+    LineDir as SpecLineDir, PhotoSpec, RasterDir as SpecRasterDir, ReliefOpError, ReliefSource as SpecSource, RoughSpec, TurnOver,
+    finishing_tools_until, photo_vcarve, roughing_until,
 };
 
 use crate::image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
@@ -893,6 +893,12 @@ fn within_budget(probe: &Toolpath, passes: usize) -> Result<(), RoutingError> {
 /// kind makes, named as upstream's `compute` names them (a single-operation kind takes the
 /// toolpath's name), each carrying the tool the kind cuts with.
 pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, RoutingError> {
+    compute_until(kind, name, geometry, &|| false)
+}
+
+/// [`compute`], with a 3D toolpath asking `stop` as it goes whether to go on: it is refused once
+/// `stop` says so. The other kinds are done before it is worth asking.
+pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn() -> bool) -> Result<Vec<Op>, RoutingError> {
     check(kind)?;
     match kind {
         Kind::Profile(p) => {
@@ -1088,14 +1094,14 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
             // The levels are the model's depth over the step-down: bounded as the 2D kinds' passes
             // are, now that the depth is known.
             passes_within(pass_count(map.model_depth(), p.tool.pass_depth), "levels", "give the tool a deeper pass")?;
-            let toolpath = roughing(&map, &spec_rough(p, bounds)).map_err(|e| RoutingError(e.to_string()))?;
+            let toolpath = roughing_until(&map, &spec_rough(p, bounds), stop).map_err(|e| RoutingError(e.to_string()))?;
             result_within(&toolpath)?;
             Ok(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }])
         }
         Kind::Finishing3d(p) => {
             let (map, bounds) = relief_of(kind, geometry)?;
             let more: Vec<(Cutter, f64)> = p.more_tools.iter().map(|t| (cutter(t), t.stepover)).collect();
-            let cuts = finishing_tools(&map, &more, &spec_finish(p, bounds)).map_err(|e| RoutingError(e.to_string()))?;
+            let cuts = finishing_tools_until(&map, &more, &spec_finish(p, bounds), stop).map_err(|e| RoutingError(e.to_string()))?;
             within(tool_ops(cuts, &kind.tools(), name))
         }
         Kind::PhotoVcarve(p) => {

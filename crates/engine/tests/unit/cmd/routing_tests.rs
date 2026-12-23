@@ -4506,15 +4506,39 @@ fn regenerate_adopts_and_undo_finds_the_earlier_result_without_computing() {
     assert_eq!(s.routing_paths.computations(), counted + 1);
     let deep = run(&mut s, "routing.toolpath.paths", json!({"toolpath": id}));
     assert_eq!(deep["deepest"], 9.0);
-    // Undo the adoption, then the edit: back at 6 mm with the first fingerprint, the toolpath is
-    // up to date again and its 6 mm cut comes back from the kept results, not computed.
-    run(&mut s, "edit.undo", json!({}));
-    assert_eq!(state_of(&mut s, id), "stale");
+    // Undo takes back the edit, not the regeneration: at 6 mm with the first fingerprint, the
+    // toolpath is up to date again and its 6 mm cut comes back from the kept results, not computed.
     run(&mut s, "edit.undo", json!({}));
     assert_eq!(state_of(&mut s, id), "up_to_date");
     let back = run(&mut s, "routing.toolpath.paths", json!({"toolpath": id}));
     assert_eq!(back["deepest"], 6.0);
     assert_eq!(s.routing_paths.computations(), counted + 1, "the earlier result was kept");
+    // Redo brings back the edit with what it was regenerated to.
+    run(&mut s, "edit.redo", json!({}));
+    assert_eq!(state_of(&mut s, id), "up_to_date");
+    assert_eq!(run(&mut s, "routing.toolpath.paths", json!({"toolpath": id}))["deepest"], 9.0);
+}
+
+/// CAMCarve/routing#120: a regeneration that finishes after an undo leaves what can be redone, and
+/// is no undo step of its own.
+#[test]
+fn a_finished_regeneration_keeps_redo() {
+    let (mut s, sketch) = routed_session();
+    let made = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0}));
+    let id = made["toolpath"]["id"].as_u64().unwrap();
+    run(&mut s, "routing.toolpath.profile", json!({"id": id, "depth": 9.0}));
+    run(&mut s, "edit.undo", json!({}));
+    let steps = (s.undo.len(), s.redo.len());
+    assert_eq!(steps.1, 1);
+    run(&mut s, "routing.toolpath.regenerate", json!({}));
+    settle(&s);
+    let r = run(&mut s, "routing.toolpath.adopt", json!({}));
+    assert_eq!(ids(&r, "adopted"), vec![id], "{r}");
+    assert_eq!(state_of(&mut s, id), "up_to_date");
+    assert_eq!((s.undo.len(), s.redo.len()), steps);
+    run(&mut s, "edit.redo", json!({}));
+    let routing = s.doc.routing.as_ref().unwrap();
+    assert!(matches!(&routing.job.toolpaths[0].kind, solidcraft_feature_routing::Kind::Profile(p) if p.depth == 9.0));
 }
 
 #[test]
@@ -4572,9 +4596,8 @@ fn adopt_lands_a_finished_regeneration_without_a_second_regenerate() {
     assert_eq!(ids(&a, "adopted"), vec![id], "{a}");
     assert_eq!(state_of(&mut s, id), "up_to_date");
     assert_eq!(run(&mut s, "routing.toolpath.paths", json!({"toolpath": id}))["deepest"], 6.0);
-    // The adoption is one undo step; undoing it takes the fingerprint back, and the kept result
-    // answers the next Regenerate without computing.
-    run(&mut s, "edit.undo", json!({}));
+    // With the fingerprint gone, the kept result answers the next Regenerate without computing.
+    Arc::make_mut(&mut s.doc).routing.as_mut().unwrap().job.toolpaths[0].inputs = None;
     assert_eq!(state_of(&mut s, id), "never_computed");
     let counted = s.routing_paths.computations();
     let r = run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));

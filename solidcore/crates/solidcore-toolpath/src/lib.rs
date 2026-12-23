@@ -131,8 +131,9 @@ pub use region::{
     Region, SketchProfile,
 };
 pub use relief::{
-    contours, finishing, finishing_tools, level_regions, outline_of, roughing, Bounds,
-    FinishPattern, FinishSpec, RasterDir, ReliefOpError, RoughPattern, RoughSpec,
+    contours, finishing, finishing_tools, finishing_tools_until, level_regions, outline_of,
+    roughing, roughing_until, Bounds, FinishPattern, FinishSpec, RasterDir, ReliefOpError,
+    RoughPattern, RoughSpec,
 };
 pub use tabs::{
     apply_ramped_tabs, apply_tabs, ring_length, tab_centres, tab_intervals, tab_slope, TabShape,
