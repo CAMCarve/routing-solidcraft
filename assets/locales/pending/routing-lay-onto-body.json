@@ -1,0 +1,8 @@
+{
+  "en": { "routing.2d.lay_onto": "Lay onto body" },
+  "ar": { "routing.2d.lay_onto": "على سطح جسم" },
+  "he": { "routing.2d.lay_onto": "הנחה על גוף" },
+  "ja": { "routing.2d.lay_onto": "ボディに沿わせる" },
+  "vi": { "routing.2d.lay_onto": "Đặt lên khối" },
+  "zh": { "routing.2d.lay_onto": "贴合到实体" }
+}
