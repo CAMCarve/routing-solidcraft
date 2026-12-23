@@ -3479,7 +3479,7 @@ fn a_chamfer_by_depth_with_an_overcut_the_line_at_the_top_or_a_ball_nose() {
     run(&mut s, "routing.tool.add", json!({"name": "Ball6", "kind": "ball_nose", "diameter": 6.0, "stepover": 0.1}));
     let op = computed_op(&mut s, "routing.toolpath.chamfer", json!({"tool": "Ball6", "sources": all_profiles(rect), "width": 2.0}));
     let (_, _, _, _, z0, _) = extents(&op);
-    let tip = -2.0 - 3.0 * (1.0 - 45f64.to_radians().sin());
+    let tip = -2.0 - 3.0 * (1.0 - cad_geom::det::sin(45f64.to_radians()));
     assert!((z0 - tip).abs() < 1e-6, "{z0} vs {tip}");
     assert!(op["passes"].as_array().unwrap().len() > 3, "passes a stepover apart down the face");
 }
