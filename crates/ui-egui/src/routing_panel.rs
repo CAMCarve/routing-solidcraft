@@ -238,7 +238,8 @@ fn load_template(app: &mut SolveApp, d: &mut ToolpathsPanel) {
     app.pick_file(tr!("routing_panel.load_template"), &["json"], move |app, path| {
         let Some(path) = path else { return };
         with_panel(app, &document, |app, d| {
-            let template = std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string()));
+            let template =
+                std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string()));
             match template {
                 Ok(template) => run(app, d, "routing.template.load", json!({"template": template, "sources": sources})),
                 Err(why) => refuse(d, app, tr!("routing_panel.template_not_read", why = &why)),
@@ -426,8 +427,10 @@ fn templates_menu(ui: &mut egui::Ui, gate: &Gate, action: &mut Option<Action>) {
                 None => item,
             };
             solidcraft_ui_registry::publish_target(handle, item.rect);
+            // Closed on a pick: a file picker follows, and the menu would stand open behind it.
             if enabled && item.clicked() {
                 *action = Some(which);
+                ui.close();
             }
         }
     });
