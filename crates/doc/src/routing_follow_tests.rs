@@ -177,7 +177,7 @@ fn a_body_source_on_a_split_body_is_ambiguous_until_every_piece_is_answered() {
     // What the source named — the whole body — is no longer what is there: the source is
     // ambiguous, both pieces offered by name, never taken by themselves. The toolpath does not
     // silently narrow to the first piece.
-    match source_status(&doc, &state, &SourceRef::Body { name: "Plate".into(), seen_pieces: vec![] }) {
+    match source_status(&doc, &state, &SourceRef::Body { name: "Plate".into(), seen_pieces: vec![], picked_as: None }) {
         SourceStatus::Ambiguous { why, candidates } => {
             assert_eq!(candidates, 2, "{why}");
             assert!(why.contains("Plate"), "{why}");
@@ -187,17 +187,17 @@ fn a_body_source_on_a_split_body_is_ambiguous_until_every_piece_is_answered() {
         other => panic!("a split body's source must be ambiguous, never taken: {other:?}"),
     }
     // One piece answered for is enough: the re-pick settled the split, and the source is found.
-    let answered = SourceRef::Body { name: "Plate".into(), seen_pieces: vec![piece.clone()] };
+    let answered = SourceRef::Body { name: "Plate".into(), seen_pieces: vec![piece.clone()], picked_as: None };
     assert_eq!(source_status(&doc, &state, &answered), SourceStatus::Found);
     // An answer for a piece that is not there does not settle the split: the real piece is still
     // unanswered, so the source is still ambiguous.
-    let extra = SourceRef::Body { name: "Plate".into(), seen_pieces: vec!["Plate (9)".into()] };
+    let extra = SourceRef::Body { name: "Plate".into(), seen_pieces: vec!["Plate (9)".into()], picked_as: None };
     match source_status(&doc, &state, &extra) {
         SourceStatus::Ambiguous { why, .. } => assert!(why.contains("pick which to cut"), "{why}"),
         other => panic!("an unrelated answer must not settle a split: {other:?}"),
     }
     // The piece's own source is found: it is a body by its own name, with no split of its own.
-    assert_eq!(source_status(&doc, &state, &SourceRef::Body { name: piece, seen_pieces: vec![] }), SourceStatus::Found);
+    assert_eq!(source_status(&doc, &state, &SourceRef::Body { name: piece, seen_pieces: vec![], picked_as: None }), SourceStatus::Found);
 }
 
 #[test]
@@ -209,18 +209,22 @@ fn a_renamed_body_makes_its_source_lost() {
         json!({"type": "box", "corner": ["0", "0", "0"], "length": "40", "width": "20", "height": "10", "operation": "new_body"}),
     );
     let model = evaluated(&doc);
-    let src = SourceRef::Body { name: "Plate".into(), seen_pieces: vec![] };
+    let src = SourceRef::Body { name: "Plate".into(), seen_pieces: vec![], picked_as: None };
     assert_eq!(source_status(&doc, &model.state(), &src), SourceStatus::Found);
-    // The rename: the document's own maps are not rewritten into a toolpath's sources, the way
-    // they are not into a weld's part (the precedent P3.2 follows). The old name is lost until
-    // the source is picked again; the new name is found.
+    // The feature's body name changed in place, not through a rename (which renames the design's
+    // records, toolpath sources among them since CAMCarve/routing#99, `Document::rename_body_keys`):
+    // nothing tells the source, so the old name is lost until it is picked again, never guessed;
+    // the new name is found.
     doc.features.iter_mut().filter(|f| f.name == "Plate").for_each(|f| f.body_names = vec!["Panel".into()]);
     let model = evaluated(&doc);
     match source_status(&doc, &model.state(), &src) {
         SourceStatus::Lost(why) => assert!(why.contains("Plate"), "{why}"),
         other => panic!("a renamed body's old name must be lost: {other:?}"),
     }
-    assert_eq!(source_status(&doc, &model.state(), &SourceRef::Body { name: "Panel".into(), seen_pieces: vec![] }), SourceStatus::Found);
+    assert_eq!(
+        source_status(&doc, &model.state(), &SourceRef::Body { name: "Panel".into(), seen_pieces: vec![], picked_as: None }),
+        SourceStatus::Found
+    );
 }
 
 #[test]
@@ -276,7 +280,7 @@ fn a_body_whose_maker_is_suppressed_is_suppressed() {
         "Plate",
         json!({"type": "box", "corner": ["0", "0", "0"], "length": "40", "width": "20", "height": "10", "operation": "new_body"}),
     );
-    let src = SourceRef::Body { name: "Plate".into(), seen_pieces: vec![] };
+    let src = SourceRef::Body { name: "Plate".into(), seen_pieces: vec![], picked_as: None };
     let model = evaluated(&doc);
     assert_eq!(source_status(&doc, &model.state(), &src), SourceStatus::Found);
     let plate = doc.find_feature("Plate").unwrap().id;
@@ -365,7 +369,7 @@ fn a_toolpath_works_out_its_sources_in_order() {
         name: "Profile 1".into(),
         sources: vec![
             SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]] },
-            SourceRef::Body { name: "Body1".into(), seen_pieces: vec![] },
+            SourceRef::Body { name: "Body1".into(), seen_pieces: vec![], picked_as: None },
         ],
         inputs: None,
         kind: Kind::Profile(ProfileParams::default()),

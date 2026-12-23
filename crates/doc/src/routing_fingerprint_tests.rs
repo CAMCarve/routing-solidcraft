@@ -102,7 +102,7 @@ fn rough_toolpath() -> ToolpathDef {
         side: Default::default(),
         id: ToolpathId(2),
         name: "Roughing".into(),
-        sources: vec![SourceRef::Body { name: "Plate".into(), seen_pieces: vec![] }],
+        sources: vec![SourceRef::Body { name: "Plate".into(), seen_pieces: vec![], picked_as: None }],
         inputs: None,
         kind: Kind::Roughing3d(RoughParams::default()),
     }
@@ -353,7 +353,7 @@ fn a_split_answer_and_the_seen_pieces_ride_the_fingerprint() {
     // Answering a split piece changes what the toolpath cuts, so it is in the fingerprint: the
     // same design, the same body, a different answer, a different fingerprint.
     let mut answered = def.clone();
-    answered.sources = vec![SourceRef::Body { name: "Plate".into(), seen_pieces: vec!["Plate (2)".into()] }];
+    answered.sources = vec![SourceRef::Body { name: "Plate".into(), seen_pieces: vec!["Plate (2)".into()], picked_as: None }];
     assert_ne!(computed(&state, &setup(), &answered), plain);
     // The fingerprint is a value like any other: the same answer gives the same digest.
     assert_eq!(computed(&state, &setup(), &answered), computed(&state, &setup(), &answered));

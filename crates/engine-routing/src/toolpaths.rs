@@ -2336,7 +2336,7 @@ fn source_model(r: &RoutingSourceRef) -> std::result::Result<SourceRef, String> 
     match r {
         RoutingSourceRef::Profiles { sketch, loops } => Ok(SourceRef::Profiles { sketch: *sketch, loops: loops.clone() }),
         RoutingSourceRef::Curves { sketch, curves } => Ok(SourceRef::Curves { sketch: *sketch, curves: curves.clone() }),
-        RoutingSourceRef::Body { name, seen_pieces } => Ok(SourceRef::Body { name: name.clone(), seen_pieces: seen_pieces.clone() }),
+        RoutingSourceRef::Body { name, seen_pieces } => Ok(SourceRef::Body { name: name.clone(), seen_pieces: seen_pieces.clone(), picked_as: None }),
         RoutingSourceRef::Canvas { canvas } => Ok(SourceRef::Canvas { canvas: canvas_model(canvas)? }),
     }
 }

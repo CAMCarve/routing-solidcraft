@@ -401,7 +401,7 @@ fn list_reports_toolpaths_in_order_with_their_state() {
     let other = Setup { material_name: Some("Ply".into()), ..Default::default() };
     stale.inputs = Some(fingerprint(&solidcraft_doc::ModelState::default(), &[], &other, &stale).unwrap());
     // A lost source: needs attention, with why.
-    let lost = mk(4, "Lost body", vec![SourceRef::Body { name: "gone".into(), seen_pieces: Vec::new() }]);
+    let lost = mk(4, "Lost body", vec![SourceRef::Body { name: "gone".into(), seen_pieces: Vec::new(), picked_as: None }]);
 
     let mut routing = RoutingJob { setup, ..Default::default() };
     routing.job.toolpaths.extend([fresh, done, stale, lost]);
@@ -2839,7 +2839,7 @@ fn a_fitted_job_with_a_lost_source_is_not_exported() {
     lost.id = solidcraft_engine::feature_routing::ToolpathId(9_999);
     lost.name = "Lost".into();
     lost.enabled = false;
-    lost.sources = vec![solidcraft_engine::feature_routing::SourceRef::Body { name: "Gone".into(), seen_pieces: vec![] }];
+    lost.sources = vec![solidcraft_engine::feature_routing::SourceRef::Body { name: "Gone".into(), seen_pieces: vec![], picked_as: None }];
     job.toolpaths.push(lost);
     let e = s.execute("routing.export_gcode", &json!({"toolpaths": ["P"]})).unwrap_err().to_string();
     assert!(e.contains("cannot be worked out") && e.contains("Lost"), "{e}");
@@ -5002,6 +5002,37 @@ fn a_regeneration_under_way_still_writes_what_is_kept() {
     let state = |id: &Value| listed["toolpaths"].as_array().unwrap().iter().find(|t| t["id"] == *id).unwrap()["state"].clone();
     assert_eq!((state(&kept), state(&other)), (json!("up_to_date"), json!("never_computed")));
     assert!(Arc::ptr_eq(&s.routing_paths.running().unwrap(), &busy), "the one under way is left alone");
+}
+
+/// CAMCarve/routing#99: a toolpath's body source follows its body renamed, as SolidCraft's own
+/// records that name a body do, and stays up to date: the body is the same. A new body given the
+/// old name is not taken in its place, and undo puts the old name back.
+#[test]
+fn a_body_source_follows_its_body_renamed() {
+    let mut s = block_session();
+    let id = run(&mut s, "routing.toolpath.finishing_3d", json!({"tool": "Ball", "sources": block(), "resolution": 0.5}))["toolpath"]["id"].clone();
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    let state = |s: &mut Session| {
+        let listed = run(s, "routing.list", json!({}));
+        listed["toolpaths"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap()["state"].clone()
+    };
+    assert_eq!(state(&mut s), json!("up_to_date"));
+    run(&mut s, "body.rename", json!({"body": "Block", "name": "Plinth"}));
+    let source = |s: &Session| s.doc.routing.as_ref().unwrap().job.toolpaths[0].sources[0].clone();
+    assert_eq!(
+        source(&s),
+        solidcraft_engine::feature_routing::SourceRef::Body { name: "Plinth".into(), seen_pieces: vec![], picked_as: Some("Block".into()) }
+    );
+    assert_eq!(state(&mut s), json!("up_to_date"), "the same body, renamed");
+    // Another body given the old name: the toolpath still cuts the plinth.
+    run(&mut s, "solid.box", json!({"length": 5, "width": 5, "height": 5, "corner": [60, 0, 0], "body_name": "Block"}));
+    assert!(matches!(source(&s), solidcraft_engine::feature_routing::SourceRef::Body { name, .. } if name == "Plinth"));
+    assert_eq!(state(&mut s), json!("up_to_date"));
+    // Undone, both steps: the source names the block again, as it was picked.
+    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(source(&s), solidcraft_engine::feature_routing::SourceRef::Body { name: "Block".into(), seen_pieces: vec![], picked_as: None });
+    assert_eq!(state(&mut s), json!("up_to_date"));
 }
 
 /// The Job Setup places the model in the material: a 10 mm block in 25 mm material 5 mm off

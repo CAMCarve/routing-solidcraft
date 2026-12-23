@@ -327,7 +327,9 @@ fn sources_for(s: &Session, kind: &Kind, sketch_name: &str, profiles: &[usize], 
         Kind::Roughing3d(p) if p.image.is_some() => (vec![], Some(picture)),
         Kind::Finishing3d(p) if p.image.is_some() => (vec![], Some(picture)),
         // The other 3D kinds' sketch field names the body they cut.
-        Kind::Roughing3d(_) | Kind::Finishing3d(_) => (vec![SourceRef::Body { name: sketch_name.to_string(), seen_pieces: Vec::new() }], None),
+        Kind::Roughing3d(_) | Kind::Finishing3d(_) => {
+            (vec![SourceRef::Body { name: sketch_name.to_string(), seen_pieces: Vec::new(), picked_as: None }], None)
+        }
         _ => sketch_sources(s, sketch_name, profiles, curves),
     }
 }
