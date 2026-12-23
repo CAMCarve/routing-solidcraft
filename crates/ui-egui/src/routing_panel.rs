@@ -220,7 +220,9 @@ fn save_template(app: &mut SolveApp, d: &mut ToolpathsPanel) {
     app.pick_save("toolpaths.json", &["json"], move |app, path| {
         let Some(path) = path else { return };
         let text = serde_json::to_string_pretty(&template).unwrap_or_default();
-        with_panel(app, &document, |app, d| match std::fs::write(&path, text) {
+        // Written whole or not at all: an older template is never left half replaced.
+        let written = solidcraft_engine::io::safe_write::write_atomic(std::path::Path::new(&path), text.as_bytes(), false);
+        with_panel(app, &document, |app, d| match written {
             Ok(()) => {
                 d.error = None;
                 d.refused_at = None;
@@ -230,6 +232,10 @@ fn save_template(app: &mut SolveApp, d: &mut ToolpathsPanel) {
     });
 }
 
+/// The largest template file read: a template is settings and tools, never a design's geometry,
+/// so this is far more than any real one (the tool libraries read 8 MiB).
+const MAX_TEMPLATE_BYTES: usize = 8 << 20;
+
 /// Load template (#105): a template file's toolpaths, made over the shapes picked in the view now,
 /// in one undo step. A template naming a tool the design lacks is refused as the engine words it.
 fn load_template(app: &mut SolveApp, d: &mut ToolpathsPanel) {
@@ -238,8 +244,9 @@ fn load_template(app: &mut SolveApp, d: &mut ToolpathsPanel) {
     app.pick_file(tr!("routing_panel.load_template"), &["json"], move |app, path| {
         let Some(path) = path else { return };
         with_panel(app, &document, |app, d| {
-            let template =
-                std::fs::read_to_string(&path).map_err(|e| e.to_string()).and_then(|t| serde_json::from_str::<Value>(&t).map_err(|e| e.to_string()));
+            let template = solidcraft_engine::io::vfs::read(&path, MAX_TEMPLATE_BYTES)
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).map_err(|e| e.to_string()));
             match template {
                 Ok(template) => run(app, d, "routing.template.load", json!({"template": template, "sources": sources})),
                 Err(why) => refuse(d, app, tr!("routing_panel.template_not_read", why = &why)),
@@ -292,7 +299,10 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
     let t = Tokens::get();
     let gap = ui.spacing().item_spacing.y;
     let mut action = None;
-    toolbar(ui, d, &gate, &mut action);
+    // Save as template names what it writes: the picked toolpath, or all of them.
+    let picked_name =
+        d.picked.and_then(|id| app.session.doc.routing.as_ref()?.job.toolpaths.iter().find(|tp| tp.id.0 == id).map(|tp| tp.name.clone()));
+    toolbar(ui, d, &gate, picked_name.as_deref(), &mut action);
     let rows_top = ui.cursor().top();
     // The summary strip (a row of chips, so a button's height) and its separator keep their room
     // below the scroll; the refusal its own room below the strip, its real height however many
@@ -351,7 +361,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
 
 /// The toolbar: the find box and the All / Attention filter on top, then Regenerate All, the
 /// New menu and Export. It is pinned above the scroll, so it never scrolls away.
-fn toolbar(ui: &mut egui::Ui, d: &mut ToolpathsPanel, gate: &Gate, action: &mut Option<Action>) {
+fn toolbar(ui: &mut egui::Ui, d: &mut ToolpathsPanel, gate: &Gate, picked: Option<&str>, action: &mut Option<Action>) {
     // The find box and the filter: the wireframe's flex field beside a fixed control. The
     // horizontal wrapper bounds the row's height — a bare right-to-left scope as the body's direct
     // child would stretch to the body's full height, the way a centred horizontal layout fills the
@@ -402,14 +412,18 @@ fn toolbar(ui: &mut egui::Ui, d: &mut ToolpathsPanel, gate: &Gate, action: &mut 
                 *action = Some(Action::Export);
             }
             new_menu(ui, action);
-            templates_menu(ui, gate, action);
+            templates_menu(ui, gate, picked, action);
         });
     });
 }
 
 /// The Templates menu (#105): save toolpaths as a template file, and load one onto the shapes
 /// picked in the view. An item that can't act now is greyed out with the reason on hover.
-fn templates_menu(ui: &mut egui::Ui, gate: &Gate, action: &mut Option<Action>) {
+fn templates_menu(ui: &mut egui::Ui, gate: &Gate, picked: Option<&str>, action: &mut Option<Action>) {
+    let save = match picked {
+        Some(name) => tr!("routing_panel.save_template_one", name = name).to_string(),
+        None => tr!("routing_panel.save_template_all").to_string(),
+    };
     let response = ui_kit::button(ui, format!("{} ▾", tr!("routing_panel.templates")), ui_kit::Button::Ghost);
     solidcraft_ui_registry::publish_target("routing-panel:templates", response.rect);
     let popup =
@@ -417,7 +431,7 @@ fn templates_menu(ui: &mut egui::Ui, gate: &Gate, action: &mut Option<Action>) {
     popup.show(|ui| {
         ui.set_min_width(190.0);
         for (which, label, handle) in [
-            (Action::SaveTemplate, tr!("routing_panel.save_template"), "routing-panel:templates:save"),
+            (Action::SaveTemplate, save.as_str(), "routing-panel:templates:save"),
             (Action::LoadTemplate, tr!("routing_panel.load_template"), "routing-panel:templates:load"),
         ] {
             let (enabled, why) = can(&which, gate);
@@ -1406,6 +1420,7 @@ mod tests {
         let said = bare.app.routing_panel.as_ref().and_then(|d| d.error.clone()).unwrap_or_default();
         assert!(said.contains("add them first") && said.contains("Bit"), "{said}");
         assert!(bare.app.session.doc.routing.as_ref().unwrap().job.toolpaths.is_empty(), "nothing is made");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The toolbar's Export opens the export form over the job's toolpaths, as the File menu's row

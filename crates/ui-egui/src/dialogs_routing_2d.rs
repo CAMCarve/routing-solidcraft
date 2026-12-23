@@ -1412,6 +1412,7 @@ pub(crate) fn view_sources(app: &SolveApp, picks: &[Sel]) -> Vec<Value> {
     let model = app.session.model.state();
     let mut loops: Vec<(u64, Vec<Vec<String>>)> = Vec::new();
     let mut curves: Vec<(u64, Vec<String>)> = Vec::new();
+    let mut bodies: Vec<String> = Vec::new();
     for sel in picks {
         match sel {
             Sel::Profile { sketch, index } => {
@@ -1431,12 +1432,15 @@ pub(crate) fn view_sources(app: &SolveApp, picks: &[Sel]) -> Vec<Value> {
                     None => curves.push((sketch, vec![id.clone()])),
                 }
             }
+            // A 3D toolpath's model, for a template that holds one.
+            Sel::Body { name } => bodies.push(name.clone()),
             _ => {}
         }
     }
     let loops = loops.into_iter().map(|(sketch, loops)| json!({"type": "profiles", "sketch": sketch, "loops": loops}));
     let curves = curves.into_iter().map(|(sketch, curves)| json!({"type": "curves", "sketch": sketch, "curves": curves}));
-    loops.chain(curves).collect()
+    let bodies = bodies.into_iter().map(|name| json!({"type": "body", "name": name}));
+    loops.chain(curves).chain(bodies).collect()
 }
 
 /// Opens the Edit form for a toolpath — the Toolpaths folder's double-click and row menu (P6.2):
