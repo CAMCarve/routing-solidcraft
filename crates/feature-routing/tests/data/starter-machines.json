@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "machines": [
+    {
+      "id": "generic-grbl-router",
+      "name": "Generic GRBL router",
+      "notes": "Any GRBL-family router — Shapeoko, Onefinity, LongMill, X-Carve and the like — at the built-in defaults.",
+      "spindle": true,
+      "laser": false,
+      "dialect": "grbl",
+      "units": null,
+      "tool_change": "pause",
+      "spindle_delay_s": 0.0,
+      "safe_z": 5.0,
+      "home_x": 0.0,
+      "home_y": 0.0,
+      "home_z": 20.0,
+      "return_home": true,
+      "laser_setup": {
+        "s_max": 1000.0,
+        "dynamic_power": true,
+        "enable_steppers": true,
+        "air_assist_codes": false,
+        "return_home": true
+      }
+    },
+    {
+      "id": "xtool-d1-pro",
+      "name": "xTool D1 Pro",
+      "notes": "The diode laser at its defaults: S 1000 at full power, M4, M17, back home at the end. Any GRBL-family controller in laser mode ($32=1) reads the same settings.",
+      "spindle": false,
+      "laser": true,
+      "dialect": "grbl",
+      "units": null,
+      "tool_change": "pause",
+      "spindle_delay_s": 0.0,
+      "safe_z": 5.0,
+      "home_x": 0.0,
+      "home_y": 0.0,
+      "home_z": 20.0,
+      "return_home": true,
+      "laser_setup": {
+        "s_max": 1000.0,
+        "dynamic_power": true,
+        "enable_steppers": true,
+        "air_assist_codes": false,
+        "return_home": true
+      }
+    }
+  ]
+}
