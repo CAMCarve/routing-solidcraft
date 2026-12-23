@@ -6472,6 +6472,26 @@ fn an_exported_tool_number_follows_the_tool_and_the_machine() {
     run(&mut s, "routing.tool.delete", json!({"tool": "Bit"}));
     let g = program(&mut s);
     assert!(loads(&g).is_empty() && g.contains("Load the Bit by hand"), "{g}");
+
+    // Its name given to a tool of another size: the program asks for the old one by its size.
+    run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 6.0, "number": 2}));
+    let by_size = |g: &str| loads(g).is_empty() && g.contains("Load the 3.175 mm end mill by hand") && !g.contains("Load the Bit");
+    let g = program(&mut s);
+    assert!(by_size(&g), "{g}");
+
+    // The same for a toolpath from before tools had ids, which goes by the name: the 6 mm tool is
+    // not its tool. Once the tool of that name has its size again, it is.
+    let mut doc = (*s.doc).clone();
+    for tool in doc.routing.as_mut().unwrap().job.toolpaths[0].kind.tools_mut() {
+        tool.tool_id = None;
+    }
+    s.doc = std::sync::Arc::new(doc);
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    let g = program(&mut s);
+    assert!(by_size(&g), "{g}");
+    run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "diameter": 3.175}));
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!(loads(&program(&mut s)), ["T2 M6"]);
 }
 
 /// CAMCarve/routing#109: two tools under one number cannot both be loaded by it, so a program
