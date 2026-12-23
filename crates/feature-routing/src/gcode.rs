@@ -134,6 +134,12 @@ fn comment_text(text: &str) -> String {
 /// Start the spindle (or change its speed) and give it time to reach speed, as the Machine Setup
 /// says: a pause for the operator, a dwell, or nothing (upstream's `spindle_on`).
 fn spindle_on(out: &mut Out, rpm: f64, post: &Post) {
+    // A speed of 0 is a tool that cuts with the spindle stopped, a diamond drag (#76): `M3 S0`
+    // would switch on a spindle whose speed the controller does not set, so it is stopped.
+    if rpm <= 0.0 {
+        out.line("M5");
+        return;
+    }
     out.line(&format!("M3 S{rpm:.0}"));
     match post.spindle_start {
         SpindleStart::Pause => out.pause(&format!("Spindle starting at {rpm:.0} RPM: press Continue once it is up to speed")),
@@ -365,8 +371,9 @@ pub fn job_gcode_notes(ops: &[Op], title: &str, post: &Post, only_tool: Option<&
                     let f = if vertical_down { o.tool.plunge_feed } else { o.tool.feed };
                     out.line(&format!("G1 X{:.4} Y{:.4} Z{:.4} F{}", u(q.x), u(q.y), u(q.z), feed(f)));
                     if let (Some(s), true) = (dwell, vertical_down && o.tool.kind == ToolKind::Drill) {
+                        // At the bottom of the hole, or after every peck when asked (#72).
                         let deepest_of_pass = pass.moves.iter().map(|m| m.to.z).fold(f64::MAX, f64::min);
-                        if (q.z - deepest_of_pass).abs() < 1e-9 {
+                        if o.toolpath.dwell_each_peck || (q.z - deepest_of_pass).abs() < 1e-9 {
                             out.dwell(s, 2);
                         }
                     }
@@ -490,16 +497,38 @@ pub fn laser_gcode(ops: &[Op], title: &str, ls: &LaserSetup, notes: &[String]) -
             out.line(&format!("G0 X{} Y{}", n4(first.x), n4(first.y)));
             let mut at = Vec3 { x: first.x, y: first.y, z: 0.0 };
             let mut set = false;
+            // Whether the power was last set to 0 for an overscan's run (#80): the next burning
+            // move sets it again.
+            let mut dark = false;
             let mut k = 1;
             while k < pass.moves.len() {
+                // An overscan's run: the head on at the cut's speed, the laser at no power.
+                if solidcore_toolpath::laser_dark(&pass.moves[k]) {
+                    let q = pass.moves[k].to;
+                    let f = if set { String::new() } else { format!(" F{}", n4(t.feed)) };
+                    out.line(&format!("G1 X{} Y{} S0{f}", n4(q.x), n4(q.y)));
+                    (set, dark) = (true, true);
+                    at = Vec3 { x: q.x, y: q.y, z: 0.0 };
+                    k += 1;
+                    continue;
+                }
                 // Power and speed on the first cut of each pass: G0 between passes leaves them
-                // as they were, but a reader starting mid-file sees them.
-                let sf = if set { String::new() } else { format!(" S{s:.0} F{}", n4(t.feed)) };
+                // as they were, but a reader starting mid-file sees them. The power again after
+                // an overscan's run.
+                let sf = match (set, dark) {
+                    (false, _) => format!(" S{s:.0} F{}", n4(t.feed)),
+                    (true, true) => format!(" S{s:.0}"),
+                    (true, false) => String::new(),
+                };
                 // A run of cutting moves on one circle is one arc (G2/G3), the run capped as
                 // [`job_gcode_notes`]'s is (the module header); Z is dropped whole, the laser
-                // never moves it.
+                // never moves it. An overscan's move ends the run.
                 let run: Vec<Vec3> = std::iter::once(at)
-                    .chain(pass.moves[k..].iter().take_while(|m| !m.rapid).take(ARC_MAX_POINTS).map(|m| Vec3 { x: m.to.x, y: m.to.y, z: 0.0 }))
+                    .chain(pass.moves[k..].iter().take_while(|m| !m.rapid && !solidcore_toolpath::laser_dark(m)).take(ARC_MAX_POINTS).map(|m| Vec3 {
+                        x: m.to.x,
+                        y: m.to.y,
+                        z: 0.0,
+                    }))
                     .collect();
                 if let Some((e, c, ccw)) = fit_arc(&run, ARC_TOLERANCE_MM, ARC_MIN_STEPS, ARC_MAX_RADIUS_MM) {
                     let end = run[e];
@@ -518,7 +547,7 @@ pub fn laser_gcode(ops: &[Op], title: &str, ls: &LaserSetup, notes: &[String]) -
                         continue;
                     }
                 }
-                set = true;
+                (set, dark) = (true, false);
             }
         }
     }
@@ -703,6 +732,24 @@ mod tests {
             assert_eq!(d.syntax().m6, d.has_m6(), "{}", d.name());
         }
         assert!(Dialect::Grbl.has_m6() && !Dialect::Marlin.has_m6());
+    }
+
+    /// CAMCarve/routing#72: a drill dwells at the bottom of each hole, and after every peck when
+    /// asked; the time the program takes counts each dwell.
+    #[test]
+    fn a_drill_dwells_after_every_peck_when_asked() {
+        let drill = Tool { kind: ToolKind::Drill, diameter: 3.0, ..Tool::default() };
+        let pecks =
+            vec![m(5.0, 5.0, 1.0, true), m(5.0, 5.0, -1.0, false), m(5.0, 5.0, -0.5, true), m(5.0, 5.0, -0.5, true), m(5.0, 5.0, -2.0, false)];
+        let mut ops = vec![op("Drill 1", drill, pecks)];
+        ops[0].toolpath.dwell_s = 0.5;
+        let dwells = |ops: &[Op]| job_gcode(ops, "t", 5.0, None).unwrap().matches("G4 ").count();
+        assert_eq!(dwells(&ops), 1, "at the bottom alone");
+        ops[0].toolpath.dwell_each_peck = true;
+        assert_eq!(dwells(&ops), 2, "after each of the two pecks");
+        // No dwell time, no dwell, whichever way.
+        ops[0].toolpath.dwell_s = 0.0;
+        assert_eq!(dwells(&ops), 0);
     }
 
     #[test]

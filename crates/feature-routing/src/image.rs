@@ -71,6 +71,10 @@ pub enum LineDir {
     #[default]
     X,
     Y,
+    /// At the line angle from X (CAMCarve/routing#79).
+    Angle,
+    /// Alongside a picked drawn line, each groove a spacing further off (#79).
+    Follow,
 }
 
 /// Photo V-carve: raster grooves cut with a V-bit, deeper (so wider and
@@ -92,6 +96,10 @@ pub struct PhotoParams {
     pub lift_length: f64,
     /// How far below the material's top white is, mm; the grooves' depths are measured from there.
     pub start_depth: f64,
+    /// The grooves' angle from X, degrees, when they run at an angle (#79).
+    pub line_angle_deg: f64,
+    /// A second set of grooves at 90 degrees to the first (#79).
+    pub cross_hatch: bool,
 }
 
 impl Default for PhotoParams {
@@ -105,6 +113,8 @@ impl Default for PhotoParams {
             direction: LineDir::X,
             lift_length: 2.0,
             start_depth: 0.0,
+            line_angle_deg: 0.0,
+            cross_hatch: false,
         }
     }
 }

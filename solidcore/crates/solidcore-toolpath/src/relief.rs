@@ -525,6 +525,7 @@ pub fn finishing_tools(
         out.push(Toolpath {
             passes,
             dwell_s: 0.0,
+            dwell_each_peck: false,
             warnings,
         });
         for (a, b) in left.z.iter_mut().zip(&next.z) {
@@ -925,6 +926,7 @@ pub fn roughing(hm: &Heightmap, p: &RoughSpec) -> Result<Toolpath, ReliefOpError
     Ok(Toolpath {
         passes,
         dwell_s: 0.0,
+        dwell_each_peck: false,
         warnings: Vec::new(),
     })
 }

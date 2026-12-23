@@ -382,10 +382,15 @@ pub struct DrillParams {
     pub depth: f64,
     /// Depth of each peck, mm (0: drill in one go).
     pub peck: f64,
-    /// After each peck: true lifts clear of the hole, false lifts 0.5 mm to break the chip.
+    /// After each peck: true lifts clear of the hole, false lifts `retract_gap` to break the chip.
     pub full_retract: bool,
+    /// The short retract's lift, and the gap above the last peck the tool comes back down to
+    /// quickly, mm (#72; it was a fixed 0.5).
+    pub retract_gap: f64,
     /// Pause at the bottom, seconds.
     pub dwell_s: f64,
+    /// Pause after every peck as well, not only at the bottom (#72).
+    pub dwell_each_peck: bool,
     /// Only circles with a diameter in this range, mm (0: no limit).
     pub min_diameter: f64,
     pub max_diameter: f64,
@@ -402,7 +407,9 @@ impl Default for DrillParams {
             depth: 6.0,
             peck: 2.0,
             full_retract: true,
+            retract_gap: solidcore_toolpath::RETRACT_GAP,
             dwell_s: 0.0,
+            dwell_each_peck: false,
             min_diameter: 0.0,
             max_diameter: 0.0,
             start_depth: 0.0,
@@ -415,10 +422,21 @@ impl Default for DrillParams {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ChamferParams {
-    /// A V-bit.
+    /// A V-bit, or a ball nose cutting the face at `angle_deg` (#73).
     pub tool: Tool,
-    /// Width of the chamfer across the top face, mm.
+    /// Width of the chamfer across the top face, mm (when sized by its width).
     pub width: f64,
+    /// Sized by its width across the top or by its depth (#73).
+    pub size_by: ChamferSize,
+    /// Depth of the chamfer, mm (when sized by its depth).
+    pub depth: f64,
+    /// How much deeper the cut goes along the same face, so the tip ends off the edge, mm (#73;
+    /// only with the line at the bevel's bottom).
+    pub overcut: f64,
+    /// Which end of the bevel the drawn line is at (#73).
+    pub line_at: ChamferLine,
+    /// A ball nose's face angle from vertical, degrees (#73; a V-bit's is half its own angle).
+    pub angle_deg: f64,
     /// Outside: chamfer the edges of a part (air outside the region).
     /// Inside: chamfer the edges of a hole or pocket (air inside the region).
     pub side: Side,
@@ -435,11 +453,50 @@ impl Default for ChamferParams {
         ChamferParams {
             tool: Tool { kind: ToolKind::VBit, angle_deg: 90.0, diameter: 12.7, pass_depth: 3.0, ..Tool::default() },
             width: 1.0,
+            size_by: ChamferSize::Width,
+            depth: 1.0,
+            overcut: 0.0,
+            line_at: ChamferLine::Bottom,
+            angle_deg: 45.0,
             side: Side::Outside,
             direction: Direction::Climb,
             step: 0.15,
             start_depth: 0.0,
             order: CutOrder::AsSelected,
+        }
+    }
+}
+
+/// What sizes a chamfer (#73).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChamferSize {
+    /// Its width across the top face.
+    #[default]
+    Width,
+    /// Its depth.
+    Depth,
+}
+
+/// Which end of a chamfer's bevel the drawn line is at (#73).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChamferLine {
+    /// The bevel runs down to the line: an edge broken (the chamfer as it always was).
+    #[default]
+    Bottom,
+    /// The bevel starts at the line on the top face and runs down away from it.
+    Top,
+}
+
+impl ChamferParams {
+    /// The chamfer's width across the top face: the one given, or the one its depth makes with
+    /// the tool's face (a V-bit's half angle and flat tip, a ball nose's `angle_deg`).
+    pub fn chamfer_width(&self) -> f64 {
+        match self.size_by {
+            ChamferSize::Width => self.width,
+            ChamferSize::Depth if self.tool.kind == ToolKind::BallNose => self.depth * cad_geom::det::tan(self.angle_deg.to_radians()),
+            ChamferSize::Depth => self.depth * self.tool.tan_half() + self.tool.tip_diameter / 2.0,
         }
     }
 }
@@ -455,6 +512,8 @@ pub enum Fill {
     Offset,
     /// Closed shapes filled with back-and-forth lines.
     Raster,
+    /// Closed shapes filled with back-and-forth lines and a second set at 90° to them (#76).
+    CrossHatch,
 }
 
 /// Quick engrave: the sketch's lines and filled shapes, carved at a depth.
@@ -464,6 +523,17 @@ pub struct EngraveParams {
     /// A V-bit (or engraving cutter) or an end mill.
     pub tool: Tool,
     pub depth: f64,
+    /// How many times the tool goes over the whole pattern, each time at the same depth (#76).
+    pub pass_count: u32,
+    /// The cutter runs in a spring-loaded nose cone riding the top, standing `depth` out of it
+    /// (#76): the depth is set on the cutter, and the toolpath says so.
+    pub nose_cone: bool,
+    /// A diamond drag (#76): a spring-loaded diamond V-bit scratching the lines with the spindle
+    /// off, pressed `drag_pressure` into its spring instead of cutting to `depth`. The V-bit's
+    /// tip diameter is the line's width.
+    pub diamond_drag: bool,
+    /// How far the diamond drag's tip goes below the top, mm: the spring's pre-load.
+    pub drag_pressure: f64,
     pub fill: Fill,
     /// Fill line spacing as a fraction of the cut's width at depth.
     pub fill_stepover: f64,
@@ -480,6 +550,10 @@ impl Default for EngraveParams {
         EngraveParams {
             tool: Tool { kind: ToolKind::VBit, angle_deg: 30.0, tip_diameter: 0.2, pass_depth: 1.0, ..Tool::default() },
             depth: 0.3,
+            pass_count: 1,
+            nose_cone: false,
+            diamond_drag: false,
+            drag_pressure: 0.5,
             fill: Fill::None,
             fill_stepover: 0.5,
             raster_angle_deg: 0.0,
@@ -515,6 +589,10 @@ pub struct FluteParams {
     pub ramp: FluteRamp,
     /// Length of each ramp, mm (0: half the line, a full taper).
     pub ramp_length: f64,
+    /// Whether each ramp is given by its length or as a percentage of its line's length (#77).
+    pub ramp_by: RampBy,
+    /// Each ramp as this percentage of its line's length (#77), when `ramp_by` is percent.
+    pub ramp_pct: f64,
     /// Smooth (eased) ramps instead of straight ones.
     pub smooth: bool,
     pub step: f64,
@@ -524,6 +602,17 @@ pub struct FluteParams {
     pub order: CutOrder,
 }
 
+/// How a flute's ramps are sized (#77).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RampBy {
+    /// By `ramp_length`, the same for every line.
+    #[default]
+    Length,
+    /// By `ramp_pct` of each line's own length.
+    Percent,
+}
+
 impl Default for FluteParams {
     fn default() -> Self {
         FluteParams {
@@ -531,6 +620,8 @@ impl Default for FluteParams {
             depth: 3.0,
             ramp: FluteRamp::Both,
             ramp_length: 0.0,
+            ramp_by: RampBy::Length,
+            ramp_pct: 25.0,
             smooth: true,
             step: 0.15,
             start_depth: 0.0,
@@ -595,6 +686,15 @@ pub struct ThreadParams {
     pub start_depth: f64,
     /// The order the shapes are cut in.
     pub order: CutOrder,
+    /// How much looser the thread is cut, radially, mm (#78): a hole's further out, a boss's
+    /// further in.
+    pub fit_allowance: f64,
+    /// Climb (the default) or conventional; the thread's hand is kept either way (#78).
+    pub direction: Direction,
+    /// The tool's thread points, one pitch apart (#78): a turn cuts a band of that many.
+    pub tool_points: u32,
+    /// A hole's thread: bore the hole to the thread's minor diameter first (#78).
+    pub clear_first: bool,
 }
 
 impl Default for ThreadParams {
@@ -612,6 +712,10 @@ impl Default for ThreadParams {
             max_diameter: 0.0,
             start_depth: 0.0,
             order: CutOrder::AsSelected,
+            fit_allowance: 0.0,
+            direction: Direction::Climb,
+            tool_points: 1,
+            clear_first: false,
         }
     }
 }
@@ -633,11 +737,14 @@ pub struct InlayParams {
     /// How far below the material's top the pocket starts, mm; `pocket_depth` is measured from
     /// there. The plug's carve has its own `start_depth`, which is something else.
     pub pocket_start_depth: f64,
+    /// The plug's background runs out to the edges of the job's material, in place of the
+    /// margin (#75): the plug is then cut on its own sheet.
+    pub plug_to_edge: bool,
 }
 
 impl Default for InlayParams {
     fn default() -> Self {
-        InlayParams { pocket_depth: 5.0, start_depth: 2.5, male_depth: 5.0, margin: 5.0, pocket_start_depth: 0.0 }
+        InlayParams { pocket_depth: 5.0, start_depth: 2.5, male_depth: 5.0, margin: 5.0, pocket_start_depth: 0.0, plug_to_edge: false }
     }
 }
 
@@ -674,6 +781,8 @@ pub struct VCarveParams {
     /// (narrower than the end mill), mm. Sets the spacing of extra V-bit floor
     /// passes. 0 = no extra passes.
     pub floor_ridge: f64,
+    /// Carry the carve on into each outside corner so it comes out sharp (#74).
+    pub sharpen_corners: bool,
     /// End mill entry: ramp down along each clearing loop at this angle,
     /// degrees from horizontal. 0 = plunge straight down.
     pub ramp_angle_deg: f64,
@@ -715,6 +824,7 @@ impl Default for VCarveParams {
             stepover: 0.4,
             stepdown: 0.0,
             floor_ridge: 0.1,
+            sharpen_corners: false,
             ramp_angle_deg: 3.0,
             rpm: 18000.0,
             start_depth: 0.0,

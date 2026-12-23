@@ -1,0 +1,26 @@
+{
+  "en": {
+    "routing.2d.retract_gap": "Retract gap",
+    "routing.2d.dwell_each_peck": "Dwell after every peck"
+  },
+  "ar": {
+    "routing.2d.retract_gap": "مسافة الانسحاب",
+    "routing.2d.dwell_each_peck": "التوقف بعد كل نقرة"
+  },
+  "he": {
+    "routing.2d.retract_gap": "מרווח נסיגה",
+    "routing.2d.dwell_each_peck": "המתנה אחרי כל ניקור"
+  },
+  "ja": {
+    "routing.2d.retract_gap": "退避量",
+    "routing.2d.dwell_each_peck": "ペックごとにドウェル"
+  },
+  "vi": {
+    "routing.2d.retract_gap": "Khoảng rút",
+    "routing.2d.dwell_each_peck": "Dừng sau mỗi lần khoan nhấp"
+  },
+  "zh": {
+    "routing.2d.retract_gap": "退刀间隙",
+    "routing.2d.dwell_each_peck": "每次啄钻后暂停"
+  }
+}

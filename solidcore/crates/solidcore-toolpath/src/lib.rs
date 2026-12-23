@@ -80,25 +80,34 @@ mod turn;
 mod vcarve;
 
 pub use arcs::{arc_offsets, fit_arc, ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM};
-pub use chamfer::{chamfer, chamfer_depth, ChamferError, ChamferSpec, VBitError, VBitSpec};
+pub use chamfer::{
+    ball_chamfer, chamfer, chamfer_depth, BallChamferSpec, ChamferError, ChamferSpec, LineAt,
+    VBitError, VBitSpec, MAX_BALL_PASSES, MAX_OVERCUT,
+};
 pub use curve::{
     chain_loop, chain_paths, dist_to_segment, flatten, simplify, simplify_indices, ChainError, Path,
 };
 pub use cutter::{Cutter, CutterError, CutterShape};
 pub use depth::{depths_of, pass_depths, Passes, PassesError};
 pub use display::{display_segments, Segment, Stroke};
-pub use drill::{drill, DrillError, DrillSpec};
-pub use engrave::{cut_width, quick_engrave, EngraveError, EngraveSpec, Fill};
+pub use drill::{drill, DrillError, DrillSpec, MAX_RETRACT_GAP, RETRACT_GAP};
+pub use engrave::{cut_width, quick_engrave, EngraveError, EngraveSpec, Fill, MAX_ENGRAVE_PASSES};
 pub use estimate::{duration_text, estimate, DwellWord, Estimate, EstimateError, RAPID};
 pub use flute::{flute, FluteError, FluteRamp, FluteSpec};
-pub use heightmap::{GridSpec, Heightmap, MapError, ReliefError, ReliefSource, MAX_SAMPLES};
+pub use heightmap::{
+    GridSpec, Heightmap, MapError, ReliefError, ReliefSource, MAX_PROJECTED_MOVES, MAX_SAMPLES,
+};
 pub use image::{
     photo_vcarve, Gray, ImageError, ImagePlace, ImageRelief, LineDir, PhotoSpec, MAX_PHOTO_POINTS,
 };
 pub use inlay::{
-    inlay, inlay_male_regions, inlay_plug_shift, InlayError, InlaySpec, INLAY_PLUG_GAP,
+    inlay, inlay_male_regions, inlay_male_regions_to, inlay_plug_shift, InlayError, InlaySpec,
+    INLAY_PLUG_GAP,
 };
-pub use laser::{laser_profile, LaserError, LaserSpec, PassOrder};
+pub use laser::{
+    laser_dark, laser_profile, LaserError, LaserFill, LaserSpec, PassOrder, LASER_DARK_Z,
+    MAX_REPEATS,
+};
 pub use lead::{LeadShape, LeadSpec};
 pub use medial::{max_inscribed_radius, TriangulationError};
 pub use offset::{concentric_loops, inset, side_loops, Side, ToolSpec};
@@ -128,7 +137,7 @@ pub use relief::{
 pub use tabs::{
     apply_ramped_tabs, apply_tabs, ring_length, tab_centres, tab_intervals, tab_slope, TabShape,
 };
-pub use thread::{thread_mill, ThreadError, ThreadSpec};
+pub use thread::{thread_mill, ThreadError, ThreadSpec, MAX_TOOL_POINTS};
 pub use toolpath::{straight_down, Move, Pass, Toolpath};
 pub use turn::TurnOver;
 pub use vcarve::{vcarve_regions, Clearing, VCarveError, VCarveResult, VCarveSpec, VCarveStats};

@@ -38,8 +38,8 @@ use crate::fingerprint::Fingerprint;
 use crate::image::{ImagePlace, PhotoParams};
 use crate::laser::LaserParams;
 use crate::ops::{
-    ChamferParams, DrillParams, EngraveParams, FluteParams, InlayParams, PassesBy, PocketParams, PrismParams, ProfileParams, StartAt, ThreadParams,
-    VCarveParams,
+    ChamferParams, ChamferSize, DrillParams, EngraveParams, FluteParams, InlayParams, PassesBy, PocketParams, PrismParams, ProfileParams, StartAt,
+    ThreadParams, VCarveParams,
 };
 use crate::relief::{Boundary, FinishParams, ReliefSource, RoughParams};
 use crate::setup::Side;
@@ -148,6 +148,9 @@ const LATER_SETTINGS: &[(&str, &str, Before)] = &[
     ("params", "order", Before::Word("optimized")),
     ("params", "start_at", Before::Word("outline")),
     ("params", "start_points", Before::Empty),
+    ("params", "sharpen_corners", Before::Off),
+    // An inlay's plug (#75).
+    ("inlay", "plug_to_edge", Before::Off),
     // 3D.
     ("", "boundary", Before::Word("around")),
     ("", "boundary_offset", Before::Number(0.0)),
@@ -238,7 +241,9 @@ impl Kind {
     pub fn accepts(&self) -> &'static [ToolKind] {
         use ToolKind::*;
         match self {
-            Kind::Vcarve { .. } | Kind::Inlay { .. } | Kind::Chamfer(_) | Kind::Prism(_) | Kind::PhotoVcarve(_) => &[VBit],
+            Kind::Vcarve { .. } | Kind::Inlay { .. } | Kind::Prism(_) | Kind::PhotoVcarve(_) => &[VBit],
+            // A ball nose cuts a chamfer at a set angle (#73).
+            Kind::Chamfer(_) => &[VBit, BallNose],
             Kind::Profile(_) => &[EndMill, BullNose, VBit],
             Kind::Pocket(_) => &[EndMill, BullNose],
             Kind::Drill(_) => &[Drill, EndMill],
@@ -302,6 +307,27 @@ impl Kind {
         };
         starts.iter().chain(tabs)
     }
+    /// The kind without the places picked on a design's curves (CAMCarve/routing#82's templates):
+    /// its start points and tab points cleared, and a start at picked places back at the default.
+    /// What is left is the kind's own settings, which another design can take.
+    pub fn drop_places(&mut self) {
+        match self {
+            Kind::Profile(p) => {
+                p.start_points.clear();
+                p.tab_points.clear();
+                if p.start_at == StartAt::Picked {
+                    p.start_at = StartAt::default();
+                }
+            }
+            Kind::Vcarve { params, .. } => {
+                params.start_points.clear();
+                if params.start_at == StartAt::Picked {
+                    params.start_at = StartAt::default();
+                }
+            }
+            _ => {}
+        }
+    }
     /// Where a 3D toolpath's tool may go.
     pub fn boundary(&self) -> Option<Boundary> {
         match self {
@@ -317,11 +343,48 @@ impl Kind {
         let mut all = serde_json::to_value(self)?;
         let own: &[(&str, &str, Before)] = match self {
             Kind::Pocket(_) => &[("", "direction", Before::Word("climb")), ("", "order", Before::Word("as_selected"))],
-            Kind::Drill(_) => &[("", "order", Before::Word("optimized"))],
-            Kind::Chamfer(_) | Kind::QuickEngrave(_) | Kind::Fluting(_) | Kind::Prism(_) | Kind::ThreadMill(_) => {
-                &[("", "order", Before::Word("as_selected"))]
-            }
+            // The retract gap and the dwell after every peck (#72): as drilling always was.
+            Kind::Drill(_) => &[
+                ("", "order", Before::Word("optimized")),
+                ("", "retract_gap", Before::Number(solidcore_toolpath::RETRACT_GAP)),
+                ("", "dwell_each_peck", Before::Off),
+            ],
+            // Sized by its width, no overcut and the line at the bevel's bottom: the chamfer as it
+            // always was (#73).
+            Kind::Chamfer(_) => &[
+                ("", "order", Before::Word("as_selected")),
+                ("", "size_by", Before::Word("width")),
+                ("", "overcut", Before::Number(0.0)),
+                ("", "line_at", Before::Word("bottom")),
+            ],
+            // Once over the pattern, no nose cone, no diamond drag (#76).
+            Kind::QuickEngrave(_) => &[
+                ("", "order", Before::Word("as_selected")),
+                ("", "pass_count", Before::Number(1.0)),
+                ("", "nose_cone", Before::Off),
+                ("", "diamond_drag", Before::Off),
+            ],
+            // Ramps by their length, as they always were (#77).
+            Kind::Fluting(_) => &[("", "order", Before::Word("as_selected")), ("", "ramp_by", Before::Word("length"))],
+            Kind::Prism(_) => &[("", "order", Before::Word("as_selected"))],
+            // As threads were always milled (#78).
+            Kind::ThreadMill(_) => &[
+                ("", "order", Before::Word("as_selected")),
+                ("", "fit_allowance", Before::Number(0.0)),
+                ("", "direction", Before::Word("climb")),
+                ("", "tool_points", Before::Number(1.0)),
+                ("", "clear_first", Before::Off),
+            ],
             Kind::Roughing3d(_) => &[("", "pattern", Before::Word("offset")), ("", "raster_angle_deg", Before::Number(0.0))],
+            // No fill, the outline cut, once over (#80).
+            Kind::LaserProfile(_) => &[
+                ("", "fill", Before::Word("none")),
+                ("", "fill_only", Before::Off),
+                ("", "overscan", Before::Number(0.0)),
+                ("", "repeats", Before::Number(1.0)),
+            ],
+            // Grooves one way, at no angle (#79).
+            Kind::PhotoVcarve(_) => &[("", "line_angle_deg", Before::Number(0.0)), ("", "cross_hatch", Before::Off)],
             Kind::Finishing3d(_) => &[("", "pattern", Before::Word("raster")), ("", "raster_angle_deg", Before::Number(0.0))],
             _ => &[],
         };
@@ -334,6 +397,23 @@ impl Kind {
                 PassesBy::Last => &["pass_count", "pass_depths"],
                 PassesBy::Each => &["pass_count", "last_pass"],
             },
+            // The ramp's size not read (#77).
+            Kind::Fluting(f) if f.ramp_by == crate::RampBy::Percent => &["ramp_length"],
+            Kind::Fluting(_) => &["ramp_pct"],
+            // Without a fill, its spacing and angle (#80).
+            Kind::LaserProfile(l) if l.fill == crate::LaserFill::None => &["fill_spacing", "fill_angle_deg"],
+            // The line angle, read only by grooves at an angle (#79).
+            Kind::PhotoVcarve(p) if p.direction != crate::LineDir::Angle => &["line_angle_deg"],
+            // The size the chamfer is not given by, and the face angle a V-bit sets itself (#73).
+            Kind::Chamfer(c) => match (c.size_by, c.tool.kind == ToolKind::BallNose) {
+                (ChamferSize::Width, false) => &["depth", "angle_deg"],
+                (ChamferSize::Width, true) => &["depth"],
+                (ChamferSize::Depth, false) => &["width", "angle_deg"],
+                (ChamferSize::Depth, true) => &["width"],
+            },
+            // A diamond drag is pressed, not cut to a depth; a cutter is not pressed (#76).
+            Kind::QuickEngrave(e) if e.diamond_drag => &["depth", "nose_cone"],
+            Kind::QuickEngrave(_) => &["drag_pressure"],
             _ => &[],
         };
         if let Some(fields) = all.as_object_mut() {
@@ -565,7 +645,7 @@ mod tests {
         use ToolKind::*;
         assert_eq!(Kind::Profile(ProfileParams::default()).accepts(), &[EndMill, BullNose, VBit]);
         assert_eq!(Kind::Drill(DrillParams::default()).accepts(), &[Drill, EndMill]);
-        assert_eq!(Kind::Chamfer(ChamferParams::default()).accepts(), &[VBit]);
+        assert_eq!(Kind::Chamfer(ChamferParams::default()).accepts(), &[VBit, BallNose]);
         assert_eq!(Kind::QuickEngrave(EngraveParams::default()).accepts(), &[VBit, EndMill]);
         assert_eq!(Kind::Fluting(FluteParams::default()).accepts(), &[BallNose, VBit, EndMill]);
         assert_eq!(Kind::ThreadMill(ThreadParams::default()).accepts(), &[ThreadMill]);

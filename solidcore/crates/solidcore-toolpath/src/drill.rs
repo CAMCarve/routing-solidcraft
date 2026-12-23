@@ -38,6 +38,13 @@ use super::{Move, Pass, Toolpath};
 /// milling's approach moves use it too).
 pub(crate) const DRILL_CLEARANCE: f64 = 1.0;
 
+/// The short retract's lift and the re-entry gap above the last peck, mm, unless set
+/// (upstream's fixed 0.5).
+pub const RETRACT_GAP: f64 = 0.5;
+
+/// The most the retract gap may be, mm: a lift that breaks the chip stays near the hole.
+pub const MAX_RETRACT_GAP: f64 = 10.0;
+
 /// The drilling operation's parameters: upstream's `DrillParams`. The defaults are upstream's.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DrillSpec {
@@ -47,10 +54,15 @@ pub struct DrillSpec {
     pub depth: f64,
     /// Depth of each peck, mm (0: drill in one go).
     pub peck: f64,
-    /// After each peck: true lifts clear of the hole, false lifts 0.5 mm to break the chip.
+    /// After each peck: true lifts clear of the hole, false lifts `retract_gap` to break the chip.
     pub full_retract: bool,
+    /// How far the short retract lifts to break the chip, and how far above the last peck's
+    /// end the tool comes back down quickly before feeding on, mm (upstream's fixed 0.5).
+    pub retract_gap: f64,
     /// Pause at the bottom of each hole, seconds.
     pub dwell_s: f64,
+    /// Pause after every peck as well, not only at the bottom (the same `dwell_s`).
+    pub dwell_each_peck: bool,
     /// Only circles with a diameter in this range, mm (0: no limit).
     pub min_diameter: f64,
     /// Only circles with a diameter in this range, mm (0: no limit).
@@ -71,7 +83,9 @@ impl Default for DrillSpec {
             depth: 6.0,
             peck: 2.0,
             full_retract: true,
+            retract_gap: RETRACT_GAP,
             dwell_s: 0.0,
+            dwell_each_peck: false,
             min_diameter: 0.0,
             max_diameter: 0.0,
             order: CutOrder::Optimized,
@@ -88,6 +102,8 @@ pub enum DrillError {
     DepthPeckDwellInvalid,
     /// The tool's plunge feed is not positive.
     PlungeFeedNotPositive,
+    /// The retract gap is not above 0 and at most [`MAX_RETRACT_GAP`] (CAMCarve/routing#72).
+    RetractGapInvalid,
     /// No circle passed the diameter limits.
     NoCircles,
 }
@@ -101,6 +117,10 @@ impl std::fmt::Display for DrillError {
             DrillError::PlungeFeedNotPositive => {
                 f.write_str("drilling: plunge feed must be positive")
             }
+            DrillError::RetractGapInvalid => write!(
+                f,
+                "drilling: the retract gap must be above 0 mm and at most {MAX_RETRACT_GAP} mm"
+            ),
             DrillError::NoCircles => {
                 f.write_str("drilling: no circles to drill (check the diameter limits)")
             }
@@ -127,6 +147,9 @@ impl DrillSpec {
             && self.dwell_s.is_finite())
         {
             return Err(DrillError::DepthPeckDwellInvalid);
+        }
+        if !(self.retract_gap > 0.0 && self.retract_gap <= MAX_RETRACT_GAP) {
+            return Err(DrillError::RetractGapInvalid);
         }
         if !(self.tool.plunge_feed > 0.0) {
             return Err(DrillError::PlungeFeedNotPositive);
@@ -188,9 +211,10 @@ pub fn drill(circles: &[(Vec2, f64)], p: &DrillSpec) -> Result<Toolpath, DrillEr
         let mut prev = 0.0;
         for (k, &d) in depths.iter().enumerate() {
             if k > 0 {
-                // Back down quickly to 0.5 mm above where the last peck ended.
+                // Back down quickly to the gap above where the last peck ended.
                 moves.push(Move {
-                    to: Vec3::new(c.x, c.y, 0.5 - prev),
+                    // Never above the clearance a full retract rises to.
+                    to: Vec3::new(c.x, c.y, (p.retract_gap - prev).min(DRILL_CLEARANCE)),
                     rapid: true,
                 });
             }
@@ -202,7 +226,8 @@ pub fn drill(circles: &[(Vec2, f64)], p: &DrillSpec) -> Result<Toolpath, DrillEr
                 let up = if p.full_retract {
                     DRILL_CLEARANCE
                 } else {
-                    -(d - 0.5)
+                    // Never above the clearance a full retract rises to.
+                    (p.retract_gap - d).min(DRILL_CLEARANCE)
                 };
                 moves.push(Move {
                     to: Vec3::new(c.x, c.y, up),
@@ -216,6 +241,7 @@ pub fn drill(circles: &[(Vec2, f64)], p: &DrillSpec) -> Result<Toolpath, DrillEr
     Ok(Toolpath {
         passes,
         dwell_s: p.dwell_s,
+        dwell_each_peck: p.dwell_each_peck,
         warnings: Vec::new(),
     })
 }
@@ -224,7 +250,7 @@ pub fn drill(circles: &[(Vec2, f64)], p: &DrillSpec) -> Result<Toolpath, DrillEr
 mod tests {
     use cad_values::{Seg2, Vec2};
 
-    use super::{drill, DrillSpec};
+    use super::{drill, DrillError, DrillSpec, DRILL_CLEARANCE, MAX_RETRACT_GAP};
     use crate::offset::ToolSpec;
     use crate::region::sketch_circles;
 
@@ -302,6 +328,79 @@ mod tests {
                 z = m.to.z;
             }
         }
+    }
+
+    /// CAMCarve/routing#72: the retract gap sets how far the short retract lifts and how far
+    /// above the last peck the tool comes back down quickly; a gap that is not above 0 or past
+    /// the most is refused; the dwell after every peck rides on the result.
+    #[test]
+    fn the_retract_gap_sets_the_chip_break_and_the_re_entry() {
+        let p = DrillSpec {
+            depth: 4.0,
+            peck: 1.0,
+            full_retract: false,
+            retract_gap: 0.25,
+            dwell_s: 0.5,
+            dwell_each_peck: true,
+            min_diameter: 4.0,
+            max_diameter: 6.0,
+            ..DrillSpec::default()
+        };
+        let op = drill(&circles_sketch(), &p).unwrap();
+        assert!(op.dwell_each_peck && op.dwell_s == 0.5);
+        let zs: Vec<(bool, f64)> = op.passes[0]
+            .moves
+            .iter()
+            .map(|m| (m.rapid, m.to.z))
+            .collect();
+        // After the first peck to -1: lift to -0.75, back down to -0.75, feed to -2, …
+        let expected = [
+            (true, 1.0),
+            (false, -1.0),
+            (true, -0.75),
+            (true, -0.75),
+            (false, -2.0),
+            (true, -1.75),
+            (true, -1.75),
+            (false, -3.0),
+            (true, -2.75),
+            (true, -2.75),
+            (false, -4.0),
+        ];
+        assert_eq!(zs.len(), expected.len(), "{zs:?}");
+        for ((r, z), (er, ez)) in zs.iter().zip(expected) {
+            assert!(*r == er && (z - ez).abs() < 1e-9, "{zs:?}");
+        }
+        // A gap larger than a peck never lifts above the full retract's clearance.
+        let tall = drill(
+            &circles_sketch(),
+            &DrillSpec {
+                retract_gap: 5.0,
+                ..p.clone()
+            },
+        )
+        .unwrap();
+        assert!(tall.passes[0]
+            .moves
+            .iter()
+            .all(|m| m.to.z <= DRILL_CLEARANCE + 1e-9));
+        for gap in [0.0, -1.0, MAX_RETRACT_GAP + 0.1, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                drill(
+                    &circles_sketch(),
+                    &DrillSpec {
+                        retract_gap: gap,
+                        ..p.clone()
+                    }
+                )
+                .err(),
+                Some(DrillError::RetractGapInvalid),
+                "{gap}"
+            );
+        }
+        // Upstream's own: the default gap is 0.5, and nothing dwells after each peck.
+        let d = DrillSpec::default();
+        assert!(d.retract_gap == 0.5 && !d.dwell_each_peck);
     }
 
     #[test]

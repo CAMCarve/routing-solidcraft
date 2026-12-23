@@ -43,7 +43,7 @@ pub use fingerprint::{FINGERPRINT_HEX_LEN, Fingerprint, is_fingerprint};
 pub use gcode::{Op, check_against, check_tools, estimate_ops, job_gcode, job_gcode_notes, job_gcode_post, laser_gcode};
 pub use image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
 pub use job::{InlayPart, Job, Kind, ToolpathDef, ToolpathId, job_tools};
-pub use laser::{LaserParams, LaserSetup, PassOrder, laser_tool};
+pub use laser::{LaserFill, LaserParams, LaserSetup, PassOrder, laser_tool};
 pub use library::{
     CutMaterial, Cutting, CuttingFit, FILE_NAME, Geometry, Group, LibTool, Library, MachineKey, Number, NumberClash, ToolSnapshot, VERSION,
     check_tool, feeds_for_job, job_context, number_clash, starter,
@@ -54,8 +54,9 @@ pub use material::{
     starter_materials,
 };
 pub use ops::{
-    ChamferParams, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, INLAY_PLUG_GAP, InlayParams, Lead,
-    OpenSide, PassesBy, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, TabShape, ThreadParams, VCarveParams,
+    ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, INLAY_PLUG_GAP,
+    InlayParams, Lead, OpenSide, PassesBy, PocketParams, PocketStyle, PrismParams, ProfileParams, RampBy, RampStyle, Side, StartAt, TabShape,
+    ThreadParams, VCarveParams,
 };
 pub use paths::{KEPT_PER_TOOLPATH, Regenerated, Regeneration, RoutingPaths};
 pub use relief::{Boundary, DepthOrder, FinishParams, FinishPattern, RasterDir, ReliefSource, RoughParams, RoughPattern};

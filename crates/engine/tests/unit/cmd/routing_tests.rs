@@ -2247,6 +2247,41 @@ fn laser_profile_toolpath_computes_through_paths() {
     assert!((ymax - 50.05).abs() < 1e-6, "{ymax}");
 }
 
+/// CAMCarve/routing#80: a Laser Profile hatch-fills its shape, runs on past each line's ends
+/// with the laser off, and goes over the whole toolpath again, through the command and into the
+/// laser's program.
+#[test]
+fn a_laser_profile_hatch_fills_overscans_and_repeats() {
+    let (mut s, sketch) = routed_session();
+    run(&mut s, "routing.job_setup", json!({"thickness": 3.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1, "feed": 300.0, "power_pct": 80.0, "passes": 1}));
+    let made = run(
+        &mut s,
+        "routing.toolpath.laser_profile",
+        json!({"tool": "Diode", "sources": all_profiles(sketch), "bridges": 0, "fill": "hatch", "fill_spacing": 5.0, "overscan": 2.0, "repeats": 2}),
+    );
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": made["toolpath"]["id"].to_string()}));
+    let passes = paths["ops"][0]["passes"].as_array().unwrap();
+    // 49.9 mm across inside the kerf at 5 mm: 10 lines, then the outline; twice over.
+    assert_eq!(passes.len(), 22, "{}", passes.len());
+    let first = passes[0]["moves"].as_array().unwrap();
+    assert_eq!(first.len(), 4, "dark, dark, lit, dark: {first:?}");
+    assert!(first[0]["to"][2].as_f64().unwrap() > 0.0 && first[2]["to"][2].as_f64().unwrap() == 0.0);
+    let program = run(&mut s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    // The overscan's runs at no power, the line at the laser's, the program never moving Z.
+    let dark_lines = program.lines().filter(|l| l.starts_with("G1 ") && l.contains(" S0")).count();
+    // Each line: the G0 to its overscan's start, then dark onto it and dark off its end.
+    assert_eq!(dark_lines, 2 * 10 * 2, "two dark runs a line, ten lines, twice:\n{program}");
+    assert!(program.contains(" S800"), "the power back on the lines");
+    assert!(!program.lines().any(|l| l.starts_with('G') && l.contains(" Z")), "no Z");
+    // Refusals: a fill of no spacing, no fill and no outline, repeats out of range.
+    for bad in [json!({"fill": "hatch", "fill_spacing": 0.0}), json!({"fill_only": true}), json!({"repeats": 0}), json!({"repeats": 101})] {
+        let mut p = json!({"tool": "Diode", "sources": all_profiles(sketch), "bridges": 0});
+        p.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+        assert!(s.execute("routing.toolpath.laser_profile", &p).is_err(), "{bad} refused");
+    }
+}
+
 /// CAMCarve/routing#67: the laser's settings are saved in the Machine Setup, apart from the
 /// machine's own fields, and its files are written with them: full power at S255 and M3 here,
 /// in one undo step, saved with the design; `null` puts back the defaults; a full-power S out of
@@ -3383,6 +3418,60 @@ fn shapes_session() -> (Session, u64, u64, u64) {
     (s, holes, rect, line)
 }
 
+/// CAMCarve/routing#82: shapes picked by a filter (closed or open, by size, from some sketches),
+/// and a template of toolpaths saved and loaded into this design and another, its tools found
+/// there or the missing ones named.
+#[test]
+fn shapes_by_filter_and_toolpath_templates() {
+    let (mut s, holes, rect, line) = shapes_session();
+    // Closed and at most 8 mm across: the Ø6 hole alone.
+    let small = run(&mut s, "routing.toolpath.select", json!({"shapes": "closed", "max_size": 8.0}));
+    assert_eq!(small["shapes"], 1, "{small}");
+    assert_eq!(small["sources"][0]["sketch"], holes);
+    // Open: the line, in its own sketch.
+    let open = run(&mut s, "routing.toolpath.select", json!({"shapes": "open"}));
+    assert_eq!(open["shapes"], 1, "{open}");
+    assert_eq!((open["sources"][0]["type"].as_str(), &open["sources"][0]["sketch"]), (Some("curves"), &json!(line)));
+    // Every shape of the box's sketch, at least 15 mm: the rectangle.
+    let boxed = run(&mut s, "routing.toolpath.select", json!({"sketches": [rect], "min_size": 15.0}));
+    assert_eq!(boxed["shapes"], 1, "{boxed}");
+    // The picked sources cut: drilling the small hole.
+    let op = computed_op(
+        &mut s,
+        "routing.toolpath.drill",
+        json!({"tool": "Drill3", "sources": small["sources"], "depth": 6.0, "peck": 2.0, "name": "Small"}),
+    );
+    assert!(!op["passes"].as_array().unwrap().is_empty());
+
+    // A template of that drilling, loaded on both holes: the same settings, a fresh name.
+    let template = run(&mut s, "routing.template.save", json!({"toolpaths": ["Small"]}))["template"].clone();
+    assert_eq!(template["toolpaths"].as_array().map(Vec::len), Some(1));
+    assert!(template["toolpaths"][0].get("sources").is_none(), "no sources in a template");
+    let loaded = run(&mut s, "routing.template.load", json!({"template": template, "sources": all_profiles(holes)}));
+    let made = &loaded["toolpaths"][0];
+    assert_eq!(made["name"], "Small 1", "{made}");
+    let saved = s.doc.routing.as_ref().unwrap().job.toolpaths.iter().find(|t| t.name == "Small 1").unwrap().kind.clone();
+    let Kind::Drill(d) = saved else { panic!("a drilling") };
+    assert_eq!((d.depth, d.peck), (6.0, 2.0));
+
+    // Another design without the drill: refused, naming it; with it, made.
+    let mut other = crate::session();
+    let sk = run(&mut other, "sketch.create", json!({"plane": "XY", "name": "Holes"}))["sketch"].as_u64().unwrap();
+    run(&mut other, "sketch.circle.center", json!({"center": [5, 5], "radius": 2}));
+    run(&mut other, "sketch.finish", json!({}));
+    let e = other.execute("routing.template.load", &json!({"template": template, "sources": all_profiles(sk)})).unwrap_err().to_string();
+    assert!(e.contains("Drill3"), "{e}");
+    assert!(other.doc.routing.as_ref().is_none_or(|r| r.job.toolpaths.is_empty()), "nothing made");
+    run(&mut other, "routing.tool.add", json!({"name": "Drill3", "kind": "drill", "diameter": 3.0}));
+    let loaded = run(&mut other, "routing.template.load", json!({"template": template, "sources": all_profiles(sk)}));
+    assert_eq!(loaded["toolpaths"][0]["name"], "Small");
+    // Not a template, or of a version this release does not read: refused.
+    assert!(other.execute("routing.template.load", &json!({"template": {"toolpaths": []}, "sources": all_profiles(sk)})).is_err());
+    let mut newer = template.clone();
+    newer["version"] = json!(2);
+    assert!(other.execute("routing.template.load", &json!({"template": newer, "sources": all_profiles(sk)})).is_err());
+}
+
 /// The one operation `cmd` with `p` computes, through `routing.toolpath.paths`.
 fn computed_op(s: &mut Session, cmd: &str, p: Value) -> Value {
     let made = run(s, cmd, p);
@@ -3426,6 +3515,36 @@ fn drilling_pecks_each_circle_to_depth() {
     assert!(cut_points(&op).iter().all(|p| (p[0] - 10.0).abs() < 1e-9), "only the Ø6 circle is drilled");
 }
 
+/// CAMCarve/routing#72: the retract gap and the dwell after every peck, through the command.
+#[test]
+fn drilling_takes_a_retract_gap_and_a_dwell_after_every_peck() {
+    let (mut s, holes, _, _) = shapes_session();
+    let p = json!({"tool": "Drill3", "sources": all_profiles(holes), "depth": 4.0, "peck": 2.0, "full_retract": false,
+        "retract_gap": 0.3, "max_diameter": 8.0});
+    let op = computed_op(&mut s, "routing.toolpath.drill", p.clone());
+    let rapids: Vec<f64> =
+        op["passes"][0]["moves"].as_array().unwrap().iter().filter(|m| m["rapid"] == true).map(|m| m["to"][2].as_f64().unwrap()).collect();
+    // The chip break lifts 0.3 from -2, and the tool comes back down to 0.3 above it.
+    assert!(rapids.iter().filter(|z| (**z + 1.7).abs() < 1e-9).count() == 2, "{rapids:?}");
+    for gap in [0.0, 10.5] {
+        let mut bad = p.clone();
+        bad["retract_gap"] = json!(gap);
+        let why = s.execute("routing.toolpath.drill", &bad).unwrap_err().to_string();
+        assert!(why.contains("retract gap"), "{why}");
+    }
+    run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0}));
+    let mut dwelt = p.clone();
+    dwelt["dwell_s"] = json!(0.5);
+    let id = run(&mut s, "routing.toolpath.drill", dwelt.clone())["toolpath"]["id"].clone();
+    let g4 = |s: &mut Session| {
+        let r = run(s, "routing.export_gcode", json!({"files": "job"}));
+        r["files"][0]["gcode"].as_str().unwrap().matches("G4 ").count()
+    };
+    let at_bottom = g4(&mut s);
+    run(&mut s, "routing.toolpath.drill", json!({"id": id, "dwell_each_peck": true}));
+    assert_eq!(g4(&mut s), at_bottom + 1, "one more dwell: after the first of the hole's two pecks");
+}
+
 #[test]
 fn thread_milling_follows_the_hole_at_its_cutting_radius() {
     let (mut s, holes, _, _) = shapes_session();
@@ -3446,6 +3565,75 @@ fn thread_milling_follows_the_hole_at_its_cutting_radius() {
     assert!(helix.windows(2).all(|w| w[1] >= w[0] - 1e-9) || helix.windows(2).all(|w| w[1] <= w[0] + 1e-9), "a helix runs one way in Z");
 }
 
+/// CAMCarve/routing#78: a fit allowance, conventional milling, a multi-point tool and a hole
+/// cleared first, through the command.
+#[test]
+fn thread_milling_takes_a_fit_a_direction_tool_points_and_clears_first() {
+    let (mut s, holes, _, _) = shapes_session();
+    let thread = |s: &mut Session, extra: Value| {
+        let mut p = json!({"tool": "TM", "sources": all_profiles(holes), "pitch": 1.0, "length": 4.0, "radial_passes": 1, "min_diameter": 9.0});
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let made = run(s, "routing.toolpath.thread_mill", p);
+        run(s, "routing.toolpath.paths", json!({"toolpath": made["toolpath"]["id"]}))["ops"][0].clone()
+    };
+    // 0.2 looser: the Ø4 tool's centre on radius 3.2 at full depth, not 3.
+    let (x0, x1, _, _, _, _) = extents(&thread(&mut s, json!({"fit_allowance": 0.2, "name": "Loose"})));
+    assert!((x0 - 36.8).abs() < 1e-6 && (x1 - 43.2).abs() < 1e-6, "x {x0}..{x1}");
+    // Conventional in a hole: the helix comes down instead of going up.
+    let first_and_last = |op: &Value| {
+        let pass = &op["passes"][0]["moves"];
+        let n = pass.as_array().unwrap().len();
+        (pass[3]["to"][2].as_f64().unwrap(), pass[n - 2]["to"][2].as_f64().unwrap())
+    };
+    let (a, b) = first_and_last(&thread(&mut s, json!({"name": "Climb"})));
+    assert!(b > a, "climb goes up: {a} -> {b}");
+    let (a, b) = first_and_last(&thread(&mut s, json!({"direction": "conventional", "name": "Conventional"})));
+    assert!(b < a, "conventional comes down: {a} -> {b}");
+    // Two points, 4 turns: two bands of a turn each.
+    assert_eq!(thread(&mut s, json!({"tool_points": 2, "name": "Two points"}))["passes"].as_array().unwrap().len(), 2);
+    // Cleared first: a bore before the thread.
+    assert_eq!(thread(&mut s, json!({"clear_first": true, "name": "Cleared"}))["passes"].as_array().unwrap().len(), 2);
+    for bad in
+        [json!({"fit_allowance": -0.1}), json!({"tool_points": 0}), json!({"tool_points": 101}), json!({"clear_first": true, "internal": false})]
+    {
+        let mut p = json!({"tool": "TM", "sources": all_profiles(holes), "pitch": 1.0, "length": 4.0});
+        p.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+        assert!(s.execute("routing.toolpath.thread_mill", &p).is_err(), "{bad} refused");
+    }
+}
+
+/// CAMCarve/routing#73: a chamfer sized by its depth, an overcut that takes the tip off the edge,
+/// the line at the bevel's top, and a ball nose's chamfer at a set angle, through the command.
+#[test]
+fn a_chamfer_by_depth_with_an_overcut_the_line_at_the_top_or_a_ball_nose() {
+    let (mut s, _, rect, _) = shapes_session();
+    let chamfer = |s: &mut Session, extra: Value| {
+        let mut p = json!({"tool": "V90", "sources": all_profiles(rect)});
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        extents(&computed_op(s, "routing.toolpath.chamfer", p))
+    };
+    // By depth: 1.5 deep, the 90° bit's tip on the rectangle's edge.
+    let (x0, _, _, _, z0, _) = chamfer(&mut s, json!({"size_by": "depth", "depth": 1.5}));
+    assert!((z0 + 1.5).abs() < 1e-9 && x0.abs() < 1e-9, "x0 {x0} z0 {z0}");
+    // A 2 mm chamfer and 0.5 overcut: 2.5 deep, the tip 0.5 off the edge.
+    let (x0, _, _, _, z0, _) = chamfer(&mut s, json!({"width": 2.0, "overcut": 0.5}));
+    assert!((z0 + 2.5).abs() < 1e-9 && (x0 + 0.5).abs() < 1e-6, "x0 {x0} z0 {z0}");
+    // The line at the top: 2 deep, the tip 2 out, so the flank meets the line on the top face.
+    let (x0, _, _, _, z0, _) = chamfer(&mut s, json!({"width": 2.0, "line_at": "top"}));
+    assert!((z0 + 2.0).abs() < 1e-9 && (x0 + 2.0).abs() < 1e-6, "x0 {x0} z0 {z0}");
+    let p = json!({"tool": "V90", "sources": all_profiles(rect), "width": 2.0, "line_at": "top", "overcut": 0.5});
+    let why = s.execute("routing.toolpath.chamfer", &p).unwrap_err().to_string();
+    assert!(why.contains("overcut"), "{why}");
+    // A ball nose at 45°, 2 mm wide: its last pass touches the face at the line, the ball's tip
+    // r·(1 - sin 45°) below it.
+    run(&mut s, "routing.tool.add", json!({"name": "Ball6", "kind": "ball_nose", "diameter": 6.0, "stepover": 0.1}));
+    let op = computed_op(&mut s, "routing.toolpath.chamfer", json!({"tool": "Ball6", "sources": all_profiles(rect), "width": 2.0}));
+    let (_, _, _, _, z0, _) = extents(&op);
+    let tip = -2.0 - 3.0 * (1.0 - cad_geom::det::sin(45f64.to_radians()));
+    assert!((z0 - tip).abs() < 1e-6, "{z0} vs {tip}");
+    assert!(op["passes"].as_array().unwrap().len() > 3, "passes a stepover apart down the face");
+}
+
 #[test]
 fn chamfer_and_prism_cut_as_deep_as_the_v_bit_reaches() {
     let (mut s, _, rect, _) = shapes_session();
@@ -3460,6 +3648,105 @@ fn chamfer_and_prism_cut_as_deep_as_the_v_bit_reaches() {
     let op = computed_op(&mut s, "routing.toolpath.prism", json!({"tool": "V90", "sources": all_profiles(rect)}));
     let (_, _, _, _, z0, _) = extents(&op);
     assert!((z0 + 5.0).abs() < 1e-9, "the prism's depth: {z0}");
+}
+
+/// CAMCarve/routing#76: a cross-hatch fill, a number of passes and a nose cone, through the
+/// command.
+#[test]
+fn quick_engrave_cross_hatches_goes_over_again_and_notes_a_nose_cone() {
+    let (mut s, _, rect, _) = shapes_session();
+    let engrave = |s: &mut Session, extra: Value| {
+        let mut p = json!({"tool": "V90", "sources": all_profiles(rect), "depth": 0.3});
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let made = run(s, "routing.toolpath.quick_engrave", p);
+        run(s, "routing.toolpath.paths", json!({"toolpath": made["toolpath"]["id"]}))["ops"][0].clone()
+    };
+    // Cross-hatch: the raster's rows along X, and rows along Y as well.
+    let runs = |op: &Value, along_x: bool| {
+        // Pass by pass: the jump from one pass's end to the next's start is not a cut.
+        let each: Vec<Value> = op["passes"].as_array().unwrap().iter().map(|pass| json!({"passes": [pass]})).collect();
+        each.iter()
+            .map(cut_points)
+            .flat_map(|pts| pts.windows(2).map(|w| [w[0], w[1]]).collect::<Vec<_>>())
+            .filter(|w| {
+                let (dx, dy) = ((w[1][0] - w[0][0]).abs(), (w[1][1] - w[0][1]).abs());
+                let inside = |p: &[f64; 3]| p[0] > 0.2 && p[0] < 19.8 && p[1] > 0.2 && p[1] < 9.8;
+                inside(&w[0]) && inside(&w[1]) && if along_x { dx > 1.0 && dy < 1e-9 } else { dy > 1.0 && dx < 1e-9 }
+            })
+            .count()
+    };
+    let raster = engrave(&mut s, json!({"fill": "raster", "name": "Raster"}));
+    let hatch = engrave(&mut s, json!({"fill": "cross_hatch", "name": "Hatch"}));
+    assert!(runs(&raster, true) > 0 && runs(&raster, false) == 0, "raster: {} along X, {} along Y", runs(&raster, true), runs(&raster, false));
+    assert!(runs(&hatch, true) > 0 && runs(&hatch, false) > 0, "rows both ways");
+    // Three passes: the outline three times over, every cut at the one depth.
+    let once = engrave(&mut s, json!({"name": "Once"}));
+    let thrice = engrave(&mut s, json!({"pass_count": 3, "name": "Thrice"}));
+    assert_eq!(cut_points(&thrice).len(), 3 * cut_points(&once).len());
+    assert!(cut_points(&thrice).iter().all(|p| (p[2] + 0.3).abs() < 1e-9));
+    for bad in [json!(0), json!(51), json!(1.5), json!("two")] {
+        let p = json!({"tool": "V90", "sources": all_profiles(rect), "depth": 0.3, "pass_count": bad});
+        assert!(s.execute("routing.toolpath.quick_engrave", &p).is_err(), "pass_count {bad} refused");
+    }
+    // A nose cone: the same cut, and a note to set the cutter's reach.
+    let nose = engrave(&mut s, json!({"nose_cone": true, "name": "Nose"}));
+    assert_eq!(cut_points(&nose), cut_points(&once));
+    let notes = nose["warnings"].to_string();
+    assert!(notes.contains("nose cone") && notes.contains("0.3 mm"), "{nose}");
+}
+
+/// CAMCarve/routing#76: a diamond drag on Quick Engrave scratches the lines at its pressure with
+/// the spindle off, and says how wide and deep the line is.
+#[test]
+fn quick_engrave_drags_a_diamond_with_the_spindle_off() {
+    let (mut s, _, rect, _) = shapes_session();
+    // A 90° diamond with a 0.2 mm tip: the line is 0.2 mm wide and about 0.1 mm deep.
+    run(&mut s, "routing.tool.add", json!({"name": "Diamond", "kind": "v_bit", "diameter": 3.0, "angle_deg": 90.0, "tip_diameter": 0.2}));
+    let drag = json!({"tool": "Diamond", "sources": all_profiles(rect), "depth": 0.3, "diamond_drag": true, "drag_pressure": 0.8, "name": "Drag"});
+    let made = run(&mut s, "routing.toolpath.quick_engrave", drag.clone());
+    let op = run(&mut s, "routing.toolpath.paths", json!({"toolpath": made["toolpath"]["id"]}))["ops"][0].clone();
+    assert!(cut_points(&op).iter().all(|p| (p[2] + 0.8).abs() < 1e-9), "every cut at the pressure, not the depth");
+    let notes = op["warnings"].to_string();
+    assert!(notes.contains("spindle off") && notes.contains("0.2 mm wide") && notes.contains("0.1 mm deep"), "{notes}");
+    run(&mut s, "routing.job_setup", json!({"thickness": 3.0}));
+    let program = run(&mut s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    assert!(program.lines().any(|l| l == "M5") && !program.lines().any(|l| l.starts_with("M3 ")), "the spindle never starts:\n{program}");
+    // Refused: a tool other than a V-bit, a V-bit with no tip, a fill, a pressure out of range.
+    run(&mut s, "routing.tool.add", json!({"name": "Sharp", "kind": "v_bit", "diameter": 3.0, "angle_deg": 90.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "EM3", "kind": "end_mill", "diameter": 3.0}));
+    for (extra, why) in [
+        (json!({"tool": "EM3"}), "a V-bit"),
+        (json!({"tool": "Sharp"}), "tip diameter"),
+        (json!({"fill": "raster"}), "the lines only"),
+        (json!({"drag_pressure": 0.01}), "pressure"),
+        (json!({"drag_pressure": 6.0}), "pressure"),
+    ] {
+        let mut p = drag.clone();
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        p["name"] = json!("Bad");
+        let e = s.execute("routing.toolpath.quick_engrave", &p).map(|_| ()).unwrap_err().to_string();
+        assert!(e.contains(why), "{extra}: {e}");
+    }
+}
+
+/// CAMCarve/routing#77: fluting's ramps as a percentage of each line: the 50 mm line ramps over
+/// 10 mm at 20%; out of range it is refused.
+#[test]
+fn fluting_ramps_by_a_percentage_of_the_line() {
+    let (mut s, _, _, line) = shapes_session();
+    let op = computed_op(
+        &mut s,
+        "routing.toolpath.fluting",
+        json!({"tool": "Ball", "sources": all_profiles(line), "depth": 3.0, "ramp": "start", "ramp_by": "percent", "ramp_pct": 20.0, "smooth": false}),
+    );
+    for p in cut_points(&op) {
+        let want = if p[0] >= 10.0 { -3.0 } else { -3.0 * p[0] / 10.0 };
+        assert!((p[2] - want).abs() < 1e-9, "{p:?}: not {want}");
+    }
+    for bad in [json!(0.0), json!(150.0), json!("half")] {
+        let p = json!({"tool": "Ball", "sources": all_profiles(line), "depth": 3.0, "ramp_by": "percent", "ramp_pct": bad});
+        assert!(s.execute("routing.toolpath.fluting", &p).is_err(), "ramp_pct {bad} refused");
+    }
 }
 
 #[test]
@@ -3552,7 +3839,14 @@ fn hostile_2d_kind_params_never_panic() {
                 json!({"step": 0.0}),
                 json!({"step": 1e-6}),
                 json!({"width": 1e6}),
-                json!({"depth": 2.0}),
+                // The later settings (#73), each out of its range; `depth` is one of them now.
+                json!({"size_by": "depth", "depth": -2.0}),
+                json!({"size_by": "height"}),
+                json!({"overcut": -0.5}),
+                json!({"overcut": 1e6}),
+                json!({"line_at": "middle"}),
+                json!({"line_at": "top", "overcut": 0.5}),
+                json!({"height": 2.0}),
             ],
         ),
         (
@@ -4346,6 +4640,26 @@ fn computed_ops(s: &mut Session, cmd: &str, p: Value) -> Vec<Value> {
     paths["ops"].as_array().unwrap_or_else(|| panic!("paths has ops: {paths}")).clone()
 }
 
+/// CAMCarve/routing#74: with `sharpen_corners` the V-carve reaches each of the rectangle's four
+/// corners at the top; without it, none.
+#[test]
+fn vcarving_sharpens_the_outside_corners_when_asked() {
+    let (mut s, _, rect, _) = shapes_session();
+    let corners = [[0.0, 0.0], [20.0, 0.0], [20.0, 10.0], [0.0, 10.0]];
+    for sharpen in [false, true] {
+        let ops = computed_ops(
+            &mut s,
+            "routing.toolpath.vcarve",
+            json!({"tool": "V90", "sources": all_profiles(rect), "max_depth": 10.0, "sharpen_corners": sharpen}),
+        );
+        let pts = cut_points(&ops[0]);
+        for c in corners {
+            let reached = pts.iter().any(|p| (p[0] - c[0]).abs() < 1e-6 && (p[1] - c[1]).abs() < 1e-6 && p[2].abs() < 1e-6);
+            assert_eq!(reached, sharpen, "corner {c:?} with sharpen_corners {sharpen}");
+        }
+    }
+}
+
 #[test]
 fn vcarving_follows_the_centre_line_as_deep_as_the_shape_is_wide() {
     let (mut s, _, rect, _) = shapes_session();
@@ -4378,6 +4692,35 @@ fn vcarving_follows_the_centre_line_as_deep_as_the_shape_is_wide() {
     assert!(x0 >= 4.0 - 0.01 && x1 <= 16.0 + 0.01 && y0 >= 4.0 - 0.01 && y1 <= 6.0 + 0.01, "the mill's centre: {x0}..{x1}, {y0}..{y1}");
     let (_, _, _, _, z0, _) = extents(&ops[1]);
     assert!((-1.0 - 1e-9..-1.0 + 1e-6).contains(&z0), "the V-bit stops at the cap: {z0}");
+}
+
+/// CAMCarve/routing#75: a plug cut on its own sheet clears its background out to the material's
+/// edges; beside its pocket, or on a material that fits the part, it is refused.
+#[test]
+fn an_inlay_plug_clears_out_to_the_sheet_edge_when_asked() {
+    let (mut s, _, rect, _) = shapes_session();
+    run(&mut s, "routing.tool.add", json!({"name": "Flat3", "kind": "end_mill", "diameter": 3.0, "pass_depth": 10.0}));
+    let plug = |extra: Value| {
+        let mut p = json!({"tool": "V90", "sources": all_profiles(rect), "pocket_depth": 2.0, "start_depth": 1.0, "male_depth": 2.0,
+            "margin": 5.0, "clear_tool": "Flat3", "part": "male", "plug_to_edge": true});
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        p
+    };
+    // The material fits the part: no edge to run to.
+    run(&mut s, "routing.job_setup", json!({"fit_to_part": true}));
+    let made = run(&mut s, "routing.toolpath.inlay", plug(json!({"name": "Fitted"})));
+    let why = s.execute("routing.toolpath.paths", &json!({"toolpath": made["toolpath"]["id"]})).unwrap_err().to_string();
+    assert!(why.contains("Job Setup"), "{why}");
+    // A 60 × 40 sheet from (-20, -15): the rectangle [0, 20] × [0, 10] lies on it, and the
+    // plug's clearing reaches toward its edges, far past the 5 mm margin, never past them.
+    run(&mut s, "routing.job_setup", json!({"fit_to_part": false, "width": 60.0, "height": 40.0, "x": -20.0, "y": -15.0}));
+    let ops = computed_ops(&mut s, "routing.toolpath.inlay", plug(json!({"name": "Edge"})));
+    let (x0, x1, y0, y1, _, _) = extents(&ops[0]);
+    assert!(x0 >= -20.0 - 1e-6 && x1 <= 40.0 + 1e-6 && y0 >= -15.0 - 1e-6 && y1 <= 25.0 + 1e-6, "on the sheet: {x0}..{x1}, {y0}..{y1}");
+    assert!(x0 < -10.0 && x1 > 30.0 && y0 < -10.0 && y1 > 20.0, "out past the margin toward the edges: {x0}..{x1}, {y0}..{y1}");
+    // Beside its pocket the plug shares the sheet: refused.
+    let why = s.execute("routing.toolpath.inlay", &plug(json!({"part": "both", "name": "Beside"}))).unwrap_err().to_string();
+    assert!(why.contains("own sheet"), "{why}");
 }
 
 #[test]
@@ -4528,6 +4871,43 @@ fn block_session() -> Session {
 
 fn block() -> Value {
     json!([{"type": "body", "name": "Block"}])
+}
+
+/// CAMCarve/routing#81: a profile with the block beside its sketch is laid onto the block's top:
+/// 1 mm deep where the top is, and 1 mm below the floor of the round pocket where its line
+/// crosses it. Without the body it cuts flat; a body alone, or two, is refused.
+#[test]
+fn a_profile_laid_onto_the_model_keeps_its_depth_below_the_surface() {
+    let mut s = block_session();
+    let made = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Lines"}));
+    let sketch = made["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [5, 12], "p1": [35, 18]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let profile = |s: &mut Session, sources: Value, name: &str| {
+        computed_op(
+            s,
+            "routing.toolpath.profile",
+            json!({"tool": "Flat", "sources": sources, "depth": 1.0, "side": "on", "ramp_angle_deg": 0.0, "name": name}),
+        )
+    };
+    let mut with_body = all_profiles(sketch);
+    with_body.as_array_mut().unwrap().extend(block().as_array().unwrap().clone());
+    let flat = cut_points(&profile(&mut s, all_profiles(sketch), "Flat"));
+    assert!(flat.iter().filter(|p| p[2] < 0.0).all(|p| (p[2] + 1.0).abs() < 1e-6), "flat: 1 mm down all round");
+    let laid = cut_points(&profile(&mut s, with_body, "Laid"));
+    // Along the bottom edge (y = 12): over the block's top at x < 10, over the pocket's floor
+    // (6 mm down) at x 18..22, where the circle of radius 5 about (20, 15) is 4 mm wide each side.
+    let at =
+        |x0: f64, x1: f64| -> Vec<f64> { laid.iter().filter(|p| (p[1] - 12.0).abs() < 1e-6 && (x0..x1).contains(&p[0])).map(|p| p[2]).collect() };
+    let (top, floor) = (at(6.0, 10.0), at(18.0, 22.0));
+    assert!(!top.is_empty() && top.iter().all(|z| (z + 1.0).abs() < 0.05), "1 mm below the top: {top:?}");
+    assert!(!floor.is_empty() && floor.iter().all(|z| (z + 7.0).abs() < 0.05), "1 mm below the pocket's floor: {floor:?}");
+    // Refused: a body alone, and two bodies.
+    let alone = s.execute("routing.toolpath.profile", &json!({"tool": "Flat", "sources": block(), "depth": 1.0}));
+    assert!(alone.is_err());
+    let mut two = all_profiles(sketch);
+    two.as_array_mut().unwrap().extend([json!({"type": "body", "name": "Block"}), json!({"type": "body", "name": "Block"})]);
+    assert!(s.execute("routing.toolpath.profile", &json!({"tool": "Flat", "sources": two, "depth": 1.0})).is_err());
 }
 
 /// Finishing reads the block's exact shape: the ball's tip rides the top at the material top,
@@ -4766,6 +5146,53 @@ fn photo_vcarve_grooves_follow_the_dark() {
     grooves.dedup();
     assert_eq!(grooves.len(), 20, "one groove a millimetre: {grooves:?}");
     assert!(points.iter().filter(|p| p[0] > 22.0).all(|p| p[2] > -0.01), "nothing cut over the white half");
+}
+
+/// CAMCarve/routing#79: Photo V-carve's grooves at an angle, cross-hatched, and alongside a
+/// drawn line given beside the canvas, through the command.
+#[test]
+fn photo_vcarve_grooves_at_an_angle_cross_hatched_or_along_a_drawn_line() {
+    let (mut s, id) = picture_session();
+    let made = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Guide"}));
+    let sketch = made["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.line", json!({"points": [[5.0, 10.0], [35.0, 10.0]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let seen = run(&mut s, "sketch.inspect", json!({"sketch": sketch}));
+    let curve = seen["curves"][0]["id"].clone();
+    let photo = |extra: Value| {
+        let mut p = json!({"tool": "V", "sources": picture(id), "width": 40, "line_spacing": 1.0, "max_depth": 1.5});
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        p
+    };
+    let deep = |op: &Value| cut_points(op).into_iter().filter(|p| p[2] < -1.4).collect::<Vec<_>>();
+    // At 90 degrees: the grooves run along Y, one a millimetre across the black half.
+    let op = computed_op(&mut s, "routing.toolpath.photo_vcarve", photo(json!({"direction": "angle", "line_angle_deg": 90.0, "name": "Up"})));
+    let mut xs: Vec<i64> = deep(&op).iter().map(|p| (p[0] * 1000.0).round() as i64).collect();
+    xs.sort_unstable();
+    xs.dedup();
+    assert!((18..=21).contains(&xs.len()), "a groove a millimetre along Y over the black half: {xs:?}");
+    // Cross-hatched along X: the 20 grooves along X and the ones along Y both cut.
+    let plain = cut_points(&computed_op(&mut s, "routing.toolpath.photo_vcarve", photo(json!({"name": "Plain"})))).len();
+    let hatched = cut_points(&computed_op(&mut s, "routing.toolpath.photo_vcarve", photo(json!({"cross_hatch": true, "name": "Hatched"})))).len();
+    assert!(hatched > plain, "{hatched} > {plain}");
+    // Alongside the line at y = 10: grooves along X, a whole millimetre off it.
+    let mut follow = photo(json!({"direction": "follow", "name": "Along"}));
+    follow["sources"] = json!([{"type": "canvas", "canvas": id}, {"type": "curves", "sketch": sketch, "curves": [curve]}]);
+    let op = computed_op(&mut s, "routing.toolpath.photo_vcarve", follow.clone());
+    let points = deep(&op);
+    assert!(!points.is_empty());
+    for p in &points {
+        let off = p[1] - 10.0;
+        assert!((off - off.round()).abs() < 1e-6, "a whole millimetre off the line: {p:?}");
+    }
+    // Following with no line, or cross-hatched, is refused.
+    assert!(s.execute("routing.toolpath.photo_vcarve", &photo(json!({"direction": "follow"}))).is_err());
+    let mut both = follow;
+    both["cross_hatch"] = json!(true);
+    both["name"] = json!("Both");
+    let made = run(&mut s, "routing.toolpath.photo_vcarve", both);
+    let computed = s.execute("routing.toolpath.paths", &json!({"toolpath": made["toolpath"]["id"]}));
+    assert!(computed.is_err() || computed.unwrap()["ops"].as_array().is_none_or(Vec::is_empty), "following cross-hatched cuts nothing");
 }
 
 /// A canvas stretched apart from its picture's shape is cut as it shows (#45): Photo V-carve's

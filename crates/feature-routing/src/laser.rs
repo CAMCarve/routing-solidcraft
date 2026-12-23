@@ -69,6 +69,30 @@ pub struct LaserParams {
     pub power_pct: f64,
     /// This toolpath's feed, mm/min (0: the tool's own).
     pub feed: f64,
+    /// Lines filling each shape's inside (CAMCarve/routing#80).
+    pub fill: LaserFill,
+    /// The fill's lines this far apart, mm.
+    pub fill_spacing: f64,
+    /// The fill's lines at this angle from X, degrees.
+    pub fill_angle_deg: f64,
+    /// The fill alone, the outline not cut (#80).
+    pub fill_only: bool,
+    /// The head runs on this far, the laser off, before and after each fill line, mm (#80).
+    pub overscan: f64,
+    /// How many times the whole toolpath is gone over (#80).
+    pub repeats: u32,
+}
+
+/// Lines filling a Laser Profile's shapes (CAMCarve/routing#80).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LaserFill {
+    #[default]
+    None,
+    /// Parallel lines at the fill angle.
+    Hatch,
+    /// Those lines and a second set a quarter turn on.
+    CrossHatch,
 }
 
 impl Default for LaserParams {
@@ -92,6 +116,12 @@ impl Default for LaserParams {
             overcut: 0.0,
             power_pct: 0.0,
             feed: 0.0,
+            fill: LaserFill::None,
+            fill_spacing: 0.1,
+            fill_angle_deg: 0.0,
+            fill_only: false,
+            overscan: 0.0,
+            repeats: 1,
         }
     }
 }

@@ -12,10 +12,10 @@
 
 use cad_values::{Vec2, Vec3};
 use solidcore_toolpath::{
-    Bounds, ChamferSpec, Clearing, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, LaserSpec, LeadSpec, Pass, Path, PocketSpec, PrismSpec, ProfileSpec,
-    Region, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec, chamfer, chamfer_depth, drill, flute, inlay, inlay_plug_shift,
-    laser_profile, layer_step, order_circles, order_paths, order_regions, outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop,
-    thread_mill, vcarve_regions,
+    BallChamferSpec, Bounds, ChamferSpec, Clearing, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, LaserSpec, LeadSpec, LineAt, Pass, Path,
+    PocketSpec, PrismSpec, ProfileSpec, Region, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec, ball_chamfer, chamfer,
+    chamfer_depth, drill, flute, inlay, inlay_plug_shift, laser_profile, layer_step, order_circles, order_paths, order_regions, outline_of,
+    pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, thread_mill, vcarve_regions,
 };
 
 use solidcore_toolpath::{
@@ -26,10 +26,10 @@ use solidcore_toolpath::{
 
 use crate::image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
 use crate::job::InlayPart;
-use crate::laser::{LaserParams, PassOrder};
+use crate::laser::{LaserFill, LaserParams, PassOrder};
 use crate::ops::{
-    ChamferParams, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, InlayParams, Lead, OpenSide,
-    PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, TabShape, ThreadParams, VCarveParams,
+    ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, InlayParams,
+    Lead, OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, TabShape, ThreadParams, VCarveParams,
 };
 use crate::relief::{Boundary, DepthOrder, FinishParams, FinishPattern, RasterDir, ReliefSource, RoughParams, RoughPattern};
 use crate::setup::Setup;
@@ -57,6 +57,15 @@ pub enum Geometry<'a> {
     },
     /// Circles as (centre, radius): what drilling and thread milling cut.
     Circles(&'a [(Vec2, f64)]),
+    /// Closed regions and the job's material, its lower-left and upper-right corners (`None`:
+    /// the material has no size of its own, it fits the part): what an inlay cuts, its plug's
+    /// background run out to the material's edges when asked (#75).
+    OnSheet {
+        /// The closed shapes.
+        regions: &'a [Region],
+        /// The material's rectangle.
+        sheet: Option<(Vec2, Vec2)>,
+    },
     /// Chained sketch lines, and the closed regions among them: fluting follows the open lines,
     /// quick engrave follows every line and fills the regions when asked.
     Lines {
@@ -74,6 +83,8 @@ pub enum Geometry<'a> {
         setup: &'a Setup,
         /// The shapes the boundary follows, when it follows any.
         shape: &'a [Region],
+        /// The drawn line Photo V-carve's grooves follow, when they follow one (#79).
+        guide: &'a [Vec2],
     },
 }
 
@@ -140,7 +151,7 @@ pub fn needs(kind: &Kind) -> Needs {
 impl Geometry<'_> {
     fn image(&self, what: &str) -> Result<(&Gray, &Setup, &[Region]), RoutingError> {
         match self {
-            Geometry::Image { gray, setup, shape } => Ok((gray, setup, shape)),
+            Geometry::Image { gray, setup, shape, .. } => Ok((gray, setup, shape)),
             _ => err(format!("{what} cuts a canvas's picture")),
         }
     }
@@ -153,7 +164,7 @@ impl Geometry<'_> {
     fn regions(&self, what: &str) -> Result<&[Region], RoutingError> {
         match self {
             Geometry::Regions(r) => Ok(r),
-            Geometry::Outlines { regions, .. } => Ok(regions),
+            Geometry::Outlines { regions, .. } | Geometry::OnSheet { regions, .. } => Ok(regions),
             _ => err(format!("{what} cuts closed sketch profiles")),
         }
     }
@@ -206,6 +217,9 @@ const MAX_THREAD_TURNS: usize = 2_000;
 /// The narrowest spacing an engraving's fill may ask for, mm: the fill's rows (or loops) are its
 /// fill step-over times the cut's width apart, and their count grows as one over it.
 const MIN_FILL_SPACING_MM: f64 = 0.01;
+/// A diamond drag's pressure, mm below the top (#76): a spring's pre-load, not a depth of cut.
+const MIN_DRAG_PRESSURE_MM: f64 = 0.05;
+const MAX_DRAG_PRESSURE_MM: f64 = 5.0;
 /// The most moves one toolpath may compute in all (review P4.3's re-review, finding 2). The input
 /// bounds keep every parameter finite, but the work is the region's size over the tool's diameter
 /// times the pass count: a tiny diameter multiplies a pocket's rings without end (a Ø 0.01 tool
@@ -302,19 +316,50 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
         Kind::Chamfer(p) => {
             p.tool.validate("chamfer")?;
             distances(&[("start_depth", p.start_depth)])?;
-            let spec = spec_chamfer(p);
-            spec.validate().map_err(|e| RoutingError(e.to_string()))?;
+            if p.size_by == ChamferSize::Depth {
+                distances(&[("depth", p.depth)])?;
+            }
             step_within(p.step)?;
-            passes_within(pass_count(chamfer_depth(&spec), p.tool.pass_depth), "passes", "give the tool a deeper pass or cut narrower")?;
+            if p.tool.kind == ToolKind::BallNose {
+                // A ball nose's passes come down the face a stepover apart (#73).
+                let spec = spec_ball_chamfer(p);
+                spec.validate().map_err(|e| RoutingError(e.to_string()))?;
+                let face = (spec.depth() + spec.overcut) / cad_geom::det::cos(spec.angle_deg.to_radians());
+                passes_within(pass_count(face, spec.stepover) + 1, "passes", "give the tool a wider stepover or cut narrower")?;
+            } else {
+                let spec = spec_chamfer(p);
+                spec.validate().map_err(|e| RoutingError(e.to_string()))?;
+                passes_within(
+                    pass_count(chamfer_depth(&spec) + spec.overcut, p.tool.pass_depth),
+                    "passes",
+                    "give the tool a deeper pass or cut narrower",
+                )?;
+            }
         }
         Kind::QuickEngrave(p) => {
             p.tool.validate("quick engrave")?;
             distances(&[("start_depth", p.start_depth)])?;
+            if p.diamond_drag {
+                if p.tool.kind != ToolKind::VBit {
+                    return err("a diamond drag is a V-bit: its tip angle and tip diameter give the line");
+                }
+                if !(p.tool.tip_diameter > 0.0) {
+                    return err("a diamond drag's tip diameter is the line's width, so it must be above 0");
+                }
+                if !(p.drag_pressure >= MIN_DRAG_PRESSURE_MM && p.drag_pressure <= MAX_DRAG_PRESSURE_MM) {
+                    return err(format!(
+                        "the diamond drag's pressure must be from {MIN_DRAG_PRESSURE_MM} to {MAX_DRAG_PRESSURE_MM} mm below the top"
+                    ));
+                }
+                if p.fill != Fill::None {
+                    return err("a diamond drag scratches the lines only: set the fill to none");
+                }
+            }
             let spec = spec_engrave(p);
             spec.validate().map_err(|e| RoutingError(e.to_string()))?;
             if p.fill != Fill::None {
                 step_within(p.step)?;
-                let spacing = p.fill_stepover * solidcore_toolpath::cut_width(&spec.tool, spec.v.as_ref(), p.depth);
+                let spacing = p.fill_stepover * solidcore_toolpath::cut_width(&spec.tool, spec.v.as_ref(), spec.depth);
                 if !(spacing >= MIN_FILL_SPACING_MM) {
                     return err(format!(
                         "the fill's rows would be {spacing} mm apart, closer than {MIN_FILL_SPACING_MM} mm; engrave deeper, with a wider tool, or a wider fill step-over"
@@ -360,7 +405,14 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
         Kind::Inlay { inlay: ip, params, v_tool, clear_tool, part } => {
             // The inlay's own parameter check, before any shape (no shapes: nothing is carved).
             distances(&[("pocket_start_depth", ip.pocket_start_depth)])?;
-            inlay(&[], &spec_inlay(ip), &spec_vcarve(params, v_tool, clear_tool.as_ref(), &[])).map_err(|e| RoutingError(e.to_string()))?;
+            inlay(&[], &spec_inlay(ip, None), &spec_vcarve(params, v_tool, clear_tool.as_ref(), &[])).map_err(|e| RoutingError(e.to_string()))?;
+            // A plug cut beside its pocket shares its sheet: run out to the edges, it would clear
+            // the pocket away (#75).
+            if ip.plug_to_edge && *part == InlayPart::Both {
+                return err(
+                    "the plug's background can run to the sheet's edges only when the plug is cut on its own sheet: set the part to the plug (male), or turn off running it to the edges",
+                );
+            }
             // The plug's background must be cleared flat around it: an uncut background keeps the
             // plug from seating in the pocket (upstream's rule and wording).
             if *part != InlayPart::Female && clear_tool.is_none() {
@@ -505,6 +557,8 @@ fn spec_photo(p: &PhotoParams) -> PhotoSpec {
     let direction = match p.direction {
         LineDir::X => SpecLineDir::X,
         LineDir::Y => SpecLineDir::Y,
+        LineDir::Angle => SpecLineDir::Angle,
+        LineDir::Follow => SpecLineDir::Follow,
     };
     PhotoSpec {
         angle_deg: p.tool.angle_deg,
@@ -514,6 +568,9 @@ fn spec_photo(p: &PhotoParams) -> PhotoSpec {
         min_depth: p.min_depth,
         direction,
         lift_length: p.lift_length,
+        line_angle_deg: p.line_angle_deg,
+        cross_hatch: p.cross_hatch,
+        guide: Vec::new(),
     }
 }
 
@@ -524,7 +581,11 @@ pub fn turned_picture(kind: &Kind, gray: &Gray, turn: TurnOver) -> (Kind, Gray) 
     let mut kind = kind.clone();
     let place = match &mut kind {
         Kind::Roughing3d(RoughParams { image: Some(img), .. }) | Kind::Finishing3d(FinishParams { image: Some(img), .. }) => &mut img.place,
-        Kind::PhotoVcarve(p) => &mut p.place,
+        Kind::PhotoVcarve(p) => {
+            // Grooves at an angle are mirrored with the picture (#79).
+            p.line_angle_deg = turn.angle_deg(p.line_angle_deg);
+            &mut p.place
+        }
         _ => return (kind, gray.clone()),
     };
     let (turned, at) = turn.picture(gray, &spec_place(place));
@@ -607,6 +668,36 @@ fn relief_map(source: &ReliefSource, m: &ModelSamples) -> Result<Heightmap, Rout
     let gap = m.setup.model_gap_above(map.model_depth() - source.top_offset)?.unwrap_or(0.0);
     map.lower(gap);
     Ok(map)
+}
+
+/// Whether a kind may be laid onto a 3D model's surface (CAMCarve/routing#81): the 2D and
+/// V-carve kinds a sketch gives, which cut down from the top. Not an inlay's plug, glued in flat,
+/// a prism, a thread, the laser, or the kinds cut from a model or a picture already.
+pub fn projects(kind: &Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Profile(_) | Kind::Pocket(_) | Kind::Vcarve { .. } | Kind::Drill(_) | Kind::Chamfer(_) | Kind::QuickEngrave(_) | Kind::Fluting(_)
+    )
+}
+
+/// A 2D or V-carve toolpath's operations laid onto a body's surface (#81): each cutting move
+/// as far below the surface under it as it was below the material's top. The surface is the body
+/// as a 3D toolpath reads it (its top at the material's top, placed as the Job Setup places a
+/// model); where the body is not, it is the material's top, and the cut is as drawn there.
+pub fn projected(ops: Vec<Op>, m: &ModelSamples) -> Result<Vec<Op>, RoutingError> {
+    let mut surface = relief_map(&ReliefSource::default(), m)?;
+    for (z, sample) in surface.z.iter_mut().zip(&m.samples) {
+        if sample.is_none() {
+            *z = 0.0;
+        }
+    }
+    surface.floor = 0.0;
+    ops.into_iter()
+        .map(|op| match surface.project(&op.toolpath) {
+            Some(toolpath) => Ok(Op { toolpath, ..op }),
+            None => err(format!("{}: laid onto the model, the cut needs too many moves: use a coarser modelling resolution", op.name)),
+        })
+        .collect()
 }
 
 /// The source as the maths reads it, with the Job Setup's modelling resolution as its detail
@@ -870,7 +961,9 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
         }
         Kind::Chamfer(p) => {
             let regions = in_order(geometry.regions(kind.label())?, p.order, order_regions);
-            let ops = single(name, &p.tool, chamfer(&regions, &spec_chamfer(p)).map_err(|e| RoutingError(e.to_string()))?)?;
+            let cut =
+                if p.tool.kind == ToolKind::BallNose { ball_chamfer(&regions, &spec_ball_chamfer(p)) } else { chamfer(&regions, &spec_chamfer(p)) };
+            let ops = single(name, &p.tool, cut.map_err(|e| RoutingError(e.to_string()))?)?;
             from_depth(ops, p.start_depth)
         }
         Kind::Prism(p) => {
@@ -883,7 +976,31 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
             // The fill reads the regions only when one is asked for, as upstream's `compute` did.
             let regions: &[Region] = if p.fill == Fill::None { &[] } else { regions };
             let (paths, regions) = (in_order(paths, p.order, order_paths), in_order(regions, p.order, order_regions));
-            let ops = single(name, &p.tool, quick_engrave(&paths, &regions, &spec_engrave(p)).map_err(|e| RoutingError(e.to_string()))?)?;
+            // A diamond drag runs with the spindle off (#76): a speed of 0 writes M5.
+            let tool = if p.diamond_drag { Tool { rpm: 0.0, ..p.tool.clone() } } else { p.tool.clone() };
+            let mut ops = single(name, &tool, quick_engrave(&paths, &regions, &spec_engrave(p)).map_err(|e| RoutingError(e.to_string()))?)?;
+            if p.diamond_drag {
+                let width = p.tool.tip_diameter;
+                let deep = width / 2.0 / cad_geom::det::tan(p.tool.angle_deg.to_radians() / 2.0);
+                for op in &mut ops {
+                    op.toolpath.warnings.push(format!(
+                        "diamond drag: spindle off; the tip is pressed {} mm into its spring and scratches a line {} mm wide, about {} mm deep",
+                        crate::tool::fmt_num(p.drag_pressure),
+                        crate::tool::fmt_num(width),
+                        crate::tool::fmt_num(deep)
+                    ));
+                }
+            }
+            // In a nose cone the cutter's reach past the nose sets the depth (#76): say so where
+            // the toolpath's notes are read.
+            if p.nose_cone {
+                for op in &mut ops {
+                    op.toolpath.warnings.push(format!(
+                        "nose cone: set the cutter to stand {} mm out of the nose; the nose rides the top",
+                        crate::tool::fmt_num(p.depth)
+                    ));
+                }
+            }
             from_depth(ops, p.start_depth)
         }
         Kind::Fluting(p) => {
@@ -905,8 +1022,17 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
         }
         Kind::Inlay { inlay: ip, params, v_tool, clear_tool, part } => {
             let regions = geometry.regions(kind.label())?;
-            let (female, male) =
-                inlay(regions, &spec_inlay(ip), &spec_vcarve(params, v_tool, clear_tool.as_ref(), &[])).map_err(|e| RoutingError(e.to_string()))?;
+            let sheet = match (ip.plug_to_edge, geometry) {
+                (false, _) => None,
+                (true, Geometry::OnSheet { sheet: Some(sheet), .. }) => Some(*sheet),
+                (true, _) => {
+                    return err(
+                        "the plug's background runs to the sheet's edges, but the job's material has no size of its own (it fits the part): set its size and position in Job Setup",
+                    );
+                }
+            };
+            let (female, male) = inlay(regions, &spec_inlay(ip, sheet), &spec_vcarve(params, v_tool, clear_tool.as_ref(), &[]))
+                .map_err(|e| RoutingError(e.to_string()))?;
             let pocket = || {
                 let ops = vcarve_ops(&female, params, ip.pocket_depth, v_tool, clear_tool.as_ref(), &format!("{name} - pocket"))?;
                 from_depth(ops, ip.pocket_start_depth)
@@ -949,7 +1075,11 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
         }
         Kind::PhotoVcarve(p) => {
             let (gray, _, _) = geometry.image(kind.label())?;
-            let toolpath = photo_vcarve(gray, &spec_photo(p)).map_err(|e| RoutingError(e.to_string()))?;
+            let guide = match geometry {
+                Geometry::Image { guide, .. } => guide.to_vec(),
+                _ => Vec::new(),
+            };
+            let toolpath = photo_vcarve(gray, &PhotoSpec { guide, ..spec_photo(p) }).map_err(|e| RoutingError(e.to_string()))?;
             result_within(&toolpath)?;
             from_depth(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }], p.start_depth)
         }
@@ -1182,6 +1312,16 @@ fn spec_laser(p: &LaserParams) -> LaserSpec {
             out: p.lead_out,
         },
         overcut: p.overcut,
+        fill: match p.fill {
+            LaserFill::None => solidcore_toolpath::LaserFill::None,
+            LaserFill::Hatch => solidcore_toolpath::LaserFill::Hatch,
+            LaserFill::CrossHatch => solidcore_toolpath::LaserFill::CrossHatch,
+        },
+        fill_spacing: p.fill_spacing,
+        fill_angle_deg: p.fill_angle_deg,
+        outline: !p.fill_only,
+        overscan: p.overscan,
+        repeats: p.repeats,
     }
 }
 
@@ -1343,12 +1483,13 @@ fn spec_vcarve(p: &VCarveParams, v_tool: &Tool, clear_tool: Option<&Tool>, start
         stepdown: p.stepdown,
         floor_ridge: p.floor_ridge,
         ramp_angle_deg: p.ramp_angle_deg,
+        sharpen_corners: p.sharpen_corners,
     }
 }
 
 /// The inlay parameters as the operation's spec.
-fn spec_inlay(p: &InlayParams) -> InlaySpec {
-    InlaySpec { pocket_depth: p.pocket_depth, start_depth: p.start_depth, male_depth: p.male_depth, margin: p.margin }
+fn spec_inlay(p: &InlayParams, sheet: Option<(Vec2, Vec2)>) -> InlaySpec {
+    InlaySpec { pocket_depth: p.pocket_depth, start_depth: p.start_depth, male_depth: p.male_depth, margin: p.margin, sheet }
 }
 
 /// A single-operation kind's result as its one [`Op`], named after the toolpath, once it is within
@@ -1385,7 +1526,9 @@ fn spec_drill(p: &DrillParams) -> DrillSpec {
         depth: p.depth,
         peck: p.peck,
         full_retract: p.full_retract,
+        retract_gap: p.retract_gap,
         dwell_s: p.dwell_s,
+        dwell_each_peck: p.dwell_each_peck,
         min_diameter: p.min_diameter,
         max_diameter: p.max_diameter,
         order: order_spec(p.order),
@@ -1405,12 +1548,47 @@ fn spec_thread(p: &ThreadParams) -> ThreadSpec {
         radial_passes: p.radial_passes,
         min_diameter: p.min_diameter,
         max_diameter: p.max_diameter,
+        fit_allowance: p.fit_allowance,
+        direction: direction_spec(p.direction),
+        tool_points: p.tool_points as usize,
+        clear_first: p.clear_first,
     }
 }
 
 /// The chamfer parameters as the operation's spec: the V-bit as the maths reads it.
 fn spec_chamfer(p: &ChamferParams) -> ChamferSpec {
-    ChamferSpec { tool: vbit_spec(&p.tool), width: p.width, side: side_spec(p.side), direction: direction_spec(p.direction), step: p.step }
+    ChamferSpec {
+        tool: vbit_spec(&p.tool),
+        width: p.chamfer_width(),
+        side: side_spec(p.side),
+        direction: direction_spec(p.direction),
+        step: p.step,
+        overcut: p.overcut,
+        line_at: line_at_spec(p.line_at),
+    }
+}
+
+/// A ball nose's chamfer parameters as the operation's spec (#73): the ball's radius, the face's
+/// angle, and the tool's stepover down the face.
+fn spec_ball_chamfer(p: &ChamferParams) -> BallChamferSpec {
+    BallChamferSpec {
+        radius: p.tool.radius(),
+        angle_deg: p.angle_deg,
+        stepover: p.tool.stepover_width(),
+        width: p.chamfer_width(),
+        side: side_spec(p.side),
+        direction: direction_spec(p.direction),
+        step: p.step,
+        overcut: p.overcut,
+        line_at: line_at_spec(p.line_at),
+    }
+}
+
+fn line_at_spec(line: ChamferLine) -> LineAt {
+    match line {
+        ChamferLine::Bottom => LineAt::Bottom,
+        ChamferLine::Top => LineAt::Top,
+    }
 }
 
 /// The prism parameters as the operation's spec.
@@ -1424,15 +1602,18 @@ fn spec_engrave(p: &EngraveParams) -> EngraveSpec {
     EngraveSpec {
         tool: tool_spec(&p.tool),
         v: (p.tool.kind == crate::ToolKind::VBit).then(|| vbit_spec(&p.tool)),
-        depth: p.depth,
+        // A diamond drag goes once to its pressure (#76).
+        depth: if p.diamond_drag { p.drag_pressure } else { p.depth },
         fill: match p.fill {
             Fill::None => solidcore_toolpath::Fill::None,
             Fill::Offset => solidcore_toolpath::Fill::Offset,
             Fill::Raster => solidcore_toolpath::Fill::Raster,
+            Fill::CrossHatch => solidcore_toolpath::Fill::CrossHatch,
         },
         fill_stepover: p.fill_stepover,
         raster_angle_deg: p.raster_angle_deg,
         step: p.step,
+        pass_count: p.pass_count,
     }
 }
 
@@ -1448,6 +1629,7 @@ fn spec_flute(p: &FluteParams) -> FluteSpec {
             FluteRamp::Both => solidcore_toolpath::FluteRamp::Both,
         },
         ramp_length: p.ramp_length,
+        ramp_pct: (p.ramp_by == crate::RampBy::Percent).then_some(p.ramp_pct),
         smooth: p.smooth,
         step: p.step,
     }
@@ -1632,7 +1814,7 @@ mod image_tests {
             p.source.top_offset = top_offset;
             let kind = Kind::Finishing3d(p);
             check(&kind).unwrap();
-            zs(&compute(&kind, "F", &Geometry::Image { gray: &gray, setup: &setup, shape: &[] }).unwrap())
+            zs(&compute(&kind, "F", &Geometry::Image { gray: &gray, setup: &setup, shape: &[], guide: &[] }).unwrap())
         };
         let at = |pts: &[[f64; 3]], x0: f64, x1: f64| -> Vec<f64> {
             pts.iter().filter(|p| (x0..x1).contains(&p[0]) && (4.0..16.0).contains(&p[1])).map(|p| p[2]).collect()
@@ -1658,7 +1840,7 @@ mod image_tests {
         p.tool.angle_deg = 60.0;
         let kind = Kind::PhotoVcarve(p);
         check(&kind).unwrap();
-        let pts = zs(&compute(&kind, "P", &Geometry::Image { gray: &gray, setup: &setup, shape: &[] }).unwrap());
+        let pts = zs(&compute(&kind, "P", &Geometry::Image { gray: &gray, setup: &setup, shape: &[], guide: &[] }).unwrap());
         // tan 30° = 1 / √3, so the grooves meet √3 / 2 mm down.
         let meet = 3.0_f64.sqrt() / 2.0;
         let lowest = pts.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
@@ -1669,7 +1851,7 @@ mod image_tests {
         assert_eq!(ys.len(), 20);
         // White throughout: nothing to carve, said.
         let white = Gray { w: 4, h: 4, px: vec![u16::MAX; 16] };
-        assert!(compute(&kind, "P", &Geometry::Image { gray: &white, setup: &setup, shape: &[] }).is_err());
+        assert!(compute(&kind, "P", &Geometry::Image { gray: &white, setup: &setup, shape: &[], guide: &[] }).is_err());
     }
 
     /// The numbers are checked before the picture is read, with the operations' messages; a
@@ -1716,7 +1898,9 @@ mod image_tests {
         let gray = half_black();
         let setup = Setup::default();
         let bodied = Kind::Finishing3d(FinishParams::default());
-        assert!(compute(&bodied, "F", &Geometry::Image { gray: &gray, setup: &setup, shape: &[] }).unwrap_err().0.contains("cuts a body"));
+        assert!(
+            compute(&bodied, "F", &Geometry::Image { gray: &gray, setup: &setup, shape: &[], guide: &[] }).unwrap_err().0.contains("cuts a body")
+        );
     }
 
     fn plate() -> Vec<Region> {

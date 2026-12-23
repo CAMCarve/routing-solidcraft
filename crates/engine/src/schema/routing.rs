@@ -1753,6 +1753,26 @@ fn optional_override_feed_schema(_: &mut SchemaGenerator) -> Schema {
     })
 }
 
+/// What sizes a chamfer.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingChamferSize {
+    /// Its width across the top face.
+    Width,
+    /// Its depth.
+    Depth,
+}
+
+/// Which end of a chamfer's bevel the drawn line is at.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingChamferLine {
+    /// The bevel runs down to the line.
+    Bottom,
+    /// The bevel starts at the line and runs down away from it.
+    Top,
+}
+
 /// Which side of a region a profile cuts on.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -1829,6 +1849,30 @@ pub enum RoutingFill {
     Offset,
     /// Back-and-forth lines at `raster_angle_deg`.
     Raster,
+    /// Back-and-forth lines at `raster_angle_deg`, then a second set at 90° to them.
+    CrossHatch,
+}
+
+/// How a Laser Profile fills its shapes' insides.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingLaserFill {
+    /// No fill: the outline alone.
+    None,
+    /// Parallel lines at `fill_angle_deg`, `fill_spacing` apart.
+    Hatch,
+    /// Those lines, then a second set at 90° to them.
+    CrossHatch,
+}
+
+/// How a flute's ramps are sized.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingRampBy {
+    /// By the ramp's length.
+    Length,
+    /// As a percentage of each line's length.
+    Percent,
 }
 
 /// Which ends of a fluted line ramp.
@@ -2037,6 +2081,85 @@ pub struct RoutingPlace {
     pub y: f64,
 }
 
+/// Which shapes `routing.toolpath.select` picks.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingShapes {
+    /// Closed shapes and open curves (the default).
+    Any,
+    /// Closed shapes only.
+    Closed,
+    /// Open curves only: those bounding no closed shape.
+    Open,
+}
+
+/// Parameters for `routing.toolpath.select`: shapes picked by a filter, as a toolpath's sources.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathSelectParams {
+    /// The sketches to pick from, by feature id: a sketch is what a layer is elsewhere. Absent:
+    /// every sketch flat on the material's top.
+    #[serde(default)]
+    pub sketches: Option<Vec<u64>>,
+    /// Closed shapes, open curves, or both (the default).
+    #[serde(default)]
+    pub shapes: Option<RoutingShapes>,
+    /// Only shapes whose box, seen from above, has its longer side at least this long, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub min_size: Option<f64>,
+    /// Only shapes whose box's longer side is at most this long, mm (0: no limit).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub max_size: Option<f64>,
+}
+
+/// What `routing.toolpath.select` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct SelectResult {
+    /// The shapes picked, as the sources a toolpath takes: one `profiles` source a sketch for its
+    /// closed shapes, one `curves` source for its open curves.
+    pub sources: Vec<RoutingSourceRef>,
+    /// How many shapes and curves were picked.
+    pub shapes: u64,
+}
+
+/// Parameters for `routing.template.save`: toolpaths as a template.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct TemplateSaveParams {
+    /// The toolpaths to save, by id or name. Absent: every toolpath, in the job's order.
+    #[serde(default)]
+    pub toolpaths: Option<Vec<serde_json::Value>>,
+}
+
+/// What `routing.template.save` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct TemplateSaved {
+    /// The template, to keep as a file and give to `routing.template.load`: `format`
+    /// (`solidcraft-routing-template`), `version` (1) and `toolpaths`, each its `name`,
+    /// `material_side` and `kind` (its settings and tools, as a design saves them, without the
+    /// places picked on the design's curves). No sources.
+    pub template: serde_json::Value,
+}
+
+/// Parameters for `routing.template.load`: a template's toolpaths made in this design.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct TemplateLoadParams {
+    /// What `routing.template.save` gave.
+    pub template: serde_json::Value,
+    /// What every one of the template's toolpaths cuts, as a toolpath takes them.
+    pub sources: Vec<RoutingSourceRef>,
+}
+
+/// What `routing.template.load` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct TemplateLoaded {
+    /// The toolpaths made, in the template's order.
+    pub toolpaths: Vec<ToolpathEntry>,
+}
+
 /// What `routing.toolpath.places` returns.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct PlacesResult {
@@ -2070,7 +2193,10 @@ pub enum RoutingSourceRef {
         /// The curve ids.
         curves: Vec<String>,
     },
-    /// A body, by its name in the model (the 3D kinds cut the model).
+    /// A body, by its name in the model (the 3D kinds cut the model). Beside a profile's,
+    /// pocket's, V-carve's, drilling's, chamfer's, Quick Engrave's or fluting's sketch sources, the
+    /// surface the cut is laid onto: its depths measured down from the body's top, not the
+    /// material's.
     Body {
         /// The body's name.
         name: String,
@@ -2345,6 +2471,26 @@ pub struct ToolpathLaserProfileParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_override_feed_schema")]
     pub feed: Option<f64>,
+    /// Lines filling each shape's inside (default none).
+    #[serde(default)]
+    pub fill: Option<RoutingLaserFill>,
+    /// The fill's lines this far apart, mm (above 0; default 0.1).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub fill_spacing: Option<f64>,
+    /// The fill's lines at this angle from X, degrees (default 0).
+    #[serde(default)]
+    pub fill_angle_deg: Option<f64>,
+    /// The fill alone, the outline not cut (default false; needs a fill).
+    #[serde(default)]
+    pub fill_only: Option<bool>,
+    /// The head runs on this far, the laser off, before and after each fill line, mm (default 0).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub overscan: Option<f64>,
+    /// How many times the whole toolpath is gone over, 1 to 100 (default 1).
+    #[serde(default)]
+    pub repeats: Option<u32>,
 }
 
 /// Parameters for `routing.toolpath.pocket`: a pocket toolpath, created or updated. The same
@@ -2475,13 +2621,21 @@ pub struct ToolpathDrillParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub peck: Option<f64>,
-    /// After each peck: true lifts clear of the hole, false lifts 0.5 mm to break the chip.
+    /// After each peck: true lifts clear of the hole, false lifts `retract_gap` to break the chip.
     #[serde(default)]
     pub full_retract: Option<bool>,
+    /// The short retract's lift, and the gap above the last peck the tool comes back down to
+    /// quickly, mm: above 0, at most 10 (default 0.5).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub retract_gap: Option<f64>,
     /// Pause at the bottom of each hole, seconds.
     #[serde(default)]
     #[schemars(schema_with = "optional_seconds_schema")]
     pub dwell_s: Option<f64>,
+    /// Pause after every peck too, not only at the bottom (default false).
+    #[serde(default)]
+    pub dwell_each_peck: Option<bool>,
     /// Only circles at least this diameter, mm (0: no limit).
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
@@ -2550,6 +2704,21 @@ pub struct ToolpathThreadMillParams {
     /// Radial passes to reach the full thread depth, 1 to 100.
     #[serde(default)]
     pub radial_passes: Option<u32>,
+    /// How much looser the thread is cut, radially, mm (default 0): a hole's further out, a
+    /// boss's further in.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub fit_allowance: Option<f64>,
+    /// Climb (the default) or conventional; the thread's hand is kept either way.
+    #[serde(default)]
+    pub direction: Option<RoutingDirection>,
+    /// The tool's thread points, one pitch apart, 1 to 100 (default 1): each turn cuts a band of
+    /// that many.
+    #[serde(default)]
+    pub tool_points: Option<u32>,
+    /// A hole's thread: bore the hole to the thread's minor diameter first (default false).
+    #[serde(default)]
+    pub clear_first: Option<bool>,
     /// Only circles at least this diameter, mm (0: no limit).
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
@@ -2617,6 +2786,10 @@ pub struct ToolpathVcarveParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub floor_ridge: Option<f64>,
+    /// Carry the carve on into each outside corner, rising to the top at its point, so the
+    /// corners come out sharp (default false).
+    #[serde(default)]
+    pub sharpen_corners: Option<bool>,
     /// The clearing tool's entry: ramps down along each loop at this angle from horizontal,
     /// 0..45 degrees; 0 plunges.
     #[serde(default)]
@@ -2714,6 +2887,11 @@ pub struct ToolpathInlayParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub margin: Option<f64>,
+    /// The plug's background runs out to the edges of the job's material in place of the margin
+    /// (default false): the plug is cut on its own sheet, so not with `part` both, and the
+    /// material needs a size of its own.
+    #[serde(default)]
+    pub plug_to_edge: Option<bool>,
     /// Which part it cuts; a plug needs a `clear_tool` for its background.
     #[serde(default)]
     pub part: Option<RoutingInlayPart>,
@@ -2736,6 +2914,10 @@ pub struct ToolpathInlayParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub floor_ridge: Option<f64>,
+    /// Carry the carve on into each outside corner, rising to the top at its point, so the
+    /// corners come out sharp (default false).
+    #[serde(default)]
+    pub sharpen_corners: Option<bool>,
     /// The clearing tool's entry: ramps down along each loop at this angle from horizontal,
     /// 0..45 degrees; 0 plunges.
     #[serde(default)]
@@ -2806,6 +2988,26 @@ pub struct ToolpathChamferParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub width: Option<f64>,
+    /// What sizes the chamfer: its `width` (the default) or its `depth`.
+    #[serde(default)]
+    pub size_by: Option<RoutingChamferSize>,
+    /// Depth of the chamfer, mm, when it is sized by its depth.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub depth: Option<f64>,
+    /// How much deeper the cut goes along the same face, so the tip ends off the edge, mm, 0 to
+    /// 50 (default 0); only with the line at the bevel's bottom.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub overcut: Option<f64>,
+    /// Which end of the bevel the drawn line is at: `bottom` (the default: the bevel runs down to
+    /// the line, an edge broken) or `top` (it starts at the line and runs down away from it).
+    #[serde(default)]
+    pub line_at: Option<RoutingChamferLine>,
+    /// A ball nose's face angle from vertical, degrees, 1 to 89 (default 45); a V-bit's face is
+    /// at half its own angle.
+    #[serde(default)]
+    pub angle_deg: Option<f64>,
     /// Outside: the edges of a part; inside: the edges of a hole or pocket.
     #[serde(default)]
     pub side: Option<RoutingSide>,
@@ -2912,6 +3114,24 @@ pub struct ToolpathQuickEngraveParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_finite_degrees_schema")]
     pub raster_angle_deg: Option<f64>,
+    /// How many times the tool goes over the whole pattern, each time at the same depth, 1 to 50
+    /// (default 1).
+    #[serde(default)]
+    pub pass_count: Option<u32>,
+    /// The cutter runs in a spring-loaded nose cone riding the top, standing `depth` out of it
+    /// (default false); the toolpath says to set it so.
+    #[serde(default)]
+    pub nose_cone: Option<bool>,
+    /// A spring-loaded diamond drag scratches the lines with the spindle off (default false):
+    /// the tool is a V-bit whose tip diameter is the line's width; no fill, and `depth` is not
+    /// read.
+    #[serde(default)]
+    pub diamond_drag: Option<bool>,
+    /// How far the diamond drag's tip goes below the top, mm, 0.05 to 5 (default 0.5): the
+    /// spring's pre-load.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub drag_pressure: Option<f64>,
     /// The fill's flattening step, mm, at least 0.01.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
@@ -2962,6 +3182,13 @@ pub struct ToolpathFlutingParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub ramp_length: Option<f64>,
+    /// Whether each ramp is given by `ramp_length` (the default) or as `ramp_pct` of its line.
+    #[serde(default)]
+    pub ramp_by: Option<RoutingRampBy>,
+    /// Each ramp as this percentage of its line's own length, more than 0 and at most 100
+    /// (default 25), when `ramp_by` is percent.
+    #[serde(default)]
+    pub ramp_pct: Option<f64>,
     /// Smooth (eased) ramps instead of straight ones.
     #[serde(default)]
     pub smooth: Option<bool>,
@@ -3245,6 +3472,9 @@ pub struct ComputedOp {
     pub passes: Vec<ComputedPass>,
     /// Pause at the bottom of each drilled hole, seconds (0 for the kinds computed so far).
     pub dwell_s: f64,
+    /// The same pause after every peck too, not only at the bottom (#72); left out when not.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dwell_each_peck: bool,
     /// What the operation could not do as asked, for the user and the G-code's comments.
     pub warnings: Vec<String>,
 }
@@ -3502,6 +3732,10 @@ pub enum RoutingLineDir {
     X,
     /// Grooves along Y.
     Y,
+    /// Grooves at `line_angle_deg` from X.
+    Angle,
+    /// Grooves alongside a drawn line: give its `curves` as sources beside the canvas.
+    Follow,
 }
 
 /// Parameters for `routing.toolpath.photo_vcarve`: a Photo V-carve toolpath created or updated,
@@ -3560,6 +3794,12 @@ pub struct ToolpathPhotoVcarveParams {
     /// Which way the grooves run.
     #[serde(default)]
     pub direction: Option<RoutingLineDir>,
+    /// The grooves' angle from X, degrees, counter-clockwise, with `direction` `angle` (default 0).
+    #[serde(default)]
+    pub line_angle_deg: Option<f64>,
+    /// A second set of grooves at 90 degrees to the first (default false; not with `follow`).
+    #[serde(default)]
+    pub cross_hatch: Option<bool>,
     /// The tool lifts over white stretches at least this long, mm (0 or more).
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]

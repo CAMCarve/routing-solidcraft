@@ -87,7 +87,19 @@ pub struct VCarveSpec {
     /// loops: its depth and allowance are the carve's. `flat_tool_diameter` is then the smallest
     /// of its tools'.
     pub clearing: Option<Clearing>,
+    /// Carry the centre line on into each outside corner, rising to the top at its point, so the
+    /// corners come out sharp rather than rounded where the sampled centre line stops short of
+    /// them (CAMCarve/routing#74; off: upstream's carve).
+    pub sharpen_corners: bool,
 }
+
+/// The least the outline turns at a corner for [`VCarveSpec::sharpen_corners`] to sharpen it,
+/// degrees: a gentler turn is a curve's sampling, already smooth.
+pub const CORNER_TURN_DEG: f64 = 15.0;
+
+/// How far from an outside corner the centre line's nearest end may be for corner sharpening to
+/// carry it on to the corner, in boundary steps, past the pruned spur length.
+const SHARPEN_REACH_STEPS: f64 = 12.0;
 
 /// How a V-carve's floor is cleared as a pocket.
 #[derive(Debug, Clone, PartialEq)]
@@ -116,6 +128,7 @@ impl Default for VCarveSpec {
             start: StartAt::Outline,
             start_points: Vec::new(),
             clearing: None,
+            sharpen_corners: false,
         }
     }
 }
@@ -263,6 +276,8 @@ pub struct VCarveStats {
     pub cut_length_mm: f64,
     /// Deepest point cut, mm below the top.
     pub deepest_mm: f64,
+    /// Outside corners the centre line was carried on into ([`VCarveSpec::sharpen_corners`]).
+    pub corners_sharpened: usize,
     /// Medial-axis points whose depth was capped at `max_depth`.
     pub clamped_points: usize,
     /// Clearing passes.
@@ -404,12 +419,13 @@ pub fn vcarve_regions(regions: &[Region], p: &VCarveSpec) -> Result<VCarveResult
         // Centreline points inside the pocketed area are redundant: trim them.
         let trimmed =
             |n: usize| pocketed && axis.radius.get(n).copied().unwrap_or_default() >= w + r - 1e-9;
+        let mut axis_passes: Vec<Vec<Vec3>> = Vec::new();
         for ch in chains(&axis) {
             let mut run: Vec<Vec3> = Vec::new();
             let mut flush = |run: &mut Vec<Vec3>| {
                 let pts = simplify(run, p.simplify_tol);
                 if pts.len() >= 2 {
-                    passes.push(pts);
+                    axis_passes.push(pts);
                 }
                 run.clear();
             };
@@ -429,6 +445,10 @@ pub fn vcarve_regions(regions: &[Region], p: &VCarveSpec) -> Result<VCarveResult
             }
             flush(&mut run);
         }
+        if p.sharpen_corners {
+            stats.corners_sharpened += sharpen_corners(region, &mut axis_passes, p, tan_half);
+        }
+        passes.extend(axis_passes);
         if pocketed {
             stats.deepest_mm = stats.deepest_mm.max(p.max_depth);
         }
@@ -479,6 +499,97 @@ pub fn vcarve_regions(regions: &[Region], p: &VCarveSpec) -> Result<VCarveResult
         loops: carved,
         stats,
     })
+}
+
+/// Carries the centre line on into each outside corner of `region` (#74): the end of an axis
+/// pass nearest the corner goes straight on to the corner's point, each point as deep as the
+/// V-bit may go there without crossing the outline (its distance to it over the half angle's
+/// tangent, at most the carve's depth), so the last is on the top at the point. A corner whose
+/// nearest free end is already on it, or past the reach, or whose way to it leaves the region, is
+/// left as it is; each end is carried to one corner at most. Returns how many were sharpened.
+fn sharpen_corners(
+    region: &Region,
+    axis_passes: &mut [Vec<Vec3>],
+    p: &VCarveSpec,
+    tan_half: f64,
+) -> usize {
+    let reach = SHARPEN_REACH_STEPS * p.step + p.spur_len;
+    let min_cos = det::cos(CORNER_TURN_DEG.to_radians());
+    let unit = |v: Vec2| {
+        let l = det::hypot(v.x, v.y);
+        (l > 1e-12).then(|| Vec2::new(v.x / l, v.y / l))
+    };
+    let flat = |q: Vec3, v: Vec2| det::hypot(q.x - v.x, q.y - v.y);
+    // The pass ends already carried on: (pass, its last end or its first).
+    let mut used: Vec<(usize, bool)> = Vec::new();
+    let mut sharpened = 0;
+    for l in region.loops() {
+        let pts: Vec<Vec2> = l.iter().copied().collect();
+        let n = pts.len();
+        for (k, &v) in pts.iter().enumerate() {
+            let (Some(&a), Some(&b)) = (pts.get((k + n - 1) % n), pts.get((k + 1) % n)) else {
+                continue;
+            };
+            let (Some(ua), Some(ub)) = (unit(a - v), unit(b - v)) else {
+                continue;
+            };
+            // The outline turns at v by the angle between (v - a) and (b - v).
+            if -(ua.x * ub.x + ua.y * ub.y) >= min_cos {
+                continue;
+            }
+            // An outside corner: the region lies between its two edges, along the bisector.
+            let Some(bis) = unit(ua + ub) else { continue };
+            if !region.contains(v + bis * 1e-4) {
+                continue;
+            }
+            let mut nearest: Option<(usize, bool, Vec3)> = None;
+            for (i, pass) in axis_passes.iter().enumerate() {
+                for (at_end, e) in [(false, pass.first()), (true, pass.last())] {
+                    let Some(&e) = e else { continue };
+                    if used.contains(&(i, at_end)) {
+                        continue;
+                    }
+                    if nearest.is_none_or(|(_, _, best)| flat(e, v) < flat(best, v)) {
+                        nearest = Some((i, at_end, e));
+                    }
+                }
+            }
+            let Some((i, at_end, e)) = nearest else {
+                continue;
+            };
+            let gap = flat(e, v);
+            if !(1e-3..=reach).contains(&gap) {
+                continue;
+            }
+            let from = Vec2::new(e.x, e.y);
+            let steps = ((gap / (p.step / 2.0)).ceil() as usize).max(1);
+            let mut way: Vec<Vec3> = Vec::new();
+            let mut inside = true;
+            for s in 1..=steps {
+                let q = from + (v - from) * (s as f64 / steps as f64);
+                let last = s == steps;
+                inside &= last || region.contains(q);
+                let d = if last { 0.0 } else { region.edge_distance(q) };
+                way.push(Vec3::new(q.x, q.y, -(d / tan_half).min(p.max_depth)));
+            }
+            let Some(pass) = axis_passes.get_mut(i) else {
+                continue;
+            };
+            if !inside {
+                continue;
+            }
+            if at_end {
+                pass.extend(way);
+            } else {
+                way.reverse();
+                way.extend(pass.iter().copied());
+                *pass = way;
+            }
+            used.push((i, at_end));
+            sharpened += 1;
+        }
+    }
+    sharpened
 }
 
 /// Where the carving of `regions` starts, the tool coming from `at`.
@@ -542,7 +653,7 @@ mod tests {
     use cad_geom::det;
     use cad_values::{Seg2, Vec2, Vec3};
 
-    use super::{vcarve_regions, Clearing, VCarveError, VCarveSpec};
+    use super::{vcarve_regions, Clearing, VCarveError, VCarveResult, VCarveSpec};
     use crate::ob::{ob_profiles, ob_regions};
     use crate::region::{inked_regions, seg_dist, Region, SketchProfile};
 
@@ -1210,5 +1321,130 @@ mod tests {
                 }
             }
         }
+    }
+    /// CAMCarve/routing#74: with corner sharpening the centre line goes on into every outside
+    /// corner and reaches the top at its point, never deeper than the outline allows on the way;
+    /// inside corners and a curve's sampled vertices are left alone, and off changes nothing.
+    #[test]
+    fn sharpened_corners_reach_the_top_at_every_outside_corner() {
+        let shape = |outer: Vec<Seg2>| {
+            inked_regions(
+                &[SketchProfile {
+                    outer,
+                    holes: vec![],
+                }],
+                0.15,
+            )
+            .unwrap()
+            .0
+        };
+        let poly = |pts: &[Vec2]| {
+            let n = pts.len();
+            shape(
+                (0..n)
+                    .map(|k| Seg2::Line {
+                        a: pts[k],
+                        b: pts[(k + 1) % n],
+                    })
+                    .collect(),
+            )
+        };
+        let ngon = |n: usize| -> Vec<Vec2> {
+            (0..n)
+                .map(|k| {
+                    let a = std::f64::consts::TAU * k as f64 / n as f64 + 0.3;
+                    v2(10.0 * det::cos(a), 10.0 * det::sin(a))
+                })
+                .collect()
+        };
+        let ell = [
+            v2(0.0, 0.0),
+            v2(12.0, 0.0),
+            v2(12.0, 4.0),
+            v2(4.0, 4.0),
+            v2(4.0, 12.0),
+            v2(0.0, 12.0),
+        ];
+        // Each shape, its corners, and how many are outside ones.
+        let cases: Vec<(&str, Vec<Vec2>, usize)> = vec![
+            ("L", ell.to_vec(), 5),
+            ("triangle", ngon(3), 3),
+            ("12-gon", ngon(12), 12),
+        ];
+        for (name, corners, outside) in &cases {
+            let regions = poly(corners);
+            for (max_depth, flat_tool_diameter) in [(20.0, 0.0), (0.8, 0.0), (0.8, 3.0)] {
+                let base = VCarveSpec {
+                    bit_angle_deg: 90.0,
+                    max_depth,
+                    flat_tool_diameter,
+                    ..VCarveSpec::default()
+                };
+                let off = vcarve_regions(&regions, &base).unwrap();
+                let on = vcarve_regions(
+                    &regions,
+                    &VCarveSpec {
+                        sharpen_corners: true,
+                        ..base.clone()
+                    },
+                )
+                .unwrap();
+                assert_eq!(off.stats.corners_sharpened, 0);
+                assert_eq!(
+                    on.stats.corners_sharpened, *outside,
+                    "{name} {max_depth} {flat_tool_diameter}"
+                );
+                let tan = det::tan(45f64.to_radians());
+                // Every outside corner: a pass ends on it, at the top. Before, none did.
+                let reached = |r: &VCarveResult, c: Vec2| {
+                    r.passes
+                        .iter()
+                        .flatten()
+                        .any(|q| det::hypot(q.x - c.x, q.y - c.y) < 1e-9 && q.z.abs() < 1e-9)
+                };
+                let region = &regions[0];
+                let is_outside = |c: Vec2| {
+                    let k = corners.iter().position(|x| *x == c).unwrap();
+                    let n = corners.len();
+                    let (a, b) = (corners[(k + n - 1) % n], corners[(k + 1) % n]);
+                    let mid = v2((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+                    region.contains(c + (mid - c) * 1e-3)
+                };
+                for &c in corners {
+                    assert!(!reached(&off, c), "{name}: off reaches {c:?}");
+                    assert_eq!(
+                        reached(&on, c),
+                        is_outside(c),
+                        "{name} {max_depth} {flat_tool_diameter}: {c:?}"
+                    );
+                }
+                // No point cuts past the outline: its depth over the half angle's tangent is
+                // never more than its distance to it.
+                for q in on.passes.iter().flatten() {
+                    let room = region.edge_distance(v2(q.x, q.y));
+                    assert!(
+                        -q.z * tan <= room + 2e-3,
+                        "{name}: {q:?} is {} deep with {room} of room",
+                        -q.z
+                    );
+                }
+            }
+        }
+        // A circle's sampled vertices turn far less than a corner: nothing to sharpen.
+        let circle = shape(vec![Seg2::Arc {
+            center: v2(0.0, 0.0),
+            radius: 5.0,
+            start: 0.0,
+            sweep: std::f64::consts::TAU,
+        }]);
+        let on = vcarve_regions(
+            &circle,
+            &VCarveSpec {
+                sharpen_corners: true,
+                ..VCarveSpec::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(on.stats.corners_sharpened, 0);
     }
 }

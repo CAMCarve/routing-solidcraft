@@ -39,7 +39,7 @@
 //! [`ReliefSource`]: crate::ReliefSource
 
 use cad_geom::det;
-use cad_values::Vec3;
+use cad_values::{Vec2, Vec3};
 
 use super::curve::simplify;
 use super::heightmap::{Heightmap, MAX_SAMPLES};
@@ -196,6 +196,10 @@ pub enum ImageError {
     ResolutionTooFine,
     /// Nothing to carve: white throughout.
     AllWhite,
+    /// Grooves to follow a line, and no line of two points or more to follow (#79).
+    NoGuide,
+    /// Grooves that follow a line cross-hatched: a curve has no one line at 90 degrees (#79).
+    FollowCrossHatch,
 }
 
 impl std::fmt::Display for ImageError {
@@ -218,6 +222,10 @@ impl std::fmt::Display for ImageError {
                 "the image needs too many points at this line spacing: widen the spacing or shrink the image"
             }
             ImageError::AllWhite => "the image is white throughout: nothing to carve",
+            ImageError::NoGuide => "grooves that follow a line need the line: pick one drawn curve",
+            ImageError::FollowCrossHatch => {
+                "grooves that follow a line can't be cross-hatched: pick a direction or an angle to cross-hatch"
+            }
         })
     }
 }
@@ -404,6 +412,11 @@ pub enum LineDir {
     X,
     /// Along Y.
     Y,
+    /// At [`PhotoSpec::line_angle_deg`] from X, counter-clockwise (CAMCarve/routing#79).
+    Angle,
+    /// Alongside [`PhotoSpec::guide`], a drawn line: each groove that line moved sideways a
+    /// spacing further (#79).
+    Follow,
 }
 
 /// Photo V-carve's parameters: upstream's `PhotoParams`, its tool reduced to the V-bit's
@@ -424,6 +437,12 @@ pub struct PhotoSpec {
     pub direction: LineDir,
     /// Lift over white runs at least this long, mm.
     pub lift_length: f64,
+    /// The grooves' angle from X, degrees, with [`LineDir::Angle`] (#79).
+    pub line_angle_deg: f64,
+    /// A second set of grooves at 90 degrees to the first (#79).
+    pub cross_hatch: bool,
+    /// The line the grooves follow with [`LineDir::Follow`], in order along it (#79).
+    pub guide: Vec<Vec2>,
 }
 
 impl Default for PhotoSpec {
@@ -436,6 +455,9 @@ impl Default for PhotoSpec {
             min_depth: 0.0,
             direction: LineDir::X,
             lift_length: 2.0,
+            line_angle_deg: 0.0,
+            cross_hatch: false,
+            guide: Vec::new(),
         }
     }
 }
@@ -484,40 +506,47 @@ pub fn photo_vcarve(g: &Gray, p: &PhotoSpec) -> Result<Toolpath, ImageError> {
     if p.min_depth < 0.0 || p.min_depth > deep {
         return Err(ImageError::MinDepthOutOfRange);
     }
-    let (w, h) = (p.place.width, p.place.height(g));
-    let along_y = p.direction == LineDir::Y;
-    let (span_u, span_v) = if along_y { (h, w) } else { (w, h) };
-    // The samples step along the groove: half a pixel across it, so a stretched picture's rows
-    // (further apart down than across, #45) are not stepped over by grooves running along Y.
-    let step = (if along_y {
-        p.place.pixel_y(g)
-    } else {
-        p.place.pixel(g)
-    } / 2.0)
-        .max(0.02);
-    let lines_f = (span_v / p.line_spacing).floor();
-    if lines_f < 1.0 {
-        return Err(ImageError::TooNarrow);
+    // The groove sets: one, or with a cross-hatch two at 90 degrees (#79). Each is its lines'
+    // sample points, in cutting order.
+    let sets: Vec<Grooves> = match (p.direction, p.cross_hatch) {
+        (LineDir::X, false) => vec![Grooves::Axis(false)],
+        (LineDir::Y, false) => vec![Grooves::Axis(true)],
+        (LineDir::X, true) => vec![Grooves::Axis(false), Grooves::Axis(true)],
+        (LineDir::Y, true) => vec![Grooves::Axis(true), Grooves::Axis(false)],
+        (LineDir::Angle, false) => vec![Grooves::Turned(p.line_angle_deg)],
+        (LineDir::Angle, true) => vec![
+            Grooves::Turned(p.line_angle_deg),
+            Grooves::Turned(p.line_angle_deg + 90.0),
+        ],
+        (LineDir::Follow, false) => vec![Grooves::Follow],
+        // A curve has no one line at 90 degrees to it.
+        (LineDir::Follow, true) => return Err(ImageError::FollowCrossHatch),
+    };
+    if !p.line_angle_deg.is_finite() {
+        return Err(ImageError::NotFinite);
     }
-    let nu_f = (span_u / step).ceil() + 1.0;
-    if !(lines_f * nu_f <= MAX_PHOTO_POINTS as f64) {
+    // Each line with its samples' step, which the lift rule measures white stretches by.
+    let mut lines: Vec<(f64, Vec<Vec2>)> = Vec::new();
+    for set in sets {
+        let more = match set {
+            Grooves::Axis(along_y) => axis_lines(g, p, along_y)?,
+            Grooves::Turned(deg) => turned_lines(g, p, deg)?,
+            Grooves::Follow => follow_lines(g, p)?,
+        };
+        if lines.len().saturating_add(more.len()) > MAX_PHOTO_POINTS {
+            return Err(ImageError::TooManyPoints);
+        }
+        lines.extend(more);
+    }
+    if lines.iter().map(|(_, l)| l.len()).sum::<usize>() > MAX_PHOTO_POINTS {
         return Err(ImageError::TooManyPoints);
     }
-    let (lines, nu) = (lines_f as usize, nu_f as usize);
     let tol = 0.005;
     let mut moves: Vec<Move> = Vec::new();
-    for k in 0..lines {
-        let v = (k as f64 + 0.5) * p.line_spacing + (span_v - lines as f64 * p.line_spacing) / 2.0;
-        let forward = k % 2 == 0;
+    for (step, line) in lines {
         // Depths along the line.
-        let pts = (0..nu).map(|i| {
-            let i = if forward { i } else { nu - 1 - i };
-            let u = (i as f64 * step).min(span_u);
-            let (x, y) = if along_y {
-                (p.place.x + v, p.place.y + u)
-            } else {
-                (p.place.x + u, p.place.y + v)
-            };
+        let pts = line.into_iter().map(|q| {
+            let (x, y) = (q.x, q.y);
             let val = p.place.value(g, x, y).unwrap_or(1.0);
             let dark = 1.0 - val;
             let d = if dark <= 1e-3 && p.min_depth <= 0.0 {
@@ -581,13 +610,375 @@ pub fn photo_vcarve(g: &Gray, p: &PhotoSpec) -> Result<Toolpath, ImageError> {
     Ok(Toolpath {
         passes: vec![Pass { moves }],
         dwell_s: 0.0,
+        dwell_each_peck: false,
         warnings: Vec::new(),
     })
+}
+
+/// One set of Photo V-carve grooves: along X or Y (upstream's), or turned (#79).
+#[derive(Clone, Copy)]
+enum Grooves {
+    /// Along X, or along Y when `true`.
+    Axis(bool),
+    /// At this angle from X, degrees.
+    Turned(f64),
+    /// Alongside the guide line.
+    Follow,
+}
+
+/// The most points a guide line may have ([`PhotoSpec::guide`]).
+pub const MAX_GUIDE_POINTS: usize = 100_000;
+
+/// The nearest distance from points to a polyline's segments, through a grid of buckets so a
+/// long guide is not searched whole for every point.
+struct Nearness {
+    segs: Vec<(Vec2, Vec2)>,
+    origin: Vec2,
+    cell: f64,
+    cols: usize,
+    rows: usize,
+    buckets: Vec<Vec<usize>>,
+}
+
+impl Nearness {
+    fn new(line: &[Vec2], lo: Vec2, hi: Vec2, cell: f64) -> Nearness {
+        let cols = (((hi.x - lo.x) / cell).ceil() as usize).clamp(1, 512);
+        let rows = (((hi.y - lo.y) / cell).ceil() as usize).clamp(1, 512);
+        let cell = ((hi.x - lo.x) / cols as f64)
+            .max((hi.y - lo.y) / rows as f64)
+            .max(1e-9);
+        let mut n = Nearness {
+            segs: line
+                .windows(2)
+                .filter_map(|w| Some((*w.first()?, *w.get(1)?)))
+                .collect(),
+            origin: lo,
+            cell,
+            cols,
+            rows,
+            buckets: vec![Vec::new(); cols * rows],
+        };
+        for (k, &(a, b)) in n.segs.iter().enumerate() {
+            let (i0, j0) = n.cell_of(Vec2::new(a.x.min(b.x), a.y.min(b.y)));
+            let (i1, j1) = n.cell_of(Vec2::new(a.x.max(b.x), a.y.max(b.y)));
+            for j in j0..=j1 {
+                for i in i0..=i1 {
+                    if let Some(bucket) = n.buckets.get_mut(j * cols + i) {
+                        bucket.push(k);
+                    }
+                }
+            }
+        }
+        n
+    }
+    fn cell_of(&self, q: Vec2) -> (usize, usize) {
+        let i = ((q.x - self.origin.x) / self.cell)
+            .floor()
+            .clamp(0.0, (self.cols - 1) as f64);
+        let j = ((q.y - self.origin.y) / self.cell)
+            .floor()
+            .clamp(0.0, (self.rows - 1) as f64);
+        (i as usize, j as usize)
+    }
+    /// The nearest distance from `q`, searched out ring by ring until no nearer ring is left.
+    fn distance(&self, q: Vec2) -> f64 {
+        let (ci, cj) = self.cell_of(q);
+        let mut best = f64::MAX;
+        for ring in 0..self.cols.max(self.rows) {
+            // Every cell of this ring is at least (ring - 1) cells from q.
+            if ring > 1 && (ring - 1) as f64 * self.cell > best {
+                break;
+            }
+            let (i0, i1) = (ci.saturating_sub(ring), (ci + ring).min(self.cols - 1));
+            let (j0, j1) = (cj.saturating_sub(ring), (cj + ring).min(self.rows - 1));
+            for j in j0..=j1 {
+                for i in i0..=i1 {
+                    let on_ring = i == i0 || i == i1 || j == j0 || j == j1;
+                    if !on_ring {
+                        continue;
+                    }
+                    for &k in self.buckets.get(j * self.cols + i).into_iter().flatten() {
+                        if let Some(&(a, b)) = self.segs.get(k) {
+                            best = best.min(seg_distance(q, a, b));
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+}
+
+fn seg_distance(q: Vec2, a: Vec2, b: Vec2) -> f64 {
+    let d = b - a;
+    let len2 = d.x * d.x + d.y * d.y;
+    let t = if len2 > 0.0 {
+        (((q.x - a.x) * d.x + (q.y - a.y) * d.y) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    det::hypot(q.x - a.x - t * d.x, q.y - a.y - t * d.y)
+}
+
+/// Grooves alongside the guide line (#79): the line (an open one with its ends run on straight
+/// past the picture; a closed one, its last point its first, followed round),
+/// moved sideways by whole spacings to either side until the picture is covered. Each groove's
+/// points step half a pixel along it; those off the picture, and those nearer another part of
+/// the line than the groove's own spacing (the loops an offset makes inside a tight bend), are
+/// left out, splitting the groove there. Alternate grooves run back the other way.
+// `!(x <= max)` refuses NaN too, as photo_vcarve's checks do.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+fn follow_lines(g: &Gray, p: &PhotoSpec) -> Result<Vec<(f64, Vec<Vec2>)>, ImageError> {
+    let mut line: Vec<Vec2> = Vec::new();
+    for &q in &p.guide {
+        if !(q.x.is_finite() && q.y.is_finite()) {
+            return Err(ImageError::NotFinite);
+        }
+        if line
+            .last()
+            .is_none_or(|&l| det::hypot(q.x - l.x, q.y - l.y) > 1e-9)
+        {
+            line.push(q);
+        }
+    }
+    if line.len() < 2 {
+        return Err(ImageError::NoGuide);
+    }
+    if line.len() > MAX_GUIDE_POINTS {
+        return Err(ImageError::TooManyPoints);
+    }
+    let (w, h) = (p.place.width, p.place.height(g));
+    let (lo, hi) = (
+        Vec2::new(p.place.x, p.place.y),
+        Vec2::new(p.place.x + w, p.place.y + h),
+    );
+    let diag = det::hypot(w, h);
+    // Run the ends on past the picture, so the grooves reach across it.
+    let unit = |a: Vec2, b: Vec2| {
+        let d = b - a;
+        let l = det::hypot(d.x, d.y);
+        Vec2::new(d.x / l, d.y / l)
+    };
+    let (Some(&first), Some(&second)) = (line.first(), line.get(1)) else {
+        return Err(ImageError::NoGuide);
+    };
+    let (Some(&last), Some(&before)) = (line.last(), line.iter().rev().nth(1)) else {
+        return Err(ImageError::NoGuide);
+    };
+    // A closed line (a ring) is followed round; an open one has its ends run on.
+    let closed = line.len() > 3 && det::hypot(last.x - first.x, last.y - first.y) < 1e-6;
+    if !closed {
+        line.insert(0, first - unit(first, second) * diag);
+        line.push(last + unit(before, last) * diag);
+    }
+    // The guide's box and the picture's together: where every groove's points lie.
+    let (mut blo, mut bhi) = (lo, hi);
+    for q in &line {
+        blo = Vec2::new(blo.x.min(q.x), blo.y.min(q.y));
+        bhi = Vec2::new(bhi.x.max(q.x), bhi.y.max(q.y));
+    }
+    let near = Nearness::new(&line, blo, bhi, p.line_spacing.max(diag / 256.0));
+    // Far enough to either side that the picture's far corner is covered.
+    let reach = [lo, Vec2::new(hi.x, lo.y), hi, Vec2::new(lo.x, hi.y)]
+        .iter()
+        .map(|&q| near.distance(q))
+        .fold(0.0, f64::max);
+    let k_max_f = (reach / p.line_spacing).ceil();
+    let step = (p.place.pixel(g).min(p.place.pixel_y(g)) / 2.0).max(0.02);
+    let length: f64 = line
+        .iter()
+        .zip(line.iter().skip(1))
+        .map(|(a, b)| det::hypot(b.x - a.x, b.y - a.y))
+        .sum();
+    // Every groove is stepped along its whole length, the guide's ends run on included.
+    let per_line = (length / step).ceil() + 1.0;
+    if !((2.0 * k_max_f + 1.0) * per_line <= MAX_PHOTO_POINTS as f64) {
+        return Err(ImageError::TooManyPoints);
+    }
+    let k_max = k_max_f as i64;
+    // The left-hand normal at each of the line's points: the mean of its segments' normals,
+    // lengthened as a mitre would be (at most four times) so straight stretches stay a spacing off.
+    let normal = |a: Vec2, b: Vec2| {
+        let u = unit(a, b);
+        Vec2::new(-u.y, u.x)
+    };
+    let segs: Vec<Vec2> = line
+        .iter()
+        .zip(line.iter().skip(1))
+        .map(|(&a, &b)| normal(a, b))
+        .collect();
+    let (Some(&seg_first), Some(&seg_last)) = (segs.first(), segs.last()) else {
+        return Err(ImageError::NoGuide);
+    };
+    // Each point's segment before and after it; an open line's ends have one, taken as both,
+    // and a closed line's ends meet.
+    let (end_before, end_after) = if closed {
+        (seg_last, seg_first)
+    } else {
+        (seg_first, seg_last)
+    };
+    let befores = std::iter::once(end_before).chain(segs.iter().copied());
+    let afters = segs.iter().copied().chain(std::iter::once(end_after));
+    let normals: Vec<Vec2> = befores
+        .zip(afters)
+        .map(|(a, b)| {
+            let m = a + b;
+            let ml = det::hypot(m.x, m.y);
+            if ml < 1e-9 {
+                return b;
+            }
+            let m = Vec2::new(m.x / ml, m.y / ml);
+            let c = (m.x * b.x + m.y * b.y).max(0.25);
+            m * (1.0 / c)
+        })
+        .collect();
+    let inside = |q: Vec2| q.x >= lo.x && q.x <= hi.x && q.y >= lo.y && q.y <= hi.y;
+    let tol = (p.line_spacing / 4.0).max(step);
+    let mut out = Vec::new();
+    for (n, k) in (-k_max..=k_max).enumerate() {
+        let v = k as f64 * p.line_spacing;
+        let moved: Vec<Vec2> = line
+            .iter()
+            .zip(&normals)
+            .map(|(&q, &m)| q + m * v)
+            .collect();
+        // Step along the moved line, half a pixel at a time, keeping the points that belong.
+        let mut pieces: Vec<Vec<Vec2>> = vec![Vec::new()];
+        for (&a, &b) in moved.iter().zip(moved.iter().skip(1)) {
+            let l = det::hypot(b.x - a.x, b.y - a.y);
+            let steps = (l / step).ceil().max(1.0) as usize;
+            for i in 0..steps {
+                let q = a + (b - a) * (i as f64 / steps as f64);
+                let keep = inside(q) && (near.distance(q) - v.abs()).abs() <= tol;
+                match (keep, pieces.last_mut()) {
+                    (true, Some(cur)) => cur.push(q),
+                    (false, Some(cur)) if !cur.is_empty() => pieces.push(Vec::new()),
+                    _ => {}
+                }
+            }
+        }
+        pieces.retain(|piece| piece.len() > 1);
+        if n % 2 == 1 {
+            pieces.reverse();
+            for piece in &mut pieces {
+                piece.reverse();
+            }
+        }
+        out.extend(pieces.into_iter().map(|piece| (step, piece)));
+    }
+    if out.is_empty() {
+        return Err(ImageError::TooNarrow);
+    }
+    Ok(out)
+}
+
+/// Upstream's grooves along X or Y, each line's sample points in cutting order (back and forth):
+/// half a pixel apart along the groove, the lines centred across the picture.
+// `!(x <= max)` refuses NaN too, as photo_vcarve's checks do.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+fn axis_lines(g: &Gray, p: &PhotoSpec, along_y: bool) -> Result<Vec<(f64, Vec<Vec2>)>, ImageError> {
+    let (w, h) = (p.place.width, p.place.height(g));
+    let (span_u, span_v) = if along_y { (h, w) } else { (w, h) };
+    // The samples step along the groove: half a pixel across it, so a stretched picture's rows
+    // (further apart down than across, #45) are not stepped over by grooves running along Y.
+    let step = (if along_y {
+        p.place.pixel_y(g)
+    } else {
+        p.place.pixel(g)
+    } / 2.0)
+        .max(0.02);
+    let lines_f = (span_v / p.line_spacing).floor();
+    if lines_f < 1.0 {
+        return Err(ImageError::TooNarrow);
+    }
+    let nu_f = (span_u / step).ceil() + 1.0;
+    if !(lines_f * nu_f <= MAX_PHOTO_POINTS as f64) {
+        return Err(ImageError::TooManyPoints);
+    }
+    let (lines, nu) = (lines_f as usize, nu_f as usize);
+    Ok((0..lines)
+        .map(|k| {
+            let v =
+                (k as f64 + 0.5) * p.line_spacing + (span_v - lines as f64 * p.line_spacing) / 2.0;
+            let forward = k % 2 == 0;
+            let line = (0..nu)
+                .map(|i| {
+                    let i = if forward { i } else { nu - 1 - i };
+                    let u = (i as f64 * step).min(span_u);
+                    if along_y {
+                        Vec2::new(p.place.x + v, p.place.y + u)
+                    } else {
+                        Vec2::new(p.place.x + u, p.place.y + v)
+                    }
+                })
+                .collect();
+            (step, line)
+        })
+        .collect())
+}
+
+/// Grooves at `deg` from X (#79): lines across the picture's box turned to that angle, centred
+/// on the picture, half the finer pixel apart along each, and only their points on the picture.
+// `!(x <= max)` refuses NaN too, as photo_vcarve's checks do.
+#[allow(clippy::neg_cmp_op_on_partial_ord)]
+fn turned_lines(g: &Gray, p: &PhotoSpec, deg: f64) -> Result<Vec<(f64, Vec<Vec2>)>, ImageError> {
+    let (w, h) = (p.place.width, p.place.height(g));
+    let a = deg.to_radians();
+    let along = Vec2::new(det::cos(a), det::sin(a));
+    let across = Vec2::new(-along.y, along.x);
+    let centre = Vec2::new(p.place.x + w / 2.0, p.place.y + h / 2.0);
+    let corners = [(-w, -h), (w, -h), (w, h), (-w, h)].map(|(x, y)| Vec2::new(x / 2.0, y / 2.0));
+    let dot = |q: Vec2, d: Vec2| q.x * d.x + q.y * d.y;
+    let (u0, u1) = corners
+        .iter()
+        .map(|&q| dot(q, along))
+        .fold((f64::MAX, f64::MIN), |(lo, hi), u| (lo.min(u), hi.max(u)));
+    let (v0, v1) = corners
+        .iter()
+        .map(|&q| dot(q, across))
+        .fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    let (span_u, span_v) = (u1 - u0, v1 - v0);
+    let step = (p.place.pixel(g).min(p.place.pixel_y(g)) / 2.0).max(0.02);
+    let lines_f = (span_v / p.line_spacing).floor();
+    if lines_f < 1.0 {
+        return Err(ImageError::TooNarrow);
+    }
+    let nu_f = (span_u / step).ceil() + 1.0;
+    if !(lines_f * nu_f <= MAX_PHOTO_POINTS as f64) {
+        return Err(ImageError::TooManyPoints);
+    }
+    let (lines, nu) = (lines_f as usize, nu_f as usize);
+    Ok((0..lines)
+        .map(|k| {
+            let v = v0
+                + (k as f64 + 0.5) * p.line_spacing
+                + (span_v - lines as f64 * p.line_spacing) / 2.0;
+            let forward = k % 2 == 0;
+            let line = (0..nu)
+                .map(|i| {
+                    let i = if forward { i } else { nu - 1 - i };
+                    let u = u0 + (i as f64 * step).min(span_u);
+                    centre + along * u + across * v
+                })
+                // A straight line crosses the picture once: its points on it are one stretch.
+                .filter(|q| {
+                    q.x >= p.place.x - 1e-9
+                        && q.x <= p.place.x + w + 1e-9
+                        && q.y >= p.place.y - 1e-9
+                        && q.y <= p.place.y + h + 1e-9
+                })
+                .collect();
+            (step, line)
+        })
+        .collect())
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+
+    use cad_geom::det;
+    use cad_values::Vec2;
 
     use super::{photo_vcarve, Gray, ImageError, ImagePlace, ImageRelief, LineDir, PhotoSpec};
 
@@ -1048,5 +1439,145 @@ mod tests {
         for res in [5e-324, 4.0 * 5e-324] {
             assert_eq!(rel(&r, res, 0.0), ImageError::ResolutionTooFine);
         }
+    }
+
+    /// The cutting runs of a photo toolpath: the moves between its rapids.
+    fn runs(op: &crate::Toolpath) -> Vec<Vec<cad_values::Vec3>> {
+        let mut out: Vec<Vec<cad_values::Vec3>> = vec![Vec::new()];
+        for m in &op.passes[0].moves {
+            match (m.rapid, out.last_mut()) {
+                (true, Some(cur)) if !cur.is_empty() => out.push(Vec::new()),
+                (false, Some(cur)) => cur.push(m.to),
+                _ => {}
+            }
+        }
+        out.retain(|r| r.len() > 1);
+        out
+    }
+
+    /// CAMCarve/routing#79: grooves at an angle, cross-hatched, and alongside a drawn line, over
+    /// a black picture 50 by 25 mm.
+    #[test]
+    fn grooves_at_an_angle_cross_hatched_and_following_a_line() {
+        let g = Gray {
+            w: 100,
+            h: 50,
+            px: vec![0; 5000],
+        };
+        let base = PhotoSpec {
+            min_depth: 0.1,
+            lift_length: 0.0,
+            ..photo()
+        };
+        let inside = |q: &cad_values::Vec3| {
+            (-1e-9..=50.0 + 1e-9).contains(&q.x) && (-1e-9..=25.0 + 1e-9).contains(&q.y)
+        };
+        // At 30 degrees: every run is straight along 30 degrees, and on the picture.
+        let p = PhotoSpec {
+            direction: LineDir::Angle,
+            line_angle_deg: 30.0,
+            ..base.clone()
+        };
+        let angled = runs(&photo_vcarve(&g, &p).unwrap());
+        assert!(angled.len() > 20);
+        for run in &angled {
+            assert!(run.iter().all(inside));
+            let (a, b) = (run[0], run[run.len() - 1]);
+            let along = det::atan2(b.y - a.y, b.x - a.x)
+                .to_degrees()
+                .rem_euclid(180.0);
+            assert!((along - 30.0).abs() < 1e-6, "{along}");
+        }
+        // Cross-hatched along X: the 25 grooves along X, then the 50 along Y.
+        let p = PhotoSpec {
+            cross_hatch: true,
+            ..base.clone()
+        };
+        let hatched = runs(&photo_vcarve(&g, &p).unwrap());
+        let along_x = hatched
+            .iter()
+            .filter(|r| (r[0].y - r[r.len() - 1].y).abs() < 1e-9)
+            .count();
+        assert_eq!((along_x, hatched.len()), (25, 75));
+        // Alongside a straight line through the middle: grooves along X a spacing apart, the
+        // picture's 25 and one more on its edge.
+        let p = PhotoSpec {
+            direction: LineDir::Follow,
+            guide: vec![Vec2::new(10.0, 12.5), Vec2::new(40.0, 12.5)],
+            ..base.clone()
+        };
+        let straight = runs(&photo_vcarve(&g, &p).unwrap());
+        for run in &straight {
+            assert!(run.iter().all(inside));
+            let off = run[0].y - 12.5;
+            assert!(run.iter().all(|q| (q.y - run[0].y).abs() < 1e-9));
+            assert!(
+                (off - off.round()).abs() < 1e-9,
+                "a whole spacing off: {off}"
+            );
+        }
+        assert!(straight.len() >= 25, "{}", straight.len());
+        // Alongside a quarter circle of radius 20 about (0, 0): every point a whole spacing
+        // from the circle, as near as the half-pixel step allows, none looping back nearer.
+        let arc: Vec<Vec2> = (0..=90)
+            .map(|i| {
+                let a = f64::from(i).to_radians();
+                Vec2::new(20.0 * det::cos(a), 20.0 * det::sin(a))
+            })
+            .collect();
+        let p = PhotoSpec {
+            direction: LineDir::Follow,
+            guide: arc,
+            ..base.clone()
+        };
+        let curved = runs(&photo_vcarve(&g, &p).unwrap());
+        assert!(curved.len() > 20);
+        for q in curved.iter().flatten() {
+            assert!(inside(q));
+            // The quarter circle's own points; past its ends the line runs on straight.
+            if q.x > 0.0 && q.y > 0.0 {
+                let off = det::hypot(q.x, q.y) - 20.0;
+                assert!((off - off.round()).abs() < 0.3, "{off} at {q:?}");
+            }
+        }
+        // Round a closed ring of radius 8 about the picture's middle: rings a spacing apart.
+        let ring: Vec<Vec2> = (0..=72)
+            .map(|i| {
+                let a = f64::from(i * 5).to_radians();
+                Vec2::new(25.0 + 8.0 * det::cos(a), 12.5 + 8.0 * det::sin(a))
+            })
+            .collect();
+        let p = PhotoSpec {
+            direction: LineDir::Follow,
+            guide: ring,
+            ..base.clone()
+        };
+        let rings = runs(&photo_vcarve(&g, &p).unwrap());
+        for q in rings.iter().flatten() {
+            let off = det::hypot(q.x - 25.0, q.y - 12.5) - 8.0;
+            assert!((off - off.round()).abs() < 0.3, "{off} at {q:?}");
+        }
+        // The innermost ring is about the middle, a spacing or less from it.
+        let nearest = rings
+            .iter()
+            .flatten()
+            .map(|q| det::hypot(q.x - 25.0, q.y - 12.5))
+            .fold(f64::MAX, f64::min);
+        assert!(nearest < 1.3, "{nearest}");
+        // Refusals: nothing to follow, and following cross-hatched.
+        let none = PhotoSpec {
+            direction: LineDir::Follow,
+            ..base.clone()
+        };
+        assert_eq!(photo_vcarve(&g, &none).err(), Some(ImageError::NoGuide));
+        let both = PhotoSpec {
+            cross_hatch: true,
+            guide: vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)],
+            ..none
+        };
+        assert_eq!(
+            photo_vcarve(&g, &both).err(),
+            Some(ImageError::FollowCrossHatch)
+        );
     }
 }

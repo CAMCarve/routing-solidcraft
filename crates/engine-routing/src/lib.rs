@@ -93,6 +93,9 @@ const TOOLPATH_LASER_PROFILE_CONTRACT: TypedContract<ToolpathLaserProfileParams>
 const TOOLPATH_POCKET_CONTRACT: TypedContract<ToolpathPocketParams> = TypedContract::new();
 const TOOLPATH_PLACES_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathPlacesParams> = TypedContract::new();
 const TOOLPATH_PATHS_CONTRACT: TypedContract<ToolpathPathsParams> = TypedContract::new();
+const TOOLPATH_SELECT_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathSelectParams> = TypedContract::new();
+const TEMPLATE_SAVE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::TemplateSaveParams> = TypedContract::new();
+const TEMPLATE_LOAD_CONTRACT: TypedContract<solidcraft_engine::schema::routing::TemplateLoadParams> = TypedContract::new();
 const REGENERATE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::RegenerateParams> = TypedContract::new();
 const ADOPT_CONTRACT: TypedContract<solidcraft_engine::schema::routing::RegenerateAdoptParams> = TypedContract::new();
 const RENAME_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathRenameParams> = TypedContract::new();
@@ -214,7 +217,9 @@ pub static COMMANDS: &[CommandSpec] = &[
              order? (each_pass|each_shape), bridges? (count >= 0), bridge_spacing? (mm >= 0), bridge_length? (mm > 0 when bridges \
              are on), bridge_avoid_corners?, step? (mm > 0), lead? (none|straight|arc), lead_length? (mm), lead_angle_deg?, \
              lead_radius? (mm), lead_out?, overcut? (mm >= 0), power_pct? (0: the tool's own, otherwise above 0 and at most 100), \
-             feed? (mm/min; 0: the tool's own); the tool must be a laser, and the cut has no depth — the power, the feed and the passes come off \
+             feed? (mm/min; 0: the tool's own), fill? (none|hatch|cross_hatch), fill_spacing? (mm > 0), fill_angle_deg?, \
+             fill_only? (bool: the fill without the outline), overscan? (mm >= 0: the head runs on past each fill line's ends, \
+             the laser off), repeats? (1..100: the whole toolpath over again); the tool must be a laser, and the cut has no depth — the power, the feed and the passes come off \
              the tool, which power_pct and feed may set over for this toolpath alone; the model's own checks before anything is \
              saved, a refusal leaving the design unchanged",
         ),
@@ -239,7 +244,8 @@ pub static COMMANDS: &[CommandSpec] = &[
             "a drilling toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); the same create/update \
              shape, sources picking circles (a `profiles` source with no loops: every circle of the sketch; loops or a `curves` \
              source: the circles among those curves), a drill or end mill; kind fields: depth? (mm > 0), peck? (mm >= 0; 0: one \
-             go; at most 1,000 pecks a hole), full_retract?, dwell_s? (0..600), min_diameter?/max_diameter? (mm >= 0; 0: no limit), \
+             go; at most 1,000 pecks a hole), full_retract?, retract_gap? (mm, above 0 to 10; default 0.5: the short retract's lift and \
+             the gap above the last peck), dwell_s? (0..600), dwell_each_peck? (bool: pause after every peck, not only at the bottom), min_diameter?/max_diameter? (mm >= 0; 0: no limit), \
              start_depth? (mm >= 0), order? (as routing.toolpath.profile's)",
         ),
     CommandSpec::new(
@@ -254,7 +260,10 @@ pub static COMMANDS: &[CommandSpec] = &[
         "a thread-milling toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); sources picking \
              circles as for drilling, a thread mill; kind fields: pitch? (mm > 0), length? (mm > 0), internal?, right_hand?, \
              major_diameter? (mm >= 0; 0: the circle's), thread_depth? (mm >= 0; 0: 0.6134 x pitch), radial_passes? (1..100; the \
-             turns, length over pitch, times the radial passes at most 2,000), min_diameter?/max_diameter? (mm >= 0), start_depth? (mm >= 0), order?",
+             turns, length over pitch, times the radial passes at most 2,000), min_diameter?/max_diameter? (mm >= 0), start_depth? (mm >= 0), order?, \
+             fit_allowance? (mm >= 0: the thread cut that much looser), direction? (climb|conventional; the hand is kept), \
+             tool_points? (1..100: a multi-point tool, a turn per band of its points), clear_first? (bool: a hole bored to the \
+             thread's minor diameter first; holes only, the tool needs a pass depth)",
     ),
     CommandSpec::new(toolpaths::CHAMFER, "Chamfer", solidcraft_engine::checked!("routing.toolpath.chamfer", toolpaths::run_chamfer))
         .icon("routing_chamfer")
@@ -262,8 +271,12 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<ToolpathSaved>)
         .params(
             "a chamfer toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); `profiles` sources, a \
-             V-bit; kind fields: width? (mm, more than the V-bit's tip radius), side? (outside|inside), direction? \
-             (climb|conventional), step? (mm >= 0.01), start_depth? (mm >= 0), order?; at most 1,000 passes of the V-bit's pass depth",
+             V-bit or a ball nose; kind fields: width? (mm, more than the V-bit's tip radius), size_by? (width|depth; default width), \
+             depth? (mm > 0, when sized by depth), overcut? (mm 0..50: deeper along the same face so the tip ends off the edge; \
+             not with line_at top), line_at? (bottom|top: the drawn line at the bevel's bottom, the default, or its top), \
+             angle_deg? (a ball nose's face angle from vertical, 1..89; default 45), side? (outside|inside), direction? \
+             (climb|conventional), step? (mm >= 0.01), start_depth? (mm >= 0), order?; at most 1,000 passes: of the V-bit's pass \
+             depth, or a ball nose's stepover down the face",
         ),
     CommandSpec::new(toolpaths::VCARVE, "V-Carve", solidcraft_engine::checked!("routing.toolpath.vcarve", toolpaths::run_vcarve))
         .icon("routing_vcarve")
@@ -273,7 +286,7 @@ pub static COMMANDS: &[CommandSpec] = &[
             "a V-carve toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); `profiles` sources, a \
              V-bit (its angle is the carve's); kind fields: max_depth? (mm > 0), clear_tool? (a design end mill or bull nose \
              clearing the capped floor; null: none), stepover? (0.05..0.95), stepdown? (mm >= 0; 0: one layer), floor_ridge? \
-             (mm >= 0), ramp_angle_deg? (0..45), ramp_distance? (mm; 0: by the angle), \
+             (mm >= 0), sharpen_corners? (bool: carry the carve into each outside corner so it comes out sharp), ramp_angle_deg? (0..45), ramp_distance? (mm; 0: by the angle), \
              more_clear_tools? ([design tools], each clearing what the one before could not reach), clear_style? (offset|raster), \
              clear_angle_deg?, clear_direction? (climb|conventional), start_depth? (mm >= 0), order?, start_at?, start_points? \
              (as routing.toolpath.profile's), step? (mm >= 0.01); at most 1,000 layers or floor passes",
@@ -285,8 +298,9 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params(
             "a V-carve inlay toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); `profiles` sources, a \
              V-bit; kind fields: pocket_depth? (mm > start_depth), pocket_start_depth? (mm >= 0: the pocket starts this far down), start_depth? (mm >= 0: the plug's), male_depth? (mm > 0), margin? (mm >= \
-             0), part? (both|female|male; a plug needs clear_tool), and the V-carve's clear_tool?, stepover?, stepdown?, \
-             floor_ridge?, ramp_angle_deg?, ramp_distance?, more_clear_tools?, clear_style?, clear_angle_deg?, clear_direction?, order?, step?",
+             0), plug_to_edge? (bool: the plug's background out to the material's edges, in place of the margin; not with part \
+             both, and the material needs a size), part? (both|female|male; a plug needs clear_tool), and the V-carve's clear_tool?, stepover?, stepdown?, \
+             floor_ridge?, sharpen_corners?, ramp_angle_deg?, ramp_distance?, more_clear_tools?, clear_style?, clear_angle_deg?, clear_direction?, order?, step?",
         ),
     CommandSpec::new(toolpaths::ROUGHING_3D, "3D Roughing", solidcraft_engine::checked!("routing.toolpath.roughing_3d", toolpaths::run_roughing_3d))
         .icon("routing_roughing_3d")
@@ -330,7 +344,9 @@ pub static COMMANDS: &[CommandSpec] = &[
     .params(
         "a Photo V-carve toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); one `canvas` source; a \
          V-bit; kind fields: width? (mm > 0), x?, y? (the picture's lower-left corner, mm), invert?, line_spacing? (mm > 0), \
-         max_depth? (mm >= 0; 0: where grooves meet), min_depth? (mm >= 0), direction? (x|y), lift_length? (mm >= 0), start_depth? (mm >= 0)",
+         max_depth? (mm >= 0; 0: where grooves meet), min_depth? (mm >= 0), direction? (x|y|angle|follow; follow: grooves alongside a \
+         drawn line, its `curves` given as sources beside the canvas, joining end to end), line_angle_deg? (degrees from X, with \
+         angle), cross_hatch? (bool: a second set at 90 degrees; not with follow), lift_length? (mm >= 0), start_depth? (mm >= 0)",
     ),
     CommandSpec::new(toolpaths::PRISM, "Prism", solidcraft_engine::checked!("routing.toolpath.prism", toolpaths::run_prism))
         .icon("routing_prism")
@@ -351,9 +367,12 @@ pub static COMMANDS: &[CommandSpec] = &[
     .params(
         "a quick-engrave toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); sources picking the \
              lines to follow (a `profiles` source with no loops: every line of the sketch; loops or a `curves` source: those \
-             curves), a V-bit or end mill; kind fields: depth? (mm > 0), fill? (none|offset|raster: fills the closed shapes \
-             among the lines), fill_stepover? (0.05..1 of the cut's width; rows at least 0.01 mm apart), raster_angle_deg?, \
-             step? (mm >= 0.01), start_depth? (mm >= 0), order?",
+             curves), a V-bit or end mill; kind fields: depth? (mm > 0), fill? (none|offset|raster|cross_hatch: fills the closed \
+             shapes among the lines; cross_hatch adds a second set of lines at 90 degrees), fill_stepover? (0.05..1 of the cut's \
+             width; rows at least 0.01 mm apart), raster_angle_deg?, pass_count? (1..50: over the whole pattern that many times, \
+             at the same depth), nose_cone? (bool: the cutter in a nose cone, standing `depth` out of it), diamond_drag? (bool: a spring-loaded \
+             diamond V-bit scratching the lines with the spindle off; its tip diameter is the line's width; no fill, `depth` not read), \
+             drag_pressure? (0.05..5 mm: how far the tip goes below the top, the spring's pre-load; default 0.5), step? (mm >= 0.01), start_depth? (mm >= 0), order?",
     ),
     CommandSpec::new(toolpaths::FLUTING, "Fluting", solidcraft_engine::checked!("routing.toolpath.fluting", toolpaths::run_fluting))
         .icon("routing_fluting")
@@ -362,7 +381,9 @@ pub static COMMANDS: &[CommandSpec] = &[
         .params(
             "a fluting toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); sources picking lines as \
              for quick engrave (only open lines are fluted), a ball nose, V-bit or end mill; kind fields: depth? (mm > 0), ramp? \
-             (full|start|end|both), ramp_length? (mm >= 0; 0: half the line), smooth?, step? (mm >= 0.01), start_depth? (mm >= 0), order?",
+             (full|start|end|both), ramp_length? (mm >= 0; 0: half the line), ramp_by? \
+             (length|percent; default length), ramp_pct? (0 < % <= 100 of each line's length, when ramp_by is percent; default \
+             25), smooth?, step? (mm >= 0.01), start_depth? (mm >= 0), order?",
         ),
     CommandSpec::new(export::EXPORT_GCODE, "Export G-code", solidcraft_engine::checked!("routing.export_gcode", export::run_export_gcode))
         .noundo()
@@ -452,6 +473,37 @@ pub static COMMANDS: &[CommandSpec] = &[
              curve's length), x, y}], to give as a toolpath's start_points or tab_points; nothing is saved",
         )
         .read_only(),
+    CommandSpec::new(toolpaths::SELECT, "Select Shapes", solidcraft_engine::checked!("routing.toolpath.select", toolpaths::run_select))
+        .icon("routing_toolpath_paths")
+        .contract(&TOOLPATH_SELECT_CONTRACT)
+        .output(output_schema_for::<solidcraft_engine::schema::routing::SelectResult>)
+        .params(
+            "sketches? (feature ids: a sketch is a layer; absent: every sketch flat on the material's top), shapes? \
+             (closed|open|any), min_size?/max_size? (mm: the longer side of each shape's box seen from above; 0: no limit) -> \
+             sources (one `profiles` source a sketch picking its closed shapes, one `curves` source picking its open curves), \
+             shapes (how many); give the sources to a toolpath; nothing is saved",
+        )
+        .read_only(),
+    CommandSpec::new(toolpaths::TEMPLATE_SAVE, "Save Toolpath Template", solidcraft_engine::checked!("routing.template.save", toolpaths::run_template_save))
+        .icon("routing_toolpath_paths")
+        .contract(&TEMPLATE_SAVE_CONTRACT)
+        .output(output_schema_for::<solidcraft_engine::schema::routing::TemplateSaved>)
+        .params(
+            "toolpaths? (ids or names; absent: every toolpath) -> template: the toolpaths' names, sides, settings and tools, \
+             without sources or places picked on the design's curves, to keep as a file and load into another design; nothing \
+             is saved",
+        )
+        .read_only(),
+    CommandSpec::new(toolpaths::TEMPLATE_LOAD, "Load Toolpath Template", solidcraft_engine::checked!("routing.template.load", toolpaths::run_template_load))
+        .icon("routing_toolpath_paths")
+        .contract(&TEMPLATE_LOAD_CONTRACT)
+        .output(output_schema_for::<solidcraft_engine::schema::routing::TemplateLoaded>)
+        .params(
+            "template (as routing.template.save gave it), sources (what every one of its toolpaths cuts) -> toolpaths: every \
+             toolpath made, in one undo step, or none; each tool is the design's tool the template's came from (its library \
+             entry, else its name) with the job's cutting data, and a template naming a tool the design lacks is refused with \
+             the tools to add; a name the job has already is made fresh",
+        ),
     CommandSpec::new(toolpaths::PATHS, "Toolpath Paths", solidcraft_engine::checked!("routing.toolpath.paths", toolpaths::run_paths))
         .icon("routing_toolpath_paths")
         .contract(&TOOLPATH_PATHS_CONTRACT)

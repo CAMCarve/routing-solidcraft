@@ -90,12 +90,18 @@ pub(crate) enum Shown {
     DoubleSided,
     WhenIs(&'static str, &'static str),
     WhenIsNot(&'static str, &'static str),
+    /// Only while another row is one of these.
+    WhenIsOneOf(&'static str, &'static [&'static str]),
+    /// Only while another row, a toggle, is on.
+    WhenIsOn(&'static str),
     BodySource,
     CanvasSource,
     /// Only while another row is above zero.
     WhenAbove(&'static str),
     /// Only with a V-bit chosen.
     VBit,
+    /// Only with a ball nose chosen.
+    BallNose,
     /// Only with another tool after the first.
     MoreTools,
 }
@@ -233,8 +239,15 @@ const SIDES_3: &[(&str, &str)] = &[("outside", "routing.2d.outside"), ("inside",
 const SIDES_2: &[(&str, &str)] = &[("outside", "routing.2d.outside"), ("inside", "routing.2d.inside")];
 pub(crate) const DIRECTIONS: &[(&str, &str)] = &[("climb", "routing.2d.climb"), ("conventional", "routing.2d.conventional")];
 pub(crate) const POCKET_STYLES: &[(&str, &str)] = &[("offset", "routing.2d.offset"), ("raster", "routing.2d.raster")];
-const FILLS: &[(&str, &str)] = &[("none", "routing.2d.no_fill"), ("offset", "routing.2d.offset_fill"), ("raster", "routing.2d.raster_fill")];
+const FILLS: &[(&str, &str)] = &[
+    ("none", "routing.2d.no_fill"),
+    ("offset", "routing.2d.offset_fill"),
+    ("raster", "routing.2d.raster_fill"),
+    ("cross_hatch", "routing.2d.cross_hatch_fill"),
+];
 const TAB_SHAPES: &[(&str, &str)] = &[("flat", "routing.2d.flat"), ("ramped", "routing.2d.ramped")];
+/// How fluting's ramps are sized, the engine's `RampBy` (#77).
+const RAMP_BY: &[(&str, &str)] = &[("length", "routing.2d.ramp_by_length"), ("percent", "routing.2d.ramp_by_percent")];
 /// Fluting's ramp ends, the engine's `FluteRamp`.
 const RAMP_ENDS: &[(&str, &str)] =
     &[("full", "routing.2d.ramp_full"), ("start", "routing.2d.ramp_start"), ("end", "routing.2d.ramp_end"), ("both", "routing.2d.ramp_both")];
@@ -393,7 +406,10 @@ const DRILL_SECTIONS: &[Section] = &[
         START_DEPTH_ROW,
         row("peck", "routing.2d.peck", Input::Length(0.0, 500.0)),
         row("full_retract", "routing.2d.full_retract", Input::Toggle),
+        // The short retract's lift and the re-entry gap (#72): only pecks have them.
+        Row { shown: Shown::WhenAbove("peck"), ..row("retract_gap", "routing.2d.retract_gap", Input::Length(0.01, 10.0)) },
         row("dwell_s", "routing.2d.dwell", Input::Seconds),
+        Row { shown: Shown::WhenAbove("dwell_s"), ..row("dwell_each_peck", "routing.2d.dwell_each_peck", Input::Toggle) },
         ORDER_ROW,
     ]),
     section(
@@ -407,9 +423,19 @@ const DRILL_SECTIONS: &[Section] = &[
     side_section(),
 ];
 
+/// What sizes a chamfer, the engine's `ChamferSize` (#73).
+const CHAMFER_SIZES: &[(&str, &str)] = &[("width", "ui.width"), ("depth", "ui.depth")];
+/// Which end of the bevel the line is at, the engine's `ChamferLine` (#73).
+const CHAMFER_LINES: &[(&str, &str)] = &[("bottom", "routing.2d.chamfer_line_bottom"), ("top", "routing.2d.chamfer_line_top")];
+
 const CHAMFER_SECTIONS: &[Section] = &[
     cut(&[
-        row("width", "ui.width", Input::Length(0.0, 500.0)),
+        row("size_by", "routing.2d.chamfer_size_by", Input::Choice(CHAMFER_SIZES)),
+        Row { shown: Shown::WhenIs("size_by", "width"), ..row("width", "ui.width", Input::Length(0.0, 500.0)) },
+        Row { shown: Shown::WhenIs("size_by", "depth"), ..row("depth", "ui.depth", Input::Length(0.0, 500.0)) },
+        row("line_at", "routing.2d.chamfer_line_at", Input::Choice(CHAMFER_LINES)),
+        Row { shown: Shown::WhenIs("line_at", "bottom"), ..row("overcut", "routing.2d.chamfer_overcut", Input::Length(0.0, 50.0)) },
+        Row { shown: Shown::BallNose, ..row("angle_deg", "routing.2d.chamfer_angle", Input::Angle(1.0, 89.0)) },
         START_DEPTH_ROW,
         row("side", "routing.2d.cut_side", Input::Choice(SIDES_2)),
         row("direction", "ui.direction", Input::Choice(DIRECTIONS)),
@@ -424,7 +450,14 @@ const QUICK_ENGRAVE_SECTIONS: &[Section] = &[
         START_DEPTH_ROW,
         row("fill", "routing.2d.fill", Input::Choice(FILLS)),
         Row { shown: Shown::WhenIsNot("fill", "none"), ..row("fill_stepover", "routing.2d.fill_stepover", Input::Ratio(0.05, 1.0)) },
-        Row { shown: Shown::WhenIs("fill", "raster"), ..row("raster_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 360.0)) },
+        Row {
+            shown: Shown::WhenIsOneOf("fill", &["raster", "cross_hatch"]),
+            ..row("raster_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 360.0))
+        },
+        row("pass_count", "routing.2d.engrave_passes", Input::Count(1, 50)),
+        row("nose_cone", "routing.2d.nose_cone", Input::Toggle),
+        row("diamond_drag", "routing.2d.diamond_drag", Input::Toggle),
+        Row { shown: Shown::WhenIsOn("diamond_drag"), ..row("drag_pressure", "routing.2d.drag_pressure", Input::Length(0.05, 5.0)) },
         ORDER_ROW,
     ]),
     side_section(),
@@ -435,7 +468,9 @@ const FLUTING_SECTIONS: &[Section] = &[
         row("depth", "ui.depth", Input::Length(0.0, 500.0)),
         START_DEPTH_ROW,
         row("ramp", "routing.2d.ramp", Input::Choice(RAMP_ENDS)),
-        Row { shown: Shown::WhenIsNot("ramp", "full"), ..row("ramp_length", "routing.2d.ramp_length", Input::Length(0.0, 500.0)) },
+        Row { shown: Shown::WhenIsNot("ramp", "full"), ..row("ramp_by", "routing.2d.ramp_by", Input::Choice(RAMP_BY)) },
+        Row { shown: Shown::WhenIs("ramp_by", "length"), ..row("ramp_length", "routing.2d.ramp_length", Input::Length(0.0, 500.0)) },
+        Row { shown: Shown::WhenIs("ramp_by", "percent"), ..row("ramp_pct", "routing.2d.ramp_pct", Input::Percent) },
         row("smooth", "ui.smooth", Input::Toggle),
         ORDER_ROW,
     ]),
@@ -452,6 +487,10 @@ const THREAD_MILL_SECTIONS: &[Section] = &[
         row("major_diameter", "routing.2d.major_diameter", Input::Length(0.0, 500.0)),
         row("thread_depth", "routing.2d.thread_depth", Input::Length(0.0, 500.0)),
         row("radial_passes", "routing.2d.radial_passes", Input::Count(1, 100)),
+        row("fit_allowance", "routing.2d.fit_allowance", Input::Length(0.0, 5.0)),
+        row("direction", "ui.direction", Input::Choice(DIRECTIONS)),
+        row("tool_points", "routing.2d.tool_points", Input::Count(1, 100)),
+        Row { shown: Shown::WhenIsOn("internal"), ..row("clear_first", "routing.2d.clear_first", Input::Toggle) },
         ORDER_ROW,
     ]),
     section(
@@ -480,6 +519,10 @@ const PRISM_SECTIONS: &[Section] = &[
 /// the maths' own, and the command still takes it.
 const BRIDGES: &str = "routing_laser:bridges";
 const POWER: &str = "routing_laser:power";
+const LASER_FILL: &str = "routing_laser:fill";
+/// A Laser Profile's fills (#80).
+const LASER_FILLS: &[(&str, &str)] =
+    &[("none", "routing.2d.no_fill"), ("hatch", "routing.laser.fill_hatch"), ("cross_hatch", "routing.2d.cross_hatch_fill")];
 
 const LASER_SECTIONS: &[Section] = &[
     cut(&[
@@ -513,11 +556,23 @@ const LASER_SECTIONS: &[Section] = &[
         ],
     ),
     section(
+        LASER_FILL,
+        "routing.laser.fill_section",
+        &[
+            row("fill", "routing.2d.fill", Input::Choice(LASER_FILLS)),
+            Row { shown: Shown::WhenIsNot("fill", "none"), ..row("fill_spacing", "routing.laser.fill_spacing", Input::Length(0.0, 50.0)) },
+            Row { shown: Shown::WhenIsNot("fill", "none"), ..row("fill_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 180.0)) },
+            Row { shown: Shown::WhenIsNot("fill", "none"), ..row("overscan", "routing.laser.overscan", Input::Length(0.0, 100.0)) },
+            Row { shown: Shown::WhenIsNot("fill", "none"), ..row("fill_only", "routing.laser.fill_only", Input::Toggle) },
+        ],
+    ),
+    section(
         POWER,
         "routing.laser.power_section",
         &[
             Row { help: Some("routing.laser.power_help"), ..row("power_pct", "routing.laser.power", Input::Percent) },
             Row { help: Some("routing.laser.feed_help"), ..row("feed", "routing.laser.feed", Input::Feed) },
+            row("repeats", "routing.laser.repeats", Input::Count(1, 100)),
         ],
     ),
     side_section(),
@@ -837,12 +892,17 @@ impl RoutingToolpath {
             Shown::DoubleSided => double_sided(app),
             Shown::WhenIs(key, value) => self.row_shown(app, key) && self.value_of(key).as_ref().and_then(Value::as_str) == Some(value),
             Shown::WhenIsNot(key, value) => self.value_of(key).as_ref().and_then(Value::as_str) != Some(value),
+            Shown::WhenIsOn(key) => self.row_shown(app, key) && self.value_of(key).as_ref().and_then(Value::as_bool) == Some(true),
+            Shown::WhenIsOneOf(key, values) => {
+                self.row_shown(app, key) && self.value_of(key).as_ref().and_then(Value::as_str).is_some_and(|v| values.contains(&v))
+            }
             // The 3D kinds' Model and Picture sections: the source is one body or one canvas, so
             // the two sections never show together.
             Shown::BodySource => !self.def.source.is_canvas(self.canvas),
             Shown::CanvasSource => self.def.source.is_canvas(self.canvas),
             Shown::WhenAbove(key) => self.value_of(key).as_ref().and_then(Value::as_f64).is_some_and(|v| v > 0.0),
             Shown::VBit => self.tool_kind(app) == Some(ToolKind::VBit),
+            Shown::BallNose => self.tool_kind(app) == Some(ToolKind::BallNose),
             Shown::MoreTools => self.more.iter().any(|m| *m > 0),
         }
     }

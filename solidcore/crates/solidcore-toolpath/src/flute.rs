@@ -64,6 +64,9 @@ pub struct FluteSpec {
     pub ramp: FluteRamp,
     /// Length of each ramp, mm (0: half the line, a full taper).
     pub ramp_length: f64,
+    /// Each ramp as this percentage of its line's length, in place of `ramp_length`
+    /// (CAMCarve/routing#77; `None`: by `ramp_length`). More than 0, at most 100.
+    pub ramp_pct: Option<f64>,
     /// Smooth (eased) ramps instead of straight ones.
     pub smooth: bool,
     /// The offset's flattening step, mm. Carried for parameter parity; the operation samples
@@ -82,6 +85,7 @@ impl Default for FluteSpec {
             depth: 3.0,
             ramp: FluteRamp::Both,
             ramp_length: 0.0,
+            ramp_pct: None,
             smooth: true,
             step: 0.15,
         }
@@ -97,6 +101,8 @@ pub enum FluteError {
     DepthOrRampLengthInvalid,
     /// No open line to flute along.
     NoOpenLines,
+    /// The ramp's percentage is not more than 0 and at most 100 (CAMCarve/routing#77).
+    RampPercentInvalid,
     /// The tool failed [`ToolSpec::validate`]; the message is the tool's own, already prefixed
     /// with the operation's name.
     Tool(ToolError),
@@ -108,6 +114,9 @@ impl std::fmt::Display for FluteError {
             FluteError::DepthOrRampLengthInvalid => {
                 f.write_str("fluting: depth must be positive and ramp length not negative")
             }
+            FluteError::RampPercentInvalid => f.write_str(
+                "fluting: the ramp's percentage of the line must be more than 0 and at most 100",
+            ),
             FluteError::NoOpenLines => {
                 f.write_str("fluting: the sketch has no open lines to flute along")
             }
@@ -122,7 +131,9 @@ impl std::error::Error for FluteError {}
 /// `flute_factor`): 1 where the cut is full depth, easing toward 0 at the ramped ends.
 fn flute_factor(s: f64, total: f64, p: &FluteSpec) -> f64 {
     let both = p.ramp == FluteRamp::Both;
-    let l = if p.ramp_length > 0.0 {
+    let l = if let Some(pct) = p.ramp_pct {
+        total * pct / 100.0
+    } else if p.ramp_length > 0.0 {
         p.ramp_length
     } else if both {
         total / 2.0
@@ -166,6 +177,12 @@ impl FluteSpec {
         // The finiteness check is the crate's addition (the review's finding).
         if !(self.depth > 0.0 && self.depth.is_finite()) || self.ramp_length < 0.0 {
             return Err(FluteError::DepthOrRampLengthInvalid);
+        }
+        if self
+            .ramp_pct
+            .is_some_and(|pct| !(pct > 0.0 && pct <= 100.0))
+        {
+            return Err(FluteError::RampPercentInvalid);
         }
         Ok(())
     }
@@ -213,6 +230,7 @@ pub fn flute(paths: &[Path], p: &FluteSpec) -> Result<Toolpath, FluteError> {
     Ok(Toolpath {
         passes,
         dwell_s: 0.0,
+        dwell_each_peck: false,
         warnings: Vec::new(),
     })
 }
@@ -221,7 +239,7 @@ pub fn flute(paths: &[Path], p: &FluteSpec) -> Result<Toolpath, FluteError> {
 mod tests {
     use cad_values::Vec2;
 
-    use super::{flute, FluteRamp, FluteSpec};
+    use super::{flute, FluteError, FluteRamp, FluteSpec};
     use crate::curve::Path;
     use crate::offset::ToolSpec;
     use crate::Toolpath;
@@ -372,5 +390,58 @@ mod tests {
         }];
         let op = flute(&empty, &FluteSpec::default()).unwrap();
         assert!(op.passes.is_empty());
+    }
+
+    /// CAMCarve/routing#77: a ramp given as a percentage of its line is that share of each
+    /// line's own length, so a long and a short line ramp alike; out of range it is refused.
+    #[test]
+    fn a_ramp_as_a_percentage_of_each_line() {
+        let line = |len: f64| Path {
+            points: vec![Vec2::ZERO, Vec2::new(len, 0.0)],
+            closed: false,
+        };
+        let p = FluteSpec {
+            depth: 2.0,
+            ramp: FluteRamp::Start,
+            ramp_pct: Some(25.0),
+            smooth: false,
+            ..FluteSpec::default()
+        };
+        for len in [20.0, 80.0] {
+            let op = flute(&[line(len)], &p).unwrap();
+            let pts: Vec<_> = op.passes.iter().flat_map(crate::Pass::points).collect();
+            // Full depth from a quarter of the way along, shallower before it.
+            for q in &pts {
+                if q.x >= len * 0.25 + 1e-9 {
+                    assert!(
+                        (q.z + 2.0).abs() < 1e-9,
+                        "{len}: full depth at {}: {}",
+                        q.x,
+                        q.z
+                    );
+                } else if q.x > 1e-9 {
+                    let want = -2.0 * q.x / (len * 0.25);
+                    assert!(
+                        (q.z - want).abs() < 1e-9,
+                        "{len}: on the ramp at {}: {} not {want}",
+                        q.x,
+                        q.z
+                    );
+                }
+            }
+        }
+        for bad in [0.0, -5.0, 100.5, f64::NAN] {
+            assert_eq!(
+                flute(
+                    &[line(10.0)],
+                    &FluteSpec {
+                        ramp_pct: Some(bad),
+                        ..p.clone()
+                    }
+                )
+                .err(),
+                Some(FluteError::RampPercentInvalid)
+            );
+        }
     }
 }

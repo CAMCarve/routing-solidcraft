@@ -1,0 +1,38 @@
+{
+  "en": {
+    "routing.2d.ramp_by": "Ramp size",
+    "routing.2d.ramp_by_length": "Length",
+    "routing.2d.ramp_by_percent": "Percentage of the line",
+    "routing.2d.ramp_pct": "Ramp, of the line"
+  },
+  "ar": {
+    "routing.2d.ramp_by": "حجم المنحدر",
+    "routing.2d.ramp_by_length": "الطول",
+    "routing.2d.ramp_by_percent": "نسبة مئوية من الخط",
+    "routing.2d.ramp_pct": "المنحدر من الخط"
+  },
+  "he": {
+    "routing.2d.ramp_by": "גודל השיפוע",
+    "routing.2d.ramp_by_length": "אורך",
+    "routing.2d.ramp_by_percent": "אחוז מהקו",
+    "routing.2d.ramp_pct": "שיפוע, מהקו"
+  },
+  "ja": {
+    "routing.2d.ramp_by": "ランプのサイズ",
+    "routing.2d.ramp_by_length": "長さ",
+    "routing.2d.ramp_by_percent": "線の長さに対する割合",
+    "routing.2d.ramp_pct": "ランプ（線に対して）"
+  },
+  "vi": {
+    "routing.2d.ramp_by": "Kích thước dốc",
+    "routing.2d.ramp_by_length": "Chiều dài",
+    "routing.2d.ramp_by_percent": "Phần trăm của đường",
+    "routing.2d.ramp_pct": "Dốc, theo đường"
+  },
+  "zh": {
+    "routing.2d.ramp_by": "斜坡大小",
+    "routing.2d.ramp_by_length": "长度",
+    "routing.2d.ramp_by_percent": "线长的百分比",
+    "routing.2d.ramp_pct": "斜坡（占线长）"
+  }
+}

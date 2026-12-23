@@ -306,6 +306,7 @@ pub fn pocket_tools(
         out.push(Toolpath {
             passes,
             dwell_s: 0.0,
+            dwell_each_peck: false,
             warnings,
         });
     }
