@@ -1,6 +1,6 @@
 //! `routing.import_carvepath`: convert a design's Carvepath plugin metadata into the design's
-//! routing job, once, on request (plan §10, P10.1). The plugin kept its job, its setups and its
-//! copy of its tool library in the design's metadata under `org.carvepath.job` (or the older
+//! routing job, once, on request. The plugin kept its job, its setups and its copy of its tool
+//! library in the design's metadata under `org.carvepath.job` (or the older
 //! `org.vcarve-plugin.job`), `org.carvepath.setup` and `org.carvepath.tools`; the design's own
 //! routing model is the plugin's engine ported, so the kind parameters, the tools and the setups
 //! are the same shapes, and the import is a mapping rather than a translation: the plugin's
@@ -11,13 +11,13 @@
 //! never guessed:
 //!
 //! - The plugin's picks are `sketch.inspect` profile indices and curve ids in a sketch named by
-//!   name; the design's sources are persistent references by feature id and curve ids (D2). A
-//!   picked profile index becomes the curve ids bounding its outer loop in the design as it stands
-//!   — the native form of the same pick, which survives later edits the index would not. A sketch
-//!   gone from the design, a picked profile or curve gone, or a picture that lives in the plugin's
+//!   name; the design's sources are persistent references by feature id and curve ids. A picked
+//!   profile index becomes the curve ids bounding its outer loop in the design as it stands — the
+//!   native form of the same pick, which survives later edits the index would not. A sketch gone
+//!   from the design, a picked profile or curve gone, or a picture that lives in the plugin's
 //!   folder rather than the design, leaves the toolpath without the source it needs: the toolpath
 //!   is imported and said to need a source again, never retargeted onto something else.
-//! - A laser toolpath is taken like any other (phase 8, P8.1): its kind parses as the design's
+//! - A laser toolpath is taken like any other: its kind parses as the design's
 //!   `Kind::LaserProfile`, and the model's checks (the tool must be a laser) run on it.
 //! - The plugin's metadata is left in place, so the plugin still opens the design. The toolpath
 //!   drawings the plugin made (`"<name> toolpath"` sketches) are offered, not deleted: the reply
@@ -178,8 +178,7 @@ pub(crate) fn run_import_carvepath(s: &mut Session, p: &Value) -> Result<Value> 
     for tp in &plugin_job.toolpaths {
         let name = tp.name.trim().to_string();
         // The kind: the plugin's object minus the picks, as the design's kind. Anything that does
-        // not parse is said with the parser's reason (a laser parses as it always has: the design
-        // has taken laser toolpaths since phase 8, P8.1).
+        // not parse is said with the parser's reason.
         let kind: Kind = match serde_json::from_value(Value::Object(tp.kind.clone())) {
             Ok(k) => k,
             Err(e) => {
@@ -245,7 +244,7 @@ pub(crate) fn run_import_carvepath(s: &mut Session, p: &Value) -> Result<Value> 
             name: name.clone(),
             sources,
             // No fingerprint: the toolpath has never been computed, and the design recomputes it in
-            // the background like any new toolpath (P3.3, P4.4).
+            // the background like any new toolpath.
             inputs: None,
             enabled: existing.as_ref().is_none_or(|t| t.enabled),
             side: existing.as_ref().map(|t| t.side).unwrap_or_default(),

@@ -1,10 +1,10 @@
-//! `cargo xtask cache-key`: the model cache's key names every crate the model is computed from.
-//! The digest `crates/io/build.rs` computes (#7168) keys the cache by the source of the crates a
-//! design's model is computed from, so every workspace crate `doc` is built from must be in
-//! `crates/io/evaluation-crates.txt` — the file that build script reads — or an update that
-//! changed one would open designs with the model the code before it computed. The file may name
-//! none else: a listed crate no manifest reaches (or a line listed twice) is a crate the cache
-//! keys for nothing.
+//! `cargo xtask cache-key`: the model cache's key names every crate the model is computed from. The
+//! digest `crates/io/build.rs` computes keys the cache by the source of the crates a design's model
+//! is computed from, so every workspace crate `doc` is built from must be in
+//! `crates/io/evaluation-crates.txt` — the file that build script reads — or an update that changed
+//! one would open designs with the model the code before it computed. The file may name none else:
+//! a listed crate no manifest reaches (or a line listed twice) is a crate the cache keys for
+//! nothing.
 //!
 //! The walk is the one the list was written against: from `doc` through every `[dependencies]`
 //! edge to a workspace crate (a path dependency named `solidcraft-`), the display crates aside

@@ -1,6 +1,6 @@
-//! What a toolpath's form offers when the design has no tool its kind cuts with: the starter
-//! tools, or a new tool of that kind (CAMCarve/routing#116). The form keeps what was typed: the
-//! starter library opens beside it, and New Tool puts it aside until its own form closes.
+//! What a toolpath's form offers when the design has no tool its kind cuts with: the starter tools,
+//! or a new tool of that kind. The form keeps what was typed: the starter library opens beside it,
+//! and New Tool puts it aside until its own form closes.
 
 use serde_json::json;
 use solidcraft_engine::feature_routing::ToolKind;

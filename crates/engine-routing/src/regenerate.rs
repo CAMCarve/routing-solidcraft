@@ -4,18 +4,18 @@
 //!
 //! A call first adopts the session's finished regeneration: each result whose toolpath's inputs
 //! still match the fingerprint it was computed from is kept (`RoutingPaths`) and its fingerprint
-//! written into the design; a result from inputs that changed since is dropped,
-//! and the toolpath is queued again. A fingerprint is what was computed, not an edit: writing it
-//! is no undo step, and what could be redone still can be (CAMCarve/routing#120). Then it queues the toolpaths asked for (one, or all) that are
-//! stale, never computed, or up to date with no kept result, skips those up to date and those
-//! that need attention (a lost source is never computed from a guess), and starts a worker on a
-//! snapshot of the design: the design's `Arc` and the model's, so an edit made meanwhile never
-//! reaches it. The worker checks a cancel flag before each toolpath and during a 3D one; a cancelled or failed result
-//! is never adopted. `wait` runs the queue in place and adopts it in the same call (scripts and
-//! tests, and a toolpath form's OK, whose moves its preview kept already; the window otherwise never
-//! waits), as does a build with no threads (the browser). With a regeneration under way a call
-//! starts nothing, but still writes the toolpaths whose moves are kept as computed. `missing` queues
-//! only the toolpaths that are up to date with no kept result: a design just opened has the
+//! written into the design; a result from inputs that changed since is dropped, and the toolpath is
+//! queued again. A fingerprint is what was computed, not an edit: writing it is no undo step, and
+//! what could be redone still can be. Then it queues the toolpaths asked for (one, or all) that are
+//! stale, never computed, or up to date with no kept result, skips those up to date and those that
+//! need attention (a lost source is never computed from a guess), and starts a worker on a snapshot
+//! of the design: the design's `Arc` and the model's, so an edit made meanwhile never reaches it.
+//! The worker checks a cancel flag before each toolpath and during a 3D one; a cancelled or failed
+//! result is never adopted. `wait` runs the queue in place and adopts it in the same call (scripts
+//! and tests, and a toolpath form's OK, whose moves its preview kept already; the window otherwise
+//! never waits), as does a build with no threads (the browser). With a regeneration under way a
+//! call starts nothing, but still writes the toolpaths whose moves are kept as computed. `missing`
+//! queues only the toolpaths that are up to date with no kept result: a design just opened has the
 //! fingerprints it was saved with and no moves, and computing them changes nothing in it.
 
 use std::collections::BTreeSet;

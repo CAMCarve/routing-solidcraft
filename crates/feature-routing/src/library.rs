@@ -1,40 +1,8 @@
 //! The tool library: cutters with their exact geometry, organised in groups, with cutting data
-//! (pass depth, stepover, speeds and feeds) per material and machine, and tool numbers per
-//! machine. Kept as one JSON file shared by every design — `carvepath-tools.json`, read and
-//! written unchanged, the format Carvepath and tooldb share — and a design keeps a
-//! [`ToolSnapshot`] of the tools its toolpaths use, so it stays complete on its own.
-//!
-//! Ported from `CAMCarve/carvepath` `crates/engine/src/library.rs` at `78e6a0c` (v0.4.1). The
-//! field names, defaults, serde shapes and validation messages are upstream's; the tests port
-//! upstream's `tests/library.rs`.
-//!
-//! | Rust                  | Upstream              |
-//! |-----------------------|-----------------------|
-//! | [`FILE_NAME`]         | `FILE_NAME`           |
-//! | [`VERSION`]           | `VERSION`             |
-//! | [`Cutting`]           | `Cutting`             |
-//! | [`Number`]            | `Number`              |
-//! | [`Geometry`]          | `Geometry`            |
-//! | [`LibTool`]           | `LibTool`             |
-//! | [`Group`]             | `Group`               |
-//! | [`Library`]           | `Library`             |
-//! | [`starter`]           | `starter`             |
-//! | [`job_context`]       | `job_context`         |
-//! | [`feeds_for_job`]     | `feeds_for_job`       |
-//! | [`ToolSnapshot`]      | (new: plan §5.1's `RoutingJob.tools`; upstream's whole-library metadata copy, below) |
-//!
-//! Deviations:
-//! - Refusals are [`crate::RoutingError`] where upstream returned a bare `String` (the crate's
-//!   error type since P2.1); the messages are upstream's, except the version guard, which names
-//!   SolidCraft rather than the plugin it replaces.
-//! - `DESIGN_KEY`, `copy_value`, `copy_in` and `design_library` are not ported: they were the
-//!   plugin's design-metadata plumbing. Natively the design's copy is [`ToolSnapshot`] (plan
-//!   §5.1), document data P3.1 stores in `Document.routing`; `routing.import_carvepath` (P10.1)
-//!   reads the plugin's metadata with serde_json directly.
-//! - The starter set keeps its laser entry: a file written here must read back in Carvepath, and
-//!   the format has to carry the laser tools Carvepath writes (tooldb's seven-kind list cannot
-//!   read them, which is tooldb's limit, not this format's). Laser toolpaths are phase 8 (D4),
-//!   so until then the entry is data nothing runs.
+//! (pass depth, stepover, speeds and feeds) per material and machine, and tool numbers per machine.
+//! Kept as one JSON file shared by every design, in a format other programs read and write too, and
+//! a design keeps a [`ToolSnapshot`] of the tools its toolpaths use, so it stays complete on its
+//! own.
 
 use std::collections::BTreeSet;
 
@@ -52,17 +20,17 @@ pub const VERSION: u32 = 1;
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Cutting {
-    /// The material's name: a label for people and for Carvepath and tooldb, which read it.
+    /// The material's name: a label for people and for other programs that read the file.
     pub material: String,
-    /// The material's hidden id in the material database (#96): when the row and the job's
-    /// material both have one, the row is that material's whatever either is named; a row without
-    /// one (older files) goes by the name.
+    /// The material's hidden id in the material database: when the row and the job's material both
+    /// have one, the row is that material's whatever either is named; a row without one (older
+    /// files) goes by the name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub material_id: Option<String>,
-    /// The machine's name: a label for people and for Carvepath and tooldb, which read it.
+    /// The machine's name: a label for people and for other programs that read the file.
     pub machine: String,
-    /// The machine's hidden id (#93): when the row and the job both have one, the row is that
-    /// machine's whatever either is named; a row without one (older files) goes by the name.
+    /// The machine's hidden id: when the row and the job both have one, the row is that machine's
+    /// whatever either is named; a row without one (older files) goes by the name.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub machine_id: Option<String>,
     /// Deepest cut per pass, mm.
@@ -121,10 +89,10 @@ pub struct Number {
     pub number: u32,
 }
 
-/// The machine cutting data and tool numbers are looked up for (#93): its hidden id when known,
-/// and its name. A row and a key that both carry an id match by id alone, so renaming a machine
-/// changes nothing they find; otherwise the names match, in any case (older files, and a job
-/// with no machine from the library).
+/// The machine cutting data and tool numbers are looked up for: its hidden id when known, and its
+/// name. A row and a key that both carry an id match by id alone, so renaming a machine changes
+/// nothing they find; otherwise the names match, in any case (older files, and a job with no
+/// machine from the library).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MachineKey<'a> {
     pub id: Option<&'a str>,
@@ -202,14 +170,14 @@ fn same_name(a: &str, b: &str) -> bool {
 pub struct CutMaterial {
     names: Vec<String>,
     like: Vec<String>,
-    /// The material database's id for it, when the job's material is one of its entries (#96).
+    /// The material database's id for it, when the job's material is one of its entries.
     id: Option<String>,
     /// The id of the material it cuts like, when known.
     like_id: Option<String>,
 }
 
-/// Whether a row with the material id `row` may be the material with the id `key`: both known
-/// and the same, or either unknown, so the names decide (#96).
+/// Whether a row with the material id `row` may be the material with the id `key`: both known and
+/// the same, or either unknown, so the names decide.
 fn ids_allow(key: Option<&str>, row: Option<&str>) -> bool {
     match (key.filter(|k| !k.is_empty()), row.filter(|r| !r.is_empty())) {
         (Some(a), Some(b)) => a == b,
@@ -240,12 +208,12 @@ impl CutMaterial {
             like_id: m.cuts_like.as_ref().map(|l| l.id.clone()).filter(|i| !i.is_empty()),
         }
     }
-    /// The material database's id for it, when known (#96).
+    /// The material database's id for it, when known.
     pub fn id(&self) -> Option<&str> {
         self.id.as_deref()
     }
-    /// Whether the cutting row `c` is this material's own: by id when both have one, else by any
-    /// of its names (#96).
+    /// Whether the cutting row `c` is this material's own: by id when both have one, else by any of
+    /// its names.
     pub fn owns(&self, c: &Cutting) -> bool {
         if ids_match(self.id(), c.material_id.as_deref()) {
             return true;
@@ -300,7 +268,7 @@ pub struct LibTool {
 impl LibTool {
     /// The tool's cutting data and tool numbers for the machine `id` (by id, or by the name `old`
     /// where a row has no id) labelled `new` and given the id, so they stay that machine's under
-    /// any later name (#93). Whether any changed.
+    /// any later name. Whether any changed.
     pub fn rename_machine(&mut self, id: &str, old: &str, new: &str) -> bool {
         let key = MachineKey { id: Some(id), name: old };
         let mut moved = false;
@@ -318,8 +286,8 @@ impl LibTool {
     }
 
     /// The tool's cutting rows for the material `id` — by id, or, where a row has none, by one of
-    /// `names` — given the id and labelled `label` (#96): a material renamed in the database keeps
-    /// its data. Whether any changed.
+    /// `names` — given the id and labelled `label`: a material renamed in the database keeps its
+    /// data. Whether any changed.
     pub fn link_material(&mut self, id: &str, names: &[String], label: &str) -> bool {
         let mut changed = false;
         for c in &mut self.cutting {
@@ -369,7 +337,7 @@ impl LibTool {
             return (pick(&|c| c.material.trim().is_empty()).unwrap_or_else(first), CuttingFit::Own);
         }
         // By the material's id first, then by its names in their order (a row of another material
-        // that shares a name is not this one's, #96); then the same for the one it cuts like.
+        // that shares a name is not this one's); then the same for the one it cuts like.
         let (id, like_id) = (material.id.as_deref(), material.like_id.as_deref());
         if id.is_some()
             && let Some(c) = pick(&|c| ids_match(id, c.material_id.as_deref()))
@@ -448,9 +416,8 @@ pub struct Group {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Library {
-    /// The library's hidden id (#98): what a design and a machine link to it by, so its file can
-    /// be renamed. Written by SolidCraft; empty in an older file until SolidCraft next writes it.
-    /// Carvepath and tooldb read past it.
+    /// The library's hidden id: what a design and a machine link to it by, so its file can be
+    /// renamed. Written by SolidCraft; empty in an older file until SolidCraft next writes it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub id: String,
     pub version: u32,
@@ -466,9 +433,9 @@ impl Default for Library {
 }
 
 /// The lookup [`Library::find`] and [`ToolSnapshot::find`] both run, in one implementation so the
-/// two callers cannot drift (the P2.2 review's nit 1): a tool by id, then by name (any case),
-/// then by its number on `machine` — an earlier rule wins over a later one. The rules run in
-/// order, so the tools are materialised once; a library holds dozens of tools, not thousands.
+/// two callers cannot drift: a tool by id, then by name (any case), then by its number on `machine`
+/// — an earlier rule wins over a later one. The rules run in order, so the tools are materialised
+/// once; a library holds dozens of tools, not thousands.
 fn find_tool<'a>(tools: impl Iterator<Item = &'a LibTool>, key: &str, machine: MachineKey<'_>) -> Option<&'a LibTool> {
     let key = key.trim();
     let tools: Vec<&LibTool> = tools.collect();
@@ -480,8 +447,8 @@ fn find_tool<'a>(tools: impl Iterator<Item = &'a LibTool>, key: &str, machine: M
 
 impl Library {
     /// Every tool's data for the machine `id` labelled `new` and given the id
-    /// ([`LibTool::rename_machine`]), and the library's machine list renamed (#93). Whether
-    /// anything changed.
+    /// ([`LibTool::rename_machine`]), and the library's machine list renamed. Whether anything
+    /// changed.
     pub fn rename_machine(&mut self, id: &str, old: &str, new: &str) -> bool {
         let mut moved = false;
         for t in self.groups.iter_mut().flat_map(|g| g.tools.iter_mut()) {
@@ -637,9 +604,9 @@ pub struct NumberClash {
 
 /// The first [`NumberClash`] among `tools`, or `None` when every number is one tool's.
 pub fn number_clash<'a>(tools: impl Iterator<Item = &'a LibTool>) -> Option<NumberClash> {
-    // Each pair by `MachineKey::matches` (#93): an older row that names the machine alone and a
-    // row with its id are on one machine when the names agree, so keying by the id or the name
-    // would let the two share a number unseen. A design holds dozens of numbers, not thousands.
+    // Each pair by `MachineKey::matches`: an older row that names the machine alone and a row with
+    // its id are on one machine when the names agree, so keying by the id or the name would let the
+    // two share a number unseen. A design holds dozens of numbers, not thousands.
     let mut held: Vec<(&Number, &str)> = Vec::new();
     for t in tools {
         for n in &t.numbers {
@@ -1006,12 +973,9 @@ fn first_starter() -> Library {
     lib
 }
 
-/// The design's copy of the library tools its toolpaths use (plan §5.1's `RoutingJob.tools`),
-/// kept as the library holds them — geometry plus cutting data per material and machine, and
-/// tool numbers per machine — so the design stays complete without the library file. Upstream
-/// copied its whole library into the design's metadata; natively the design keeps the tools it
-/// uses, and the commands (P4) copy a library entry in when a toolpath picks it. P3.1 stores a
-/// snapshot in `Document.routing`.
+/// The design's copy of the library tools its toolpaths use, kept as the library holds them —
+/// geometry plus cutting data per material and machine, and tool numbers per machine — so the
+/// design stays complete without the library file. A snapshot is stored in `Document.routing`.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, Default)]
 #[serde(default)]
 pub struct ToolSnapshot {
@@ -1121,8 +1085,8 @@ fn feeds_from<'a>(tool: &mut Tool, material: &CutMaterial, machine: MachineKey<'
     if material.is_unnamed() {
         return CuttingFit::Own;
     }
-    // By the design tool's id when the toolpath has it (#97): a renamed tool is still its tool,
-    // and another tool given the old name is not. Older toolpaths go by the name, else the number.
+    // By the design tool's id when the toolpath has it: a renamed tool is still its tool, and
+    // another tool given the old name is not. Older toolpaths go by the name, else the number.
     let found = match &tool.tool_id {
         Some(id) => find(id).filter(|lt| lt.id == *id),
         None => tool.library_name.clone().or_else(|| tool.number.map(|n| format!("T{n}"))).and_then(|k| find(&k)),
@@ -1138,8 +1102,8 @@ fn feeds_from<'a>(tool: &mut Tool, material: &CutMaterial, machine: MachineKey<'
         };
     };
     let (c, fit) = lt.cutting_for(material, machine);
-    // The tool's feeds are already for the material when it was fed for that id, or, without
-    // ids, for that name (#96).
+    // The tool's feeds are already for the material when it was fed for that id, or, without ids,
+    // for that name.
     let made_id = tool.material_id.as_deref();
     let (same_material, now, now_id) = match &fit {
         CuttingFit::Missing => return fit,
@@ -1152,8 +1116,8 @@ fn feeds_from<'a>(tool: &mut Tool, material: &CutMaterial, machine: MachineKey<'
             c.material_id.as_deref(),
         ),
     };
-    // Fed for this machine too (#93): a tool fed for another takes this one's data. One that says
-    // no machine (an older toolpath, or a job with none) is any machine's, as before.
+    // Fed for this machine too: a tool fed for another takes this one's data. One that says no
+    // machine (an older toolpath, or a job with none) is any machine's, as before.
     let same_machine = match (&tool.machine, &tool.machine_id) {
         (None, None) => true,
         (name, id) => machine.matches(id.as_deref(), name.as_deref().unwrap_or_default()),
@@ -1186,9 +1150,8 @@ mod tests {
     use crate::setup::{JobUnits, Setup};
 
     /// The starter set holds at least one tool of every kind, so a new user can start any toolpath
-    /// from it, and both of the most common end mills.
-    /// A row by the machine's id and an older row by its name alone are on one machine: the two
-    /// sharing a number is a clash (#93).
+    /// from it, and both of the most common end mills. A row by the machine's id and an older row
+    /// by its name alone are on one machine: the two sharing a number is a clash.
     #[test]
     fn a_number_clash_is_seen_between_an_id_row_and_a_name_row() {
         let tool = |name: &str, n: Number| LibTool { id: name.to_lowercase(), name: name.into(), numbers: vec![n], ..LibTool::default() };
@@ -1296,7 +1259,6 @@ mod tests {
         assert_eq!(without.into_iter().collect::<Vec<_>>(), ["ABS", "Carbon fibre"]);
     }
 
-    /// Port of upstream's `starter_library_is_valid_and_round_trips`.
     #[test]
     fn starter_library_is_valid_and_round_trips() {
         let lib = starter();
@@ -1321,7 +1283,6 @@ mod tests {
         assert_eq!(snap.fresh_name("V bit"), "V bit", "a name the design does not hold");
     }
 
-    /// Port of upstream's `tools_are_found_by_id_name_or_number`.
     #[test]
     fn tools_are_found_by_id_name_or_number() {
         let lib = starter();
@@ -1401,7 +1362,6 @@ mod tests {
         assert_eq!(check_tool(&flat).unwrap_err().0, "Flat: the diameter must be above 0");
     }
 
-    /// Port of upstream's `a_tool_shows_its_own_units`.
     #[test]
     fn a_tool_shows_its_own_units() {
         let lib = starter();
@@ -1413,7 +1373,6 @@ mod tests {
         assert_eq!(set.units(), JobUnits::Mm);
     }
 
-    /// Port of upstream's `the_starter_set_has_its_own_speeds_per_tool_and_material`.
     #[test]
     fn the_starter_set_has_its_own_speeds_per_tool_and_material() {
         let lib = starter();
@@ -1432,8 +1391,6 @@ mod tests {
         assert!(speeds.len() >= 4, "{speeds:?}");
     }
 
-    /// Port of upstream's `an_export_for_another_material_takes_its_feeds_and_speed` (the
-    /// `feeds_for_job` half; its metadata-copy half is the snapshot round-trip below).
     #[test]
     fn an_export_for_another_material_takes_its_feeds_and_speed() {
         let lib = starter();
@@ -1526,8 +1483,8 @@ mod tests {
         assert_eq!(gone.feeds_for_job(&mut made, &setup("Aluminium")), CuttingFit::Missing);
     }
 
-    /// The design's copy of its tools round-trips through the document data, and finds a tool
-    /// the way the library does (upstream's `copy_in` half, natively).
+    /// The design's copy of its tools round-trips through the document data, and finds a tool the
+    /// way the library does.
     #[test]
     fn a_design_keeps_the_tools_its_toolpaths_use() {
         let lib = starter();
@@ -1545,8 +1502,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<ToolSnapshot>("{}").unwrap(), ToolSnapshot::default());
     }
 
-    /// A Carvepath file carries its laser tools; this format reads them (tooldb's seven-kind
-    /// list cannot, which is tooldb's limit). D4 parks the laser toolpaths, not the file.
+    /// D4 parks the laser toolpaths, not the file.
     #[test]
     fn a_carvepath_laser_entry_reads() {
         let text = r#"{
@@ -1572,7 +1528,7 @@ mod tests {
         assert_eq!((tool.feed, tool.power_pct, tool.passes), (240.0, 100.0, 3));
     }
 
-    /// `find_mut` reaches a tool by id; the starter tools' ids are the fixed GUIDs (#107).
+    /// `find_mut` reaches a tool by id; the starter tools' ids are the fixed GUIDs.
     #[test]
     fn find_mut_reaches_a_tool_by_id() {
         let mut lib = starter();
@@ -1581,7 +1537,7 @@ mod tests {
         assert!(lib.find_mut("6-mm-end-mill").is_none(), "no id is made from a name");
     }
 
-    /// `check` refuses what a machine cannot run, with upstream's messages.
+    /// `check` refuses what a machine cannot run.
     #[test]
     fn check_refuses_what_it_cannot_cut() {
         let tool = |g: Geometry| LibTool { id: "t".into(), name: "T".into(), geometry: g, ..LibTool::default() };

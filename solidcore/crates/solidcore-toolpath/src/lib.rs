@@ -1,8 +1,6 @@
-//! The CAM toolpath maths (docs/layers.md §1, "Open maths"): maths on plain 2D loops, segments
-//! and depths that the kernel and any application may call directly, with no body, no topology
-//! and no kernel error. Ported from Carvepath (`CAMCarve/carvepath`, `crates/engine`), whose
-//! tests are the oracle; each module's header names the upstream items it came from and what
-//! changed.
+//! The CAM toolpath maths (docs/layers.md §1, "Open maths"): maths on plain 2D loops, segments and
+//! depths that the kernel and any application may call directly, with no body, no topology and no
+//! kernel error.
 //!
 //! The pieces: [`signed_area`] and [`Region`] (filled areas on closed polylines), [`inked_regions`]
 //! with [`SketchProfile`] (the sketch's profiles to the regions they ink), [`inset`] and

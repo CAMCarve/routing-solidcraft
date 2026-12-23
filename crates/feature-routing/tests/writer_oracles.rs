@@ -1,17 +1,9 @@
-//! Five of Carvepath's oracle tests the writer makes portable, over geometry solidcore
-//! computes: a thread program, an outside profile whose corners come out as arcs, the G4
-//! dwell line at the bottom of every hole, and two V-carve programs on the OB lettering. Ported from `CAMCarve/carvepath` (Apache-2.0)
-//! `crates/engine/tests/ops2.rs` (`thread_gcode_rises_one_pitch_per_turn`, l.202) and
-//! `crates/engine/tests/ops.rs` (`an_outside_profile_writes_its_corners_as_arcs`, l.839,
-//! `drilling_dwell_is_written`, l.596), under upstream's names and numbers.
+//! Whole programs over geometry solidcore computes: a thread program, an outside profile whose
+//! corners come out as arcs, the G4 dwell line at the bottom of every hole, and two V-carve
+//! programs on the OB lettering.
 //!
-//! Upstream's operation builders return an `Operation` with the passes inside it; the port splits
-//! that (solidcore returns a `Toolpath`, the writer pairs it with a name and a tool), so the tests
-//! wrap the toolpath in an `Op` — the pairing P4.3's builders will do. The two V-carve G-code
-//! shape tests (`gcode_is_well_formed`, `two_tool_gcode_orders_clearing_first_with_a_pause`,
-//! `crates/engine/tests/engine.rs` l.119 and l.226) run the V-carve as a toolpath computes it
-//! ([`compute`], P4.3) on the OB lettering, which solidcore-toolpath shares through its
-//! `test-support` feature (routing DECISIONS, 2026-12-13).
+//! The two V-carve G-code shape tests run the V-carve as a toolpath computes it ([`compute`]) on
+//! the OB lettering, which solidcore-toolpath shares through its `test-support` feature.
 
 use cad_geom::{det, ring::Ring};
 use cad_values::Vec2;
@@ -21,7 +13,7 @@ use solidcore_toolpath::{DrillSpec, ProfileSpec, Region, ThreadSpec, ToolSpec, d
 use solidcraft_feature_routing::compute::{Geometry, compute};
 use solidcraft_feature_routing::{Kind, Op, Post, Tool, ToolKind, VCarveParams, job_gcode, job_gcode_post};
 
-/// A 40 x 20 plate (upstream's `rect_region`, its loop anticlockwise as the port's is).
+/// A 40 x 20 plate.
 fn rect_region() -> Vec<Region> {
     let v = |x: f64, y: f64| Vec2::new(x, y);
     vec![Region { outer: Ring::new(vec![v(0.0, 0.0), v(40.0, 0.0), v(40.0, 20.0), v(0.0, 20.0)]), holes: vec![] }]
@@ -29,8 +21,7 @@ fn rect_region() -> Vec<Region> {
 
 #[test]
 fn thread_gcode_rises_one_pitch_per_turn() {
-    // Ported from Carvepath's `thread_gcode_rises_one_pitch_per_turn`. The helix's rise per turn
-    // is solidcore's to prove (the ported thread oracle does); this is the program around it.
+    // The helix's rise per turn is solidcore's to prove; this is the program around it.
     let p =
         ThreadSpec { tool: ToolSpec { diameter: 3.0, ..ToolSpec::default() }, pitch: 1.25, length: 5.0, radial_passes: 1, ..ThreadSpec::default() };
     let toolpath = thread_mill(&[(Vec2::new(0.0, 0.0), 4.0)], &p).unwrap();
@@ -41,7 +32,6 @@ fn thread_gcode_rises_one_pitch_per_turn() {
 
 #[test]
 fn an_outside_profile_writes_its_corners_as_arcs() {
-    // Ported from Carvepath's `an_outside_profile_writes_its_corners_as_arcs`.
     let p = ProfileSpec {
         tool: ToolSpec { diameter: 6.35, pass_depth: 2.0, stepover_width: 0.4 * 6.35, ..ToolSpec::default() },
         depth: 2.0,
@@ -70,15 +60,12 @@ fn an_outside_profile_writes_its_corners_as_arcs() {
 
 #[test]
 fn drilling_dwell_is_written() {
-    // Ported from Carvepath's `drilling_dwell_is_written` (tests/ops.rs:596): the G4 line the
-    // writer puts at the bottom of every hole. P1.4 ported the maths side (the dwell rides on
-    // the result, `drilling_carries_its_dwell_time`); STATUS assigned this line to P2.3.
+    // The maths side is solidcore's (the dwell rides on the result,
+    // `drilling_carries_its_dwell_time`); STATUS assigned this line to P2.3.
     let p = DrillSpec { depth: 3.0, peck: 0.0, dwell_s: 0.5, ..DrillSpec::default() };
-    // Carvepath's three holes (its `circles_sketch`'s arcs; the port's drill takes the circles
-    // directly — parsing the sketch into them is the app's, P4.3).
     let circles = vec![(Vec2::new(10.0, 10.0), 2.5), (Vec2::new(30.0, 10.0), 1.5), (Vec2::new(20.0, 25.0), 4.0)];
     let toolpath = drill(&circles, &p).unwrap();
-    // Upstream's `DrillParams::default()` tool: the 3 mm drill the writer must see to dwell.
+    // The defaults tool: the 3 mm drill the writer must see to dwell.
     let op = Op {
         name: "Drilling".into(),
         tool: Tool { kind: ToolKind::Drill, diameter: 3.0, feed: 300.0, plunge_feed: 300.0, ..Tool::default() },
@@ -88,9 +75,8 @@ fn drilling_dwell_is_written() {
     assert_eq!(g.matches("G4 P0.50").count(), 3, "one dwell per hole");
 }
 
-/// A V-carve of the OB lettering as Carvepath's tests wrote it (its `vcarve_gcode`): the V-bit
-/// (tool 2) at `p`'s angle and the flat clearing tool (tool 1) when `p` names one, both at `p`'s
-/// feeds; straight moves only.
+/// A V-carve of the OB lettering: the V-bit (tool 2) at `p`'s angle and the flat clearing tool
+/// (tool 1) when `p` names one, both at `p`'s feeds; straight moves only.
 fn ob_vcarve_gcode(p: &VCarveParams) -> String {
     let regions = inked_regions(&ob_profiles(), p.step).unwrap().0;
     let tool = |kind, number| Tool { kind, feed: p.feed, plunge_feed: p.plunge_feed, rpm: p.rpm, number: Some(number), ..Tool::default() };
@@ -108,7 +94,6 @@ fn ob_vcarve_gcode(p: &VCarveParams) -> String {
 
 #[test]
 fn gcode_is_well_formed() {
-    // Ported from Carvepath's `gcode_is_well_formed` (tests/engine.rs:119).
     let p = VCarveParams::default();
     let g = ob_vcarve_gcode(&p);
     assert!(g.contains("G21"));
@@ -124,8 +109,6 @@ fn gcode_is_well_formed() {
 
 #[test]
 fn two_tool_gcode_orders_clearing_first_with_a_pause() {
-    // Ported from Carvepath's `two_tool_gcode_orders_clearing_first_with_a_pause`
-    // (tests/engine.rs:226).
     let p = VCarveParams { max_depth: 1.0, flat_tool_diameter: 1.0, ..VCarveParams::default() };
     let g = ob_vcarve_gcode(&p);
     let (c, m0, v) = (g.find("tool 1:").unwrap(), g.rfind("\nM0").unwrap(), g.find("tool 2:").unwrap());

@@ -1,35 +1,6 @@
-//! Every 2D operation's parameters, as the design keeps them: the defaults and the enums the
-//! forms offer.
-//!
-//! Ported from `CAMCarve/carvepath` `crates/engine/src/ops.rs` at `78e6a0c` (the parameter types
-//! and their enums) and `lib.rs` (`Params`, the V-carve parameters, renamed [`VCarveParams`]).
-//! The defaults and serde shapes are upstream's; the checks the operations run on them are
-//! `solidcore-toolpath`'s, with upstream's messages (the feature crate's tool runs its own
-//! [`Tool::validate`](crate::Tool::validate) first, as upstream's operations did).
-//!
-//! | Rust                  | Upstream                     |
-//! |-----------------------|------------------------------|
-//! | [`Side`]              | `Side` (cut side)            |
-//! | [`Direction`]         | `Direction`                  |
-//! | [`TabShape`]          | `TabShape`                   |
-//! | [`ProfileParams`]     | `ProfileParams`              |
-//! | [`PocketStyle`]       | `PocketStyle`                |
-//! | [`PocketParams`]      | `PocketParams`               |
-//! | [`DrillParams`]       | `DrillParams`                |
-//! | [`ChamferParams`]     | `ChamferParams`              |
-//! | [`Fill`]              | `Fill`                       |
-//! | [`EngraveParams`]     | `EngraveParams`              |
-//! | [`FluteRamp`]         | `FluteRamp`                  |
-//! | [`FluteParams`]       | `FluteParams`                |
-//! | [`PrismParams`]       | `PrismParams`                |
-//! | [`ThreadParams`]      | `ThreadParams`               |
-//! | [`InlayParams`]       | `InlayParams`                |
-//! | [`VCarveParams`]      | `lib.rs`'s `Params`          |
-//!
-//! Deviations: upstream's `Params` is [`VCarveParams`] here, so the crate's parameter types read
-//! alike; `INLAY_PLUG_GAP` stays (the plug's room beside the pocket when one toolpath cuts both
-//! parts). The operations themselves — `profile`, `pocket`, `chamfer_depth`, `cut_width`, the
-//! inlay's region maths — are `solidcore-toolpath`'s.
+//! Every 2D operation's parameters, as the design keeps them: the defaults and the enums the forms
+//! offer. The checks the operations run on them are `solidcore-toolpath`'s, after the tool's own
+//! [`Tool::validate`](crate::Tool::validate).
 
 use serde::{Deserialize, Serialize};
 
@@ -56,7 +27,7 @@ pub enum Side {
     On,
 }
 
-/// How a Profile's or a Pocket's depth is split into passes (CAMCarve/routing#71).
+/// How a Profile's or a Pocket's depth is split into passes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PassesBy {
@@ -205,8 +176,8 @@ pub struct ProfileParams {
     /// Material left on the wall by the passes down, then cut away by one last pass at full
     /// depth, mm (0: none). Inside and outside only.
     pub final_pass: f64,
-    /// How the depth is split into passes (CAMCarve/routing#71): by the tool's pass depth unless
-    /// set. `pass_count`, `last_pass` and `pass_depths` are read only by their own choice.
+    /// How the depth is split into passes: by the tool's pass depth unless set. `pass_count`,
+    /// `last_pass` and `pass_depths` are read only by their own choice.
     pub passes: PassesBy,
     /// [`PassesBy::Count`]: how many equal passes.
     pub pass_count: u32,
@@ -328,8 +299,8 @@ pub struct PocketParams {
     /// Material left on the walls by the clearing, then cut away by one last lap of each wall
     /// at full depth, mm (0: none). The floor is cleared as before.
     pub final_pass: f64,
-    /// How the depth is split into passes (CAMCarve/routing#71): by the tool's pass depth unless
-    /// set. `pass_count`, `last_pass` and `pass_depths` are read only by their own choice.
+    /// How the depth is split into passes: by the tool's pass depth unless set. `pass_count`,
+    /// `last_pass` and `pass_depths` are read only by their own choice.
     pub passes: PassesBy,
     /// [`PassesBy::Count`]: how many equal passes.
     pub pass_count: u32,
@@ -385,11 +356,11 @@ pub struct DrillParams {
     /// After each peck: true lifts clear of the hole, false lifts `retract_gap` to break the chip.
     pub full_retract: bool,
     /// The short retract's lift, and the gap above the last peck the tool comes back down to
-    /// quickly, mm (#72; it was a fixed 0.5).
+    /// quickly, mm (it was a fixed 0.5).
     pub retract_gap: f64,
     /// Pause at the bottom, seconds.
     pub dwell_s: f64,
-    /// Pause after every peck as well, not only at the bottom (#72).
+    /// Pause after every peck as well, not only at the bottom.
     pub dwell_each_peck: bool,
     /// Only circles with a diameter in this range, mm (0: no limit).
     pub min_diameter: f64,
@@ -422,20 +393,20 @@ impl Default for DrillParams {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct ChamferParams {
-    /// A V-bit, or a ball nose cutting the face at `angle_deg` (#73).
+    /// A V-bit, or a ball nose cutting the face at `angle_deg`.
     pub tool: Tool,
     /// Width of the chamfer across the top face, mm (when sized by its width).
     pub width: f64,
-    /// Sized by its width across the top or by its depth (#73).
+    /// Sized by its width across the top or by its depth.
     pub size_by: ChamferSize,
     /// Depth of the chamfer, mm (when sized by its depth).
     pub depth: f64,
-    /// How much deeper the cut goes along the same face, so the tip ends off the edge, mm (#73;
-    /// only with the line at the bevel's bottom).
+    /// How much deeper the cut goes along the same face, so the tip ends off the edge, mm (only
+    /// with the line at the bevel's bottom).
     pub overcut: f64,
-    /// Which end of the bevel the drawn line is at (#73).
+    /// Which end of the bevel the drawn line is at.
     pub line_at: ChamferLine,
-    /// A ball nose's face angle from vertical, degrees (#73; a V-bit's is half its own angle).
+    /// A ball nose's face angle from vertical, degrees (a V-bit's is half its own angle).
     pub angle_deg: f64,
     /// Outside: chamfer the edges of a part (air outside the region).
     /// Inside: chamfer the edges of a hole or pocket (air inside the region).
@@ -467,7 +438,7 @@ impl Default for ChamferParams {
     }
 }
 
-/// What sizes a chamfer (#73).
+/// What sizes a chamfer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChamferSize {
@@ -478,7 +449,7 @@ pub enum ChamferSize {
     Depth,
 }
 
-/// Which end of a chamfer's bevel the drawn line is at (#73).
+/// Which end of a chamfer's bevel the drawn line is at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChamferLine {
@@ -512,7 +483,7 @@ pub enum Fill {
     Offset,
     /// Closed shapes filled with back-and-forth lines.
     Raster,
-    /// Closed shapes filled with back-and-forth lines and a second set at 90° to them (#76).
+    /// Closed shapes filled with back-and-forth lines and a second set at 90° to them.
     CrossHatch,
 }
 
@@ -523,14 +494,14 @@ pub struct EngraveParams {
     /// A V-bit (or engraving cutter) or an end mill.
     pub tool: Tool,
     pub depth: f64,
-    /// How many times the tool goes over the whole pattern, each time at the same depth (#76).
+    /// How many times the tool goes over the whole pattern, each time at the same depth.
     pub pass_count: u32,
-    /// The cutter runs in a spring-loaded nose cone riding the top, standing `depth` out of it
-    /// (#76): the depth is set on the cutter, and the toolpath says so.
+    /// The cutter runs in a spring-loaded nose cone riding the top, standing `depth` out of it: the
+    /// depth is set on the cutter, and the toolpath says so.
     pub nose_cone: bool,
-    /// A diamond drag (#76): a spring-loaded diamond V-bit scratching the lines with the spindle
-    /// off, pressed `drag_pressure` into its spring instead of cutting to `depth`. The V-bit's
-    /// tip diameter is the line's width.
+    /// A diamond drag: a spring-loaded diamond V-bit scratching the lines with the spindle off,
+    /// pressed `drag_pressure` into its spring instead of cutting to `depth`. The V-bit's tip
+    /// diameter is the line's width.
     pub diamond_drag: bool,
     /// How far the diamond drag's tip goes below the top, mm: the spring's pre-load.
     pub drag_pressure: f64,
@@ -589,9 +560,9 @@ pub struct FluteParams {
     pub ramp: FluteRamp,
     /// Length of each ramp, mm (0: half the line, a full taper).
     pub ramp_length: f64,
-    /// Whether each ramp is given by its length or as a percentage of its line's length (#77).
+    /// Whether each ramp is given by its length or as a percentage of its line's length.
     pub ramp_by: RampBy,
-    /// Each ramp as this percentage of its line's length (#77), when `ramp_by` is percent.
+    /// Each ramp as this percentage of its line's length, when `ramp_by` is percent.
     pub ramp_pct: f64,
     /// Smooth (eased) ramps instead of straight ones.
     pub smooth: bool,
@@ -602,7 +573,7 @@ pub struct FluteParams {
     pub order: CutOrder,
 }
 
-/// How a flute's ramps are sized (#77).
+/// How a flute's ramps are sized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RampBy {
@@ -686,14 +657,13 @@ pub struct ThreadParams {
     pub start_depth: f64,
     /// The order the shapes are cut in.
     pub order: CutOrder,
-    /// How much looser the thread is cut, radially, mm (#78): a hole's further out, a boss's
-    /// further in.
+    /// How much looser the thread is cut, radially, mm: a hole's further out, a boss's further in.
     pub fit_allowance: f64,
-    /// Climb (the default) or conventional; the thread's hand is kept either way (#78).
+    /// Climb (the default) or conventional; the thread's hand is kept either way.
     pub direction: Direction,
-    /// The tool's thread points, one pitch apart (#78): a turn cuts a band of that many.
+    /// The tool's thread points, one pitch apart: a turn cuts a band of that many.
     pub tool_points: u32,
-    /// A hole's thread: bore the hole to the thread's minor diameter first (#78).
+    /// A hole's thread: bore the hole to the thread's minor diameter first.
     pub clear_first: bool,
 }
 
@@ -737,8 +707,8 @@ pub struct InlayParams {
     /// How far below the material's top the pocket starts, mm; `pocket_depth` is measured from
     /// there. The plug's carve has its own `start_depth`, which is something else.
     pub pocket_start_depth: f64,
-    /// The plug's background runs out to the edges of the job's material, in place of the
-    /// margin (#75): the plug is then cut on its own sheet.
+    /// The plug's background runs out to the edges of the job's material, in place of the margin:
+    /// the plug is then cut on its own sheet.
     pub plug_to_edge: bool,
 }
 
@@ -753,9 +723,8 @@ impl Default for InlayParams {
 /// Room between the pocket and the plug when one toolpath cuts both, mm.
 pub const INLAY_PLUG_GAP: f64 = 10.0;
 
-/// The V-carve itself: the bit's angle and how deep it may go, the boundary
-/// sampling, and the flat end mill that clears the floor where `max_depth`
-/// caps the bit. Upstream's `lib.rs::Params`.
+/// The V-carve itself: the bit's angle and how deep it may go, the boundary sampling, and the flat
+/// end mill that clears the floor where `max_depth` caps the bit.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct VCarveParams {
@@ -783,7 +752,7 @@ pub struct VCarveParams {
     /// (narrower than the end mill), mm. Sets the spacing of extra V-bit floor
     /// passes. 0 = no extra passes.
     pub floor_ridge: f64,
-    /// Carry the carve on into each outside corner so it comes out sharp (#74).
+    /// Carry the carve on into each outside corner so it comes out sharp.
     pub sharpen_corners: bool,
     /// End mill entry: ramp down along each clearing loop at this angle,
     /// degrees from horizontal. 0 = plunge straight down.
@@ -843,11 +812,10 @@ impl Default for VCarveParams {
 }
 
 impl VCarveParams {
-    /// The spindle speed's limit — the one check solidcore's `VCarveSpec::validate` does not
-    /// carry, because no spec holds it and it reaches the program's `S` word. The parameter
-    /// limits upstream's `validate` set are not repeated here: `VCarveSpec::validate` runs them,
-    /// more strictly (finiteness included, and `simplify_tol` besides), when P4.3's conversion
-    /// builds the spec, and two validators of one value drift (the P2.1 review's finding 1).
+    /// The spindle speed's limit — the one check solidcore's `VCarveSpec::validate` does not carry,
+    /// because no spec holds it and it reaches the program's `S` word. The parameters' limits are
+    /// not repeated here: `VCarveSpec::validate` runs them, more strictly (finiteness included, and
+    /// `simplify_tol` besides), when the spec is built, and two validators of one value drift.
     pub fn validate(&self) -> Result<(), crate::RoutingError> {
         // The same rule as `Tool::validate`'s: 0 stays allowed, NaN and the infinities are out.
         if !(self.rpm >= 0.0 && self.rpm.is_finite()) {
@@ -920,7 +888,7 @@ mod tests {
         assert_eq!(TabShape::default(), TabShape::Flat);
         assert_eq!(Fill::default(), Fill::None);
         assert_eq!(FluteRamp::default(), FluteRamp::Both);
-        // The serde spellings are upstream's snake_case.
+        // The serde spellings are snake_case.
         let json = serde_json::to_string(&Side::Inside).unwrap();
         assert_eq!(json, "\"inside\"");
         assert_eq!(serde_json::from_str::<Direction>("\"conventional\"").unwrap(), Direction::Conventional);
@@ -931,9 +899,9 @@ mod tests {
     #[test]
     fn vcarve_params_validate() {
         assert!(VCarveParams::default().validate().is_ok());
-        // The geometry limits are solidcore's `VCarveSpec::validate`'s now (the P2.1 review's
-        // finding 1): one validator of one value, run at P4.3's conversion, where the spec is
-        // built. The model no longer refuses these, and a re-added duplicate fails here.
+        // The geometry limits are solidcore's `VCarveSpec::validate`'s now: one validator of one
+        // value, run where the spec is built. The model no longer refuses these, and a re-added
+        // duplicate fails here.
         assert!(VCarveParams { bit_angle_deg: 0.5, ..VCarveParams::default() }.validate().is_ok());
         assert!(VCarveParams { max_depth: f64::INFINITY, ..VCarveParams::default() }.validate().is_ok());
         assert!(VCarveParams { simplify_tol: f64::NAN, ..VCarveParams::default() }.validate().is_ok());

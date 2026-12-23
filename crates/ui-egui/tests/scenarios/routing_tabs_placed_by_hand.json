@@ -1,5 +1,5 @@
 [
- {"note": "CAMCarve/routing#57: tabs placed by clicking the outline in the view. A rectangle's profile opens, Place Tabs goes down, a click beside the bottom line places one, a click on it takes it up and the next click moves it to the top line, another click adds one on the right, and two clicks on that take it away. OK saves the one left, and the toolpath computes with it."},
+ {"note": "Tabs placed by clicking the outline in the view. A rectangle's profile opens, Place Tabs goes down, a click beside the bottom line places one, a click on it takes it up and the next click moves it to the top line, another click adds one on the right, and two clicks on that take it away. OK saves the one left, and the toolpath computes with it."},
  {"call": "ui.set", "params": {"tab": "ROUTING"}},
  {"call": "engine.execute", "params": {"command": "routing.tool.add", "params": {"name": "Bit", "kind": "end_mill", "diameter": 6.35}}},
  {"start": "sketch.create"},

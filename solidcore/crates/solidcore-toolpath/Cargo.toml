@@ -4,7 +4,7 @@ description = "The CAM toolpath maths shared by kernels and the applications on 
 edition.workspace = true
 license.workspace = true
 version.workspace = true
-# 1.88, not the workspace's 1.85: `cavalier_contours` 0.9.0 (the offset, routing#4) declares
+# 1.88, not the workspace's 1.85: `cavalier_contours` 0.9.0 (the offset) declares
 # edition 2024 and `rust-version = "1.88"`, and a member cannot build below its dependency's
 # MSRV. The crate declares it itself, as nine solidcore crates already do; the workspace stays
 # at 1.85, because clippy reads its `msrv` from `rust-version` and 1.88's lints fail existing
@@ -18,12 +18,11 @@ categories = ["mathematics"]
 # functions take `cad-values` points and plain numbers and return points and numbers. It names
 # `cad-geom` for the pinned transcendentals (`det`), the closed ring its regions hold, and the
 # one segment evaluator its flattening samples Béziers with. Two third-party names:
-# `cavalier_contours` (routing#4), the 2D polyline offset behind `inset`, the version Carvepath
-# and SolidCraft's `crates/io` use — every offset call goes through `inset`, so it can be
-# replaced behind that one signature if SolidCraft's maintainers ever refuse it; and `spade`
-# (routing#5), the constrained Delaunay triangulation behind the medial axis, the version
-# Carvepath uses, declared as the three solidcore crates already declare it — every
-# triangulation call goes through `medial_axis`, for the same reason.
+# `cavalier_contours`, the 2D polyline offset behind `inset`, the version SolidCraft's
+# `crates/io` uses — every offset call goes through `inset`, so it can be replaced behind that
+# one signature; and `spade`, the constrained Delaunay triangulation behind the medial axis,
+# declared as the three solidcore crates already declare it — every triangulation call goes
+# through `medial_axis`, for the same reason.
 [dependencies]
 cad-values = { version = "0.1.0", path = "../cad-values" }
 cad-geom = { version = "0.1.0", path = "../cad-geom" }

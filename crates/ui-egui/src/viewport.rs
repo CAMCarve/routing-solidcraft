@@ -793,7 +793,7 @@ pub enum Hit {
         handle: usize,
     },
     /// A toolpath of the routing job's overlay, by its id: a click on one of its drawn lines
-    /// selects the toolpath's row (Routing plan §8.2).
+    /// selects the toolpath's row.
     Toolpath {
         id: u64,
     },
@@ -7401,10 +7401,10 @@ fn pick_hits(app: &SolveApp, proj: &Proj, pos: Pos2, options: PickOptions<'_>) -
     {
         hits.push(far);
     }
-    // The drawn toolpath lines: picked over the bodies they lie on (Routing plan §8.2), by
-    // screen-space distance over the decimated lines, as `dialogs_frame::tube_near` does for a
-    // centreline. A toolpath the eye hides, or that is off, is not drawn, so it is not picked.
-    // See-through mode gathers only what lies under the ray, so the tube is not its.
+    // The drawn toolpath lines: picked over the bodies they lie on, by screen-space distance over
+    // the decimated lines, as `dialogs_frame::tube_near` does for a centreline. A toolpath the eye
+    // hides, or that is off, is not drawn, so it is not picked. See-through mode gathers only what
+    // lies under the ray, so the tube is not its.
     if !through {
         hits.extend(crate::routing_overlay::toolpath_near(app, proj, pos));
     }
@@ -15207,7 +15207,7 @@ fn points_2d(app: &SolveApp, painter: &egui::Painter, proj: &Proj, navigating: b
     }
     // The Frame Member being made: its centrelines, for Remove Tube (#15705).
     crate::dialogs_frame::draw_tubes(app, painter, proj);
-    // The design's computed toolpaths (Routing, P6.1).
+    // The design's computed toolpaths.
     crate::routing_overlay::draw(app, painter, proj);
     // The names of a Boundary Surface's curves while their list is open (#24168).
     crate::boundary_curves::draw_tags(app, painter, proj);

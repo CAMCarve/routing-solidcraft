@@ -1,7 +1,7 @@
 //! `routing.*`: the Job Setup and Machine Setup read or written with the same call, the toolpath
-//! list with the state P3.3 leaves it in, the design's tools, and the tool libraries they come
-//! from. A refused call leaves the design exactly what it was; a write is one undo step, taken by
-//! the session like every other design edit. The tool library tests run on a temporary folder
+//! list with the state its sources leave it in, the design's tools, and the tool libraries they
+//! come from. A refused call leaves the design exactly what it was; a write is one undo step, taken
+//! by the session like every other design edit. The tool library tests run on a temporary folder
 //! (`libraries::*_in`), never the user's.
 
 use serde_json::{Value, json};
@@ -99,8 +99,8 @@ fn list_gives_the_jobs_material_and_machine() {
         assert_eq!(list.get(key), Some(&Value::Null), "{key}");
     }
     run(&mut s, "routing.job_setup", json!({"material_name": "MDF"}));
-    // The machine half goes through #90's seams: a design's machine link reads the machine library,
-    // and the tests must never touch the user's folder.
+    // The machine half goes through the calls that take a folder: a design's machine link reads the
+    // machine library, and the tests must never touch the user's folder.
     setup_in(&mut s, json!({"machine_name": "Router 1"}), dir.path());
     let list = list_at(&mut s, dir.path());
     let job = run(&mut s, "routing.job_setup", json!({}));
@@ -145,9 +145,9 @@ fn machine_setup_write_creates_the_section_with_defaults_in_the_job_units() {
     assert_eq!(m["plunge_gap"], Value::Null, "setups from before it existed: null until given");
     assert_eq!(m["spindle_start"], Value::Null);
 
-    // machine_name, the same rules as the Job Setup's material_name. The name half goes through
-    // #90's seam: naming a machine reads the machine library, and the tests must never touch the
-    // user's folder.
+    // machine_name, the same rules as the Job Setup's material_name. The name half goes through the
+    // call that takes a folder: naming a machine reads the machine library, and the tests must
+    // never touch the user's folder.
     let dir = tempfile::tempdir().unwrap();
     setup_in(&mut s, json!({"machine_name": "Router 1"}), dir.path());
     let r = setup_in(&mut s, json!({"safe_z": 12.0}), dir.path());
@@ -200,9 +200,9 @@ fn setups_refuse_values_the_model_refuses() {
 #[test]
 fn a_name_alone_writes_the_name_and_invents_no_setup() {
     let mut s = crate::session();
-    // Review P4.1, finding 1: the names belong to the setups, not to the job or the machine. On a
-    // blank design a name alone must not invent a Job Setup — one would get an export past P2.4's
-    // gate, on stock nobody set.
+    // The names belong to the setups, not to the job or the machine. On a blank design a name alone
+    // must not invent a Job Setup — one would get an export past its Job Setup check, on stock
+    // nobody set.
     let r = run(&mut s, "routing.job_setup", json!({"material_name": "MDF"}));
     assert_eq!(r["job"], Value::Null, "a name alone invents no Job Setup");
     assert_eq!(r["material_name"], "MDF");
@@ -210,8 +210,8 @@ fn a_name_alone_writes_the_name_and_invents_no_setup() {
     assert!(setup.job.is_none(), "the design holds no Job Setup after a name-only write");
     assert_eq!(setup.material_name.as_deref(), Some("MDF"));
 
-    // The same rule for the machine name — through #90's seam, since naming a machine reads the
-    // machine library and the tests must never touch the user's folder.
+    // The same rule for the machine name — through the call that takes a folder, since naming a
+    // machine reads the machine library and the tests must never touch the user's folder.
     let dir = tempfile::tempdir().unwrap();
     let r = setup_in(&mut s, json!({"machine_name": "Router 1"}), dir.path());
     assert_eq!(r["machine"], Value::Null, "a name alone invents no Machine Setup");
@@ -240,8 +240,8 @@ fn a_name_alone_writes_the_name_and_invents_no_setup() {
 #[test]
 fn a_field_the_command_does_not_know_is_refused() {
     let mut s = crate::session();
-    // Review P4.1, finding 2: the read-or-write shape would let a typo read as a successful
-    // write. Refused at every check level, naming the field and the fields there are.
+    // The read-or-write shape would let a typo read as a successful write. Refused at every check
+    // level, naming the field and the fields there are.
     let before = s.doc.to_json();
     let err = s.execute("routing.job_setup", &json!({"widht": 600.0})).expect_err("a typo'd field is refused");
     let crate::EngineError::BadParams { msg, .. } = &err else {
@@ -278,8 +278,7 @@ fn a_field_the_command_does_not_know_is_refused() {
 #[test]
 fn a_number_out_of_range_is_refused_as_out_of_range() {
     let mut s = crate::session();
-    // Review P4.1, finding 3: 1e308 is a number; the refusal must say it is out of range, not
-    // that it is not a number.
+    // 1e308 is a number; the refusal must say it is out of range, not that it is not a number.
     let err = s.execute("routing.job_setup", &json!({"width": 1e308})).expect_err("1e308 is refused");
     let crate::EngineError::BadParams { msg, .. } = &err else {
         panic!("{err}");
@@ -465,8 +464,8 @@ fn folder_files(dir: &std::path::Path) -> Vec<(String, Vec<u8>)> {
 }
 
 fn read_library(dir: &std::path::Path, name: &str) -> Library {
-    // The file's hidden id (#98) is SolidCraft's own, given when it writes the file: the tests
-    // compare what the library holds.
+    // The file's hidden id is SolidCraft's own, given when it writes the file: the tests compare
+    // what the library holds.
     Library { id: String::new(), ..read_library_with_id(dir, name) }
 }
 
@@ -479,7 +478,7 @@ fn read_library_with_id(dir: &std::path::Path, name: &str) -> Library {
 fn a_new_tool_takes_defaults_a_free_name_and_the_next_number() {
     let mut s = crate::session();
     let r = run(&mut s, "routing.tool.add", json!({}));
-    // A new tool's id is a hidden GUID, not made from its name (#97).
+    // A new tool's id is a hidden GUID, not made from its name.
     let first = r["tool"].as_str().unwrap().to_string();
     assert!(first.len() == 26 && !first.contains("new"), "{first}");
     let t = &r["tools"][0];
@@ -518,7 +517,7 @@ fn cutting_data_is_the_job_materials_on_the_job_machine() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
     run(&mut s, "routing.job_setup", json!({"material_name": "MDF"}));
-    // Through #90's seam: naming the job's machine reads the machine library.
+    // Through the call that takes a folder: naming the job's machine reads the machine library.
     setup_in(&mut s, json!({"machine_name": "Router"}), dir.path());
     let r = run(&mut s, "routing.tool.add", json!({"name": "Bit", "feed": 1500.0, "pass_depth": 3.0, "plunge_feed": 300.0, "rpm": 18000.0}));
     let bit = r["tool"].clone();
@@ -981,7 +980,7 @@ fn a_tool_added_for_a_material_needs_data_for_it() {
 }
 
 /// A tool added with no cutting data has none, so an export refuses it until it gets some: made-up
-/// numbers would read as the material's own (CAMCarve/routing#34).
+/// numbers would read as the material's own.
 #[test]
 fn a_tool_added_without_data_has_none_for_the_jobs_material() {
     for first in ["Aluminium", ""] {
@@ -1008,8 +1007,8 @@ fn a_tools_data_is_written_for_the_material_the_call_names() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
     run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "material_name": "MDF"}));
-    // Through #90's seam: naming the job's machine reads the machine library, and a "Shop" on the
-    // machine that runs the tests must not link to a "Shop" in the user's own list.
+    // Through the call that takes a folder: naming the job's machine reads the machine library, and
+    // a "Shop" on the machine that runs the tests must not link to a "Shop" in the user's own list.
     setup_in(&mut s, json!({"machine_name": "Shop"}), dir.path());
     run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 6.0, "feed": 1500.0, "pass_depth": 1.5, "plunge_feed": 300.0, "rpm": 18000.0}));
     let whole = json!({"tool": "Bit", "material": "Aluminum", "feed": 400.0, "plunge_feed": 100.0, "rpm": 18000.0, "pass_depth": 0.5});
@@ -1109,8 +1108,7 @@ fn the_material_database_is_made_once_with_the_starter_materials() {
     assert!(s.doc.routing.is_none(), "the design is not touched");
 }
 
-/// CAMCarve/routing#38: a plugin's commands reach no folder, and it was offered the starter
-/// materials alone.
+/// A plugin's commands reach no folder, and it was offered the starter materials alone.
 #[test]
 fn a_plugin_sees_the_materials_the_user_added() {
     use solidcraft_engine::io::vfs;
@@ -1151,7 +1149,7 @@ fn materials_are_added_edited_copied_and_deleted() {
         dir.path(),
     )
     .unwrap();
-    // A new material's id is a hidden GUID, not made from its name (#96).
+    // A new material's id is a hidden GUID, not made from its name.
     let id = r["material"].as_str().unwrap().to_string();
     assert!(id.len() == 26 && !id.contains("bamboo"), "{id}");
     let m = of(&r, "Bamboo");
@@ -1217,7 +1215,7 @@ fn a_bad_material_call_is_refused_and_changes_nothing() {
     }
 }
 
-/// CAMCarve/routing#42: a file's materials join the user's; what the user has stays as it is.
+/// A file's materials join the user's; what the user has stays as it is.
 #[test]
 fn a_material_file_is_merged_into_the_users_database() {
     let temp = tempfile::tempdir().unwrap();
@@ -1335,8 +1333,8 @@ fn a_job_keeps_its_own_copy_of_its_material() {
     assert_eq!((&r["material_name"], &r["material"]), (&Value::Null, &Value::Null));
 }
 
-/// CAMCarve/routing#89: the machine library is one file in the user's data folder, made on the
-/// first command with the starter machines, and the design is not touched.
+/// The machine library is one file in the user's data folder, made on the first command with the
+/// starter machines, and the design is not touched.
 #[test]
 fn the_machine_library_is_made_once_with_the_starter_machines() {
     let dir = tempfile::tempdir().unwrap();
@@ -1388,7 +1386,7 @@ fn machines_are_added_edited_copied_and_deleted() {
         dir.path(),
     )
     .unwrap();
-    // A new machine's id is a hidden GUID, not made from its name (#93).
+    // A new machine's id is a hidden GUID, not made from its name.
     let id = r["machine"].as_str().unwrap().to_string();
     assert!(id.len() == 26 && !id.contains("shop"), "{id}");
     let m = of(&r, "Shop Bot");
@@ -1421,9 +1419,8 @@ fn machines_are_added_edited_copied_and_deleted() {
     assert_eq!(machine_names(&r), ["xTool D1 Pro", "Shop Bot", "Shop Bot copy"]);
 }
 
-/// Review of #107, finding 2: a field that may be unset takes `null` back to unset — the units,
-/// the spindle start, the plunge gap, the travels and the two limits — and the file, read back,
-/// holds the unset state.
+/// A field that may be unset takes `null` back to unset — the units, the spindle start, the plunge
+/// gap, the travels and the two limits — and the file, read back, holds the unset state.
 #[test]
 fn a_set_field_goes_back_to_unset_when_null_clears_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -1523,14 +1520,14 @@ fn a_bad_machine_call_is_refused_and_changes_nothing() {
     }
 }
 
-// #90: the job picks a machine.
+// The job picks a machine.
 
-/// `routing.machine_setup` on the machine library in `dir` (#90's seam).
+/// `routing.machine_setup` on the machine library in `dir`.
 fn setup_in(s: &mut Session, p: Value, dir: &std::path::Path) -> Value {
     solidcraft_engine_app::routing_machine_setup(s, &p, Some(dir)).unwrap()
 }
 
-/// `routing.list` on the machine library in `dir` (#90's seam for the job's machine link).
+/// `routing.list` on the machine library in `dir`.
 fn list_at(s: &mut Session, dir: &std::path::Path) -> Value {
     solidcraft_engine_app::routing_list(s, &json!({}), Some(dir)).unwrap()
 }
@@ -1735,7 +1732,7 @@ fn clearing_the_name_unlinks_the_machines_copy_and_routing_list_reports_the_link
     assert_eq!(r["machine_name"], Value::Null);
     assert!(machine_entry(&s).is_none(), "the copy goes with the name");
     assert!(r["machine_link"].is_null(), "no name, no link to report");
-    // routing.list gives the job's machine and its link (#35's pattern), through #90's seam: the
+    // routing.list gives the job's machine and its link, through the call that takes a folder: the
     // link reads the machine library in `dir`, where the pick left the starter machine.
     setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER}), dir.path());
     let list = list_at(&mut s, dir.path());
@@ -1747,9 +1744,8 @@ fn clearing_the_name_unlinks_the_machines_copy_and_routing_list_reports_the_link
     assert_eq!(list["machine_link"]["overrides"], json!([]));
 }
 
-/// #90's finding 2: the job's settings and its copy belong to the machine picked, and the name is
-/// what its cutting data and tool numbers are looked up by — a pick never goes apart from a
-/// different name.
+/// The job's settings and its copy belong to the machine picked, and the name is what its cutting
+/// data and tool numbers are looked up by — a pick never goes apart from a different name.
 #[test]
 fn a_pick_with_a_different_name_is_refused() {
     let dir = tempfile::tempdir().unwrap();
@@ -1783,8 +1779,8 @@ fn a_pick_with_a_different_name_is_refused() {
     assert_eq!(s.doc.to_json(), before, "a refusal changes nothing");
 }
 
-/// #90's finding 2: a new name on a linked job drops the copy, as clearing does — the job's
-/// settings stay, as its own — and links by name where the list has that machine.
+/// A new name on a linked job drops the copy, as clearing does — the job's settings stay, as its
+/// own — and links by name where the list has that machine.
 #[test]
 fn a_new_name_on_a_linked_job_drops_the_copy_and_links_by_name() {
     let dir = tempfile::tempdir().unwrap();
@@ -1809,10 +1805,9 @@ fn a_new_name_on_a_linked_job_drops_the_copy_and_links_by_name() {
     assert_eq!(r["machine_link"]["in_list"], true);
 }
 
-/// #90's finding 3: the G-code units follow the job's until the machine says otherwise. A machine
-/// that pins no units takes the job's at the pick; a Job Setup unit change after the pick reads as
-/// an override until `reset` or `update` puts the job's units back; the machine itself reads
-/// unchanged throughout.
+/// The G-code units follow the job's until the machine says otherwise. A machine that pins no units
+/// takes the job's at the pick; a Job Setup unit change after the pick reads as an override until
+/// `reset` or `update` puts the job's units back; the machine itself reads unchanged throughout.
 #[test]
 fn a_machine_that_pins_no_units_follows_the_jobs_units() {
     let dir = tempfile::tempdir().unwrap();
@@ -1843,8 +1838,8 @@ fn a_machine_that_pins_no_units_follows_the_jobs_units() {
     assert_eq!(setup_in(&mut s, json!({}), dir.path())["machine_link"]["overrides"], json!([]));
 }
 
-/// #90's finding 3's other side: a machine that pins units keeps them, whatever the job says — a
-/// Job Setup unit change after the pick does not carry over to it.
+/// A machine that pins units keeps them, whatever the job says — a Job Setup unit change after the
+/// pick does not carry over to it.
 #[test]
 fn update_keeps_a_units_override_on_a_machine_that_pins_none() {
     let dir = tempfile::tempdir().unwrap();
@@ -1869,9 +1864,8 @@ fn update_keeps_a_units_override_on_a_machine_that_pins_none() {
     assert_eq!(r["machine_link"]["changed"], false);
 }
 
-/// #91's window test, found by the series' build: the machine edited on a setting the job
-/// overrides. `update` keeps the override and takes the rest, and the machine no longer reads as
-/// changed: the design's copy is the machine as it is now.
+/// The machine edited on a setting the job overrides. `update` keeps the override and takes the
+/// rest, and the machine no longer reads as changed: the design's copy is the machine as it is now.
 #[test]
 fn update_clears_changed_when_the_machine_edits_an_overridden_setting() {
     let dir = tempfile::tempdir().unwrap();
@@ -1907,9 +1901,9 @@ fn a_machine_that_pins_units_keeps_them_whatever_the_job_says() {
     assert_eq!(r["machine_link"]["changed"], false);
 }
 
-/// #90's finding 1: a plugin's or an agent's file scope must not tell the job's machine link the
-/// user's list is empty. `routing.list` reads the library through the same unscoped read
-/// `routing.machine.list` uses, and the folder stays hidden from the reply as there hides it.
+/// A plugin's or an agent's file scope must not tell the job's machine link the user's list is
+/// empty. `routing.list` reads the library through the same unscoped read `routing.machine.list`
+/// uses, and the folder stays hidden from the reply as there hides it.
 #[test]
 fn the_machine_link_reads_the_users_list_under_a_file_scope() {
     let dir = tempfile::tempdir().unwrap();
@@ -1962,7 +1956,7 @@ fn library_and_export_commands_are_in_the_file_group_and_tool_commands_in_none()
         // grant: both only read.
         "routing.material.list",
         "routing.library.list",
-        // ...and the user's machines (#95), and the job's own machine through routing.list.
+        // ...and the user's machines, and the job's own machine through routing.list.
         "routing.machine.list",
         "routing.machine_setup",
         "routing.toolpath.drill",
@@ -1972,8 +1966,8 @@ fn library_and_export_commands_are_in_the_file_group_and_tool_commands_in_none()
     }
 }
 
-/// Review P4.2, finding 1: two tools sharing a number on one machine would be one tool to the
-/// machine, so no library brings a clash into a design and no save writes one into a library.
+/// Two tools sharing a number on one machine would be one tool to the machine, so no library brings
+/// a clash into a design and no save writes one into a library.
 #[test]
 fn a_library_never_brings_or_takes_a_tool_number_clash() {
     let dir = tempfile::tempdir().unwrap();
@@ -1984,7 +1978,8 @@ fn a_library_never_brings_or_takes_a_tool_number_clash() {
 
     // A design on that machine whose own tool holds the number: opening the library is refused,
     // naming the number, the machine and both tools; nothing is renumbered. The machine name goes
-    // through #90's seam: naming a machine reads the machine library in `dir`, not the user's.
+    // through the call that takes a folder: naming a machine reads the machine library in `dir`,
+    // not the user's.
     let mut s = crate::session();
     setup_in(&mut s, json!({"machine_name": machine.to_uppercase()}), dir.path());
     run(&mut s, "routing.tool.add", json!({"name": "My own bit", "number": number}));
@@ -2023,7 +2018,7 @@ fn a_library_never_brings_or_takes_a_tool_number_clash() {
 fn tool_numbers_stay_in_range_and_refusals_name_few_tools() {
     let mut s = crate::session();
     run(&mut s, "routing.tool.add", json!({"name": "Last", "number": 9999}));
-    // Past 9999 the lowest free number is taken (review P4.2, nit 1).
+    // Past 9999 the lowest free number is taken.
     let r = run(&mut s, "routing.tool.add", json!({}));
     assert_eq!(r["tools"][1]["numbers"][0]["number"], 1);
     let r = run(&mut s, "routing.tool.copy", json!({"tool": "Last"}));
@@ -2031,7 +2026,7 @@ fn tool_numbers_stay_in_range_and_refusals_name_few_tools() {
     for k in 0..25 {
         run(&mut s, "routing.tool.add", json!({"name": format!("Bit {k}")}));
     }
-    // A refusal lists the first 20 names and counts the rest (review P4.2, nit 2).
+    // A refusal lists the first 20 names and counts the rest.
     let err = s.execute("routing.tool.edit", &json!({"tool": "Missing", "feed": 1.0})).unwrap_err().to_string();
     assert!(err.contains("and 8 more"), "{err}");
 }
@@ -2041,14 +2036,13 @@ fn stray_files_never_stop_the_libraries_being_listed() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
     libraries::new_in(&mut s, &json!({"name": "Shop"}), dir.path()).unwrap();
-    // More stray files than libraries are listed (review P4.2, nit 4).
+    // More stray files than libraries are listed.
     for k in 0..300 {
         std::fs::write(dir.path().join(format!("note {k}.txt")), "x").unwrap();
     }
     let listed = libraries::list_in(&mut s, &json!({}), dir.path()).unwrap();
     assert_eq!(listed["libraries"].as_array().map(Vec::len), Some(1), "{listed}");
-    // A library that can't be read is never overwritten by an import, and the refusal says why
-    // (review P4.2, nit 6).
+    // A library that can't be read is never overwritten by an import, and the refusal says why.
     std::fs::write(dir.path().join("Broken.json"), "not json").unwrap();
     let elsewhere = tempfile::tempdir().unwrap();
     let file = elsewhere.path().join("Broken.json");
@@ -2058,10 +2052,9 @@ fn stray_files_never_stop_the_libraries_being_listed() {
     assert_eq!(std::fs::read_to_string(dir.path().join("Broken.json")).unwrap(), "not json");
 }
 
-// P4.3: the toolpath commands — profile and pocket created or updated, and the passes computed
-// now. The designs carry the design's one tool (a 3.175 mm end mill, 3 mm a pass) and a solved
-// sketch; the numbers below are derived by hand from the tool's radius (1.5875 mm) and the
-// region's extents.
+// The toolpath commands — profile and pocket created or updated, and the passes computed now. The
+// designs carry the design's one tool (a 3.175 mm end mill, 3 mm a pass) and a solved sketch; the
+// numbers below are derived by hand from the tool's radius (1.5875 mm) and the region's extents.
 
 /// A session with the design's one tool (a 3.175 mm end mill, 3 mm a pass, the default 0.4
 /// step-over: 1.27 mm) and a solved sketch of a 100 x 50 rectangle at the origin; the sketch
@@ -2118,9 +2111,9 @@ fn pass_levels(op: &Value) -> Vec<f64> {
     op["passes"].as_array().unwrap().iter().map(|pass| pass["moves"][0]["to"][2].as_f64().unwrap()).collect()
 }
 
-/// CAMCarve/routing#71: a Profile's and a Pocket's passes are set by the tool (3 mm a pass), a
-/// count, a thin last pass or each pass's depth; what can't cut the depth is refused, and a
-/// toolpath that leaves them as they were is up to date still.
+/// A Profile's and a Pocket's passes are set by the tool (3 mm a pass), a count, a thin last pass
+/// or each pass's depth; what can't cut the depth is refused, and a toolpath that leaves them as
+/// they were is up to date still.
 #[test]
 fn a_profile_or_pocket_cuts_the_passes_it_sets() {
     let (mut s, sketch) = routed_session();
@@ -2264,9 +2257,8 @@ fn laser_profile_toolpath_computes_through_paths() {
     assert!((ymax - 50.05).abs() < 1e-6, "{ymax}");
 }
 
-/// CAMCarve/routing#80: a Laser Profile hatch-fills its shape, runs on past each line's ends
-/// with the laser off, and goes over the whole toolpath again, through the command and into the
-/// laser's program.
+/// A Laser Profile hatch-fills its shape, runs on past each line's ends with the laser off, and
+/// goes over the whole toolpath again, through the command and into the laser's program.
 #[test]
 fn a_laser_profile_hatch_fills_overscans_and_repeats() {
     let (mut s, sketch) = routed_session();
@@ -2299,9 +2291,9 @@ fn a_laser_profile_hatch_fills_overscans_and_repeats() {
     }
 }
 
-/// CAMCarve/routing#87: a square cut out by the laser starts in its corner, where its lead has
-/// no room; started at the middle of its bottom edge, the lead runs. Nearest the tool and places
-/// picked are the router's, refused, leaving the design as it was.
+/// A square cut out by the laser starts in its corner, where its lead has no room; started at the
+/// middle of its bottom edge, the lead runs. Nearest the tool and places picked are the router's,
+/// refused, leaving the design as it was.
 #[test]
 fn a_laser_cut_out_started_along_an_edge_gets_its_lead() {
     let (mut s, sketch) = routed_session();
@@ -2327,10 +2319,10 @@ fn a_laser_cut_out_started_along_an_edge_gets_its_lead() {
     assert_eq!(serde_json::to_string(&*s.doc).unwrap(), before, "nothing made");
 }
 
-/// CAMCarve/routing#67: the laser's settings are saved in the Machine Setup, apart from the
-/// machine's own fields, and its files are written with them: full power at S255 and M3 here,
-/// in one undo step, saved with the design; `null` puts back the defaults; a full-power S out of
-/// range is refused, leaving the design as it was.
+/// The laser's settings are saved in the Machine Setup, apart from the machine's own fields, and
+/// its files are written with them: full power at S255 and M3 here, in one undo step, saved with
+/// the design; `null` puts back the defaults; a full-power S out of range is refused, leaving the
+/// design as it was.
 #[test]
 fn the_machine_setup_saves_the_lasers_settings_and_its_file_uses_them() {
     let (mut s, sketch) = routed_session();
@@ -2381,9 +2373,9 @@ fn laser_profile_refuses_a_router_tool() {
     assert_eq!(s.doc.to_json(), before, "the refusal leaves the design unchanged");
 }
 
-/// CAMCarve/routing#69: the laser's own rows — how it comes onto its cuts and off again, the
-/// overcut, and this toolpath's power and feed over the tool's — take the values they hold and
-/// refuse the ones they cannot, as the Profile's rows do, and a good set is held as given.
+/// The laser's own rows — how it comes onto its cuts and off again, the overcut, and this
+/// toolpath's power and feed over the tool's — take the values they hold and refuse the ones they
+/// cannot, as the Profile's rows do, and a good set is held as given.
 #[test]
 fn hostile_laser_settings_never_panic() {
     let (mut s, sketch) = routed_session();
@@ -2430,9 +2422,9 @@ fn hostile_laser_settings_never_panic() {
     );
 }
 
-/// CAMCarve/routing#69: a toolpath's power and feed over the tool's reach the file: 50% of the
-/// machine's S1000 goes as S500 and the toolpath's 900 as F900, on each pass's first cut and in
-/// the operation's comment — not the tool's own 80% and 300.
+/// A toolpath's power and feed over the tool's reach the file: 50% of the machine's S1000 goes as
+/// S500 and the toolpath's 900 as F900, on each pass's first cut and in the operation's comment —
+/// not the tool's own 80% and 300.
 #[test]
 fn the_lasers_power_and_feed_overrides_reach_the_file() {
     let (mut s, sketch) = routed_session();
@@ -2527,10 +2519,10 @@ fn nearest(cuts: &[[[f64; 2]; 2]], p: [f64; 2]) -> f64 {
     cuts.iter().map(to).fold(f64::INFINITY, f64::min)
 }
 
-/// CAMCarve/routing#48: a pocket of touching profiles clears the outline they make together. A
-/// slot (25.8 between its centres, 20.1 wide), a 60 x 5.5 bar along it and a 16 x 8 block in its
-/// middle: the lines inside the shape bound nothing. Cleared one by one, each profile stops the
-/// tool's centre its radius short of every line, and leaves its corners.
+/// A pocket of touching profiles clears the outline they make together. A slot (25.8 between its
+/// centres, 20.1 wide), a 60 x 5.5 bar along it and a 16 x 8 block in its middle: the lines inside
+/// the shape bound nothing. Cleared one by one, each profile stops the tool's centre its radius
+/// short of every line, and leaves its corners.
 #[test]
 fn a_pocket_of_touching_profiles_clears_their_joined_outline() {
     let (mut s, sketch, profiles) = drawn_session(&[
@@ -2625,8 +2617,8 @@ fn near(a: [f64; 2], b: [f64; 2]) -> bool {
 const POINTS: [(&str, [f64; 2]); 5] =
     [("lower_left", [0.0, 0.0]), ("lower_right", [1.0, 0.0]), ("upper_left", [0.0, 1.0]), ("upper_right", [1.0, 1.0]), ("center", [0.5, 0.5])];
 
-/// CAMCarve/routing#49: with no size set, X0 Y0 is the chosen point of the part's box wherever the
-/// part is drawn; with a size and position set, the chosen point of that box.
+/// With no size set, X0 Y0 is the chosen point of the part's box wherever the part is drawn; with a
+/// size and position set, the chosen point of that box.
 #[test]
 fn the_zero_is_the_chosen_point_of_the_box_wherever_the_part_is_drawn() {
     for at in [[-30.0, -10.0], [0.0, 0.0], [200.0, 70.0], [-500.0, 33.0]] {
@@ -2678,8 +2670,8 @@ fn a_pocket_in_a_plates_corner_is_measured_from_the_plates_middle() {
     assert!(near(middle, [20.0 - 100.0, 20.0 - 50.0]), "{middle:?}");
 }
 
-/// CAMCarve/routing#70: a hidden body is not the part. With the plate under the pocket hidden, the
-/// material is the pocket's own box and its middle the zero; shown again, the plate's.
+/// A hidden body is not the part. With the plate under the pocket hidden, the material is the
+/// pocket's own box and its middle the zero; shown again, the plate's.
 #[test]
 fn a_hidden_body_is_left_out_of_the_jobs_size() {
     let mut s = pocketed([10.0, 10.0], [30.0, 30.0]);
@@ -2700,10 +2692,10 @@ fn a_hidden_body_is_left_out_of_the_jobs_size() {
     assert!(near(middle, [20.0 - 100.0, 20.0 - 50.0]), "the plate's middle again: {middle:?}");
 }
 
-/// CAMCarve/routing#70: only what is hidden in the browser leaves the job's size. While a sketch
-/// is edited, a body a later feature removes is not shown, yet it counts as it did; and Isolate
-/// is a way of looking: the size stays what it was before the first Isolate, whichever bodies
-/// are isolated, until Unisolate.
+/// Only what is hidden in the browser leaves the job's size. While a sketch is edited, a body a
+/// later feature removes is not shown, yet it counts as it did; and Isolate is a way of looking:
+/// the size stays what it was before the first Isolate, whichever bodies are isolated, until
+/// Unisolate.
 #[test]
 fn neither_a_sketch_edit_nor_isolate_changes_the_jobs_size() {
     let size = |s: &mut Session| {
@@ -3038,9 +3030,9 @@ fn tabs_hold_the_tool_above_the_part_on_the_passes_that_reach_them() {
 
 #[test]
 fn a_tool_number_clash_in_the_design_is_refused() {
-    // Review P4.2's carry: check() never looks at tool numbers, so a design file can hold a clash;
-    // a toolpath copying a clashing number would post an ambiguous T word, so it is refused here,
-    // the way routing.tool.edit refuses a clashing number.
+    // Check() never looks at tool numbers, so a design file can hold a clash; a toolpath copying a
+    // clashing number would post an ambiguous T word, so it is refused here, the way
+    // routing.tool.edit refuses a clashing number.
     let mut s = crate::session();
     let made = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Field"}));
     let sketch = made["sketch"].as_u64().unwrap();
@@ -3115,10 +3107,10 @@ fn toolpath_create_and_update_touch_only_what_is_given() {
     refuse(&mut s, "routing.toolpath.profile", json!({"tool": "Bit"}));
 }
 
-/// A selected toolpath travels with the selection commands (Routing plan §8.2): `select.set`
-/// takes `{"type": "toolpath", "id": N}`, `selection.get` gives it back with the job's name, a
-/// stale id is inert, and deleting the toolpath drops the selection with it — the selection is
-/// not saved and is no undo step.
+/// A selected toolpath travels with the selection commands: `select.set` takes `{"type":
+/// "toolpath", "id": N}`, `selection.get` gives it back with the job's name, a stale id is inert,
+/// and deleting the toolpath drops the selection with it — the selection is not saved and is no
+/// undo step.
 #[test]
 fn toolpath_selection_round_trips_and_delete_drops_it() {
     let (mut s, sketch) = routed_session();
@@ -3236,7 +3228,7 @@ fn paths_look_up_by_id_and_name_and_change_nothing() {
     assert!(msg.contains("Edge"), "{msg}");
     refuse(&mut s, "routing.toolpath.paths", json!({}));
     refuse(&mut s, "routing.toolpath.paths", json!({"toolpath": ""}));
-    // A whole number is an id (review P4.3's nit 2): one the job does not have is refused.
+    // A whole number is an id: one the job does not have is refused.
     refuse(&mut s, "routing.toolpath.paths", json!({"toolpath": id + 1000}));
     refuse(&mut s, "routing.toolpath.paths", json!({"toolpath": "Edge", "x": 1}));
 }
@@ -3249,7 +3241,7 @@ fn paths_lookup_matches_the_id_before_the_name() {
     let second = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 6.0}));
     let second_id = second["toolpath"]["id"].as_u64().unwrap();
     // Name the first toolpath after the second's id: a lookup that matched names and ids in one
-    // pass would take the first toolpath's name, shadowing the id (review P4.3's nit 2).
+    // pass would take the first toolpath's name, shadowing the id.
     run(&mut s, "routing.toolpath.profile", json!({"id": first_id, "name": second_id.to_string()}));
     // The id wins over the name, and a bare number is an id.
     let by_name = run(&mut s, "routing.toolpath.paths", json!({"toolpath": second_id.to_string()}));
@@ -3262,10 +3254,10 @@ fn paths_lookup_matches_the_id_before_the_name() {
 #[test]
 fn a_toolpath_would_not_ask_for_endless_passes() {
     let (mut s, sketch) = routed_session();
-    // 6 mm at 0.001 mm a pass is 6,000 passes: the tool itself is fine (any positive pass depth
-    // is a valid tool — review P4.3's finding 1 records `routing.tool.edit`'s gap), but no
-    // toolpath may ask for more than 1,000 passes, and `paths` computes and serialises the whole
-    // result in one synchronous call.
+    // 6 mm at 0.001 mm a pass is 6,000 passes: the tool itself is fine (any positive pass depth is
+    // a valid tool.3's finding 1 records `routing.tool.edit`'s gap), but no toolpath may ask for
+    // more than 1,000 passes, and `paths` computes and serialises the whole result in one
+    // synchronous call.
     run(&mut s, "routing.tool.add", json!({"name": "Creep", "kind": "end_mill", "diameter": 3.175, "pass_depth": 0.001}));
     let before = s.doc.to_json();
     let err =
@@ -3284,12 +3276,11 @@ fn a_toolpath_would_not_ask_for_endless_passes() {
 #[test]
 fn a_tiny_tool_does_not_grow_the_work_without_end() {
     let (mut s, sketch) = routed_session();
-    // Review P4.3's re-review, finding 2: the tool's diameter is only "above 0", and a pocket's
-    // rings are spaced by stepover × diameter, so a tiny diameter multiplies the ring count —
-    // Ø 0.01 over 100 passes computed 3.7 million moves, minutes of work and gigabytes of memory,
-    // before the result was refused. The work budget refuses it after one pass's work instead:
-    // the probe computes a single pass and reads its count times the pass count against the bound
-    // before the rest is computed.
+    // The tool's diameter is only "above 0", and a pocket's rings are spaced by stepover ×
+    // diameter, so a tiny diameter multiplies the ring count — Ø 0.01 over 100 passes computed 3.7
+    // million moves, minutes of work and gigabytes of memory, before the result was refused. The
+    // work budget refuses it after one pass's work instead: the probe computes a single pass and
+    // reads its count times the pass count against the bound before the rest is computed.
     run(&mut s, "routing.tool.add", json!({"name": "Hair", "kind": "end_mill", "diameter": 0.01, "pass_depth": 0.06}));
     let created =
         run(&mut s, "routing.toolpath.pocket", json!({"tool": "Hair", "sources": all_profiles(sketch), "depth": 6.0, "ramp_angle_deg": 0.0}));
@@ -3403,10 +3394,9 @@ fn hostile_toolpath_params_never_panic() {
         refuse(&mut s, "routing.toolpath.profile", q.clone());
         refuse(&mut s, "routing.toolpath.pocket", q);
     }
-    // The bounds on what a cut may ask for (review P4.3's finding 1), on an otherwise valid
-    // call: a ramp outside 0 or 0.5–90 cuts something other than asked, and an allowance past
-    // 1,000 mm in size grows the ring without end. (The pass-count bound needs a tool's pass
-    // depth; a dedicated test seeds one.)
+    // The bounds on what a cut may ask for, on an otherwise valid call: a ramp outside 0 or 0.5–90
+    // cuts something other than asked, and an allowance past 1,000 mm in size grows the ring
+    // without end. (The pass-count bound needs a tool's pass depth; a dedicated test seeds one.)
     for p in [
         json!({"ramp_angle_deg": 0.001}),
         json!({"ramp_angle_deg": -5.0}),
@@ -3463,9 +3453,9 @@ fn shapes_session() -> (Session, u64, u64, u64) {
     (s, holes, rect, line)
 }
 
-/// CAMCarve/routing#82: shapes picked by a filter (closed or open, by size, from some sketches),
-/// and a template of toolpaths saved and loaded into this design and another, its tools found
-/// there or the missing ones named.
+/// Shapes picked by a filter (closed or open, by size, from some sketches), and a template of
+/// toolpaths saved and loaded into this design and another, its tools found there or the missing
+/// ones named.
 #[test]
 fn shapes_by_filter_and_toolpath_templates() {
     let (mut s, holes, rect, line) = shapes_session();
@@ -3499,9 +3489,9 @@ fn shapes_by_filter_and_toolpath_templates() {
     let Kind::Drill(d) = saved else { panic!("a drilling") };
     assert_eq!((d.depth, d.peck), (6.0, 2.0));
 
-    // By the tool's id (#97): in the design it came from, the drill renamed is still the
-    // template's tool, and another tool given its old name is not. Another design's tools have
-    // ids of their own, so there a template goes by the name.
+    // By the tool's id: in the design it came from, the drill renamed is still the template's tool,
+    // and another tool given its old name is not. Another design's tools have ids of their own, so
+    // there a template goes by the name.
     run(&mut s, "routing.tool.edit", json!({"tool": "Drill3", "name": "Small drill"}));
     run(&mut s, "routing.tool.add", json!({"name": "Drill3", "kind": "drill", "diameter": 5.0}));
     run(&mut s, "routing.template.load", json!({"template": template, "sources": all_profiles(holes)}));
@@ -3527,8 +3517,8 @@ fn shapes_by_filter_and_toolpath_templates() {
     assert!(other.execute("routing.template.load", &json!({"template": newer, "sources": all_profiles(sk)})).is_err());
 }
 
-/// CAMCarve/routing#121: a template takes no more shapes in one source than a toolpath may hold,
-/// and says so when the design's tool of that name is another shape than the template's.
+/// A template takes no more shapes in one source than a toolpath may hold, and says so when the
+/// design's tool of that name is another shape than the template's.
 #[test]
 fn a_template_checks_its_shapes_and_says_which_tools_differ() {
     let (mut s, holes, _, _) = shapes_session();
@@ -3615,7 +3605,7 @@ fn drilling_pecks_each_circle_to_depth() {
     assert!(cut_points(&op).iter().all(|p| (p[0] - 10.0).abs() < 1e-9), "only the Ø6 circle is drilled");
 }
 
-/// CAMCarve/routing#72: the retract gap and the dwell after every peck, through the command.
+/// The retract gap and the dwell after every peck, through the command.
 #[test]
 fn drilling_takes_a_retract_gap_and_a_dwell_after_every_peck() {
     let (mut s, holes, _, _) = shapes_session();
@@ -3665,8 +3655,8 @@ fn thread_milling_follows_the_hole_at_its_cutting_radius() {
     assert!(helix.windows(2).all(|w| w[1] >= w[0] - 1e-9) || helix.windows(2).all(|w| w[1] <= w[0] + 1e-9), "a helix runs one way in Z");
 }
 
-/// CAMCarve/routing#78: a fit allowance, conventional milling, a multi-point tool and a hole
-/// cleared first, through the command.
+/// A fit allowance, conventional milling, a multi-point tool and a hole cleared first, through the
+/// command.
 #[test]
 fn thread_milling_takes_a_fit_a_direction_tool_points_and_clears_first() {
     let (mut s, holes, _, _) = shapes_session();
@@ -3702,8 +3692,8 @@ fn thread_milling_takes_a_fit_a_direction_tool_points_and_clears_first() {
     }
 }
 
-/// CAMCarve/routing#73: a chamfer sized by its depth, an overcut that takes the tip off the edge,
-/// the line at the bevel's top, and a ball nose's chamfer at a set angle, through the command.
+/// A chamfer sized by its depth, an overcut that takes the tip off the edge, the line at the
+/// bevel's top, and a ball nose's chamfer at a set angle, through the command.
 #[test]
 fn a_chamfer_by_depth_with_an_overcut_the_line_at_the_top_or_a_ball_nose() {
     let (mut s, _, rect, _) = shapes_session();
@@ -3750,8 +3740,7 @@ fn chamfer_and_prism_cut_as_deep_as_the_v_bit_reaches() {
     assert!((z0 + 5.0).abs() < 1e-9, "the prism's depth: {z0}");
 }
 
-/// CAMCarve/routing#76: a cross-hatch fill, a number of passes and a nose cone, through the
-/// command.
+/// A cross-hatch fill, a number of passes and a nose cone, through the command.
 #[test]
 fn quick_engrave_cross_hatches_goes_over_again_and_notes_a_nose_cone() {
     let (mut s, _, rect, _) = shapes_session();
@@ -3795,8 +3784,8 @@ fn quick_engrave_cross_hatches_goes_over_again_and_notes_a_nose_cone() {
     assert!(notes.contains("nose cone") && notes.contains("0.3 mm"), "{nose}");
 }
 
-/// CAMCarve/routing#76: a diamond drag on Quick Engrave scratches the lines at its pressure with
-/// the spindle off, and says how wide and deep the line is.
+/// A diamond drag on Quick Engrave scratches the lines at its pressure with the spindle off, and
+/// says how wide and deep the line is.
 #[test]
 fn quick_engrave_drags_a_diamond_with_the_spindle_off() {
     let (mut s, _, rect, _) = shapes_session();
@@ -3829,8 +3818,8 @@ fn quick_engrave_drags_a_diamond_with_the_spindle_off() {
     }
 }
 
-/// CAMCarve/routing#77: fluting's ramps as a percentage of each line: the 50 mm line ramps over
-/// 10 mm at 20%; out of range it is refused.
+/// Fluting's ramps as a percentage of each line: the 50 mm line ramps over 10 mm at 20%; out of
+/// range it is refused.
 #[test]
 fn fluting_ramps_by_a_percentage_of_the_line() {
     let (mut s, _, _, line) = shapes_session();
@@ -3939,7 +3928,7 @@ fn hostile_2d_kind_params_never_panic() {
                 json!({"step": 0.0}),
                 json!({"step": 1e-6}),
                 json!({"width": 1e6}),
-                // The later settings (#73), each out of its range; `depth` is one of them now.
+                // The later settings, each out of its range; `depth` is one of them now.
                 json!({"size_by": "depth", "depth": -2.0}),
                 json!({"size_by": "height"}),
                 json!({"overcut": -0.5}),
@@ -4397,8 +4386,8 @@ fn an_edit_writes_the_entry_the_toolpaths_read() {
     routing.setup.material = solidcraft_feature_routing::starter_materials().for_job("Plexiglass");
     let r = run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "feed": 1500.0}));
     let cutting = &r["tools"][0]["cutting"];
-    // The row with the material's id is the material's own whatever it is named (#96): the edit
-    // writes it, and it is what the toolpaths read.
+    // The row with the material's id is the material's own whatever it is named: the edit writes
+    // it, and it is what the toolpaths read.
     assert_eq!((&cutting[0]["feed"], &cutting[1]["feed"]), (&json!(1500.0), &json!(1000.0)));
     let setup = s.doc.routing.as_ref().unwrap().setup.clone();
     let read = s.doc.routing.as_ref().unwrap().tools.tools[0].cutting_for(&setup.cut_material(), setup.machine_key()).0;
@@ -4570,8 +4559,8 @@ fn regenerate_adopts_and_undo_finds_the_earlier_result_without_computing() {
     assert_eq!(run(&mut s, "routing.toolpath.paths", json!({"toolpath": id}))["deepest"], 9.0);
 }
 
-/// CAMCarve/routing#120: a regeneration that finishes after an undo leaves what can be redone, and
-/// is no undo step of its own.
+/// A regeneration that finishes after an undo leaves what can be redone, and is no undo step of its
+/// own.
 #[test]
 fn a_finished_regeneration_keeps_redo() {
     let (mut s, sketch) = routed_session();
@@ -4629,8 +4618,8 @@ fn a_cancelled_regeneration_adopts_nothing() {
     assert_eq!(ids(&r, "adopted"), vec![id], "{r}");
 }
 
-/// P6.5: the adoption call lands a finished background regeneration on its own — one click's
-/// work without a second Regenerate; this is the call the window's per-frame tick drives.
+/// The adoption call lands a finished background regeneration on its own — one click's work without
+/// a second Regenerate; this is the call the window's per-frame tick drives.
 #[test]
 fn adopt_lands_a_finished_regeneration_without_a_second_regenerate() {
     let (mut s, sketch) = routed_session();
@@ -4763,8 +4752,8 @@ fn computed_ops(s: &mut Session, cmd: &str, p: Value) -> Vec<Value> {
     paths["ops"].as_array().unwrap_or_else(|| panic!("paths has ops: {paths}")).clone()
 }
 
-/// CAMCarve/routing#74: with `sharpen_corners` the V-carve reaches each of the rectangle's four
-/// corners at the top; without it, none.
+/// With `sharpen_corners` the V-carve reaches each of the rectangle's four corners at the top;
+/// without it, none.
 #[test]
 fn vcarving_sharpens_the_outside_corners_when_asked() {
     let (mut s, _, rect, _) = shapes_session();
@@ -4817,8 +4806,8 @@ fn vcarving_follows_the_centre_line_as_deep_as_the_shape_is_wide() {
     assert!((-1.0 - 1e-9..-1.0 + 1e-6).contains(&z0), "the V-bit stops at the cap: {z0}");
 }
 
-/// CAMCarve/routing#75: a plug cut on its own sheet clears its background out to the material's
-/// edges; beside its pocket, or on a material that fits the part, it is refused.
+/// A plug cut on its own sheet clears its background out to the material's edges; beside its
+/// pocket, or on a material that fits the part, it is refused.
 #[test]
 fn an_inlay_plug_clears_out_to_the_sheet_edge_when_asked() {
     let (mut s, _, rect, _) = shapes_session();
@@ -4934,8 +4923,8 @@ fn hostile_vcarve_and_inlay_params_never_panic() {
     }
 }
 
-/// CAMCarve/routing#113: `hold_serious` writes nothing when a warning is serious and says which; a
-/// tool changed since the toolpath was made is one, until `update_tools` takes it.
+/// `hold_serious` writes nothing when a warning is serious and says which; a tool changed since the
+/// toolpath was made is one, until `update_tools` takes it.
 #[test]
 fn an_export_can_hold_for_serious_warnings_and_a_changed_tool_is_one() {
     let mut s = export_session();
@@ -5070,9 +5059,9 @@ fn block() -> Value {
     json!([{"type": "body", "name": "Block"}])
 }
 
-/// CAMCarve/routing#81: a profile with the block beside its sketch is laid onto the block's top:
-/// 1 mm deep where the top is, and 1 mm below the floor of the round pocket where its line
-/// crosses it. Without the body it cuts flat; a body alone, or two, is refused.
+/// A profile with the block beside its sketch is laid onto the block's top: 1 mm deep where the top
+/// is, and 1 mm below the floor of the round pocket where its line crosses it. Without the body it
+/// cuts flat; a body alone, or two, is refused.
 #[test]
 fn a_profile_laid_onto_the_model_keeps_its_depth_below_the_surface() {
     let mut s = block_session();
@@ -5140,8 +5129,8 @@ fn the_3d_toolpaths_cut_the_bodys_exact_shape() {
     assert!(in_pocket >= -6.0 + 0.3 - 0.05, "the allowance stays over the pocket's floor: {in_pocket}");
 }
 
-/// A sphere's top point has no normal of its own, and its height is all a 3D toolpath needs
-/// there: the ball's tip rides the sphere, as far from its centre as the two radii make it (#62).
+/// A sphere's top point has no normal of its own, and its height is all a 3D toolpath needs there:
+/// the ball's tip rides the sphere, as far from its centre as the two radii make it.
 #[test]
 fn a_3d_toolpath_cuts_a_body_with_a_round_top() {
     let mut s = crate::session();
@@ -5168,8 +5157,8 @@ fn a_3d_toolpath_cuts_a_body_with_a_round_top() {
 }
 
 /// With a regeneration under way nothing new is computed, but a toolpath whose moves are kept
-/// already is written as computed: a form's OK, whose preview kept them, is not left waiting
-/// (CAMCarve/routing#66). One with nothing kept stays never computed, for the next call.
+/// already is written as computed: a form's OK, whose preview kept them, is not left waiting. One
+/// with nothing kept stays never computed, for the next call.
 #[test]
 fn a_regeneration_under_way_still_writes_what_is_kept() {
     let mut s = block_session();
@@ -5191,9 +5180,9 @@ fn a_regeneration_under_way_still_writes_what_is_kept() {
     assert!(Arc::ptr_eq(&s.routing_paths.running().unwrap(), &busy), "the one under way is left alone");
 }
 
-/// CAMCarve/routing#99: a toolpath's body source follows its body renamed, as SolidCraft's own
-/// records that name a body do, and stays up to date: the body is the same. A new body given the
-/// old name is not taken in its place, and undo puts the old name back.
+/// A toolpath's body source follows its body renamed, as SolidCraft's own records that name a body
+/// do, and stays up to date: the body is the same. A new body given the old name is not taken in
+/// its place, and undo puts the old name back.
 #[test]
 fn a_body_source_follows_its_body_renamed() {
     let mut s = block_session();
@@ -5336,10 +5325,10 @@ fn an_image_relief_carves_black_deep_and_leaves_white_at_the_top() {
     assert!((lo + 3.0).abs() < 0.02, "black is the relief's depth down: {lo}");
     let points = cut_points(&op);
     let inside = |p: &[f64; 3], x0: f64, x1: f64| (x0..=x1).contains(&p[0]) && (4.0..16.0).contains(&p[1]);
-    // The lines are simplified, so a flat stretch is one segment, from the picture's edge (the
-    // lines end there, as upstream's did: an image's map has no border) to the step between the
-    // halves. The step is the ball's way up: white reaches a pixel into black (the relief keeps
-    // the brightest pixel within reach, so thin ridges stay) and the ball's edge meets it first.
+    // The lines are simplified, so a flat stretch is one segment, from the picture's edge to the
+    // step between the halves. The step is the ball's way up: white reaches a pixel into black (the
+    // relief keeps the brightest pixel within reach, so thin ridges stay) and the ball's edge meets
+    // it first.
     let white: Vec<f64> = points.iter().filter(|p| inside(p, 18.7, 40.0)).map(|p| p[2]).collect();
     let black: Vec<f64> = points.iter().filter(|p| inside(p, 0.0, 17.0)).map(|p| p[2]).collect();
     assert!(!white.is_empty() && white.iter().all(|z| z.abs() < 0.02), "the white half at the top: {white:?}");
@@ -5376,8 +5365,8 @@ fn photo_vcarve_grooves_follow_the_dark() {
     assert!(points.iter().filter(|p| p[0] > 22.0).all(|p| p[2] > -0.01), "nothing cut over the white half");
 }
 
-/// CAMCarve/routing#79: Photo V-carve's grooves at an angle, cross-hatched, and alongside a
-/// drawn line given beside the canvas, through the command.
+/// Photo V-carve's grooves at an angle, cross-hatched, and alongside a drawn line given beside the
+/// canvas, through the command.
 #[test]
 fn photo_vcarve_grooves_at_an_angle_cross_hatched_or_along_a_drawn_line() {
     let (mut s, id) = picture_session();
@@ -5423,9 +5412,9 @@ fn photo_vcarve_grooves_at_an_angle_cross_hatched_or_along_a_drawn_line() {
     assert!(computed.is_err() || computed.unwrap()["ops"].as_array().is_none_or(Vec::is_empty), "following cross-hatched cuts nothing");
 }
 
-/// A canvas stretched apart from its picture's shape is cut as it shows (#45): Photo V-carve's
-/// grooves span the canvas's shown height, not the picture's own proportions — the picture's rows
-/// follow the canvas — and the cut leaves the canvas's entered sizes as the user set them.
+/// A canvas stretched apart from its picture's shape is cut as it shows: Photo V-carve's grooves
+/// span the canvas's shown height, not the picture's own proportions — the picture's rows follow
+/// the canvas — and the cut leaves the canvas's entered sizes as the user set them.
 #[test]
 fn a_stretched_canvas_is_cut_as_it_shows() {
     let (mut s, id) = picture_session();
@@ -5452,7 +5441,7 @@ fn a_stretched_canvas_is_cut_as_it_shows() {
     );
 }
 
-/// The part's box holds a picture as it is cut (#49): at its own shape, stretched, or in a sketch's
+/// The part's box holds a picture as it is cut: at its own shape, stretched, or in a sketch's
 /// frame, whatever height the canvas had before it followed one.
 #[test]
 fn the_parts_box_holds_a_picture_as_it_is_cut() {
@@ -5520,7 +5509,7 @@ fn a_random_id_canvas_is_picked_and_cut() {
 
 /// The two spellings of one id are one source: a numbered id's 26 characters name the same canvas
 /// the number names, and the toolpath holds the number the picture listings hold it as, so an edit
-/// of the toolpath opens on the picture (#19's review).
+/// of the toolpath opens on the picture.
 #[test]
 fn a_numbered_id_in_characters_is_the_number_the_listings_hold() {
     let (mut s, id) = picture_session();
@@ -5817,9 +5806,9 @@ fn duplicate_copies_a_toolpath_right_after_it() {
 }
 
 /// A rectangle drawn on a face-down plane at the same place as one drawn on XY cuts the same on
-/// side 2 (DECISIONS, 2026-12-13, the #31 review's finding 1): the sketch is placed where it lies
-/// seen from above, then turned over with the sheet, so both programs are the same — the same Y
-/// mirrored about the sheet's middle, the same direction round.
+/// side 2: the sketch is placed where it lies seen from above, then turned over with the sheet, so
+/// both programs are the same — the same Y mirrored about the sheet's middle, the same direction
+/// round.
 #[test]
 fn a_face_down_sketch_on_side_2_cuts_as_the_same_drawing_on_xy() {
     let program = |plane: Value, p0: [f64; 2], p1: [f64; 2]| {
@@ -6056,7 +6045,7 @@ fn toolpaths_saved_without_the_later_settings_stay_up_to_date() {
         "raster_angle_deg",
         "depth_order",
         "direction",
-        // The laser's toolpath power and feed over the tool's (#69).
+        // The laser's toolpath power and feed over the tool's.
         "power_pct",
         "feed",
     ];
@@ -6139,14 +6128,14 @@ fn hostile_cut_settings_never_panic() {
     }
 }
 
-/// `routing.machine_setup` on temporary machine and tool library folders (#93).
+/// `routing.machine_setup` on temporary machine and tool library folders.
 fn setup_at(s: &mut Session, p: Value, machines_dir: &std::path::Path, tools_dir: &std::path::Path) -> crate::Result<Value> {
     solidcraft_engine_app::routing_machine_setup_at(s, &p, Some(machines_dir), Some(tools_dir))
 }
 
-/// CAMCarve/routing#93 (#83's cases): picking a machine gives the job the machine's default tool
-/// database; a design that already chose one keeps it; two machines with the same database give
-/// the same library; a machine whose database the folder lacks is refused and changes nothing.
+/// Picking a machine gives the job the machine's default tool database; a design that already chose
+/// one keeps it; two machines with the same database give the same library; a machine whose
+/// database the folder lacks is refused and changes nothing.
 #[test]
 fn a_pick_gives_the_job_its_machines_tool_database() {
     let (mdir, tdir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -6180,11 +6169,11 @@ fn a_pick_gives_the_job_its_machines_tool_database() {
     assert_eq!(ghost.doc.to_json(), before, "a refusal changes nothing");
 }
 
-/// CAMCarve/routing#93: changing the job's machine feeds its toolpaths again from the new
-/// machine's cutting data and marks them out of date; a tool with no data of the new machine's
-/// own takes the material's data from another machine, as before; back on the first machine the
-/// toolpath is as it was made. (The pick is one document write, so one undo step through the
-/// session, as every `routing.machine_setup` call.)
+/// Changing the job's machine feeds its toolpaths again from the new machine's cutting data and
+/// marks them out of date; a tool with no data of the new machine's own takes the material's data
+/// from another machine, as before; back on the first machine the toolpath is as it was made. (The
+/// pick is one document write, so one undo step through the session, as every
+/// `routing.machine_setup` call.)
 #[test]
 fn changing_the_jobs_machine_feeds_its_toolpaths_again() {
     let dir = tempfile::tempdir().unwrap();
@@ -6217,11 +6206,10 @@ fn changing_the_jobs_machine_feeds_its_toolpaths_again() {
     assert!(fed.contains("F1777") && !fed.contains("F1111"), "the new machine's feed");
 }
 
-/// CAMCarve/routing#93: cutting data and tool numbers link to the job's machine by its hidden id,
-/// so a rename needs no relinking: the toolpaths stay up to date and cut with the same data. The
-/// rename only refreshes the name shown, and gives the id to older rows that went by the name in
-/// the design and the machine's own library; another library holding such rows is left alone and
-/// named in a warning.
+/// Cutting data and tool numbers link to the job's machine by its hidden id, so a rename needs no
+/// relinking: the toolpaths stay up to date and cut with the same data. The rename only refreshes
+/// the name shown, and gives the id to older rows that went by the name in the design and the
+/// machine's own library; another library holding such rows is left alone and named in a warning.
 #[test]
 fn renaming_a_machine_keeps_its_links() {
     let (mdir, tdir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -6270,8 +6258,8 @@ fn renaming_a_machine_keeps_its_links() {
     assert!(read("Other tools").names_machine("Shop router"), "another library is not changed");
 }
 
-/// CAMCarve/routing#119: a rename refused because another machine has the name leaves the machine's
-/// own tool library as it was too.
+/// A rename refused because another machine has the name leaves the machine's own tool library as
+/// it was too.
 #[test]
 fn a_refused_machine_rename_changes_nothing() {
     let (mdir, tdir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -6290,8 +6278,8 @@ fn a_refused_machine_rename_changes_nothing() {
     assert_eq!(files(), before);
 }
 
-/// CAMCarve/routing#119: what another program keeps in the library files stays in them when
-/// SolidCraft writes them, on the tool, machine or material it was on.
+/// What another program keeps in the library files stays in them when SolidCraft writes them, on
+/// the tool, machine or material it was on.
 #[test]
 fn library_files_keep_the_fields_solidcraft_does_not_know() {
     let (dir, tdir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -6336,8 +6324,8 @@ fn library_files_keep_the_fields_solidcraft_does_not_know() {
     assert_eq!((&tool["coating"], &tool["notes"]), (&json!("TiN"), &json!("resharpened")));
 }
 
-/// A design whose copy is of another machine of the same name (made on another computer) is not
-/// on the machine renamed here: its job keeps its machine's name (#93).
+/// A design whose copy is of another machine of the same name (made on another computer) is not on
+/// the machine renamed here: its job keeps its machine's name.
 #[test]
 fn renaming_a_machine_leaves_a_design_on_another_of_its_name() {
     let mdir = tempfile::tempdir().unwrap();
@@ -6357,8 +6345,8 @@ fn renaming_a_machine_leaves_a_design_on_another_of_its_name() {
     assert_eq!(setup.machine_entry.as_ref().map(|m| m.name.as_str()), Some("Shop router"));
 }
 
-/// CAMCarve/routing#93: a row and a job that both carry a machine id match by id alone, whatever
-/// either is named; a row without one goes by the name, in any case.
+/// A row and a job that both carry a machine id match by id alone, whatever either is named; a row
+/// without one goes by the name, in any case.
 #[test]
 fn cutting_rows_match_the_machine_by_id_then_by_name() {
     use solidcraft_feature_routing::{CutMaterial, Cutting, MachineKey};
@@ -6379,11 +6367,10 @@ fn cutting_rows_match_the_machine_by_id_then_by_name() {
     assert_eq!(feed(None, "twin"), 333.0, "a job with no id goes by the name");
 }
 
-/// CAMCarve/routing#95: a plugin, whose commands reach no folder, reads the job's machine — its
-/// kind and declared settings — through `routing.list`, and the user's machines through
-/// `routing.machine.list`, as #38's plugin reads the materials; neither tells it where the folder
-/// is. Everything that changes the machine library, or reads or writes a file it is told, needs
-/// the file grant.
+/// A plugin, whose commands reach no folder, reads the job's machine — its kind and declared
+/// settings — through `routing.list`, and the user's machines through `routing.machine.list`, as it
+/// reads the materials; neither tells it where the folder is. Everything that changes the machine
+/// library, or reads or writes a file it is told, needs the file grant.
 #[test]
 fn a_plugin_reads_the_jobs_machine_and_the_machine_list() {
     let dir = tempfile::tempdir().unwrap();
@@ -6416,9 +6403,9 @@ fn a_plugin_reads_the_jobs_machine_and_the_machine_list() {
     }
 }
 
-/// CAMCarve/routing#95: export, then import on an empty folder, gives the same machines back; a
-/// machine the library has by id is updated, one whose name another machine has is left out and
-/// reported; a newer or broken file is refused and nothing is written.
+/// Export, then import on an empty folder, gives the same machines back; a machine the library has
+/// by id is updated, one whose name another machine has is left out and reported; a newer or broken
+/// file is refused and nothing is written.
 #[test]
 fn machines_move_between_computers_by_export_and_import() {
     let (here, there) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -6470,8 +6457,8 @@ fn machines_move_between_computers_by_export_and_import() {
     assert!(why.contains("Nowhere"), "{why}");
 }
 
-/// CAMCarve/routing#121: a caller kept to some folders (a plugin, or an agent) exports the machines
-/// into those and nowhere else.
+/// A caller kept to some folders (a plugin, or an agent) exports the machines into those and
+/// nowhere else.
 #[test]
 fn machines_are_exported_only_where_the_caller_may_write() {
     use solidcraft_engine::io::vfs::{self, PathScope};
@@ -6487,8 +6474,8 @@ fn machines_are_exported_only_where_the_caller_may_write() {
     assert!(inside.exists() && !outside.exists());
 }
 
-/// CAMCarve/routing#95: every example on the Machines page runs, in its order, on temporary
-/// machine and tool library folders; a file an example names is put in a temporary folder too.
+/// Every example on the Machines page runs, in its order, on temporary machine and tool library
+/// folders; a file an example names is put in a temporary folder too.
 #[test]
 fn the_machines_page_examples_run() {
     let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/book/src/guide/routing-machines.md")).unwrap();
@@ -6520,8 +6507,8 @@ fn the_machines_page_examples_run() {
     assert!(ran >= 6, "the page's examples were found: {ran}");
 }
 
-/// #93: a machine a design holds goes back in the library under the id the design links it by;
-/// an id another machine has is refused.
+/// A machine a design holds goes back in the library under the id the design links it by; an id
+/// another machine has is refused.
 #[test]
 fn a_machine_put_back_keeps_its_id() {
     let dir = tempfile::tempdir().unwrap();
@@ -6533,9 +6520,9 @@ fn a_machine_put_back_keeps_its_id() {
     assert!(why.contains("Back again"), "{why}");
 }
 
-/// CAMCarve/routing#96: cutting data links to its material by the material's id, so a row stays
-/// the material's under any name; a row with another material's id is not this one's even when it
-/// shares a name; a row without an id goes by the names, as older files do.
+/// Cutting data links to its material by the material's id, so a row stays the material's under any
+/// name; a row with another material's id is not this one's even when it shares a name; a row
+/// without an id goes by the names, as older files do.
 #[test]
 fn cutting_rows_match_the_material_by_id_then_by_name() {
     use solidcraft_feature_routing::{CutMaterial, Cutting, JobMaterial, Material};
@@ -6557,9 +6544,9 @@ fn cutting_rows_match_the_material_by_id_then_by_name() {
     assert_eq!(feed(&CutMaterial::named("twin")), 222.0, "a job with no id goes by the name");
 }
 
-/// CAMCarve/routing#96: renaming a material gives its id to the design's cutting rows that went by
-/// the old name alone, labelled with the new name, so they stay its data; a tool library holding
-/// such rows is left alone and named in a warning.
+/// Renaming a material gives its id to the design's cutting rows that went by the old name alone,
+/// labelled with the new name, so they stay its data; a tool library holding such rows is left
+/// alone and named in a warning.
 #[test]
 fn renaming_a_material_keeps_its_cutting_data() {
     let (mdir, tdir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -6587,9 +6574,8 @@ fn renaming_a_material_keeps_its_cutting_data() {
     assert_eq!(s.doc.to_json(), before);
 }
 
-/// CAMCarve/routing#97: a toolpath follows its tool by the design tool's id, so renaming the tool
-/// leaves the toolpath on it, cutting with its data; another tool given the old name is not the
-/// toolpath's.
+/// A toolpath follows its tool by the design tool's id, so renaming the tool leaves the toolpath on
+/// it, cutting with its data; another tool given the old name is not the toolpath's.
 #[test]
 fn a_renamed_tool_keeps_its_toolpaths() {
     let mut s = export_session();
@@ -6627,8 +6613,8 @@ fn a_renamed_tool_keeps_its_toolpaths() {
     assert!(gcode.contains("F1555") && !gcode.contains("F4444"), "{gcode}");
 }
 
-/// CAMCarve/routing#98: a design and a machine link to their tool library by its hidden id, so a
-/// library file renamed on disk is still theirs; an older file gains the id when it is opened.
+/// A design and a machine link to their tool library by its hidden id, so a library file renamed on
+/// disk is still theirs; an older file gains the id when it is opened.
 #[test]
 fn a_renamed_tool_library_file_keeps_its_links() {
     let dir = tempfile::tempdir().unwrap();
@@ -6666,8 +6652,8 @@ fn a_renamed_tool_library_file_keeps_its_links() {
     assert_eq!(stamped.tools().count(), old.tools().count());
 }
 
-/// CAMCarve/routing#108: a tool renamed, and its old name given to another cutter, are two tools
-/// in the program: one file stops to change between them, and a file per tool keeps them apart.
+/// A tool renamed, and its old name given to another cutter, are two tools in the program: one file
+/// stops to change between them, and a file per tool keeps them apart.
 #[test]
 fn a_reused_tool_name_still_changes_tools() {
     let mut s = export_session();
@@ -6684,9 +6670,9 @@ fn a_reused_tool_name_still_changes_tools() {
     assert_eq!(files(&mut s, "tool").len(), 2, "a file for each tool");
 }
 
-/// CAMCarve/routing#109: a program loads each tool by the number it has now, on the job's machine.
-/// A tool no longer in the design never loads another one under its old number, and two tools
-/// under one number are refused when the machine changes tools by number.
+/// A program loads each tool by the number it has now, on the job's machine. A tool no longer in
+/// the design never loads another one under its old number, and two tools under one number are
+/// refused when the machine changes tools by number.
 #[test]
 fn an_exported_tool_number_follows_the_tool_and_the_machine() {
     let dir = tempfile::tempdir().unwrap();
@@ -6737,8 +6723,8 @@ fn an_exported_tool_number_follows_the_tool_and_the_machine() {
     assert_eq!(loads(&program(&mut s)), ["T2 M6"]);
 }
 
-/// CAMCarve/routing#109: two tools under one number cannot both be loaded by it, so a program
-/// with M6 tool changes is refused, naming them. With a pause to change by hand it is written.
+/// Two tools under one number cannot both be loaded by it, so a program with M6 tool changes is
+/// refused, naming them. With a pause to change by hand it is written.
 #[test]
 fn two_tools_under_one_number_are_refused_with_m6() {
     let dir = tempfile::tempdir().unwrap();

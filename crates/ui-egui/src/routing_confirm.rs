@@ -1,8 +1,7 @@
 //! The questions the Routing tab asks before something is lost: deleting a tool, a machine, a
-//! material or a toolpath, writing a job's settings into a machine, writing over a library's tools or
-//! machines (CAMCarve/routing#119), and opening another toolpath over a form with changes
-//! (CAMCarve/routing#117). One question waits at a time, in SolidCraft's
-//! own confirmation; nothing happens until it is answered.
+//! material or a toolpath, writing a job's settings into a machine, writing over a library's tools
+//! or machines, and opening another toolpath over a form with changes. One question waits at a
+//! time, in SolidCraft's own confirmation; nothing happens until it is answered.
 
 use serde_json::{Value, json};
 

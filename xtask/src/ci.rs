@@ -293,9 +293,9 @@ pub fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     p.step("icons", || crate::icons::run(root))?;
     p.step("licences --check", || crate::licences::run(root, true))?;
     p.step("lists", || crate::lists::run(root, false))?;
-    // The model cache's key names every crate the model is computed from (#43). Fast — it reads
-    // manifests only, no features to compile — and every run makes it, so a dependency edge added
-    // anywhere cannot open designs with the model the code before it computed.
+    // The model cache's key names every crate the model is computed from. Fast — it reads manifests
+    // only, no features to compile — and every run makes it, so a dependency edge added anywhere
+    // cannot open designs with the model the code before it computed.
     p.step("cache-key", || crate::cache_key::run(root))?;
     p.step("skills", || crate::skills::run(root))?;
     gate(&mut p, "scripts/test-format-pending.sh")?;

@@ -1158,9 +1158,9 @@ pub struct SolveApp {
     pub design_report: Option<design_report::DesignReport>,
     /// The Bill of Materials window, when open.
     pub bom: Option<bom_panel::BomPanel>,
-    /// The Toolpaths panel (P6.3), when open.
+    /// The Toolpaths panel, when open.
     pub routing_panel: Option<routing_panel::ToolpathsPanel>,
-    /// The Tool Library panel (P6.4), when open.
+    /// The Tool Library panel, when open.
     pub routing_tools_panel: Option<routing_tools_panel::ToolsPanel>,
     /// The user's material database as last read, for the material pickers.
     pub routing_materials: Vec<solidcraft_engine::feature_routing::Material>,
@@ -1168,7 +1168,7 @@ pub struct SolveApp {
     pub routing_materials_panel: Option<routing_materials_panel::MaterialsPanel>,
     /// The Machines panel, while it is open.
     pub routing_machines_panel: Option<routing_machines_panel::MachinesPanel>,
-    /// The user's machines as the Machine Setup's picker last read them (#91).
+    /// The user's machines as the Machine Setup's picker last read them.
     pub routing_machines: Vec<solidcraft_engine::schema::routing::MachineState>,
     /// The job's machine against that list, as `routing.machine_setup` last reported it.
     pub(crate) routing_machine_link: Option<routing_machine_pick::Link>,
@@ -4292,11 +4292,11 @@ impl SolveApp {
         if id == "routing.job_setup" {
             routing_material_pick::refresh(self);
         }
-        // The Machine Setup's picker: the user's machines and the job's link to them (#91).
+        // The Machine Setup's picker: the user's machines and the job's link to them.
         if id == "routing.machine_setup" {
             routing_machine_pick::refresh(self);
         }
-        // The ribbon's Toolpaths button: the Toolpaths panel, not a reply nobody sees (§8.3).
+        // The ribbon's Toolpaths button: the Toolpaths panel, not a reply nobody sees.
         if id == "routing.list" {
             if routing_panel::available(self) {
                 routing_panel::set_focus_pending(self, true);
@@ -4305,8 +4305,8 @@ impl SolveApp {
             }
             return;
         }
-        // The ribbon's Tool Libraries button: the Tool Library panel (§8.4, P6.4). `routing.library.list`
-        // is read-only; the panel's own library reads run it through `run`, which this intercept does
+        // The ribbon's Tool Libraries button: the Tool Library panel. `routing.library.list` is
+        // read-only; the panel's own library reads run it through `run`, which this intercept does
         // not see.
         if id == "routing.library.list" {
             if routing_tools_panel::available(self) {

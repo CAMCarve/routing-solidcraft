@@ -167,8 +167,8 @@ fn the_panel_follows_changes_made_elsewhere() {
     }
 }
 
-/// CAMCarve/routing#42: Import picks a file, adds its materials to the user's and says what it did;
-/// a cancel does nothing, and a file that is no material database is refused in the panel.
+/// Import picks a file, adds its materials to the user's and says what it did; a cancel does
+/// nothing, and a file that is no material database is refused in the panel.
 #[test]
 fn import_adds_a_picked_files_materials_and_says_what_it_left() {
     use std::sync::Arc;

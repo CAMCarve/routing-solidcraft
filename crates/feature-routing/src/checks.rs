@@ -1,6 +1,6 @@
 //! What a toolpath does that someone should know before cutting it, each check with how much it
-//! matters (CAMCarve/routing#113): the toolpath's row, `routing.toolpath.paths` and the export all
-//! read these, so none of them is quiet about what another says.
+//! matters: the toolpath's row, `routing.toolpath.paths` and the export all read these, so none of
+//! them is quiet about what another says.
 
 use crate::export::{machine_name, machine_speeds, machine_travel};
 use crate::tool::fmt_num;

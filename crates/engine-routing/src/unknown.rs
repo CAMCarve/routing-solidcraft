@@ -1,6 +1,6 @@
 //! Fields a library file holds that this SolidCraft does not know, kept when the file is written
-//! again (CAMCarve/routing#119): another program, or a later SolidCraft of the same format, wrote
-//! them, and they are its to lose.
+//! again: another program, or a later SolidCraft of the same format, wrote them, and they are its
+//! to lose.
 //!
 //! A field is unknown when the file has it and the file as this SolidCraft reads it does not. What
 //! has a hidden id (a tool, a machine, a material) is matched by it wherever it stands; a row

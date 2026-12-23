@@ -1,31 +1,5 @@
 //! Holding tabs on a cut: where they go on a closed loop, and how the cut is held up at them,
 //! flat or ramped.
-//!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/ops.rs` (`TabShape`, `tab_slope`,
-//! `apply_tabs`, `apply_ramped_tabs`, `STRAIGHT_TOL`, `straight_stretches`, `tab_centres`,
-//! `ring_length`, `point_at`, `nearest_along`, `tab_intervals`).
-//!
-//! | Rust                  | Upstream              |
-//! |-----------------------|-----------------------|
-//! | [`TabShape`]          | `TabShape`            |
-//! | [`tab_slope`]         | `tab_slope`           |
-//! | [`ring_length`]       | `ring_length`         |
-//! | [`tab_centres`]       | `tab_centres`         |
-//! | [`tab_intervals`]     | `tab_intervals`       |
-//! | [`apply_tabs`]        | `apply_tabs`          |
-//! | [`apply_ramped_tabs`] | `apply_ramped_tabs`   |
-//!
-//! Deviations: upstream's `[f64; 2]`/`[f64; 3]` points are [`Vec2`]/[`Vec3`]s, and its `len2` is
-//! [`Vec2Geom::dist`] (the pinned `det::hypot`, the same bits). [`tab_slope`] takes the two feeds
-//! as arguments: upstream's `Tool` is the feature crate's parameter type (P2.1) and this crate
-//! models no tools. [`TabShape`] carries no serde derive until the parameter types do (P2.1):
-//! this crate depends on no serializer. Segments of non-finite length are skipped, and a pass
-//! segment's lap count is capped (`MAX_LAPS`), where upstream's `as i64 + 1` overflowed to a
-//! panic on a non-finite path length and looped without bound on a finite one (as `curve.rs`
-//! caps its chord count). The formulas, the tolerances
-//! (`STRAIGHT_TOL`, the 1e-9 point deduplication, the 1e-12 cut spacing) and the tie-breaking (a
-//! last of equal turns wins `max_by`, a first of equal distances wins `min_by` — Rust's iterator
-//! rules, as upstream's calls have) are upstream's otherwise.
 
 use cad_geom::det;
 use cad_geom::vec_geom::Vec2Geom;
@@ -41,9 +15,8 @@ pub enum TabShape {
     Ramped,
 }
 
-/// The slope of a ramped tab's sides (rise over run): the steepest at which the tool, at its
-/// feed rate, goes down no faster than its plunge rate, and never steeper than 45°. Upstream's
-/// `tab_slope` took the `Tool`; its two feeds arrive as arguments (see the module deviations).
+/// The slope of a ramped tab's sides (rise over run): the steepest at which the tool, at its feed
+/// rate, goes down no faster than its plunge rate, and never steeper than 45°.
 pub fn tab_slope(plunge_feed: f64, feed: f64) -> f64 {
     let r = (plunge_feed / feed).clamp(0.01, 1.0);
     det::tan(det::asin(r).min(std::f64::consts::FRAC_PI_4))
@@ -266,11 +239,10 @@ pub(crate) fn open_tab_intervals(
         .collect()
 }
 
-/// The most laps one pass segment may run around the ring: a real pass runs a lap or two, and
-/// the cap bounds the interval-edge search where a too-small perimeter would otherwise turn
-/// upstream's `as i64 + 1` into an overflow panic and a loop without bound (as `curve.rs`'s
-/// `MAX_CHORDS` caps the chord count). Segments of non-finite length are skipped before this:
-/// a NaN pass point would otherwise run the cap for every later segment.
+/// The most laps one pass segment may run around the ring: a real pass runs a lap or two, and the
+/// cap bounds the interval-edge search where a too-small perimeter would otherwise make a loop
+/// without bound (as `curve.rs`'s `MAX_CHORDS` caps the chord count). Segments of non-finite length
+/// are skipped before this: a NaN pass point would otherwise run the cap for every later segment.
 const MAX_LAPS: i64 = 1 << 16;
 
 /// Holding tabs on a closed-loop pass: within each interval of arc length (measured along the
@@ -549,8 +521,7 @@ mod tests {
 
     #[test]
     fn tabs_stay_put_where_the_ring_is_curved_all_round() {
-        // A 360-sided circle of radius 25 (the oracle's `profile_tabs_stay_put_where_there_is_no_
-        // straight_stretch` shape): no stretch of it is straight within 1e-4 mm, so avoiding
+        // A 360-sided circle of radius 25: no stretch of it is straight within 1e-4 mm, so avoiding
         // corners moves nothing and the tabs stay evenly spaced.
         let circle: Vec<Vec2> = (0..360)
             .map(|k| {
@@ -670,7 +641,7 @@ mod tests {
 
     #[test]
     fn tab_shape_defaults_to_flat() {
-        // The feature crate's default (P2.1) is upstream's: flat tabs.
+        // The feature crate's default is flat tabs.
         assert_eq!(TabShape::default(), TabShape::Flat);
     }
 

@@ -1,35 +1,15 @@
 //! Export planning: which G-code files a job's toolpaths become, and what each is named.
 //!
-//! The planner's half of the export: [`file_plan`] splits a job's operations into runs — a file
-//! per toolpath, per run of one tool, or one for the whole job — and names each file (numbering,
-//! a side's prefix, repeat marks, the controller's extension); [`require_job`] is the export's
-//! Job Setup gate; [`Split`] is the choice's spelling. Writing the files (a folder or a .zip) is
-//! the export command's I/O (P4.5), through `crates/io` (D3): the planner returns (name, text)
-//! pairs, not bytes.
+//! [`file_plan`] splits a job's operations into runs — a file per toolpath, per run of one tool, or
+//! one for the whole job — and names each file (numbering, a side's prefix, repeat marks, the
+//! controller's extension); [`require_job`] is the export's Job Setup gate; [`Split`] is the
+//! choice's spelling. Writing the files (a folder or a .zip) is the export command's I/O, through
+//! `crates/io`: the planner returns (name, text) pairs, not bytes.
 //!
-//! Ported from Carvepath (CAMCarve's own plugin engine, Apache-2.0) at `78e6a0c` (v0.4.1):
-//! `crates/exporter/src/lib.rs` (`Split`, `split_of`, `file_plan`, `file_safe`, `require_job`,
-//! and their tests, under upstream's names and numbers). The deviations are listed here and in
-//! the PR:
-//! - [`Split::parse`] takes the choice as a string: upstream's `split_of` read it from the
-//!   command's JSON `Value`, which is the command schema's (P4.5), not the planner's. The
-//!   refusal message is upstream's, verbatim.
-//! - [`require_job`]'s messages name "(Job Setup)", not upstream's Carvepath menu path
-//!   "(Setup › Job Setup)": no ported message references a UI path yet, and the path is
-//!   Carvepath's. User-visible text, flagged for the owner. Upstream's field-tagged `PluginError`
-//!   collapses to the message, as every earlier port's did.
-//! - The hand-written stored-only zip encoder is not ported: writing files and zips lives in
-//!   `crates/io` (D3) and lands with P4.5's command.
-//! - `stored_job` and `job_ops` (plugin metadata reads and the host recompute) are not ported:
-//!   the export command reads the design's toolpaths and computes them itself (P4.5).
-//!   [`export_files`] is upstream's `export_files` and `side_ops`, both sides: a side-2
-//!   toolpath arrives already turned over (its sources are mirrored before it is computed, the
-//!   decision of 2026-12-13), so [`place_side`] only moves it, where upstream's mirrored it
-//!   there. Its file titles
-//!   drop upstream's "Carvepath: " prefix (the writer's header already names the program that
-//!   made the file). `program`'s laser branch is here too — a file of nothing but lasers is
-//!   written by [`laser_gcode`], with [`material_comment`] — and [`lasers_within`] is
-//!   upstream's, the laser's cuts refused past the material where a router's are only a warning.
+//! [`export_files`] takes both sides. A side-2 toolpath arrives already turned over (its sources
+//! are mirrored before it is computed), so [`place_side`] only moves it. A file of nothing but
+//! lasers is written by [`laser_gcode`], with [`material_comment`], and [`lasers_within`] refuses a
+//! laser's cut that runs past the material, where a router's is only warned about.
 
 use crate::checks::Check;
 use cad_values::Vec3;
@@ -53,9 +33,8 @@ pub enum Split {
 }
 
 impl Split {
-    /// From the export's "files" choice (the command's schema, P4.5); `""` and whitespace are the
-    /// default, Toolpath. Upstream's `split_of` read the same choice out of the command's JSON;
-    /// the refusal message is upstream's, verbatim.
+    /// From the export's "files" choice (the command's schema); `""` and whitespace are the
+    /// default, Toolpath.
     pub fn parse(s: &str) -> Result<Split, RoutingError> {
         match s.trim() {
             "toolpath" | "" => Ok(Split::Toolpath),
@@ -156,15 +135,14 @@ fn file_safe(s: &str) -> String {
     if t.is_empty() { "toolpath".into() } else { t.chars().take(120).collect() }
 }
 
-/// Moves side-1 operations from design coordinates to the machine's (upstream's `place`).
+/// Moves side-1 operations from design coordinates to the machine's.
 pub fn place(ops: &mut [Op], job: &JobSetup) {
     place_side(ops, job, Side::One);
 }
 
-/// Moves one side's operations from design coordinates to the machine's: X0 Y0 at the Job
-/// Setup's datum, Z0 on the face it names for that side (upstream's `place_side`). Side 2's
-/// operations were computed turned over, so they are moved here, not mirrored. The shift is
-/// solidcore's.
+/// Moves one side's operations from design coordinates to the machine's: X0 Y0 at the Job Setup's
+/// datum, Z0 on the face it names for that side. Side 2's operations were computed turned over, so
+/// they are moved here, not mirrored. The shift is solidcore's.
 pub fn place_side(ops: &mut [Op], job: &JobSetup, side: Side) {
     let origin = job.origin();
     let by = Vec3::new(-origin.x, -origin.y, job.z_shift_for(side));
@@ -185,14 +163,13 @@ pub struct ExportFile {
     pub gcode: String,
 }
 
-/// A job's G-code files: `ops` (each with its toolpath's name and side, in cutting order, in
-/// design coordinates, side 2's turned over) checked against the tools and the material, placed
-/// on the machine, split into files as `split` says and written for the Machine Setup's
-/// controller, side 1's files then side 2's on a double-sided job. Returns the files and the
-/// warnings, each side's also opening its first file as comments (upstream's `export_files` and
-/// `side_ops`); a laser file's machine assumptions (#68) are named in the warnings once per
-/// export, as they are in the file's own head. A side-2 toolpath in a single-sided job is refused:
-/// it would be cut on the wrong face.
+/// A job's G-code files: `ops` (each with its toolpath's name and side, in cutting order, in design
+/// coordinates, side 2's turned over) checked against the tools and the material, placed on the
+/// machine, split into files as `split` says and written for the Machine Setup's controller, side
+/// 1's files then side 2's on a double-sided job. Returns the files and the warnings, each side's
+/// also opening its first file as comments; a laser file's machine assumptions are named in the
+/// warnings once per export, as they are in the file's own head. A side-2 toolpath in a
+/// single-sided job is refused: it would be cut on the wrong face.
 pub fn export_files(
     ops: Vec<(String, Op, Side)>,
     setup: &Setup,
@@ -207,11 +184,11 @@ pub fn export_files(
     if ops.is_empty() {
         return err("nothing to write: no toolpaths to export");
     }
-    // Laser toolpaths must stay on the material, in the design's coordinates, before any of them
-    // is placed (upstream's rule and refusal).
+    // Laser toolpaths must stay on the material, in the design's coordinates, before any of them is
+    // placed.
     lasers_within(ops.iter().map(|(n, o, _)| (o, n.as_str())), job)?;
-    // The job's machine (#94): what it cannot cut is refused; what passes its declared limits is
-    // a warning, and a limit not set is never checked.
+    // The job's machine: what it cannot cut is refused; what passes its declared limits is a
+    // warning, and a limit not set is never checked.
     let machine = setup.machine_entry.as_ref();
     if let Some(m) = machine {
         machine_can_cut(ops.iter().map(|(n, o, _)| (o, n.as_str())), m, machine_name(setup, m))?;
@@ -229,8 +206,8 @@ pub fn export_files(
     let extension = setup.machine_or_default().dialect.syntax().extension;
     let mut files = Vec::new();
     let mut warnings = Vec::new();
-    // The laser preflight (#68) is named once in the result however many laser files are written;
-    // each laser file also carries it in its own head.
+    // The laser preflight is named once in the result however many laser files are written; each
+    // laser file also carries it in its own head.
     let mut laser_preflight = false;
     if let Some(m) = machine {
         let all: Vec<&Op> = ops.iter().map(|(_, o, _)| o).collect();
@@ -263,14 +240,14 @@ pub fn export_files(
             }
             // The side's warnings go in its first file.
             let notes: &[String] = if k == 0 { &notes } else { &[] };
-            // A file holds one machine's operations (`file_plan` keeps them apart): a laser's go
-            // to the laser writer, with the material's position as a note (upstream's `program`).
+            // A file holds one machine's operations (`file_plan` keeps them apart): a laser's go to
+            // the laser writer, with the material's position as a note.
             let gcode = if !part.is_empty() && part.iter().all(|o| o.tool.is_laser()) {
                 let ls = setup.laser_or_default();
-                // The file's head carries the preflight (#68); the result names it once too, so a
-                // panel or sender reading only the warnings cannot miss the machine's settings.
-                // With the machine known (#94), its declared `$30` is what the job's full power
-                // must match: a mismatch is named with both numbers and the machine.
+                // The file's head carries the preflight; the result names it once too, so a panel
+                // or sender reading only the warnings cannot miss the machine's settings. With the
+                // machine known, its declared `$30` is what the job's full power must match: a
+                // mismatch is named with both numbers and the machine.
                 let declared = machine.filter(|m| m.laser).map(|m| (machine_name(setup, m), m.laser_setup.s_max));
                 if !laser_preflight {
                     laser_preflight = true;
@@ -328,7 +305,7 @@ pub(crate) fn machine_name<'a>(setup: &'a Setup, m: &'a crate::Machine) -> &'a s
 }
 
 /// Refuses a router toolpath on a machine with no spindle and a laser toolpath on one with no
-/// laser (#94), naming the toolpath and the machine.
+/// laser, naming the toolpath and the machine.
 fn machine_can_cut<'a>(ops: impl IntoIterator<Item = (&'a Op, &'a str)>, m: &crate::Machine, name: &str) -> Result<(), RoutingError> {
     for (o, toolpath) in ops {
         if o.tool.is_laser() && !m.laser {
@@ -345,8 +322,9 @@ fn machine_can_cut<'a>(ops: impl IntoIterator<Item = (&'a Op, &'a str)>, m: &cra
     Ok(())
 }
 
-/// Warnings for what goes past the machine's declared limits (#94): the material or the
-/// toolpaths' reach larger than its travel. A limit the machine does not declare is never checked; each warning names the machine.
+/// Warnings for what goes past the machine's declared limits: the material or the toolpaths' reach
+/// larger than its travel. A limit the machine does not declare is never checked; each warning
+/// names the machine.
 pub(crate) fn machine_travel(ops: &[&Op], job: &JobSetup, clearance: f64, m: &crate::Machine, name: &str) -> Vec<Check> {
     let mut out = Vec::new();
     let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
@@ -383,7 +361,7 @@ pub(crate) fn machine_travel(ops: &[&Op], job: &JobSetup, clearance: f64, m: &cr
     out
 }
 
-/// Warnings for the spindle speeds and feeds past the machine's declared limits (#94), for every
+/// Warnings for the spindle speeds and feeds past the machine's declared limits, for every
 /// operation: two toolpaths can cut with one tool at different feeds.
 pub(crate) fn machine_speeds(ops: &[&Op], m: &crate::Machine, name: &str) -> Vec<Check> {
     let mut out = Vec::new();
@@ -415,9 +393,9 @@ fn material_comment(job: &JobSetup) -> String {
     format!("Material: X {:.3} to {:.3}, Y {:.3} to {:.3} mm", lo.x, hi.x, lo.y, hi.y)
 }
 
-/// Laser toolpaths must stay on the material: refuse any whose cut runs past the Job Setup's
-/// edges (in the design's coordinates). The beam's centre may sit half a kerf outside, as an
-/// outside cut along the very edge does (upstream's `lasers_within`).
+/// Laser toolpaths must stay on the material: refuse any whose cut runs past the Job Setup's edges
+/// (in the design's coordinates). The beam's centre may sit half a kerf outside, as an outside cut
+/// along the very edge does.
 fn lasers_within<'a>(ops: impl IntoIterator<Item = (&'a Op, &'a str)>, job: &JobSetup) -> Result<(), RoutingError> {
     let mut out = Vec::new();
     // With no size set there is no edge to run past.
@@ -500,8 +478,8 @@ mod tests {
         assert!(why.contains("B cuts side 2"), "{why}");
     }
 
-    /// #68: a laser export names the machine settings its file assumes — in the result's warnings
-    /// and in the file's own head — with the design's saved S; a router export names no such thing.
+    /// A laser export names the machine settings its file assumes — in the result's warnings and in
+    /// the file's own head — with the design's saved S; a router export names no such thing.
     #[test]
     fn a_laser_export_names_the_machines_assumptions() {
         let op = Op {
@@ -526,7 +504,7 @@ mod tests {
         assert!(!files[0].gcode.contains("PREFLIGHT"), "{}", files[0].gcode);
     }
 
-    /// A job on a machine from the machine library (#94), as `routing.machine_setup` leaves it.
+    /// A job on a machine from the machine library, as `routing.machine_setup` leaves it.
     fn on_machine(m: crate::Machine) -> Setup {
         Setup {
             job: Some(JobSetup { width: 100.0, height: 50.0, thickness: 18.0, ..JobSetup::default() }),
@@ -544,9 +522,9 @@ mod tests {
         }
     }
 
-    /// CAMCarve/routing#94 (#83's acceptance): a job whose full-power S is not the machine's `$30`
-    /// is warned of with both numbers and the machine; the file's head names the machine and its
-    /// `$30`. On the same S, the warning is #68's.
+    /// A job whose full-power S is not the machine's `$30` is warned of with both numbers and the
+    /// machine; the file's head names the machine and its `$30`. On the same S, the warning is the
+    /// general one.
     #[test]
     fn a_laser_job_names_the_machines_dollar_30() {
         let laser = crate::Machine { name: "Shop laser".into(), spindle: false, laser: true, ..crate::Machine::default() };
@@ -564,8 +542,7 @@ mod tests {
         );
     }
 
-    /// CAMCarve/routing#94: each declared limit warns, never refuses; a limit not set is never
-    /// checked.
+    /// Each declared limit warns, never refuses; a limit not set is never checked.
     #[test]
     fn the_machines_limits_warn_only_when_set() {
         let tool = Tool { feed: 2000.0, plunge_feed: 500.0, rpm: 24000.0, ..Tool::default() };
@@ -591,8 +568,8 @@ mod tests {
         assert!(has("24000 rpm") && has("2000 mm/min"), "{warnings:?}");
     }
 
-    /// CAMCarve/routing#94: a router toolpath on a machine with no spindle, or a laser toolpath on
-    /// one with no laser, is refused, naming both.
+    /// A router toolpath on a machine with no spindle, or a laser toolpath on one with no laser, is
+    /// refused, naming both.
     #[test]
     fn a_machine_refuses_what_it_cannot_cut() {
         let laser = crate::Machine { name: "Shop laser".into(), spindle: false, laser: true, ..crate::Machine::default() };
@@ -630,9 +607,9 @@ mod tests {
         assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["side 2 - Bottom.nc"]);
     }
 
-    /// Every generated file ends with a return to the origin (owner, 2026-12-16): a design with
-    /// no Machine Setup saved still writes the default machine's home move, where Carvepath's
-    /// writer ended with none; a design with one keeps its own home and its own "End at home".
+    /// Every generated file ends with a return to the origin: a design with no Machine Setup saved
+    /// still writes the default machine's home move; a design with one keeps its own home and its
+    /// own "End at home".
     #[test]
     fn every_exported_file_ends_with_a_return_to_the_origin() {
         let job = JobSetup { width: 100.0, height: 50.0, thickness: 18.0, ..JobSetup::default() };
@@ -654,9 +631,9 @@ mod tests {
         assert!(files[0].gcode.contains("G0 X10.0000 Y5.0000"), "the program still starts at the machine's home");
     }
 
-    /// The return's Z is the whole shift, not the side's remainder (review, 2026-12-16): the
-    /// cases the earlier draft got wrong — Z0 on the bed, and side 2 of a double-sided job with
-    /// `zero_same_side`, where the remainder alone puts the tool at the wrong height.
+    /// The return's Z is the whole shift, not the side's remainder: the cases the earlier draft got
+    /// wrong — Z0 on the bed, and side 2 of a double-sided job with `zero_same_side`, where the
+    /// remainder alone puts the tool at the wrong height.
     #[test]
     fn the_return_lands_on_the_machine_z_the_setup_puts_it() {
         let ret = |gcode: &str, z: &str| {
@@ -684,10 +661,10 @@ mod tests {
         ret(&files[0].gcode, "G0 Z20.0000");
     }
 
-    /// Every exported file's head carries the estimated cut time (owner, 2026-12-16): the writer
-    /// inserts the estimate under the title for every program it writes — every dialect's golden
-    /// pins it, and the laser post has its own test — and this pins the product's path, that every
-    /// file export_files plans carries it in its head comment, whatever the split.
+    /// Every exported file's head carries the estimated cut time: the writer inserts the estimate
+    /// under the title for every program it writes — every dialect's golden pins it, and the laser
+    /// post has its own test — and this pins the product's path, that every file export_files plans
+    /// carries it in its head comment, whatever the split.
     #[test]
     fn every_exported_file_heads_with_the_estimated_cut_time() {
         let job = JobSetup { width: 100.0, height: 50.0, thickness: 18.0, ..JobSetup::default() };
@@ -794,7 +771,7 @@ mod tests {
         assert_eq!(Split::parse("  toolpath  "), Ok(Split::Toolpath));
         assert_eq!(Split::parse("tool"), Ok(Split::Tool));
         assert_eq!(Split::parse("job"), Ok(Split::Job));
-        // Wrong case and unknown choices are refused, naming the choice (upstream's message).
+        // Wrong case and unknown choices are refused, naming the choice.
         let e = Split::parse("Tool").unwrap_err();
         assert!(e.0.contains("Tool"), "{}", e.0);
         let e = Split::parse("x").unwrap_err();

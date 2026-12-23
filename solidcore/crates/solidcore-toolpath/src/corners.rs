@@ -1,6 +1,6 @@
 //! Corners cut sharp: round the outside of a corner the tool runs past it and back, so it leaves
 //! the corner's edge instead of rolling over it; inside one, a V-bit climbs into the corner its
-//! round edge could not reach. No upstream counterpart.
+//! round edge could not reach.
 
 use cad_geom::vec_geom::Vec2Geom;
 use cad_geom::{det, ring::Ring};

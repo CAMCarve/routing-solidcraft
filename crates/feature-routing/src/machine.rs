@@ -89,8 +89,8 @@ pub struct Machine {
     /// `.json`. Several machines may share one. `None`: the design's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library: Option<String>,
-    /// That library's hidden id (#98), which the machine links to it by; `library` is its name,
-    /// shown, and the fallback when the folder holds no library with the id.
+    /// That library's hidden id, which the machine links to it by; `library` is its name, shown,
+    /// and the fallback when the folder holds no library with the id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library_id: Option<String>,
 }
@@ -131,9 +131,9 @@ impl Default for Machine {
 
 impl Machine {
     /// The G-code half as the design's Machine Setup, for the design's own checks and for a job
-    /// that picks the machine. The toolpath-list summary and the model position stay with the
-    /// job, so they are not the machine's to copy. A machine that pins no units reads `mm` here:
-    /// the checks never read the units, and a pick gives the job's own units (#90).
+    /// that picks the machine. The toolpath-list summary and the model position stay with the job,
+    /// so they are not the machine's to copy. A machine that pins no units reads `mm` here: the
+    /// checks never read the units, and a pick gives the job's own units.
     pub fn machine_setup(&self) -> MachineSetup {
         MachineSetup {
             safe_z: self.safe_z,
@@ -153,8 +153,8 @@ impl Machine {
         }
     }
 
-    /// Whether `name` — a machine name as a job holds it — is this machine: its id, or its name
-    /// in any case. A machine the list no longer has is still named by its own name (#90).
+    /// Whether `name` — a machine name as a job holds it — is this machine: its id, or its name in
+    /// any case. A machine the list no longer has is still named by its own name.
     pub fn is_named(&self, name: &str) -> bool {
         self.id == name.trim() || folded(&self.name) == folded(name)
     }
@@ -376,7 +376,7 @@ mod tests {
             })
             .contains("spindle, a laser or both")
         );
-        // The machine's name goes in front of the design's own check's words too (review of #107).
+        // The machine's name goes in front of the design's own check's words too.
         assert!(refused(&|d| d.machines[0].safe_z = 0.0).contains("Generic GRBL router: safe Z"));
         assert!(refused(&|d| d.machines[0].plunge_gap = Some(-1.0)).contains("plunge gap"));
         assert!(refused(&|d| d.machines[0].home_z = 0.0).contains("home Z"));

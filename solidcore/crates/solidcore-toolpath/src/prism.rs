@@ -1,23 +1,6 @@
-//! Prism carving: each shape becomes a raised bevelled prism, the V-bit's flank cutting faces
-//! that rise at the bit's angle from the shape's edge to a ridge along its centre line.
-//!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/ops.rs` (`PrismParams`, `prism`).
-//!
-//! | Rust           | Upstream       |
-//! |----------------|----------------|
-//! | [`PrismSpec`]  | `PrismParams`  |
-//! | [`prism`]      | `prism`        |
-//! | [`PrismError`] | the `Error`    |
-//!
-//! Deviations: the result is this crate's [`Toolpath`](crate::Toolpath) (passes and warnings);
-//! upstream's `Operation` also carries the name, the tool and the dwell (the feature crate's,
-//! P2). [`PrismError`] carries the V-bit tool's and the chamfer's own refusals, which upstream's
-//! one `Error(String)` passed through as text.
-//!
-//! One refusal Carvepath had none of: a height that is not finite. Upstream passed an infinity
-//! on to the chamfer's offset (which panicked on a debug assertion and gave nothing in a release
-//! one) and let a NaN height fall through to the automatic depth; here both are refused, with
-//! the crate's message. A negative height is refused with upstream's message, as upstream's was.
+//! Prism carving: each shape becomes a raised bevelled prism, the V-bit's flank cutting faces that
+//! rise at the bit's angle from the shape's edge to a ridge along its centre line. A height that is
+//! negative or not finite is refused.
 
 use super::chamfer::{chamfer, ChamferError, ChamferSpec, VBitError, VBitSpec};
 use super::medial::{max_inscribed_radius, TriangulationError};
@@ -26,8 +9,7 @@ use super::profile::Direction;
 use super::region::Region;
 use super::Toolpath;
 
-/// The prism operation's parameters: upstream's `PrismParams` with the V-bit spec for the tool.
-/// The defaults are upstream's.
+/// The prism operation's parameters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PrismSpec {
     /// A V-bit: its angle sets the bevel.
@@ -42,7 +24,7 @@ pub struct PrismSpec {
 }
 
 impl Default for PrismSpec {
-    /// Upstream's `PrismParams::default()`.
+    /// The defaults.
     fn default() -> Self {
         PrismSpec {
             tool: VBitSpec::default(),
@@ -84,10 +66,9 @@ impl std::fmt::Display for PrismError {
 impl std::error::Error for PrismError {}
 
 impl PrismSpec {
-    /// The spec's checks, apart from the operation (P4.3): a command validates before it saves,
-    /// the operation validates again on every call. Upstream's checks, in upstream's order; the
-    /// negated comparisons are upstream's, because `!(x > tol)` refuses NaN too (`x <= tol` would
-    /// not), as in solidcore-kernel's sheet.rs.
+    /// The spec's checks, apart from the operation: a command validates before it saves, the
+    /// operation validates again on every call. The comparisons are negated, because `!(x > tol)`
+    /// refuses NaN too (`x <= tol` would not), as in solidcore-kernel's sheet.rs.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn validate(&self) -> Result<(), PrismError> {
         self.tool.validate("prism").map_err(PrismError::Tool)?;
@@ -152,7 +133,7 @@ mod tests {
     use super::{prism, PrismSpec, VBitSpec};
     use crate::region::{distance_to_loops, Region};
 
-    /// A rectangle's loop, anticlockwise (upstream's `rect`).
+    /// A rectangle's loop, anticlockwise.
     fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Ring<Vec2> {
         Ring::new(vec![
             Vec2::new(x0, y0),
@@ -164,9 +145,8 @@ mod tests {
 
     #[test]
     fn prism_peaks_at_the_surface_by_default() {
-        // Ported from Carvepath's `prism_peaks_at_the_surface_by_default`.
-        // A 20 x 4 bar, 90° bit: its widest inscribed circle has radius 2, so the
-        // bevel is 2 deep and the faces meet at the surface along the centre line.
+        // A 20 x 4 bar, 90° bit: its widest inscribed circle has radius 2, so the bevel is 2 deep
+        // and the faces meet at the surface along the centre line.
         let regions = vec![Region {
             outer: rect(0.0, 0.0, 20.0, 4.0),
             holes: vec![],
@@ -209,10 +189,7 @@ mod tests {
 
     #[test]
     fn prism_refuses_a_height_that_does_not_fit() {
-        // Not ported from upstream: Carvepath had no tests for these refusals. Pins
-        // the negative height's message and the finiteness the crate adds (upstream
-        // passed an infinity on to the chamfer's offset, which panicked on a debug
-        // assertion, and let a NaN height fall through to the automatic depth).
+        // Pins the negative height's message and the finiteness the crate adds.
         let regions = vec![Region {
             outer: rect(0.0, 0.0, 20.0, 4.0),
             holes: vec![],
@@ -257,9 +234,8 @@ mod tests {
 
     #[test]
     fn prism_refuses_a_bad_step() {
-        // Not ported from upstream: the step refusal is the chamfer's (the review's
-        // finding: a bad step turns each offset arc into a single chord, gouging the
-        // part's corners), and the prism inherits it through `PrismError::Chamfer`,
+        // The step refusal is the chamfer's (a bad step turns each offset arc into a single chord,
+        // gouging the part's corners), and the prism inherits it through `PrismError::Chamfer`,
         // with the chamfer's own message.
         let regions = vec![Region {
             outer: rect(0.0, 0.0, 10.0, 10.0),

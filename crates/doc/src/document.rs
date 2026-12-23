@@ -8445,8 +8445,8 @@ impl Document {
                 screen.body = new.to_string();
             }
         }
-        // A toolpath's body source follows its body, so a body given the old name is not cut in
-        // its place (CAMCarve/routing#99).
+        // A toolpath's body source follows its body, so a body given the old name is not cut in its
+        // place.
         if let Some(routing) = self.routing.as_mut() {
             for tp in &mut routing.job.toolpaths {
                 for source in &mut tp.sources {

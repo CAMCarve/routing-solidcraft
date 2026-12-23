@@ -1,11 +1,11 @@
-//! Edit Tool (`routing.tool.edit`, Routing plan §8.4, P6.4, redesigned) and the New Library name
-//! form (`routing.library.new`). Edit Tool is a grouped form in the
-//! [`crate::dialogs_routing_setup`] style: the live 2-D profile of the tool on top, then its fields
-//! in three blocks — Tool, Geometry and Cutting data, the last labelled with the material and
-//! machine its numbers apply to — and OK sends the fields the engine takes. The same form opens in
-//! create mode from the Tool Library panel's New Tool: the fields start from the engine's own
-//! defaults and OK runs `routing.tool.add`. The New Library form names the library New makes
-//! (Open is the panel's file picker, [`crate::routing_tools_panel`]).
+//! Edit Tool (`routing.tool.edit`, redesigned) and the New Library name form
+//! (`routing.library.new`). Edit Tool is a grouped form in the [`crate::dialogs_routing_setup`]
+//! style: the live 2-D profile of the tool on top, then its fields in three blocks — Tool, Geometry
+//! and Cutting data, the last labelled with the material and machine its numbers apply to — and OK
+//! sends the fields the engine takes. The same form opens in create mode from the Tool Library
+//! panel's New Tool: the fields start from the engine's own defaults and OK runs
+//! `routing.tool.add`. The New Library form names the library New makes (Open is the panel's file
+//! picker, [`crate::routing_tools_panel`]).
 //!
 //! Nothing is computed here: the rows are the tool's own values, read through the design, and OK
 //! runs the engine's command, which refuses a shape it cannot cut and keeps the form open with its
@@ -113,7 +113,7 @@ pub struct EditTool {
     /// The job's material: [`rows`] offers "no material" only when it names none.
     pub job_material: String,
     pub machine: String,
-    /// The job machine's hidden id, when it was picked from the machine library (#93).
+    /// The job machine's hidden id, when it was picked from the machine library.
     pub machine_id: Option<String>,
     /// The tool as the form opened on it, for the data of another material; `None` in create mode.
     pub tool: Option<LibTool>,
@@ -421,9 +421,9 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
     let prefix = "dialog:routing_tool:";
     // The live profile first: it draws from the fields below as they stand, and redraws every
     // frame, so typing a sharper angle or a longer flute is seen at once. The fields hold
-    // millimetres; the figure's spec takes the tool's own units (its callouts read under the
-    // form's unit label), so the lengths come through the tool's scale here — a ¼ in end mill's
-    // callout reads "Ø 0.250 in", not "Ø 6.35 in" (the review's bug 2).
+    // millimetres; the figure's spec takes the tool's own units (its callouts read under the form's
+    // unit label), so the lengths come through the tool's scale here — a ¼ in end mill's callout
+    // reads "Ø 0.250 in", not "Ø 6.35 in".
     let mm = s.units.mm();
     host.tool_figure(&crate::tool_figure::Spec {
         kind: s.kind,
@@ -818,8 +818,8 @@ mod tests {
         }
     }
 
-    /// Create mode's Kind row is a picker over the engine's kinds (the review's bug: New Tool
-    /// could only make an end mill): the pick reads back as the kind, and OK adds that kind.
+    /// Create mode's Kind row is a picker over the engine's kinds (New Tool could only make an end
+    /// mill): the pick reads back as the kind, and OK adds that kind.
     #[test]
     fn create_mode_picks_the_kind_and_ok_adds_it() {
         let mut h = tooled();
@@ -840,11 +840,11 @@ mod tests {
         assert_eq!(tool["diameter"].as_f64(), Some(6.35), "the geometry stays the engine's defaults");
     }
 
-    /// Review fix (P6.4): an inch tool's form shows its sizes in inches and its feeds in inches a
-    /// minute, and OK sends millimetres: a 1/4 in end mill (held in the design's millimetres, as
-    /// the length fields' display conversion expects) at 1000 mm/min opens showing 0.250 in and
-    /// 39.37 in/min, 1.5 mm per pass shows as 0.0591 in, 50 in/min set in writes 1270 mm/min, and
-    /// the pass depth goes on in millimetres.
+    /// An inch tool's form shows its sizes in inches and its feeds in inches a minute, and OK sends
+    /// millimetres: a 1/4 in end mill (held in the design's millimetres, as the length fields'
+    /// display conversion expects) at 1000 mm/min opens showing 0.250 in and 39.37 in/min, 1.5 mm
+    /// per pass shows as 0.0591 in, 50 in/min set in writes 1270 mm/min, and the pass depth goes on
+    /// in millimetres.
     #[test]
     fn an_inch_tool_shows_inches_and_writes_millimetres() {
         let mut h = tooled();
@@ -934,10 +934,10 @@ mod tests {
         }
     }
 
-    /// Review fix (P6.4): the figure's spec takes the tool's own units, not the design's
-    /// millimetres — a ¼ in end mill with a 1 in flute is called out "Ø 0.25 in", not "Ø 6.35 in".
-    /// The form's fields hold the millimetres (the test above pins their display); the conversion
-    /// happens here, where the spec is built.
+    /// The figure's spec takes the tool's own units, not the design's millimetres — a ¼ in end mill
+    /// with a 1 in flute is called out "Ø 0.25 in", not "Ø 6.35 in". The form's fields hold the
+    /// millimetres (the test above pins their display); the conversion happens here, where the spec
+    /// is built.
     #[test]
     fn the_figures_spec_takes_the_tools_own_units() {
         let mut s = EditTool {

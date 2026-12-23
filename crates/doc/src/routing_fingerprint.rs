@@ -1,23 +1,19 @@
-//! The fingerprint of a toolpath's inputs (P3.3, plan §5.1 and §5.7): the digest of everything
-//! the toolpath was last computed from — its sources' exact solved geometry, its parameters and
-//! tool, and the setups — saved on the toolpath itself
-//! ([`solidcraft_feature_routing::ToolpathDef::inputs`]) and compared with the inputs as they are
-//! now, so a design edit marks the toolpath stale or leaves it up to date. A finished computation
-//! is adopted only while its fingerprint still matches (P4.4's rule; this is the compute it keys
-//! on), and [`toolpath_state`] is the stale and needs-attention rule the design shows.
+//! The fingerprint of a toolpath's inputs: the digest of everything the toolpath was last computed
+//! from — its sources' exact solved geometry, its parameters and tool, and the setups — saved on
+//! the toolpath itself ([`solidcraft_feature_routing::ToolpathDef::inputs`]) and compared with the
+//! inputs as they are now, so a design edit marks the toolpath stale or leaves it up to date. A
+//! finished computation is adopted only while its fingerprint still matches, and [`toolpath_state`]
+//! is the stale and needs-attention rule the design shows.
 //!
-//! The rules are Carvepath's (`crates/engine/src/job.rs` at `78e6a0c`, ported): every number is
-//! rounded to 0.1 µm and the solver's flags (`fixed`, `fully_constrained`) are dropped at any
-//! depth, so solver noise, sub-0.1 µm moves and constraints that move nothing do not count; a
-//! sketch counts through its solved geometry — plane, points, curves, 3D wires and the profiles'
-//! curve membership — never through its constraints or solver state; a body through its measured
-//! shape and each of its faces' area and centre, so an edit that keeps the whole-body numbers but
-//! moves a face is seen. Where the two differ, toward the plan: the toolpath's parameters and tool
-//! are in the fingerprint (the plugin recomputed on every edit, so Carvepath's did not carry
-//! them, and the native compute is a background job that has to), the digest is SHA-256 and not
-//! FNV-1a (the inventory: "native uses a proper digest"), and the fingerprint rides on the
-//! toolpath under its stable id and not on a map keyed by name — a rename, a reordering or a
-//! duplicate-id repair's renumbering leaves the toolpath up to date.
+//! The rules: every number is rounded to 0.1 µm and the solver's flags (`fixed`,
+//! `fully_constrained`) are dropped at any depth, so solver noise, sub-0.1 µm moves and constraints
+//! that move nothing do not count; a sketch counts through its solved geometry — plane, points,
+//! curves, 3D wires and the profiles' curve membership — never through its constraints or solver
+//! state; a body through its measured shape and each of its faces' area and centre, so an edit that
+//! keeps the whole-body numbers but moves a face is seen. The toolpath's parameters and tool are in
+//! the fingerprint too, and it rides on the toolpath under its stable id, not on a map keyed by
+//! name — a rename, a reordering or a duplicate-id repair's renumbering leaves the toolpath up to
+//! date.
 
 use std::collections::BTreeMap;
 
@@ -30,25 +26,23 @@ use crate::canvas::{Canvas, canvas_object_id};
 use crate::routing_follow::{SourceStatus, source_statuses};
 use crate::{Document, ModelState};
 
-/// The keys the fingerprint drops at any depth: the solver's flags. Carvepath's `settled` dropped
-/// them from the sketch's inspect output; a curve's or a point's `fixed` flag is the same thing
-/// here — a flag, not geometry.
+/// The keys the fingerprint drops at any depth: the solver's flags.
 const FLAGS: [&str; 2] = ["fixed", "fully_constrained"];
 
-/// Where a toolpath stands with its last computation, after the design changed (P3.3).
+/// Where a toolpath stands with its last computation, after the design changed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ToolpathState {
     /// Its inputs are what they were when it was last computed: the last result is still what it
     /// cuts, and nothing needs doing.
     UpToDate,
-    /// Its inputs changed since: the toolpath recomputes in the background (P4.4) and its last
-    /// result stays visible until the new one is adopted.
+    /// Its inputs changed since: the toolpath recomputes in the background and its last result
+    /// stays visible until the new one is adopted.
     Stale,
-    /// Never computed: no fingerprint saved. The regeneration command queues it (P4.4).
+    /// Never computed: no fingerprint saved. The regeneration command queues it.
     NeverComputed,
     /// A source is not found, or its geometry could not be measured: why. It keeps its last good
-    /// result until its source is picked again (P3.2's rule) — needs attention, never silently
-    /// retargeted, and not merely "stale": a recomputation cannot run on a lost source.
+    /// result until its source is picked again — needs attention, never silently retargeted, and
+    /// not merely "stale": a recomputation cannot run on a lost source.
     NeedsAttention(String),
 }
 
@@ -102,10 +96,10 @@ pub fn fingerprint(state: &ModelState, canvases: &[Canvas], setup: &Setup, toolp
         "sources": sources,
     });
     // The job's machine: its cutting data is looked up for it, so a change of machine feeds the
-    // toolpath again (#93), as a change of material does. By the machine's hidden id when the job
-    // picked one from the library, so renaming the machine is no change; else by its name, folded.
-    // A job with no machine adds nothing, so its toolpaths fingerprinted before machines were
-    // linked stay up to date.
+    // toolpath again, as a change of material does. By the machine's hidden id when the job picked
+    // one from the library, so renaming the machine is no change; else by its name, folded. A job
+    // with no machine adds nothing, so its toolpaths fingerprinted before machines were linked stay
+    // up to date.
     let key = setup.machine_key();
     if let Some(id) = key.id {
         value["setup"]["machine_id"] = json!(id);
@@ -135,12 +129,12 @@ pub fn fingerprint(state: &ModelState, canvases: &[Canvas], setup: &Setup, toolp
     Fingerprint::parse(&hex).map_err(|e| e.0)
 }
 
-/// Where `toolpath` stands with its last computation, after the design changed (P3.3).
+/// Where `toolpath` stands with its last computation, after the design changed.
 ///
-/// A source that is not found makes the toolpath need attention first (P3.2's statuses): a lost
-/// source must be picked again, and calling that "stale" would queue a recomputation that cannot
-/// run. Otherwise the saved fingerprint against the inputs as they are now: none, never computed;
-/// the same, up to date; different, stale.
+/// A source that is not found makes the toolpath need attention first: a lost source must be picked
+/// again, and calling that "stale" would queue a recomputation that cannot run. Otherwise the saved
+/// fingerprint against the inputs as they are now: none, never computed; the same, up to date;
+/// different, stale.
 pub fn toolpath_state(doc: &Document, state: &ModelState, setup: &Setup, toolpath: &ToolpathDef) -> ToolpathState {
     for status in source_statuses(doc, state, toolpath) {
         if !matches!(status, SourceStatus::Found) {
@@ -169,14 +163,14 @@ fn attention(status: &SourceStatus) -> String {
 /// One source's part of the fingerprint: the pick itself and the geometry it names.
 fn source_input(state: &ModelState, canvases: &[Canvas], source: &SourceRef, seen: &mut BTreeMap<u64, Value>) -> Result<Value, String> {
     match source {
-        // A canvas through the picture as it shows: its bytes' digest, the orientation it is
-        // turned by, and — only when the canvas shows its picture at other than the picture's own
-        // proportions — those proportions, the shown height over the shown width (#45). A canvas
+        // A canvas through the picture as it shows: its bytes' digest, the orientation it is turned
+        // by, and — only when the canvas shows its picture at other than the picture's own
+        // proportions — those proportions, the shown height over the shown width. A canvas
         // stretched apart from its picture's shape is cut as it shows, so the proportions are part
         // of the cut; an unstretched canvas keeps the fingerprint it had before, however it is
         // moved, faded or resized (its ratio lands a hair either side of the rounding midpoint
-        // depending on the width — 800 x 531 pixels is exactly 0.66375 — so a plain resize must
-        // not read as a change).
+        // depending on the width — 800 x 531 pixels is exactly 0.66375 — so a plain resize must not
+        // read as a change).
         SourceRef::Canvas { canvas } => {
             let object_id = canvas_object_id(canvas)?;
             let c = canvases.iter().find(|c| c.id == object_id).ok_or_else(|| format!("canvas {canvas} is gone (it was deleted)"))?;
@@ -205,13 +199,13 @@ fn source_input(state: &ModelState, canvases: &[Canvas], source: &SourceRef, see
         SourceRef::Body { name, seen_pieces, picked_as } => {
             let body = state.body(name).ok_or_else(|| format!("body `{name}` is gone (it was renamed or deleted)"))?;
             let measure = solidcraft_kernel::measure_mass(&body.body).map_err(|e| format!("body `{name}` could not be measured: {e}"))?;
-            // The body's shape face by face, not only its mass properties (review 2026-12-12): an
-            // edit that moves material symmetrically about the centre keeps volume, area, centroid
-            // and box, so the four whole-body numbers alone would leave a symmetrically edited
-            // body up to date and the toolpath would cut the old shape. Each face's area and
-            // centroid, sorted so the face order does not matter, catches any face moving or
-            // changing size. A mesh body has no B-rep faces (`face_centroid` gives `None` for it);
-            // its four whole-body numbers still ride.
+            // The body's shape face by face, not only its mass properties: an edit that moves
+            // material symmetrically about the centre keeps volume, area, centroid and box, so the
+            // four whole-body numbers alone would leave a symmetrically edited body up to date and
+            // the toolpath would cut the old shape. Each face's area and centroid, sorted so the
+            // face order does not matter, catches any face moving or changing size. A mesh body has
+            // no B-rep faces (`face_centroid` gives `None` for it); its four whole-body numbers
+            // still ride.
             let mut faces: Vec<[f64; 4]> = Vec::new();
             for i in 0..body.body.face_count() {
                 if let Some((area, c)) = body.body.face_centroid(i).map_err(|e| format!("body `{name}`'s faces could not be measured: {e}"))? {
@@ -221,7 +215,7 @@ fn source_input(state: &ModelState, canvases: &[Canvas], source: &SourceRef, see
             faces.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             Ok(json!({
                 "type": "body",
-                // The name it was picked by (#99): a body renamed since is the same input.
+                // The name it was picked by: a body renamed since is the same input.
                 "name": picked_as.as_deref().unwrap_or(name),
                 "seen_pieces": seen_pieces,
                 "measure": {
@@ -239,11 +233,10 @@ fn source_input(state: &ModelState, canvases: &[Canvas], source: &SourceRef, see
     }
 }
 
-/// The sketch's solved geometry, once per sketch per [`fingerprint`] call (Carvepath's `seen`
-/// map, within one call): its world plane, the solved points, its curves, its 3D wires, and its
-/// profiles' curve membership and shape. The constraints, patterns, links and offsets are out —
-/// they count only through what they move, exactly Carvepath's rule — and so is the derived
-/// `region` geometry of each profile, which is made from the curves.
+/// The sketch's solved geometry, once per sketch per [`fingerprint`] call: its world plane, the
+/// solved points, its curves, its 3D wires, and its profiles' curve membership and shape. The
+/// constraints, patterns, links and offsets are out — they count only through what they move — and
+/// so is the derived `region` geometry of each profile, which is made from the curves.
 fn sketch_input(state: &ModelState, sketch: u64, seen: &mut BTreeMap<u64, Value>) -> Result<Value, String> {
     if let Some(v) = seen.get(&sketch) {
         return Ok(v.clone());
@@ -278,8 +271,7 @@ fn sketch_input(state: &ModelState, sketch: u64, seen: &mut BTreeMap<u64, Value>
 }
 
 /// A JSON value with its numbers rounded to 0.1 µm and the `drop`ped keys left out, at any depth:
-/// Carvepath's `settled` (`job.rs` at `78e6a0c`), ported. Solver noise below a tenth of a micron
-/// and flags don't count.
+/// Solver noise below a tenth of a micron and flags don't count.
 fn settled(v: &Value, drop: &[&str]) -> Value {
     match v {
         Value::Number(n) => n.as_f64().map_or(Value::Null, |f| {

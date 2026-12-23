@@ -1,6 +1,5 @@
 //! Coming onto a cut and leaving it from the waste beside it, so the tool never marks the part
-//! where it goes in: the run in (and out) at the side of the cut that is thrown away. No
-//! upstream counterpart (Carvepath always entered on the cut itself).
+//! where it goes in: the run in (and out) at the side of the cut that is thrown away.
 
 use cad_geom::vec_geom::Vec2Geom;
 use cad_geom::Aabb2;

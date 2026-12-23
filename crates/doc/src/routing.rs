@@ -8,9 +8,9 @@
 //! they are recomputed when a design opens or a toolpath goes stale. Each toolpath's sources are
 //! persistent references to what it cuts (D2, `solidcraft-feature-routing`'s `SourceRef`); finding
 //! what a reference names now is [`crate::routing_follow`]'s. Each toolpath also saves the
-//! fingerprint of everything it was last computed from (`inputs`, P3.3): [`crate::routing_fingerprint`]
-//! takes it from the design as it stands, and compares the two to say whether the toolpath is up
-//! to date, stale, or in need of attention.
+//! fingerprint of everything it was last computed from (`inputs`): [`crate::routing_fingerprint`]
+//! takes it from the design as it stands, and compares the two to say whether the toolpath is up to
+//! date, stale, or in need of attention.
 
 use serde::{Deserialize, Serialize};
 use solidcraft_feature_routing::{Job, Setup, ToolSnapshot};
@@ -536,10 +536,9 @@ mod tests {
 
     #[test]
     fn duplicate_id_repair_keeps_each_toolpaths_own_fingerprint() {
-        // The carry from P3.2's review: a fingerprint keyed by id would have to be remapped when
-        // the repair renumbers a toolpath. Riding on the toolpath itself, there is nothing to
-        // remap — the renumbered toolpath keeps its own digest, and the file's other toolpaths
-        // keep theirs.
+        // A fingerprint keyed by id would have to be remapped when the repair renumbers a toolpath.
+        // Riding on the toolpath itself, there is nothing to remap — the renumbered toolpath keeps
+        // its own digest, and the file's other toolpaths keep theirs.
         let first = Fingerprint::parse(&"a1b2c3d4e5f60718".repeat(4)).unwrap();
         let third = Fingerprint::parse(&"9876543210fedcba".repeat(4)).unwrap();
         let mut doc = Document::new("Routed");

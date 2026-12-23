@@ -1,12 +1,10 @@
-//! The fingerprint of a toolpath's inputs (plan §5.1, P3.3): the digest of everything the
-//! toolpath was last computed from — its sources' exact geometry, its parameters and tool, and the
-//! setups — so a design can tell whether the toolpath is still up to date.
+//! The fingerprint of a toolpath's inputs: the digest of everything the toolpath was last computed
+//! from — its sources' exact geometry, its parameters and tool, and the setups — so a design can
+//! tell whether the toolpath is still up to date.
 //!
 //! The digest itself is taken by the document (`doc`'s `routing_fingerprint`), which holds the
 //! design's geometry; what this crate holds is the value a design saves: a SHA-256 digest written
-//! as 64 lowercase hex digits. Carvepath hashed with FNV-1a (`fnv_hex`, `job.rs` at `78e6a0c`);
-//! the inventory chose a proper digest instead, and ported Carvepath's *rules* for what counts as
-//! a change (`doc`'s `routing_fingerprint`).
+//! as 64 lowercase hex digits.
 
 use serde::{Deserialize, Serialize};
 
@@ -15,9 +13,9 @@ use crate::{RoutingError, err};
 /// How many hex digits a fingerprint holds: a SHA-256 digest.
 pub const FINGERPRINT_HEX_LEN: usize = 64;
 
-/// A toolpath's fingerprint of its inputs when its result was last computed (plan §5.1's
-/// `inputs`): a SHA-256 digest in [`FINGERPRINT_HEX_LEN`] lowercase hex digits. A toolpath never
-/// computed has none; the document compares it with the inputs as they are now.
+/// A toolpath's fingerprint of its inputs when its result was last computed: a SHA-256 digest in
+/// [`FINGERPRINT_HEX_LEN`] lowercase hex digits. A toolpath never computed has none; the document
+/// compares it with the inputs as they are now.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Fingerprint(String);

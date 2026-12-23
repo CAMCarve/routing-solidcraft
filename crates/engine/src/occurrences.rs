@@ -1466,11 +1466,11 @@ impl Session {
     /// The bodies hidden in the browser, by name: by their own eye, or by a hidden folder or
     /// placement above them. The bodies an open sketch hides (removed by later features) are not
     /// among them. Empty, without looking at a body, while nothing is hidden. The routing job's
-    /// size leaves these out (CAMCarve/routing#70).
+    /// size leaves these out.
     ///
-    /// Isolate is only a way of looking (the owner, on #70): while bodies are isolated, those
-    /// hidden are the ones hidden before the first Isolate — not shown then, and hidden now or
-    /// hidden by their own eye then. The bodies Isolate hid count; a body made since counts.
+    /// Isolate is only a way of looking: while bodies are isolated, those hidden are the ones
+    /// hidden before the first Isolate — not shown then, and hidden now or hidden by their own eye
+    /// then. The bodies Isolate hid count; a body made since counts.
     pub fn hidden_body_names(&self) -> std::collections::BTreeSet<String> {
         let v = &self.visibility;
         let before = v.before_isolate.as_ref();

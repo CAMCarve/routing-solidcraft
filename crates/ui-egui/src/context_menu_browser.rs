@@ -123,8 +123,8 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
             app.start("solid.move");
         }
         "ui.toolpathEdit" => {
-            // The toolpath dialog's form on the toolpath's own parameters: the folder's double-click
-            // and the row menu's Edit (P6.2).
+            // The toolpath dialog's form on the toolpath's own parameters: the folder's
+            // double-click and the row menu's Edit.
             if let Some(id) = id_of(p, "toolpath") {
                 crate::dialogs_routing_2d::open_edit(app, id);
             }

@@ -2,29 +2,9 @@
 //! or outside or inside offset by half the kerf, inner loops (holes, and parts inside them) cut
 //! before the loops round them, and the holding tabs becoming bridges where the laser is off.
 //!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/laser.rs` (`PassOrder`, `LaserParams`,
-//! `depth_of`, `outside_bridges`, `profile`), Apache-2.0.
-//!
-//! | Rust              | Upstream              |
-//! |-------------------|-----------------------|
-//! | [`PassOrder`]     | `PassOrder`           |
-//! | [`LaserSpec`]     | `LaserParams`         |
-//! | [`laser_profile`] | `profile`             |
-//!
-//! Deviations: upstream's `LaserParams` carries the feature crate's whole `Tool`; the spec here
-//! carries what the maths reads — [`ToolSpec`] (the kerf is its diameter) and the passes
-//! (upstream's `Tool::laser_passes`, the feature crate's). Upstream's tool-kind check ("the tool
-//! must be a laser") is the feature crate's: a [`ToolSpec`] carries no kind (P2.1). The result is
-//! a [`Toolpath`] — upstream's `Operation` without the name, tool and dwell, which are the
-//! feature crate's (P2), as for [`profile`](super::profile::profile). The geometry is the
-//! profile's: the same offsets (by half the kerf), loop direction and tab placement, the tabs
-//! becoming bridges where the laser is off; upstream's validation order and the warning strings
-//! are upstream's, and the two checks upstream had none of (the finite allowance, the positive
-//! step — the same two [`ProfileSpec::validate`] gained, for the same reason) are here.
-//!
-//! The leads and the overcut are ours, not upstream's: Profile's machinery — the [`LeadSpec`] of
-//! [`lead`](super::lead), its fitting to the room and its warnings, the profile's overcut — for
-//! the laser to come onto and off the cut from the waste beside it.
+//! The leads and the overcut are Profile's machinery — the [`LeadSpec`] of [`lead`](super::lead),
+//! its fitting to the room and its warnings, the profile's overcut — for the laser to come onto and
+//! off the cut from the waste beside it.
 //!
 //! Experimental: not yet tried on a real laser.
 
@@ -54,14 +34,12 @@ pub enum PassOrder {
     EachShape,
 }
 
-/// The laser profile operation's parameters: upstream's `LaserParams` with the tool reduced to
-/// what the maths reads ([`ToolSpec`], the kerf its diameter) and the passes beside it. The
-/// defaults are upstream's.
+/// The laser profile operation's parameters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LaserSpec {
     /// The tool the cut reads off (the kerf is its diameter).
     pub tool: ToolSpec,
-    /// How many times round each shape (upstream's `Tool::passes`, 0 reading as 1).
+    /// How many times round each shape.
     pub passes: u32,
     /// Which side of the region the cut is on.
     pub side: Side,
@@ -83,28 +61,28 @@ pub struct LaserSpec {
     pub lead: LeadSpec,
     /// How far the cut runs on past where it started, mm (0: no overcut).
     pub overcut: f64,
-    /// Lines filling each shape's inside (CAMCarve/routing#80).
+    /// Lines filling each shape's inside.
     pub fill: LaserFill,
     /// The fill's lines this far apart, mm.
     pub fill_spacing: f64,
     /// The fill's lines at this angle from X, degrees; a cross-hatch's second set a quarter turn on.
     pub fill_angle_deg: f64,
-    /// The outline cut as well as the fill; off, a fill only (#80). Without a fill, the outline
-    /// is always cut.
+    /// The outline cut as well as the fill; off, a fill only. Without a fill, the outline is always
+    /// cut.
     pub outline: bool,
-    /// How far the head runs on, the laser off, before and after each fill line, mm, so it
-    /// burns the line at an even speed (#80).
+    /// How far the head runs on, the laser off, before and after each fill line, mm, so it burns
+    /// the line at an even speed.
     pub overscan: f64,
-    /// How many times the whole toolpath is gone over, 1 to [`MAX_REPEATS`] (#80).
+    /// How many times the whole toolpath is gone over, 1 to [`MAX_REPEATS`].
     pub repeats: u32,
-    /// Where each closed cut starts (CAMCarve/routing#87): where its outline does (upstream's),
-    /// or the point of the outline nearest a corner of its box or the middle of a side, so a
-    /// square cut-out's lead can start along an edge, where it has room, not in a corner.
-    /// [`StartAt::Nearest`] and [`StartAt::Picked`] are the router's and refused here.
+    /// Where each closed cut starts: where its outline does, or the point of the outline nearest a
+    /// corner of its box or the middle of a side, so a square cut-out's lead can start along an
+    /// edge, where it has room, not in a corner. [`StartAt::Nearest`] and [`StartAt::Picked`] are
+    /// the router's and refused here.
     pub start: StartAt,
 }
 
-/// Lines filling a laser profile's shapes (CAMCarve/routing#80).
+/// Lines filling a laser profile's shapes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LaserFill {
     /// No fill: the outline alone.
@@ -116,9 +94,9 @@ pub enum LaserFill {
     CrossHatch,
 }
 
-/// The height a laser's move is given while the laser is off and the head still moves at the
-/// cut's speed, mm (#80's overscan): the laser's program never moves Z, and writes these moves
-/// at no power; a preview shows them clear of the work.
+/// The height a laser's move is given while the laser is off and the head still moves at the cut's
+/// speed, mm (a fill's overscan): the laser's program never moves Z, and writes these moves at no
+/// power; a preview shows them clear of the work.
 pub const LASER_DARK_Z: f64 = 1.0;
 
 /// The most times a laser toolpath may be gone over ([`LaserSpec::repeats`]).
@@ -133,7 +111,7 @@ pub fn laser_dark(m: &Move) -> bool {
 }
 
 impl Default for LaserSpec {
-    /// Upstream's `LaserParams::default()`, with the leads and the overcut off.
+    /// The defaults, with the leads and the overcut off.
     fn default() -> Self {
         LaserSpec {
             tool: ToolSpec::default(),
@@ -159,10 +137,7 @@ impl Default for LaserSpec {
     }
 }
 
-/// Why [`laser_profile`] refused its parameters. Each variant's message is upstream's, verbatim,
-/// except the refusals Carvepath had none of: the allowance and the step, as
-/// [`ProfileSpec::validate`](super::profile::ProfileSpec::validate) gained them, and the lead and
-/// the overcut, which are ours (Profile's checks, in Profile's words).
+/// Why [`laser_profile`] refused its parameters.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LaserError {
     /// The tool failed [`ToolSpec::validate`]; the message is the tool's own, already prefixed
@@ -182,17 +157,17 @@ pub enum LaserError {
     OvercutInvalid,
     /// Nothing to cut: every shape came out smaller than the kerf.
     NothingToCut,
-    /// The fill's spacing is not positive and finite, or its angle not finite (#80).
+    /// The fill's spacing is not positive and finite, or its angle not finite.
     FillInvalid,
-    /// The overscan is negative or not finite (#80).
+    /// The overscan is negative or not finite.
     OverscanInvalid,
-    /// The repeats are not 1 to [`MAX_REPEATS`] (#80).
+    /// The repeats are not 1 to [`MAX_REPEATS`].
     RepeatsInvalid,
-    /// Neither the outline nor a fill: nothing asked to be cut (#80).
+    /// Neither the outline nor a fill: nothing asked to be cut.
     NothingAsked,
     /// A fill needs more lines than [`MAX_FILL_LINES`]: the spacing is too fine for the shape.
     FillTooFine,
-    /// A start the laser does not take: nearest the tool, or places picked (#87).
+    /// A start the laser does not take: nearest the tool, or places picked.
     StartUnsupported,
 }
 
@@ -243,10 +218,10 @@ impl std::fmt::Display for LaserError {
 impl std::error::Error for LaserError {}
 
 impl LaserSpec {
-    /// The spec's checks, apart from the operation (P4.3): a command validates before it saves,
-    /// the operation validates again on every call. Upstream's checks, in upstream's order; the
-    /// negated comparisons are upstream's, because `!(x > tol)` refuses NaN too (`x <= tol` would
-    /// not), as in [`ProfileSpec::validate`](super::profile::ProfileSpec::validate).
+    /// The spec's checks, apart from the operation: a command validates before it saves, the
+    /// operation validates again on every call. The comparisons are negated, because `!(x > tol)`
+    /// refuses NaN too (`x <= tol` would not), as in
+    /// [`ProfileSpec::validate`](super::profile::ProfileSpec::validate).
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn validate(&self) -> Result<(), LaserError> {
         self.tool
@@ -259,9 +234,9 @@ impl LaserSpec {
         if bridges_on && !(self.bridge_length > 0.0) {
             return Err(LaserError::BridgesNeedLength);
         }
-        // The two checks upstream had none of, as the profile spec's (the re-review's reason): a
-        // non-finite distance has no offset, and a step of 0 or less leaves every offset arc a
-        // single chord inside it, so the cut goes into the part at every corner.
+        // As the profile spec's: a non-finite distance has no offset, and a step of 0 or less
+        // leaves every offset arc a single chord inside it, so the cut goes into the part at every
+        // corner.
         if !self.allowance.is_finite() {
             return Err(LaserError::AllowanceNotFinite);
         }
@@ -505,7 +480,7 @@ fn with_leads(
     )
 }
 
-/// `ring` turned to start at its point nearest the place `start` names on its box (#87);
+/// `ring` turned to start at its point nearest the place `start` names on its box;
 /// [`StartAt::Outline`] leaves it as it is.
 fn started(ring: Ring<Vec2>, start: StartAt) -> Ring<Vec2> {
     let pts = ring.to_vec();
@@ -517,9 +492,9 @@ fn started(ring: Ring<Vec2>, start: StartAt) -> Ring<Vec2> {
 }
 
 /// The last piece of an overcut cut with its tail ended up to a few kerfs sooner, for a lead out a
-/// bridge kept out (#88), and what `lead` makes of it: `None` when no shorter tail fits one, or
-/// the tail would no longer reach a kerf past the seam `seam` (the ring's first point), or the
-/// piece does not run through the seam at all (it would then not be the tail's to shorten).
+/// bridge kept out, and what `lead` makes of it: `None` when no shorter tail fits one, or the tail
+/// would no longer reach a kerf past the seam `seam` (the ring's first point), or the piece does
+/// not run through the seam at all (it would then not be the tail's to shorten).
 fn tail_ended_sooner(
     piece: &[Vec3],
     seam: Option<Vec2>,
@@ -628,7 +603,7 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
     let mut bridge_blocked = 0;
     let mut shapes: Vec<Vec<Vec<Vec3>>> = Vec::new();
     for (_, ring, ri) in ranked {
-        // Turned to start where asked (#87): the bridges, the seam and the leads all follow.
+        // Turned to start where asked: the bridges, the seam and the leads all follow.
         let ring = started(ring, p.start);
         let perimeter = ring_length(&ring);
         let n = if bridges_on {
@@ -670,13 +645,13 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
             p.overcut,
             p.lead.shape == LeadShape::None,
         );
-        // `bridge_pieces` always gives one piece at least; a ring with none has nothing to cut
-        // and no lead to place (#88: never `len() - 1` on an empty list).
+        // `bridge_pieces` always gives one piece at least; a ring with none has nothing to cut and
+        // no lead to place (never `len() - 1` on an empty list).
         let Some(last) = pieces.len().checked_sub(1) else {
             continue;
         };
-        // The same room with no bridges in it: a lead it fits where the real room has none was
-        // kept out by a bridge, which the warning then names (#88).
+        // The same room with no bridges in it: a lead it fits where the real room has none was kept
+        // out by a bridge, which the warning then names.
         let open = Keep {
             bridges: &[],
             ..keep
@@ -690,10 +665,10 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
         for (pi, piece) in pieces.iter().enumerate() {
             let (start, end) = (pi == 0, pi == last);
             let (mut pts, mut way_in, mut way_out) = with_leads(piece, &p.lead, &keep, start, end);
-            // An overcut whose tail stops at a bridge leaves no room for the lead out right
-            // there: the tail ends a little sooner instead, still past the seam, and the lead
-            // goes on clear of the bridge (#88). The tail only cuts again what the ring's first
-            // lap cut, so nothing is left uncut.
+            // An overcut whose tail stops at a bridge leaves no room for the lead out right there:
+            // the tail ends a little sooner instead, still past the seam, and the lead goes on
+            // clear of the bridge. The tail only cuts again what the ring's first lap cut, so
+            // nothing is left uncut.
             if end && p.lead.out && way_out.is_none() && p.lead.shape != LeadShape::None {
                 if let Some((t_pts, t_in, t_out)) = tail_ended_sooner(
                     piece,
@@ -735,8 +710,7 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
     }
 
     let n = p.passes.max(1) as usize;
-    // The fill first, so the outline is burnt last and clean (#80); without the outline, the
-    // fill alone.
+    // The fill first, so the outline is burnt last and clean; without the outline, the fill alone.
     let mut passes = fill_passes(regions, p)?;
     if !p.outline {
         shapes.clear();
@@ -801,7 +775,7 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
     if passes.is_empty() {
         return Err(LaserError::NothingToCut);
     }
-    // The whole toolpath gone over again, as many times as asked (#80).
+    // The whole toolpath gone over again, as many times as asked.
     let once = passes.len();
     for _ in 1..p.repeats {
         passes.extend_from_within(..once);
@@ -815,10 +789,10 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
     })
 }
 
-/// The fill's lines over every shape (#80): inside the shape, kept half the kerf in from its
-/// edges and holes, at the fill angle and spacing (a cross-hatch's second set a quarter turn on),
-/// every other line run back the other way. Each line is a pass of its own, with the overscan's
-/// runs, the laser off, before and after it.
+/// The fill's lines over every shape: inside the shape, kept half the kerf in from its edges and
+/// holes, at the fill angle and spacing (a cross-hatch's second set a quarter turn on), every other
+/// line run back the other way. Each line is a pass of its own, with the overscan's runs, the laser
+/// off, before and after it.
 fn fill_passes(regions: &[Region], p: &LaserSpec) -> Result<Vec<Pass>, LaserError> {
     let angles: &[f64] = match p.fill {
         LaserFill::None => return Ok(Vec::new()),
@@ -1032,9 +1006,6 @@ mod tests {
 
     #[test]
     fn a_shape_smaller_than_the_kerf_is_refused() {
-        // Upstream's `a_router_tool_is_refused` guards the tool kind, which lives with the
-        // feature crate's tool (P2.1); what is left here is the operation's own refusal: an
-        // inside cut's shape eroded away by the kerf leaves nothing to cut.
         let r = Region {
             outer: square(0.0, 0.0, 0.05),
             holes: vec![],
@@ -1197,12 +1168,11 @@ mod tests {
 
     #[test]
     fn a_lead_leaves_every_bridge_its_whole_length() {
-        // The review's blocker, measured: a 40 mm square, four bridges, a 0.1 mm kerf and
-        // 5 mm leads — the material each bridge is left with, for both lead shapes and the
-        // lead out on and off. The leads run only at the cut's own start and end, and the
-        // bridges' stretches block them within the kerf's width, so every bridge keeps its
-        // whole length; the cut carries the leads too, and the seam stays split so the first
-        // piece starts and the last ends where the cut itself does.
+        // A 40 mm square, four bridges, a 0.1 mm kerf and 5 mm leads — the material each bridge is
+        // left with, for both lead shapes and the lead out on and off. The leads run only at the
+        // cut's own start and end, and the bridges' stretches block them within the kerf's width,
+        // so every bridge keeps its whole length; the cut carries the leads too, and the seam stays
+        // split so the first piece starts and the last ends where the cut itself does.
         for &length in &[0.5, 2.0, 5.0] {
             for shape in [LeadShape::Straight, LeadShape::Arc] {
                 for out in [false, true] {
@@ -1268,10 +1238,10 @@ mod tests {
         );
     }
 
-    /// CAMCarve/routing#87: a square cut-out cut from its corner has no room for its lead, which
-    /// would cross the edges meeting there; started at the middle of its bottom edge, the lead
-    /// has room and runs. The bridges and the cut follow the new start; nearest the tool and
-    /// places picked are the router's, refused here.
+    /// A square cut-out cut from its corner has no room for its lead, which would cross the edges
+    /// meeting there; started at the middle of its bottom edge, the lead has room and runs. The
+    /// bridges and the cut follow the new start; nearest the tool and places picked are the
+    /// router's, refused here.
     #[test]
     fn a_square_cut_out_started_along_an_edge_has_room_for_its_lead() {
         let r = Region {
@@ -1368,10 +1338,10 @@ mod tests {
         );
     }
 
-    /// #88, measured: a 40 mm square, four 2 mm bridges, a 20 mm overcut and a straight lead
-    /// out. The tail stops where the first bridge starts, so the lead out has no room right
-    /// there: the tail ends a little sooner, still past the seam, the lead goes on, and the
-    /// bridge keeps its whole length. No warning: the room was there.
+    /// Measured: a 40 mm square, four 2 mm bridges, a 20 mm overcut and a straight lead out. The
+    /// tail stops where the first bridge starts, so the lead out has no room right there: the tail
+    /// ends a little sooner, still past the seam, the lead goes on, and the bridge keeps its whole
+    /// length. No warning: the room was there.
     #[test]
     fn an_overcut_ending_at_a_bridge_ends_sooner_for_its_lead_out() {
         let r = Region {
@@ -1444,9 +1414,9 @@ mod tests {
         }
     }
 
-    /// #88: bridges shorter than the kerf put the first one within the kerf's width of the
-    /// seam, so no lead in fits there. The lead is left out, and the warning says a bridge is
-    /// in the way, not that there is no room.
+    /// Bridges shorter than the kerf put the first one within the kerf's width of the seam, so no
+    /// lead in fits there. The lead is left out, and the warning says a bridge is in the way, not
+    /// that there is no room.
     #[test]
     fn a_lead_a_bridge_keeps_out_says_so() {
         let r = Region {
@@ -1511,10 +1481,9 @@ mod tests {
         assert_eq!(e, LaserError::OvercutInvalid);
     }
 
-    /// CAMCarve/routing#80: a hatch fills a square's inside, its lines a spacing apart and half
-    /// the kerf in from the edge; a cross-hatch adds the second set; the overscan runs on past
-    /// each line's ends with the laser off; repeats go over the whole toolpath again; the fill
-    /// alone leaves the outline out.
+    /// A hatch fills a square's inside, its lines a spacing apart and half the kerf in from the
+    /// edge; a cross-hatch adds the second set; the overscan runs on past each line's ends with the
+    /// laser off; repeats go over the whole toolpath again; the fill alone leaves the outline out.
     #[test]
     fn a_hatch_fill_with_overscan_and_repeats() {
         use super::{laser_dark, LaserFill, LASER_DARK_Z};

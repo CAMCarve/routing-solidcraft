@@ -45,7 +45,7 @@ or delete one there, or with `routing.material.add`, `.edit`, `.copy` and `.dele
 have.
 
 **Import…** (`routing.material.import`) adds the materials of another `materials.json` file: one from
-another computer, or one kept with [tooldb](https://github.com/CAMCarve/tooldb). It changes no
+another computer, or one kept with the [CAMCarve Vault](https://github.com/CAMCarve/camcarve-vault). It changes no
 material you have. A material you already have stays as it is here, one whose name another of yours
 has is left out, and the panel says which. The file itself is not changed.
 

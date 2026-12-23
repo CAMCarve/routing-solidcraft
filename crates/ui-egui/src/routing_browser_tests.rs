@@ -1,7 +1,7 @@
-//! The Browser's Toolpaths folder (P6.2): the rows in cutting order with their state words, the
-//! row menu's commands through the harness, the eyes' hidden overlay lines, and a running
-//! regeneration's rows. The fixture is the routing overlay tests' `routed`: a double-sided sheet,
-//! a Bit and a rectangle profile, not yet computed.
+//! The Browser's Toolpaths folder: the rows in cutting order with their state words, the row menu's
+//! commands through the harness, the eyes' hidden overlay lines, and a running regeneration's rows.
+//! The fixture is the routing overlay tests' `routed`: a double-sided sheet, a Bit and a rectangle
+//! profile, not yet computed.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -68,8 +68,8 @@ fn a_design_change_makes_a_row_stale() {
     assert_eq!(state_of(&h, id), Some(RowStatus::Stale));
 }
 
-/// A regeneration under way holds its queued rows as computing; once it finishes, the
-/// fingerprints' truth takes over again (kept or not yet adopted — P6.5).
+/// A regeneration under way holds its queued rows as computing; once it finishes, the fingerprints'
+/// truth takes over again (kept or not yet adopted).
 #[test]
 fn a_running_regeneration_holds_its_rows_as_computing() {
     let (mut h, id) = routed();

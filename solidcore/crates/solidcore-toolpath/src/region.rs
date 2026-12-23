@@ -1,34 +1,6 @@
 //! Closed 2D loops as filled areas: the signed area a loop encloses, whether a point is inside
 //! it, and how far a point is from a region's boundary — the queries the toolpath operations
 //! that cut them make.
-//!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/lib.rs` (`signed_area`, `point_in_loop`,
-//! `Region`, `seg_dist`) and `crates/engine/src/ops.rs` (`distance_to_loops`).
-//!
-//! | Rust                  | Upstream                          |
-//! |-----------------------|-----------------------------------|
-//! | [`signed_area`]       | `signed_area`                     |
-//! | [`Region`]            | `Region`                          |
-//! | [`Region::contains`]  | `Region::contains`, `point_in_loop` |
-//! | [`Region::loops`]     | `Region::loops`                   |
-//! | [`Region::edge_distance`] | `Region::edge_distance`, `seg_dist` |
-//! | [`distance_to_loops`] | `distance_to_loops`          |
-//! | [`SketchProfile`]     | `Profile` (its curve ids are [`Seg2`]s here) |
-//! | [`inked_regions`], [`inked_profiles`] | `sketch_regions`    |
-//! | [`sketch_circles`]    | `sketch_circles`                  |
-//!
-//! Deviations: the loops are [`Ring`]s, so the signed area and the containment test are
-//! `Ring`'s — equivalent shoelace sum and even-odd ray formulas to upstream's, from the one
-//! implementation instead of a second copy (the ray test's crossing expression is arranged
-//! differently from `point_in_loop`'s, so ties exactly on an edge can differ); upstream's
-//! private `point_in_loop` has no counterpart here (`Ring::contains` is the same test);
-//! `seg_dist` is crate-private, as upstream's was, feeding [`Region::edge_distance`] and the
-//! pocket module's area checks. Upstream's `[f64; 2]` points are [`Vec2`]s, and
-//! [`distance_to_loops`] takes its loops as [`Ring`]s, as the crate's other loop parameters do.
-//! [`inked_regions`] takes the profiles' curves as [`Seg2`]s the feature crate has converted
-//! (upstream's plugin carried them as JSON the engine flattened itself) and chains them with
-//! [`chain_loop`]; upstream indexed the outer loops directly, here they are iterated, so an
-//! out-of-range index is not a panic but a loop that simply is not there.
 
 use cad_geom::aabb2::Aabb2;
 use cad_geom::ring::Ring;
@@ -77,9 +49,7 @@ impl Region {
     }
 }
 
-/// The distance from `p` to the segment `a`..=`b`, clamped to the segment's ends (upstream's
-/// `seg_dist`; crate-private here as upstream's was, shared with the pocket module's area
-/// checks).
+/// The distance from `p` to the segment `a`..=`b`, clamped to the segment's ends.
 pub(crate) fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let l2 = dx * dx + dy * dy;
@@ -91,8 +61,7 @@ pub(crate) fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
     p.dist(Vec2::new(a.x + t * dx, a.y + t * dy))
 }
 
-/// The distance from `p` to the nearest segment of any of `loops` (upstream's
-/// `distance_to_loops`, in `ops.rs`). `f64::MAX` for no loops at all, as upstream's fold gives.
+/// The distance from `p` to the nearest segment of any of `loops`. `f64::MAX` for no loops at all.
 pub fn distance_to_loops(p: Vec2, loops: &[Ring<Vec2>]) -> f64 {
     loops
         .iter()
@@ -130,10 +99,8 @@ pub fn narrowest_gap(regions: &[Region], within: f64) -> Option<f64> {
     (least < within).then_some(least)
 }
 
-/// One profile of a sketch: its outer loop's curves, then each hole's curves, each a chain
-/// joined end to end. The feature crate hands over the sketch's curves as [`Seg2`]s; upstream's
-/// plugin carried them as JSON (with an `index` and curve ids) that the engine looked up and
-/// flattened itself.
+/// One profile of a sketch: its outer loop's curves, then each hole's curves, each a chain joined
+/// end to end. The feature crate hands over the sketch's curves as [`Seg2`]s.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchProfile {
     /// The outer loop's curves, in order.
@@ -144,8 +111,6 @@ pub struct SketchProfile {
 
 /// The inked regions of a sketch's profiles: each profile with its holes, leaving out profiles
 /// nested an odd number of times (the counter of an "O"). Also returns how many were left out.
-///
-/// Upstream: `CAMCarve/carvepath` `crates/engine/src/lib.rs` (`sketch_regions`).
 pub fn inked_regions(
     profiles: &[SketchProfile],
     step: f64,
@@ -203,12 +168,12 @@ fn nested_odd(outers: &[Ring<Vec2>], i: usize, step: f64) -> bool {
 }
 
 /// Whether `inner` lies in `outer`, two loops that do not cross. The probe is `inner`'s first
-/// point, as upstream's was; a chained loop is never empty (`chain_loop` refuses open and empty
-/// curves), and an empty one lies in nothing. Where the loops touch, that point can be on
-/// `outer` itself, where the ray test answers either way (and an arc the two share is flattened
-/// at different points, up to half a `step` apart), so within a step of `outer` the probe is the
-/// point of `inner`, its edges' middles included, farthest from it. Loops side by side have one
-/// clearly outside: two profiles of one sketch never share their whole outlines.
+/// point; a chained loop is never empty (`chain_loop` refuses open and empty curves), and an empty
+/// one lies in nothing. Where the loops touch, that point can be on `outer` itself, where the ray
+/// test answers either way (and an arc the two share is flattened at different points, up to half a
+/// `step` apart), so within a step of `outer` the probe is the point of `inner`, its edges' middles
+/// included, farthest from it. Loops side by side have one clearly outside: two profiles of one
+/// sketch never share their whole outlines.
 fn inside(inner: &Ring<Vec2>, outer: &Ring<Vec2>, step: f64) -> bool {
     let off = |p: Vec2| {
         outer
@@ -234,12 +199,10 @@ fn inside(inner: &Ring<Vec2>, outer: &Ring<Vec2>, step: f64) -> bool {
         .is_some_and(|(_, p)| outer.contains(p))
 }
 
-/// The circles of a sketch, as (centre, radius) pairs: its full-turn arcs. Upstream's
-/// `sketch_circles` scanned the sketch's curve list for non-construction circles; the seam here
-/// is the flat [`Seg2`] list the feature crate (P2.1) hands over, construction curves already
-/// left out. A full-turn arc — `sweep.abs() >= TAU`, the crate's own whole-circle convention
-/// ([`crate::curve::flatten`] treats it as a whole circle) — is a circle, however it is turned;
-/// a partial arc, a line or any other segment is not.
+/// The circles of a sketch, as (centre, radius) pairs: its full-turn arcs. A full-turn arc —
+/// `sweep.abs() >= TAU`, the crate's own whole-circle convention ([`crate::curve::flatten`] treats
+/// it as a whole circle) — is a circle, however it is turned; a partial arc, a line or any other
+/// segment is not.
 pub fn sketch_circles(segs: &[Seg2]) -> Vec<(Vec2, f64)> {
     segs.iter()
         .filter_map(|s| match s {
@@ -269,7 +232,6 @@ mod tests {
 
     #[test]
     fn an_empty_region_contains_nothing() {
-        // Ported from Carvepath's `an_empty_region_contains_nothing`.
         let empty = Region {
             outer: Ring::new(vec![]),
             holes: vec![],
@@ -341,7 +303,7 @@ mod tests {
         assert!(region.contains(Vec2::new(0.5, 3.5)));
         assert!(!region.contains(Vec2::new(5.0, 5.0)));
         assert!(!region.contains(Vec2::new(-1.0, 2.0)));
-        // A two-point "loop" cancels out and contains nothing, as upstream's ray test does.
+        // A two-point "loop" cancels out and contains nothing.
         let sliver = Region {
             outer: ring(&[[0.0, 0.0], [4.0, 0.0]]),
             holes: vec![],
@@ -387,9 +349,9 @@ mod tests {
 
     #[test]
     fn profiles_side_by_side_are_never_nested_in_each_other() {
-        // A U, the block that fills its notch (every corner of it on the U's outline) and a
-        // square against the U's side, each starting at every one of its corners and wound both
-        // ways: the probe falls on a shared line in many of them. CAMCarve/routing#48.
+        // A U, the block that fills its notch (every corner of it on the U's outline) and a square
+        // against the U's side, each starting at every one of its corners and wound both ways: the
+        // probe falls on a shared line in many of them.
         let polygon = |pts: &[[f64; 2]], from: usize, back: bool| {
             let mut p: Vec<Vec2> = pts.iter().map(|&[x, y]| Vec2::new(x, y)).collect();
             p.rotate_left(from % pts.len());
@@ -435,9 +397,8 @@ mod tests {
 
     #[test]
     fn sketch_circles_takes_full_turn_arcs_and_nothing_else() {
-        // The seam's own semantics (upstream scanned its sketch's curve list for circles): a
-        // circle here is a full-turn arc in the flat segment list, however it is turned; a
-        // partial arc and a line are not.
+        // The seam's own semantics: a circle here is a full-turn arc in the flat segment list,
+        // however it is turned; a partial arc and a line are not.
         let segs = [
             Seg2::Arc {
                 center: Vec2::new(10.0, 10.0),

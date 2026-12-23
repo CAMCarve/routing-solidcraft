@@ -1,7 +1,7 @@
-//! The Machine Setup's machine (#91): the user's machines for the form's picker and the job's link
-//! to them, and the form's machine actions — reset a row or all of them to the machine, update
-//! from a machine edited since, make a machine from the form, delete the one picked, save the
-//! form into it, add a machine the list lacks from the design's copy, and Manage machines…
+//! The Machine Setup's machine: the user's machines for the form's picker and the job's link to
+//! them, and the form's machine actions — reset a row or all of them to the machine, update from a
+//! machine edited since, make a machine from the form, delete the one picked, save the form into
+//! it, add a machine the list lacks from the design's copy, and Manage machines…
 //!
 //! The list (`app.routing_machines`) and the link (`app.routing_machine_link`) are read by
 //! [`refresh`] when the form opens and after each machine command, so no frame reads the file.
@@ -214,7 +214,7 @@ fn create(app: &mut SolveApp) {
 /// of the form's settings.
 fn add_copy(app: &mut SolveApp) {
     let copy = app.session.doc.routing.as_ref().and_then(|r| r.setup.machine_entry.clone());
-    // The copy keeps its id, so the job's link (by id, #93) finds it again.
+    // The copy keeps its id, so the job's link (by id) finds it again.
     let params = match copy.and_then(|m| serde_json::to_value(m).ok()) {
         Some(Value::Object(m)) => Value::Object(m),
         _ => {

@@ -1,15 +1,5 @@
-//! Splitting a cut depth into passes: equal ones from the tool's pass depth (upstream's), or as
-//! a toolpath sets them ([`Passes`], CAMCarve/routing#71).
-//!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/ops.rs` (`pass_depths`).
-//!
-//! | Rust          | Upstream      |
-//! |---------------|---------------|
-//! | [`pass_depths`] | `pass_depths` |
-//!
-//! Deviations: a non-finite depth, or a pass step that is not positive and finite, gives no
-//! passes: upstream divided the depth by the step and hung or overflowed on a zero or
-//! non-finite one. The formula is upstream's otherwise. [`Passes`] and [`depths_of`] are ours.
+//! Splitting a cut depth into passes: equal ones from the tool's pass depth, or as a toolpath sets
+//! them ([`Passes`]).
 
 /// Equal pass depths (each at most `pass_depth`) from the top down to `depth`, evenly spread:
 /// the deepest even split into whole passes.
@@ -189,8 +179,7 @@ mod tests {
 
     #[test]
     fn hostile_steps_and_depths_give_no_passes() {
-        // New (Carvepath hung or overflowed on these): a zero or negative step, and any
-        // non-finite depth or step.
+        // New: a zero or negative step, and any non-finite depth or step.
         assert!(pass_depths(1.0, 0.0).is_empty());
         assert!(pass_depths(1.0, -0.5).is_empty());
         assert!(pass_depths(f64::NAN, 0.5).is_empty());

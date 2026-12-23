@@ -1,19 +1,18 @@
 //! The Routing command family: a design's CNC routing job — the Job Setup and Machine Setup
 //! halves, and the toolpath list.
 //!
-//! The family keeps the choices; the job model is `solidcraft-feature-routing`'s, the document
-//! that stores it is `doc`'s, and the toolpath maths will be `solidcore-toolpath`'s (layer rule:
-//! `solidcore/docs/layers.md`). `routing.job_setup` and `routing.machine_setup` read or write
-//! with the same call: no parameters read the design, any parameter present writes the fields
-//! given and leaves the rest untouched — the names are the setups', not the jobs', so a call that
-//! gives only a name writes the name and leaves the job or machine as it is, and a key the command
-//! does not know is refused rather than read as a write. Every value is parsed and the model's own
-//! checks run before anything is saved, so a refusal leaves the design byte-identical; a write is
-//! one undo step, taken by the session like every other design edit. `routing.list` reports the design's
-//! toolpaths in cutting order, each with the state its sources and setups leave it in (P3.2's
-//! references, P3.3's fingerprint), and the design's tools. `routing.tool.*` change the design's
-//! tools ([`tools`]); `routing.library.*` keep tool libraries in the per-user data folder and copy
-//! one's tools into the design ([`libraries`]).
+//! The family keeps the choices; the job model is `solidcraft-feature-routing`'s, the document that
+//! stores it is `doc`'s, and the toolpath maths will be `solidcore-toolpath`'s (layer rule:
+//! `solidcore/docs/layers.md`). `routing.job_setup` and `routing.machine_setup` read or write with
+//! the same call: no parameters read the design, any parameter present writes the fields given and
+//! leaves the rest untouched — the names are the setups', not the jobs', so a call that gives only
+//! a name writes the name and leaves the job or machine as it is, and a key the command does not
+//! know is refused rather than read as a write. Every value is parsed and the model's own checks
+//! run before anything is saved, so a refusal leaves the design byte-identical; a write is one undo
+//! step, taken by the session like every other design edit. `routing.list` reports the design's
+//! toolpaths in cutting order, each with the state its sources and setups leave it in, and the
+//! design's tools. `routing.tool.*` change the design's tools ([`tools`]); `routing.library.*` keep
+//! tool libraries in the per-user data folder and copy one's tools into the design ([`libraries`]).
 
 mod export;
 mod import;
@@ -725,9 +724,9 @@ const TOOL_FIELDS_HELP: &str = "every field optional -> tool (the new tool's id)
      without them the tool has no cutting data and G-code export refuses it; a material's first are given whole, as for \
      routing.tool.edit; an edit that makes a cutter with data a laser must give power_pct";
 
-/// Every key `routing.job_setup` knows. `material_name` is in the list — the command reads it —
-/// but it is not a Job Setup field: it belongs to the setup beside the job, and a call that gives
-/// only the name writes it apart (review P4.1, finding 1).
+/// Every key `routing.job_setup` knows. `material_name` is in the list — the command reads it — but
+/// it is not a Job Setup field: it belongs to the setup beside the job, and a call that gives only
+/// the name writes it apart.
 const JOB_KEYS: &[&str] = &[
     "job_type",
     "units",
@@ -753,7 +752,7 @@ const JOB_NAME_KEY: &str = "material_name";
 
 /// Every key `routing.machine_setup` knows, read like [`JOB_KEYS`]; `machine_name` is the Machine
 /// Setup's name, not one of its fields. `machine`, `reset` and `update` work through the machine
-/// library (#90): every one of them is a write.
+/// library: every one of them is a write.
 const MACHINE_KEYS: &[&str] = &[
     "safe_z",
     "plunge_gap",
@@ -776,7 +775,7 @@ const MACHINE_KEYS: &[&str] = &[
     "laser",
 ];
 const MACHINE_NAME_KEY: &str = "machine_name";
-/// The laser's settings: written apart from the rest of the Machine Setup (#67).
+/// The laser's settings: written apart from the rest of the Machine Setup.
 const MACHINE_LASER_KEY: &str = "laser";
 
 /// Whether the call gives a key any value other than null: absent and null both read as "not
@@ -809,9 +808,8 @@ fn machine_fields_given(p: &Value) -> bool {
 
 /// Refuse a call that gives a key the command does not know, naming it and listing the fields the
 /// command does take — at every check level. The read-or-write shape would otherwise let a typo
-/// (`{"widht": 600}`) read as a successful write (review P4.1, finding 2); the strict contract
-/// refuses the same call through its `deny_unknown_fields`, and here every level is refused too.
-/// An empty call still reads.
+/// (`{"widht": 600}`) read as a successful write; the strict contract refuses the same call through
+/// its `deny_unknown_fields`, and here every level is refused too. An empty call still reads.
 fn reject_unknown_fields(p: &Value, cmd: &str, keys: &[&str]) -> Result<()> {
     let Some(obj) = p.as_object() else {
         return Ok(());
@@ -825,9 +823,8 @@ fn reject_unknown_fields(p: &Value, cmd: &str, keys: &[&str]) -> Result<()> {
 }
 
 /// A numeric parameter: absent or null reads as "not given"; a present value that is not a number
-/// is refused as one, and a number outside the engine's bound (`params::finite`: below 1e9 in
-/// size) is refused as out of range — the two are different mistakes, and the message says which
-/// (review P4.1, finding 3).
+/// is refused as one, and a number outside the engine's bound (`params::finite`: below 1e9 in size)
+/// is refused as out of range — the two are different mistakes, and the message says which.
 fn opt_num(p: &Value, key: &str, cmd: &str) -> Result<Option<f64>> {
     match p.get(key) {
         None | Some(Value::Null) => Ok(None),
@@ -891,8 +888,8 @@ fn opt_enum<T: serde::de::DeserializeOwned>(p: &Value, key: &str, cmd: &str) -> 
 /// value is the value (`Some(Some(x))`). A machine's unsettable fields — the travel limits,
 /// `max_rpm`, `max_feed`, `plunge_gap`, `spindle_start` and `units` — read it, so a value typed
 /// once can be put back to unset: `laser_setup: null` already put the laser's settings back this
-/// way, and a wrong limit left set would warn on every export for good (review of #107, finding
-/// 2). The value case refuses a value the plain readers would refuse, with the same words.
+/// way, and a wrong limit left set would warn on every export for good. The value case refuses a
+/// value the plain readers would refuse, with the same words.
 fn clearable_num(p: &Value, key: &str, cmd: &str) -> Result<Option<Option<f64>>> {
     match p.get(key) {
         None => Ok(None),
@@ -940,10 +937,9 @@ fn run_job_setup(s: &mut Session, p: &Value) -> Result<Value> {
     if !writes_job_setup(p) {
         return job_setup_result(s, JOB_SETUP);
     }
-    // The name is the setup's, not the job's (review P4.1, finding 1): a call that gives no Job
-    // Setup field but the name writes the name alone and leaves `setup.job` as it is, `None`
-    // included — a default Job Setup invented for a name would get an export past P2.4's gate,
-    // on stock nobody set.
+    // The name is the setup's, not the job's: a call that gives no Job Setup field but the name
+    // writes the name alone and leaves `setup.job` as it is, `None` included — a default Job Setup
+    // invented for a name would get an export past its Job Setup check, on stock nobody set.
     if !job_fields_given(p) {
         let material = setup_name(opt_str(p, JOB_NAME_KEY, JOB_SETUP)?, s.doc.routing.as_ref().and_then(|r| r.setup.material_name.clone()));
         // Clearing a name the design does not hold changes nothing; no section is opened for it.
@@ -1033,9 +1029,9 @@ fn run_job_setup(s: &mut Session, p: &Value) -> Result<Value> {
     job_setup_result(s, JOB_SETUP)
 }
 
-/// The laser settings a call gives (#67): None when it gives none; `Some(None)` for `null`, the
-/// defaults again; else the given ones. Merging happens where the base is known — the design's
-/// laser, or the picked machine's (#90).
+/// The laser settings a call gives: None when it gives none; `Some(None)` for `null`, the defaults
+/// again; else the given ones. Merging happens where the base is known — the design's laser, or the
+/// picked machine's.
 fn laser_params_given(p: &Value) -> Result<Option<Option<RoutingLaserSetupParams>>> {
     match p.get(MACHINE_LASER_KEY) {
         None => Ok(None),
@@ -1109,9 +1105,9 @@ fn setting_key(setting: MachineSetting) -> &'static str {
     }
 }
 
-/// The job's units as the machine's `Units`: the mapping `Setup::machine_or_default` uses while
-/// no Machine Setup is saved, and the value a machine that pins no units takes (#90) — the G-code
-/// units follow the job's until the machine says otherwise.
+/// The job's units as the machine's `Units`: the mapping `Setup::machine_or_default` uses while no
+/// Machine Setup is saved, and the value a machine that pins no units takes — the G-code units
+/// follow the job's until the machine says otherwise.
 fn job_gcode_units(setup: Option<&solidcraft_feature_routing::Setup>) -> Units {
     match setup.and_then(|s| s.job.as_ref()).map(|j| j.units) {
         Some(JobUnits::In) => Units::Inch,
@@ -1119,9 +1115,9 @@ fn job_gcode_units(setup: Option<&solidcraft_feature_routing::Setup>) -> Units {
     }
 }
 
-/// One setting to the machine's value: the G-code half into `machine`, the laser's into `laser`.
-/// A machine that does not pin the units takes the job's (`job_units`, #90): a reset puts them
-/// back rather than leave whatever the job holds.
+/// One setting to the machine's value: the G-code half into `machine`, the laser's into `laser`. A
+/// machine that does not pin the units takes the job's (`job_units`): a reset puts them back rather
+/// than leave whatever the job holds.
 fn copy_setting(machine: &mut MachineSetup, laser: &mut LaserSetup, live: &Machine, setting: MachineSetting, job_units: Units) {
     match setting {
         MachineSetting::SafeZ => machine.safe_z = live.safe_z,
@@ -1143,11 +1139,11 @@ fn copy_setting(machine: &mut MachineSetup, laser: &mut LaserSetup, live: &Machi
     }
 }
 
-/// Whether a setting differs from the machine's value for it — the machine's own where it pins
-/// one, and for units, the job's (`job_units`) where the machine pins none (#90): the G-code units
-/// follow the job's until the machine says otherwise, so a job whose units have moved since the
-/// pick, or that set its own, reads as overriding them. The link's report and `update` both ask
-/// this, so `update` keeps every override the report lists — units too; `reset` puts them back.
+/// Whether a setting differs from the machine's value for it — the machine's own where it pins one,
+/// and for units, the job's (`job_units`) where the machine pins none: the G-code units follow the
+/// job's until the machine says otherwise, so a job whose units have moved since the pick, or that
+/// set its own, reads as overriding them. The link's report and `update` both ask this, so `update`
+/// keeps every override the report lists — units too; `reset` puts them back.
 fn overridden(setting: MachineSetting, machine: &MachineSetup, laser: &LaserSetup, snap: &Machine, job_units: Units) -> bool {
     match setting {
         MachineSetting::SafeZ => machine.safe_z != snap.safe_z,
@@ -1195,8 +1191,8 @@ fn patch_snapshot(snap: &mut Machine, live: &Machine, setting: MachineSetting) {
     }
 }
 
-/// The design's copy of its machine, and the machine in the list now: the copy by its id, or —
-/// for a design from before the pick — the list's machine by its name, in any case (#90's link).
+/// The design's copy of its machine, and the machine in the list now: the copy by its id, or — for
+/// a design from before the pick — the list's machine by its name, in any case.
 fn linked_pair(setup: &solidcraft_feature_routing::Setup, db: Option<&Machines>) -> Option<(Machine, Option<Machine>)> {
     if let Some(entry) = &setup.machine_entry {
         let live = db.and_then(|db| db.machines.iter().find(|m| m.id == entry.id)).cloned();
@@ -1207,14 +1203,14 @@ fn linked_pair(setup: &solidcraft_feature_routing::Setup, db: Option<&Machines>)
 }
 
 /// The job's machine against the user's list, for the reports: `None` when the job has no machine
-/// name at all. A name the list doesn't have reads as a machine the list doesn't have — kept as
-/// it is, never renamed or dropped (#90).
+/// name at all. A name the list doesn't have reads as a machine the list doesn't have — kept as it
+/// is, never renamed or dropped.
 fn machine_link_state(setup: &solidcraft_feature_routing::Setup, db: Option<&Machines>) -> Option<MachineLinkState> {
     let name = setup.machine_name.clone()?;
     let linked = linked_pair(setup, db);
     let in_list = linked.as_ref().is_some_and(|(_, live)| live.is_some());
-    // A machine that pins no units takes the job's (#90): the G-code units follow the job's until
-    // the machine says otherwise.
+    // A machine that pins no units takes the job's: the G-code units follow the job's until the
+    // machine says otherwise.
     let job_units = job_gcode_units(Some(setup));
     // Changed means the machine's settings are not the settings the job copied: the machine's
     // current value against the design's copy, setting by setting. A machine's notes or name are
@@ -1224,7 +1220,7 @@ fn machine_link_state(setup: &solidcraft_feature_routing::Setup, db: Option<&Mac
         Some((snap, Some(live))) => {
             let mut machine = live.machine_setup();
             // Both sides of the units comparison take the job's where the machine pins none, so a
-            // machine that follows the job's units never reads as changed by them (#90).
+            // machine that follows the job's units never reads as changed by them.
             machine.units = live.units.unwrap_or(job_units);
             let laser = live.laser_setup;
             ALL_SETTINGS.iter().any(|s| overridden(*s, &machine, &laser, snap, job_units))
@@ -1233,8 +1229,8 @@ fn machine_link_state(setup: &solidcraft_feature_routing::Setup, db: Option<&Mac
     };
     // The overrides are the job's settings against its copy of the machine — the pick, or the
     // machine the name links to — so a machine edited later still shows what the job set itself.
-    // For units the machine's value is the job's (#90), so a job whose units have moved since the
-    // pick reads as overriding them, until `reset` or `update` puts the job's units back.
+    // For units the machine's value is the job's, so a job whose units have moved since the pick
+    // reads as overriding them, until `reset` or `update` puts the job's units back.
     let overrides = match &linked {
         Some((snap, _)) => {
             let machine = setup.machine_or_default();
@@ -1249,22 +1245,22 @@ fn machine_link_state(setup: &solidcraft_feature_routing::Setup, db: Option<&Mac
 
 fn run_machine_setup(s: &mut Session, p: &Value) -> Result<Value> {
     // SolidCraft's own library, read the way `routing.machine.list` reads it: a plugin's or an
-    // agent's file scope must not tell these reports the user's list is empty (#90).
+    // agent's file scope must not tell these reports the user's list is empty.
     match machines::folder() {
         Some(dir) => machines::app_files(&dir, MACHINE_SETUP, || machine_setup_in(s, p, Some(dir.as_path()))),
         None => machine_setup_in(s, p, None),
     }
 }
 
-/// `routing.machine_setup`, with the machine library read from `dir` (#90): `None` where the
-/// system has no per-user data folder — reads and plain writes still work, and a `machine` pick,
-/// `reset` or `update` is refused for want of the library.
+/// `routing.machine_setup`, with the machine library read from `dir`: `None` where the system has
+/// no per-user data folder — reads and plain writes still work, and a `machine` pick, `reset` or
+/// `update` is refused for want of the library.
 pub fn machine_setup_in(s: &mut Session, p: &Value, dir: Option<&Path>) -> Result<Value> {
     machine_setup_at(s, p, dir, libraries::folder().as_deref())
 }
 
 /// `routing.machine_setup` with the machine library read from `dir` and the tool library folder
-/// `tools` (#93): the engine tests' seam for a pick that opens its machine's tool database.
+/// `tools`: the engine tests' seam for a pick that opens its machine's tool database.
 pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: Option<&Path>) -> Result<Value> {
     reject_unknown_fields(p, MACHINE_SETUP, MACHINE_KEYS)?;
     let pick = opt_str(p, "machine", MACHINE_SETUP)?;
@@ -1277,9 +1273,9 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
     }
     // The library, read whole when the call picks, resets or updates — a pick from a library that
     // can't be read would copy a machine that isn't there. A plain write reads it only to report
-    // the job's machine and to pin a link by name, and one that can't be read leaves both undone.
-    // A call that names no machine on a design that has none never reads it at all (#90 — the
-    // engine tests run on designs with no machine, and they must never touch the user's folder).
+    // the job's machine and to pin a link by name, and one that can't be read leaves both undone. A
+    // call that names no machine on a design that has none never reads it at all (the engine tests
+    // run on designs with no machine, and they must never touch the user's folder).
     let strict = pick.is_some() || reset.is_some() || update == Some(true);
     let held = s.doc.routing.as_ref().map(|r| &r.setup);
     let reads = strict || name_given.as_deref().is_some_and(|n| !n.trim().is_empty()) || held.is_some_and(|setup| setup.machine_name.is_some());
@@ -1307,8 +1303,8 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
         None => None,
     };
     // A pick and a different name don't go together: the job's settings and its copy belong to the
-    // machine picked, and the name is what its cutting data and tool numbers are looked up by
-    // (#90). A name that is the machine picked — its name or id in any case — is the pick's own.
+    // machine picked, and the name is what its cutting data and tool numbers are looked up by. A
+    // name that is the machine picked — its name or id in any case — is the pick's own.
     if let (Some(m), Some(name)) = (&picked, name_given.as_deref())
         && name.trim().is_empty()
     {
@@ -1332,7 +1328,7 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
             ),
         ));
     }
-    // A machine that pins no units takes the job's units (#90).
+    // A machine that pins no units takes the job's units.
     let job_units = job_gcode_units(held);
     let linked = held.and_then(|setup| linked_pair(setup, db.as_ref()));
     // The machine `reset` and `update` work through: the pick when the call gives one, else the
@@ -1358,7 +1354,7 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
     };
     // The Machine Setup and the laser settings the call writes, and the design's copy of the
     // machine: the pick's copy first, then `reset` and `update`, then the fields given — which
-    // override the copied ones. Nothing is ever written back to the machine (#90).
+    // override the copied ones. Nothing is ever written back to the machine.
     let current = s.doc.routing.as_ref().map(|r| r.setup.machine_or_default()).unwrap_or_default();
     let mut machine = current;
     let mut laser = match (&picked, held) {
@@ -1370,7 +1366,7 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
     if let Some(m) = &picked {
         // Picking copies every setting the machine holds. The job's own rows stay the job's — the
         // summary line, the model's position and gap are not the machine's to set — and a machine
-        // that pins no units takes the job's (#90), not whatever a saved setup froze.
+        // that pins no units takes the job's, not whatever a saved setup froze.
         machine = m.machine_setup();
         machine.model_position = current.model_position;
         machine.model_gap = current.model_gap;
@@ -1396,10 +1392,10 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
         entry = Some(snap);
     }
     // `update`: the machine's current values for the settings the job does not override; the
-    // overrides stay. The overrides are the ones the link reports (#90): G-code units that differ
-    // from the job's, on a machine that pins none, are one of them and stay; `reset` puts them
-    // back. The design's copy becomes the machine as it is now, whole, so the machine no longer
-    // reads as changed, and an override is still one against the machine's new value.
+    // overrides stay. The overrides are the ones the link reports: G-code units that differ from
+    // the job's, on a machine that pins none, are one of them and stay; `reset` puts them back. The
+    // design's copy becomes the machine as it is now, whole, so the machine no longer reads as
+    // changed, and an override is still one against the machine's new value.
     if update == Some(true)
         && let (Some(live), Some(snap)) = (target.as_ref(), entry.as_ref())
     {
@@ -1469,17 +1465,16 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
         l.check().map_err(|e| bad(MACHINE_SETUP, e))?;
     }
     // machine_name: the same rules as the Job Setup's material_name, and the same rule the job's
-    // cutting data follows — the name is what each tool's feeds and numbers are looked up by
-    // (#90), so it never sits on another machine's settings. A pick sets the machine's own name;
-    // a pick with a different name is refused above.
-    // A given name that trims to nothing clears it: the name goes, and with it the design's copy
-    // of the machine (#90).
+    // cutting data follows — the name is what each tool's feeds and numbers are looked up by, so it
+    // never sits on another machine's settings. A pick sets the machine's own name; a pick with a
+    // different name is refused above. A given name that trims to nothing clears it: the name goes,
+    // and with it the design's copy of the machine.
     let clearing = name_given.as_deref().is_some_and(|n| n.trim().is_empty());
     // Clearing the name unlinks the design's copy of the machine; the job's settings stay, as its
-    // own. So does a new name (#90): the copy belongs to the machine the name replaces — its
-    // settings and its cutting data would disagree — so the copy goes and the link follows the
-    // name, by the list's machine where it has one. A name that is the copy's own machine — its
-    // id, or its name in any case — keeps the copy: a spelling of the machine the job is on.
+    // own. So does a new name: the copy belongs to the machine the name replaces — its settings and
+    // its cutting data would disagree — so the copy goes and the link follows the name, by the
+    // list's machine where it has one. A name that is the copy's own machine — its id, or its name
+    // in any case — keeps the copy: a spelling of the machine the job is on.
     let renamed_away = match (name_given.as_deref(), clearing, entry.as_ref()) {
         (Some(name), false, Some(copy)) => {
             let same = db.as_ref().is_some_and(|db| db.find(name).is_some_and(|found| found.id == copy.id)) || copy.is_named(name);
@@ -1499,9 +1494,9 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
     {
         entry = db.as_ref().and_then(|db| db.find(name)).cloned();
     }
-    // The machine's default tool database (#93): a pick gives the job the library its machine
-    // points at, unless the design already chose one, which it keeps. Read before the write, so a
-    // library the folder lacks refuses the pick and changes nothing.
+    // The machine's default tool database: a pick gives the job the library its machine points at,
+    // unless the design already chose one, which it keeps. Read before the write, so a library the
+    // folder lacks refuses the pick and changes nothing.
     let tool_library = match (&picked, held.and_then(|setup| setup.library.as_ref())) {
         (Some(m), None) => match (m.library.as_deref(), tools) {
             (Some(name), Some(folder)) => Some(libraries::for_machine(s, &m.name, (m.library_id.as_deref(), name), folder, MACHINE_SETUP)?),
@@ -1511,8 +1506,8 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
         _ => None,
     };
     // A call that gives no Machine Setup field writes the name and the laser alone and leaves
-    // `setup.machine` as it is, `None` included — the same rule as the Job Setup's (review P4.1,
-    // finding 1) — and a call that changes nothing opens no section.
+    // `setup.machine` as it is, `None` included — the same rule as the Job Setup's — and a call
+    // that changes nothing opens no section.
     if machine_fields_given(p) || machine_name.is_some() || laser_given.is_some_and(|l| l.is_some()) || s.doc.routing.is_some() {
         let doc = Arc::make_mut(&mut s.doc);
         let job = doc.routing.get_or_insert_with(RoutingJob::default);
@@ -1537,7 +1532,7 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
 
 fn run_list(s: &mut Session, p: &Value) -> Result<Value> {
     // SolidCraft's own library, read the way `routing.machine.list` reads it: a plugin's or an
-    // agent's file scope must not tell this report the user's list is empty (#90).
+    // agent's file scope must not tell this report the user's list is empty.
     match machines::folder() {
         Some(dir) => machines::app_files(&dir, LIST, || list_in(s, p, Some(dir.as_path()))),
         None => list_in(s, p, None),
@@ -1567,8 +1562,8 @@ pub fn list_in(s: &mut Session, _p: &Value, dir: Option<&Path>) -> Result<Value>
     let placed = shown_setup(&model, &s.doc.canvases, &routing.setup, &routing.job, &s.hidden_body_names());
     let mut toolpaths = Vec::with_capacity(routing.job.toolpaths.len());
     for tp in &routing.job.toolpaths {
-        // P3.3's state: the design's sources and setups as they are now, against the fingerprint
-        // the toolpath was last computed from.
+        // The state: the design's sources and setups as they are now, against the fingerprint the
+        // toolpath was last computed from.
         let (state, why) = match toolpath_state(&s.doc, &model, &placed, tp) {
             ToolpathState::UpToDate => (RoutingToolpathState::UpToDate, None),
             ToolpathState::Stale => (RoutingToolpathState::Stale, None),
@@ -1592,10 +1587,10 @@ pub fn list_in(s: &mut Session, _p: &Value, dir: Option<&Path>) -> Result<Value>
         });
     }
     let setup = &routing.setup;
-    // The job's machine against the user's list (#90), read for the report only — and only when
-    // the job has a machine to report: without a name the link is null, and a design that never
-    // picked a machine never reads the library. A library that can't be read leaves the link
-    // saying the list has none.
+    // The job's machine against the user's list, read for the report only — and only when the job
+    // has a machine to report: without a name the link is null, and a design that never picked a
+    // machine never reads the library. A library that can't be read leaves the link saying the list
+    // has none.
     let db = if setup.machine_name.is_some() { dir.and_then(|d| machines::read(d, LIST).ok()) } else { None };
     value_of(
         &ListResult {
@@ -1632,13 +1627,13 @@ fn job_setup_result(s: &Session, cmd: &str) -> Result<Value> {
 }
 
 /// The Machine Setup as the design holds it, or nulls when it has none yet, and the job's machine
-/// against the user's list (#90). The library is read for the report only: one that can't be read
-/// leaves the link saying the list has none.
+/// against the user's list. The library is read for the report only: one that can't be read leaves
+/// the link saying the list has none.
 fn machine_setup_result(s: &Session, cmd: &str, dir: Option<&Path>) -> Result<Value> {
     let setup = s.doc.routing.as_ref().map(|r| &r.setup);
     // The library is read for the link only, and only when the design has a machine to link:
     // without a name the link is null, and a design that never picked a machine never reads the
-    // user's folder (#90 — the engine tests run on designs with no machine).
+    // user's folder (the engine tests run on designs with no machine).
     let db = if setup.is_some_and(|s| s.machine_name.is_some()) { dir.and_then(|d| machines::read(d, cmd).ok()) } else { None };
     value_of(
         &MachineSetupResult {

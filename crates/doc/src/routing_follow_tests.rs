@@ -1,7 +1,7 @@
-//! Toolpath sources following the design after it changed (P3.2, decision D2): what
-//! `source_status` resolves against an evaluated model — a sketch edited, profiles reordered,
-//! bodies split and renamed, features suppressed — and the guarantee D2 makes: a source that
-//! cannot be found is lost or ambiguous, never retargeted onto what the edit leaves behind.
+//! Toolpath sources following the design after it changed: what `source_status` resolves against an
+//! evaluated model — a sketch edited, profiles reordered, bodies split and renamed, features
+//! suppressed — and the guarantee D2 makes: a source that cannot be found is lost or ambiguous,
+//! never retargeted onto what the edit leaves behind.
 
 use cad_values::{Plane, Vec2, Vec3};
 use serde_json::{Value, json};
@@ -143,8 +143,7 @@ fn a_profile_pick_survives_the_profiles_being_reordered() {
 fn an_empty_pick_stands_for_every_closed_profile() {
     let (doc, sketch) = two_circles();
     let model = evaluated(&doc);
-    // Carvepath's rule: an empty pick list is every closed profile of the sketch, whatever
-    // exists now. Whether any profile exists at all is the compute's concern (P4).
+    // Whether any profile exists at all is the compute's concern (P4).
     let all = SourceRef::Profiles { sketch, loops: vec![] };
     assert_eq!(source_status(&doc, &model.state(), &all), SourceStatus::Found);
     // And so with the sketch gone down to nothing: the pick names nothing lost.
@@ -212,9 +211,9 @@ fn a_renamed_body_makes_its_source_lost() {
     let src = SourceRef::Body { name: "Plate".into(), seen_pieces: vec![], picked_as: None };
     assert_eq!(source_status(&doc, &model.state(), &src), SourceStatus::Found);
     // The feature's body name changed in place, not through a rename (which renames the design's
-    // records, toolpath sources among them since CAMCarve/routing#99, `Document::rename_body_keys`):
-    // nothing tells the source, so the old name is lost until it is picked again, never guessed;
-    // the new name is found.
+    // records, toolpath sources among them, `Document::rename_body_keys`): nothing tells the
+    // source, so the old name is lost until it is picked again, never guessed; the new name is
+    // found.
     doc.features.iter_mut().filter(|f| f.name == "Plate").for_each(|f| f.body_names = vec!["Panel".into()]);
     let model = evaluated(&doc);
     match source_status(&doc, &model.state(), &src) {

@@ -2,40 +2,6 @@
 //! a depth below it) for the 3D operations, and Photo V-carve, raster grooves cut with a V-bit,
 //! deeper (so wider and darker) where the image is dark.
 //!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/image.rs` (`Gray::at`, `Gray::shrink_to`,
-//! `Gray::shrink_max`, `ImagePlace`, `ImageRelief`, `LineDir`, `PhotoParams`, `photo_vcarve`).
-//!
-//! | Rust                          | Upstream                                  |
-//! |-------------------------------|-------------------------------------------|
-//! | [`Gray`]                      | `Gray` (without its decoding and keeping) |
-//! | [`ImagePlace`]                | `ImagePlace`                              |
-//! | [`ImageRelief`]               | `ImageRelief`                             |
-//! | [`ImageRelief::heightmap`]    | `ImageRelief::heightmap_detail`           |
-//! | [`LineDir`]                   | `LineDir`                                 |
-//! | [`PhotoSpec`]                 | `PhotoParams`                             |
-//! | [`photo_vcarve`]              | `photo_vcarve`                            |
-//!
-//! Deviations: decoding PNG and JPEG files and keeping images in a design (upstream's `decode`,
-//! `encode`, `decode_kept`, the keep budget) are the app's (P2), so [`Gray`] has no `deep` flag,
-//! which only those read. [`ImagePlace`] has no image name: the caller hands over the pixels,
-//! so upstream's "no image named" check goes with the file lookup. Upstream set the placed
-//! height by the image's own proportions; [`ImagePlace::height`] gives one of its own when the
-//! picture is shown at other than its proportions (a canvas stretched apart from its picture's
-//! shape is cut as it shows, #45), and refuses a height not above 0. Upstream's two
-//! `ImageRelief::heightmap` entry points are one, with `detail` an argument (1 is upstream's
-//! `heightmap`). [`PhotoSpec`] carries the V-bit's angle, the only tool quantity the maths
-//! reads; upstream set the operation's tool pass depth to the black depth so its writer fed
-//! straight to depth, which the feature crate does from [`PhotoSpec::black_depth`] (P2.3).
-//! Guards the crate adds, each where upstream cut wrongly, hung or produced non-finite moves:
-//! an image whose pixels don't match its size is refused (upstream indexed past the end);
-//! every placement and depth must be finite (an infinite `max_depth` made ±∞ moves, a NaN
-//! `min_depth` passed upstream's range check and made NaN ones, an infinite width sized the
-//! grid from infinities); a top offset can't be negative, as [`ReliefSource`] already requires;
-//! and Photo V-carve refuses more than [`MAX_PHOTO_POINTS`] points (upstream's line count and
-//! samples per line were unbounded, so a hair-thin line spacing or a kilometre-wide image
-//! allocated without end). Upstream's messages for its own checks; the formulas, the sample
-//! step, the white-run lift and the hop height are upstream's otherwise.
-//!
 //! [`ReliefSource`]: crate::ReliefSource
 
 use cad_geom::det;
@@ -140,10 +106,10 @@ impl Gray {
 pub struct ImagePlace {
     /// Width on the stock, mm.
     pub width: f64,
-    /// Height on the stock, mm; `None`: the image's own proportions set it, as upstream did
-    /// (the width times the image's height over its width). A canvas shown stretched apart from
-    /// its picture's shape is cut as it shows (#45), so its place carries the canvas's shown
-    /// height; [`Gray::at`] then blends between the picture's rows, and a thin ridge is not lost.
+    /// Height on the stock, mm; `None`: the image's own proportions set it. A canvas shown
+    /// stretched apart from its picture's shape is cut as it shows, so its place carries the
+    /// canvas's shown height; [`Gray::at`] then blends between the picture's rows, and a thin ridge
+    /// is not lost.
     pub height: Option<f64>,
     /// The lower-left corner's X on the stock, mm.
     pub x: f64,
@@ -154,7 +120,7 @@ pub struct ImagePlace {
 }
 
 impl Default for ImagePlace {
-    /// Upstream's `ImagePlace::default()`, without the image name.
+    /// The defaults, without the image name.
     fn default() -> Self {
         ImagePlace {
             width: 100.0,
@@ -166,7 +132,7 @@ impl Default for ImagePlace {
     }
 }
 
-/// Why an image could not be used. Upstream's messages for its own checks, verbatim.
+/// Why an image could not be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageError {
     /// The image's pixels don't match its size (the crate's own).
@@ -191,14 +157,13 @@ pub enum ImageError {
     TooNarrow,
     /// More points than [`MAX_PHOTO_POINTS`] (the crate's own).
     TooManyPoints,
-    /// The resolution is too fine to coarsen to the sample cap: a subnormal number (the crate's
-    /// own: upstream overflowed).
+    /// The resolution is too fine to coarsen to the sample cap: a subnormal number.
     ResolutionTooFine,
     /// Nothing to carve: white throughout.
     AllWhite,
-    /// Grooves to follow a line, and no line of two points or more to follow (#79).
+    /// Grooves to follow a line, and no line of two points or more to follow.
     NoGuide,
-    /// Grooves that follow a line cross-hatched: a curve has no one line at 90 degrees (#79).
+    /// Grooves that follow a line cross-hatched: a curve has no one line at 90 degrees.
     FollowCrossHatch,
 }
 
@@ -233,9 +198,8 @@ impl std::fmt::Display for ImageError {
 impl std::error::Error for ImageError {}
 
 impl ImagePlace {
-    /// Upstream's `check` (without the image name), plus a valid image and finite numbers.
-    // The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
-    // would not), as in solidcore-kernel's sheet.rs.
+    // The checks below are negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol` would
+    // not), as in solidcore-kernel's sheet.rs.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn check(&self, g: &Gray) -> Result<(), ImageError> {
         if !g.is_valid() {
@@ -277,7 +241,7 @@ impl ImagePlace {
         self.width / g.w.max(1) as f64
     }
 
-    /// mm per pixel down: a stretched picture's rows are further apart than its columns (#45).
+    /// mm per pixel down: a stretched picture's rows are further apart than its columns.
     pub fn pixel_y(&self, g: &Gray) -> f64 {
         self.height(g) / g.h.max(1) as f64
     }
@@ -308,7 +272,7 @@ pub struct ImageRelief {
 }
 
 impl Default for ImageRelief {
-    /// Upstream's `ImageRelief::default()`.
+    /// The defaults.
     fn default() -> Self {
         ImageRelief {
             place: ImagePlace::default(),
@@ -323,8 +287,8 @@ impl ImageRelief {
     /// most one sample per pixel). Each sample takes the highest pixel within its cell, so
     /// ridges thinner than the spacing (a whisker, a hairline) still stop the tool rather than
     /// falling between samples.
-    // The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
-    // would not), as in solidcore-kernel's sheet.rs.
+    // The checks below are negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol` would
+    // not), as in solidcore-kernel's sheet.rs.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn heightmap(
         &self,
@@ -354,9 +318,9 @@ impl ImageRelief {
             let k = if detail > 0.0 { detail } else { 1.0 };
             (w.max(h) / (600.0 * k))
                 .max(tool_diameter / (24.0 * k))
-                // The finer of the two pixel sizes (#45's review): a squashed picture's rows are
-                // closer together than its columns, and a grid coarser than either would step
-                // over the relief in that direction.
+                // The finer of the two pixel sizes: a squashed picture's rows are closer together
+                // than its columns, and a grid coarser than either would step over the relief in
+                // that direction.
                 .max(self.place.pixel(g).min(self.place.pixel_y(g)))
                 .max(0.02)
         };
@@ -377,8 +341,8 @@ impl ImageRelief {
         );
         let floor = -self.depth - top_offset;
         let (px, py) = (self.place.pixel(g), self.place.pixel_y(g));
-        // Pixels whose squares overlap the sample's cell, per axis: a stretched picture's rows
-        // are further apart than its columns (#45), so its cell reaches further down.
+        // Pixels whose squares overlap the sample's cell, per axis: a stretched picture's rows are
+        // further apart than its columns, so its cell reaches further down.
         let reach_x = (res / (2.0 * px) + 0.5).ceil() as i64;
         let reach_y = (res / (2.0 * py) + 0.5).ceil() as i64;
         let (gw, gh) = (g.w as i64, g.h as i64);
@@ -412,15 +376,14 @@ pub enum LineDir {
     X,
     /// Along Y.
     Y,
-    /// At [`PhotoSpec::line_angle_deg`] from X, counter-clockwise (CAMCarve/routing#79).
+    /// At [`PhotoSpec::line_angle_deg`] from X, counter-clockwise.
     Angle,
-    /// Alongside [`PhotoSpec::guide`], a drawn line: each groove that line moved sideways a
-    /// spacing further (#79).
+    /// Alongside [`PhotoSpec::guide`], a drawn line: each groove that line moved sideways a spacing
+    /// further.
     Follow,
 }
 
-/// Photo V-carve's parameters: upstream's `PhotoParams`, its tool reduced to the V-bit's
-/// angle. The defaults are upstream's.
+/// Photo V-carve's parameters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PhotoSpec {
     /// The V-bit's included angle, degrees.
@@ -437,11 +400,11 @@ pub struct PhotoSpec {
     pub direction: LineDir,
     /// Lift over white runs at least this long, mm.
     pub lift_length: f64,
-    /// The grooves' angle from X, degrees, with [`LineDir::Angle`] (#79).
+    /// The grooves' angle from X, degrees, with [`LineDir::Angle`].
     pub line_angle_deg: f64,
-    /// A second set of grooves at 90 degrees to the first (#79).
+    /// A second set of grooves at 90 degrees to the first.
     pub cross_hatch: bool,
-    /// The line the grooves follow with [`LineDir::Follow`], in order along it (#79).
+    /// The line the grooves follow with [`LineDir::Follow`], in order along it.
     pub guide: Vec<Vec2>,
 }
 
@@ -482,8 +445,8 @@ pub const MAX_PHOTO_POINTS: usize = 1 << 26;
 
 /// Photo V-carve: one pass of raster grooves, each as deep as the image is dark there, hopping
 /// at clearance between grooves and over white stretches at least `lift_length` long.
-// The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
-// would not), as in solidcore-kernel's sheet.rs.
+// The checks below are negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol` would not), as
+// in solidcore-kernel's sheet.rs.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn photo_vcarve(g: &Gray, p: &PhotoSpec) -> Result<Toolpath, ImageError> {
     p.place.check(g)?;
@@ -506,8 +469,8 @@ pub fn photo_vcarve(g: &Gray, p: &PhotoSpec) -> Result<Toolpath, ImageError> {
     if p.min_depth < 0.0 || p.min_depth > deep {
         return Err(ImageError::MinDepthOutOfRange);
     }
-    // The groove sets: one, or with a cross-hatch two at 90 degrees (#79). Each is its lines'
-    // sample points, in cutting order.
+    // The groove sets: one, or with a cross-hatch two at 90 degrees. Each is its lines' sample
+    // points, in cutting order.
     let sets: Vec<Grooves> = match (p.direction, p.cross_hatch) {
         (LineDir::X, false) => vec![Grooves::Axis(false)],
         (LineDir::Y, false) => vec![Grooves::Axis(true)],
@@ -616,7 +579,7 @@ pub fn photo_vcarve(g: &Gray, p: &PhotoSpec) -> Result<Toolpath, ImageError> {
     })
 }
 
-/// One set of Photo V-carve grooves: along X or Y (upstream's), or turned (#79).
+/// One set of Photo V-carve grooves: along X or Y, or turned.
 #[derive(Clone, Copy)]
 enum Grooves {
     /// Along X, or along Y when `true`.
@@ -721,12 +684,12 @@ fn seg_distance(q: Vec2, a: Vec2, b: Vec2) -> f64 {
     det::hypot(q.x - a.x - t * d.x, q.y - a.y - t * d.y)
 }
 
-/// Grooves alongside the guide line (#79): the line (an open one with its ends run on straight
-/// past the picture; a closed one, its last point its first, followed round),
-/// moved sideways by whole spacings to either side until the picture is covered. Each groove's
-/// points step half a pixel along it; those off the picture, and those nearer another part of
-/// the line than the groove's own spacing (the loops an offset makes inside a tight bend), are
-/// left out, splitting the groove there. Alternate grooves run back the other way.
+/// Grooves alongside the guide line: the line (an open one with its ends run on straight past the
+/// picture; a closed one, its last point its first, followed round), moved sideways by whole
+/// spacings to either side until the picture is covered. Each groove's points step half a pixel
+/// along it; those off the picture, and those nearer another part of the line than the groove's own
+/// spacing (the loops an offset makes inside a tight bend), are left out, splitting the groove
+/// there. Alternate grooves run back the other way.
 // `!(x <= max)` refuses NaN too, as photo_vcarve's checks do.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn follow_lines(g: &Gray, p: &PhotoSpec) -> Result<Vec<(f64, Vec<Vec2>)>, ImageError> {
@@ -873,15 +836,13 @@ fn follow_lines(g: &Gray, p: &PhotoSpec) -> Result<Vec<(f64, Vec<Vec2>)>, ImageE
     Ok(out)
 }
 
-/// Upstream's grooves along X or Y, each line's sample points in cutting order (back and forth):
-/// half a pixel apart along the groove, the lines centred across the picture.
 // `!(x <= max)` refuses NaN too, as photo_vcarve's checks do.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn axis_lines(g: &Gray, p: &PhotoSpec, along_y: bool) -> Result<Vec<(f64, Vec<Vec2>)>, ImageError> {
     let (w, h) = (p.place.width, p.place.height(g));
     let (span_u, span_v) = if along_y { (h, w) } else { (w, h) };
     // The samples step along the groove: half a pixel across it, so a stretched picture's rows
-    // (further apart down than across, #45) are not stepped over by grooves running along Y.
+    // (further apart down than across) are not stepped over by grooves running along Y.
     let step = (if along_y {
         p.place.pixel_y(g)
     } else {
@@ -918,8 +879,8 @@ fn axis_lines(g: &Gray, p: &PhotoSpec, along_y: bool) -> Result<Vec<(f64, Vec<Ve
         .collect())
 }
 
-/// Grooves at `deg` from X (#79): lines across the picture's box turned to that angle, centred
-/// on the picture, half the finer pixel apart along each, and only their points on the picture.
+/// Grooves at `deg` from X: lines across the picture's box turned to that angle, centred on the
+/// picture, half the finer pixel apart along each, and only their points on the picture.
 // `!(x <= max)` refuses NaN too, as photo_vcarve's checks do.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn turned_lines(g: &Gray, p: &PhotoSpec, deg: f64) -> Result<Vec<(f64, Vec<Vec2>)>, ImageError> {
@@ -985,7 +946,6 @@ mod tests {
 
     #[test]
     fn shrinking_a_relief_keeps_thin_ridges() {
-        // Ported from Carvepath's test of the same name (tests/image.rs).
         // A one-pixel white line on black, 2000 pixels wide, shrunk to 1024.
         let g = Gray {
             w: 2000,
@@ -1015,7 +975,7 @@ mod tests {
 
     #[test]
     fn image_reliefs_map_white_to_the_top() {
-        // Ported from Carvepath's test of the same name (tests/image.rs): 40 x 20 mm, 3 mm deep.
+        // 40 x 20 mm, 3 mm deep.
         let g = halves();
         let r = ImageRelief {
             place: ImagePlace {
@@ -1047,10 +1007,10 @@ mod tests {
 
     #[test]
     fn a_squashed_picture_keeps_its_thin_ridges() {
-        // Not ported (#45): a one-row white ridge on black, the place squashed to a quarter of
-        // the picture's own height. The ridge still stands at the top, not averaged into the
-        // black — as `shrink_max` and the heightmap's highest-pixel-in-cell keep it, the row
-        // resampling this replaces did not (it cut the ridge to a quarter of its height).
+        // A one-row white ridge on black, the place squashed to a quarter of the picture's own
+        // height. The ridge still stands at the top, not averaged into the black — as `shrink_max`
+        // and the heightmap's highest-pixel-in-cell keep it, the row resampling this replaces did
+        // not (it cut the ridge to a quarter of its height).
         let g = Gray {
             w: 100,
             h: 10,
@@ -1082,11 +1042,10 @@ mod tests {
 
     #[test]
     fn a_stretched_slope_has_no_flat_steps() {
-        // Not ported (#45): a slope down the picture's rows, the place stretched to four times
-        // the picture's own height. The place's height samples the picture through `Gray::at`,
-        // which blends between the rows, so the values step smoothly down the slope — the row
-        // resampling this replaces repeated each row four times, and 3D finishing would have cut
-        // those repeats as terraces.
+        // A slope down the picture's rows, the place stretched to four times the picture's own
+        // height. The place's height samples the picture through `Gray::at`, which blends between
+        // the rows, so the values step smoothly down the slope — the row resampling this replaces
+        // repeated each row four times, and 3D finishing would have cut those repeats as terraces.
         let g = Gray {
             w: 4,
             h: 10,
@@ -1120,8 +1079,8 @@ mod tests {
 
     #[test]
     fn a_hairline_is_not_lost_between_samples() {
-        // Not ported (upstream's comment, untested): a one-pixel white line on black, 0.1 mm
-        // wide, sampled every 1 mm, still stands at the top at the nearest sample.
+        // A one-pixel white line on black, 0.1 mm wide, sampled every 1 mm, still stands at the top
+        // at the nearest sample.
         let g = Gray {
             w: 400,
             h: 10,
@@ -1171,7 +1130,6 @@ mod tests {
 
     #[test]
     fn photo_grooves_follow_darkness() {
-        // Ported from Carvepath's test of the same name (tests/image.rs).
         let g = ramp();
         let p = photo();
         // Black depth: grooves 1 mm apart just meet, 0.5 mm deep with a 90 degree bit.
@@ -1209,10 +1167,10 @@ mod tests {
 
     #[test]
     fn photo_grooves_lift_over_long_white_runs() {
-        // Not ported: Carvepath never tested the lift. The halves image along X: black on the
-        // right only, so each groove has one cutting run; along Y the grooves cross the black
-        // half only, so the lines on the white half cut nothing. With white stripes 5 mm wide,
-        // a 2 mm lift splits each line and a 10 mm one does not.
+        // The halves image along X: black on the right only, so each groove has one cutting run;
+        // along Y the grooves cross the black half only, so the lines on the white half cut
+        // nothing. With white stripes 5 mm wide, a 2 mm lift splits each line and a 10 mm one does
+        // not.
         let g = halves();
         let place = ImagePlace {
             width: 40.0,
@@ -1268,8 +1226,6 @@ mod tests {
 
     #[test]
     fn hostile_images_and_parameters_are_refused() {
-        // Not ported: Carvepath never tested these refusals. Upstream's messages for its own
-        // checks; the crate's for the image's shape, the finiteness and the point cap.
         let g = ramp();
         let err = |p: PhotoSpec| photo_vcarve(&g, &p).unwrap_err();
         let msg = |p: PhotoSpec| err(p).to_string();
@@ -1456,8 +1412,8 @@ mod tests {
         out
     }
 
-    /// CAMCarve/routing#79: grooves at an angle, cross-hatched, and alongside a drawn line, over
-    /// a black picture 50 by 25 mm.
+    /// Grooves at an angle, cross-hatched, and alongside a drawn line, over a black picture 50 by
+    /// 25 mm.
     #[test]
     fn grooves_at_an_angle_cross_hatched_and_following_a_line() {
         let g = Gray {

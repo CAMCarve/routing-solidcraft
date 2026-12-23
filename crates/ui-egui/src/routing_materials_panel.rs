@@ -526,7 +526,7 @@ fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel, events: &mut 
     let units = job_units(app);
     let setup = app.session.doc.routing.as_ref().map(|r| &r.setup);
     let job = setup.and_then(|s| s.material_name.as_deref()).filter(|n| !n.trim().is_empty());
-    // The job's material by its id when the job picked it from the database (#96), else by name.
+    // The job's material by its id when the job picked it from the database, else by name.
     let job_id = setup.and_then(|s| s.material.as_ref()).map(|m| m.material.id.as_str()).filter(|i| !i.is_empty());
     let in_job = |m: &Material| match job_id {
         Some(id) => m.id == id,

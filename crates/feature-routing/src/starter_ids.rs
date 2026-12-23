@@ -1,8 +1,7 @@
-//! The starter records' ids (CAMCarve/routing#107): GUIDs, each drawn once at random and fixed
-//! here, so a starter record has the same id wherever it is made, in SolidCraft or in the
-//! CAMCarve Vault. A record anyone adds gets a new random GUID, never an id made from its name.
-//! They are written as SolidCraft's object ids are: 26 characters of lowercase Crockford
-//! base32 holding a version 4 UUID.
+//! The starter records' ids: GUIDs, each drawn once at random and fixed here, so a starter record
+//! has the same id wherever it is made, in SolidCraft or in the CAMCarve Vault. A record anyone
+//! adds gets a new random GUID, never an id made from its name. They are written as SolidCraft's
+//! object ids are: 26 characters of lowercase Crockford base32 holding a version 4 UUID.
 
 /// The starter machines.
 pub mod machine {

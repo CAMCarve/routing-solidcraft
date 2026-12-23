@@ -2688,12 +2688,12 @@ mod native {
         assert_eq!((figure(&one, "host_calls"), figure(&two, "host_calls")), (1, 2));
         assert!(figure(&two, "fuel_consumed") > figure(&one, "fuel_consumed"), "a second command costs fuel: {one} then {two}");
     }
-    /// P9.1: a plugin drives a whole job through the commands its manifest lists and nothing
-    /// else — no command group, no folder grant, no hash: the stock, the tool, a sketch with a
-    /// closed rectangle on the stock's plane, the profile toolpath over that rectangle, the
-    /// regenerate that waits, and the list that reads the job back. The fixture passes 0 as each
-    /// call's reply area, so the entry's result is the last command's reply: the run's own result
-    /// says the toolpath is up to date, and the design and the undo history say the rest.
+    /// A plugin drives a whole job through the commands its manifest lists and nothing else — no
+    /// command group, no folder grant, no hash: the stock, the tool, a sketch with a closed
+    /// rectangle on the stock's plane, the profile toolpath over that rectangle, the regenerate
+    /// that waits, and the list that reads the job back. The fixture passes 0 as each call's reply
+    /// area, so the entry's result is the last command's reply: the run's own result says the
+    /// toolpath is up to date, and the design and the undo history say the rest.
     #[test]
     fn a_plugin_drives_a_whole_routing_job_through_routing_commands() {
         let root = solidcraft_io::vfs::temp_dir().join(format!("solidcraft-plugin-routing-{}", std::process::id()));

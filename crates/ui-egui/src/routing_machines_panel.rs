@@ -1,7 +1,7 @@
 //! The Machines panel: the user's machine library, built like the Materials panel
-//! ([`crate::routing_materials_panel`]) with the same rows and keyboard ([`crate::routing_shared`]).
-//! The ribbon's Machines button (`ui.start` of `routing.machine.list`) opens it, and the Machine
-//! Setup's Manage machines… button does too (#91).
+//! ([`crate::routing_materials_panel`]) with the same rows and keyboard
+//! ([`crate::routing_shared`]). The ribbon's Machines button (`ui.start` of `routing.machine.list`)
+//! opens it, and the Machine Setup's Manage machines… button does too.
 //!
 //! The library is the user's, not the design's: the rows are what the last `routing.machine.*`
 //! command replied, read again when the panel is shown and when a machine command runs outside
@@ -95,7 +95,7 @@ pub(crate) fn command_ran(app: &mut SolveApp, id: &str) {
         if let Some(d) = &mut app.routing_machines_panel {
             d.stale = true;
         }
-        // The open Machine Setup's picker reads the list again (#91).
+        // The open Machine Setup's picker reads the list again.
         crate::routing_machine_pick::changed(app);
     }
 }
@@ -380,7 +380,7 @@ fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MachinesPanel) {
     });
 }
 
-/// Pick a machines file and add or update its machines in the user's library (#95).
+/// Pick a machines file and add or update its machines in the user's library.
 fn pick_import(app: &mut SolveApp, d: &MachinesPanel) {
     let document = d.document.clone();
     app.pick_file(tr!("cmd.routing.machine.import"), &["json"], move |app, path| {
@@ -407,7 +407,7 @@ pub(crate) fn import(app: &mut SolveApp, path: &str, replace: &[String]) {
     }
 }
 
-/// Pick where to write every machine, to move them to another computer (#95).
+/// Pick where to write every machine, to move them to another computer.
 fn pick_export(app: &mut SolveApp, d: &MachinesPanel) {
     let document = d.document.clone();
     app.pick_save("machines.json", &["json"], move |app, path| {

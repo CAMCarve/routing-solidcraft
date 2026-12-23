@@ -1,21 +1,10 @@
 //! The 3D operations' parameters: how the model is placed and sampled, and what the cut leaves.
 //!
-//! Ported from `CAMCarve/carvepath` `crates/engine/src/relief.rs` at `78e6a0c` (`ReliefSource`,
-//! `RasterDir`, `FinishParams`, `RoughParams`).
-//!
-//! | Rust              | Upstream           |
-//! |-------------------|--------------------|
-//! | [`ReliefSource`]  | `ReliefSource`     |
-//! | [`RasterDir`]     | `RasterDir`        |
-//! | [`FinishParams`]  | `FinishParams`     |
-//! | [`RoughParams`]   | `RoughParams`      |
-//!
-//! Deviations: the heightmap sampling and the rasters themselves are `solidcore-toolpath`'s (its
-//! `ReliefSource`, `RasterDir`, `FinishSpec`, `RoughSpec` and `Cutter` carry the maths; these
-//! types carry the document's serde). A body-vs-image source is a choice the design makes
-//! ([`RoughParams::image`], [`FinishParams::image`]); which body or file the reference resolves
-//! to is the source reference's business (P3.2), so these hold the placement and depth, not a
-//! file name.
+//! The heightmap sampling and the rasters themselves are `solidcore-toolpath`'s (its
+//! `ReliefSource`, `RasterDir`, `FinishSpec`, `RoughSpec` and `Cutter` carry the maths; these types
+//! carry the document's serde). A body-vs-image source is a choice the design makes
+//! ([`RoughParams::image`], [`FinishParams::image`]); which body or file the reference resolves to
+//! is the source reference's business, so these hold the placement and depth, not a file name.
 
 use serde::{Deserialize, Serialize};
 
@@ -237,7 +226,6 @@ mod tests {
 
     #[test]
     fn the_source_flattens_into_the_params() {
-        // Upstream's JSON shape: the source's fields sit beside the operation's own.
         let json = serde_json::to_string(&FinishParams { tolerance: 0.01, ..FinishParams::default() }).unwrap();
         assert!(json.contains("\"tolerance\":0.01"), "{json}");
         assert!(json.contains("\"scale\":1.0") && json.contains("\"detail\":1.0"), "{json}");

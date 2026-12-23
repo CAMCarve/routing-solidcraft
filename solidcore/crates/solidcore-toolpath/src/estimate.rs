@@ -3,31 +3,6 @@
 //! Acceleration is left out, so short moves at high feeds (V-carving, 3D finishing) take longer
 //! than this says. Stops (M0 pauses, M6 tool changes) wait for the operator and are counted, not
 //! timed.
-//!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/estimate.rs` (`RAPID`, `Estimate`,
-//! `duration_text`, `estimate`, `words`), and the `Dwell` it reads from `setup.rs`'s `Syntax`.
-//!
-//! | Rust                 | Upstream                      |
-//! |----------------------|-------------------------------|
-//! | [`RAPID`]            | `RAPID`                       |
-//! | [`Estimate`]         | `Estimate`                    |
-//! | [`duration_text`]    | `duration_text`               |
-//! | [`estimate`]         | `estimate`                    |
-//! | [`DwellWord`]        | `setup::Dwell`                |
-//! | [`EstimateError`]    | none                          |
-//!
-//! Deviations: upstream took the writer's whole `Syntax` and read only its dwell spelling; here
-//! that spelling is the argument, [`DwellWord`], which the writer (P2.3) will spell its dwells
-//! with too. Upstream's `estimate_ops` writes the program with the job's post before reading it,
-//! so it needs the writer and the job setup and is P2.3's; it calls [`estimate`] unchanged.
-//! Guards the crate adds: rapid speeds that are not positive finite numbers are refused
-//! (upstream's zero gave every rapid an infinite time, which its finiteness check then dropped,
-//! and a negative one made rapids take negative time), and a dwell that is negative or not
-//! finite counts as none (upstream added it, so `G4 P-5` took five seconds off the estimate).
-//! [`duration_text`] and [`Estimate::text`] are the G-code header's English, as upstream's: the
-//! app shows durations through its own message catalog. The parsing, the formulas (each move
-//! no faster than the axes' rapids allow; a whole circle when an arc ends where it starts) and
-//! the counted stops are upstream's otherwise.
 
 use cad_geom::det;
 
@@ -36,7 +11,7 @@ use cad_geom::det;
 /// so a machine's own speeds change the estimate little.
 pub const RAPID: [f64; 2] = [12_700.0, 3_000.0];
 
-/// How a program spells a dwell's length (upstream's `setup::Dwell`).
+/// How a program spells a dwell's length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DwellWord {
     /// `G4 P<seconds>`.
@@ -221,7 +196,6 @@ mod tests {
 
     use super::{duration_text, estimate, DwellWord, Estimate, EstimateError};
 
-    // Upstream's test rapids (estimate.rs's inline tests), not the default.
     const RAPID: [f64; 2] = [6000.0, 1200.0];
 
     fn secs(program: &str) -> f64 {
@@ -232,7 +206,6 @@ mod tests {
 
     #[test]
     fn feeds_rapids_and_dwells() {
-        // Ported from Carvepath's test of the same name (estimate.rs).
         // 100 mm at 1000 mm/min: 6 s.
         assert!((secs("G21 G90\nG1 X100 F1000\n") - 6.0).abs() < 1e-9);
         // A rapid 60 mm across (0.6 s) and 12 mm down (0.6 s): the slower axis, 0.6 s.
@@ -244,14 +217,13 @@ mod tests {
         assert!((secs("M3 S18000\nG4 P2.5\n") - 2.5).abs() < 1e-9);
         let masso = estimate("G4 P2500\n", DwellWord::PMillis, RAPID).unwrap();
         assert!((masso.seconds - 2.5).abs() < 1e-9);
-        // Not upstream's: the S spelling (LinuxCNC's `G4 S`), 2.5 s.
+        // The S spelling (LinuxCNC's `G4 S`), 2.5 s.
         let s = estimate("G4 S2.5\n", DwellWord::SSeconds, RAPID).unwrap();
         assert!((s.seconds - 2.5).abs() < 1e-9);
     }
 
     #[test]
     fn arcs_and_helices() {
-        // Ported from Carvepath's test of the same name (estimate.rs).
         let tau = std::f64::consts::TAU;
         // A whole circle of radius 10 at 600 mm/min.
         let circle = secs("G0 X10 Y0\nG2 X10 Y0 I-10 J0 F600\n") - 10.0 / 6000.0 * 60.0;
@@ -271,7 +243,6 @@ mod tests {
 
     #[test]
     fn comments_line_numbers_and_stops() {
-        // Ported from Carvepath's test of the same name (estimate.rs).
         let p = "( G1 X1000 F1 )\n; G1 X1000 F1\nN10 G1 X60 F600 ( to X60 )\nN20 M0\n(MSG, change to the 6 mm end mill)\nT2 M6\nM117 G1 X1000 F1\n";
         let e = estimate(p, DwellWord::PSeconds, RAPID).unwrap();
         assert!((e.seconds - 6.0).abs() < 1e-9, "{e:?}");
@@ -280,7 +251,6 @@ mod tests {
 
     #[test]
     fn durations_read_as_people_say_them() {
-        // Ported from Carvepath's test of the same name (estimate.rs).
         assert_eq!(duration_text(44.6), "45 s");
         assert_eq!(duration_text(760.0), "12 min 40 s");
         assert_eq!(duration_text(3900.0), "1 h 05 min");
@@ -292,16 +262,15 @@ mod tests {
             .text(),
             "Estimated 2 min 07 s cut time"
         );
-        // Not upstream's: nothing below zero, and NaN reads as none.
+        // Nothing below zero, and NaN reads as none.
         assert_eq!(duration_text(-3.0), "0 s");
         assert_eq!(duration_text(f64::NAN), "0 s");
     }
 
     #[test]
     fn hostile_rapids_and_dwells() {
-        // Not ported: Carvepath never tested these. A rapid speed that is not a positive finite
-        // number is refused (a negative one made rapids take negative time); a negative or
-        // non-finite dwell counts as none.
+        // A rapid speed that is not a positive finite number is refused (a negative one made rapids
+        // take negative time); a negative or non-finite dwell counts as none.
         for bad in [
             [0.0, 1200.0],
             [6000.0, -1.0],

@@ -1,10 +1,9 @@
-//! The 2D toolpath dialogs (Routing plan §5.4, P5.3a; the Laser Profile joined after P8.1, which
-//! shipped the laser command with no dialog): Profile, Pocket, Drill, Chamfer, Quick Engrave,
-//! Fluting, Thread Mill, Prism and Laser Profile — one form, the kind as data. Each opens on the
-//! engine's own defaults for a fresh toolpath, or on a toolpath's held definition when editing
-//! it; OK sends the kind's command with every row the form shows, so the toolpath is exactly what
-//! the form says, plus `routing.toolpath.paths` for the same toolpath, so the live preview draws
-//! it (P6.1's overlay highlights the previewed lines and leaves the edited toolpath out).
+//! The 2D toolpath dialogs: Profile, Pocket, Drill, Chamfer, Quick Engrave, Fluting, Thread Mill,
+//! Prism and Laser Profile — one form, the kind as data. Each opens on the engine's own defaults
+//! for a fresh toolpath, or on a toolpath's held definition when editing it; OK sends the kind's
+//! command with every row the form shows, so the toolpath is exactly what the form says, plus
+//! `routing.toolpath.paths` for the same toolpath, so the live preview draws it (the overlay
+//! highlights the previewed lines and leaves the edited toolpath out).
 //!
 //! The form follows `dialogs_routing_setup.rs`'s pattern: a table of rows per kind (engine key,
 //! label key, input, when shown, section), grouped in the kit's collapsible sections whose fold
@@ -16,12 +15,12 @@
 //! the line saying so, and the engine refuses a create without a tool, with the form kept open.
 //!
 //! The form and its state ([`RoutingToolpath`]) are shared with the V-carve family
-//! (`dialogs_routing_vcarve`, P5.3b), whose kinds add a second picker — the clearing tool — and
-//! whose engine kinds hold their rows nested (`params`, `inlay`), which [`flatten_held`] lifts,
-//! and with the 3D and picture kinds (`dialogs_routing_3d`, P5.3c), whose sources are one body or
-//! one canvas (a picture's drop-down, never a view pick for the canvas), whose picture rows nest
-//! under the engine's `image` object (`flatten_held` lifts it, [`insert_at`] writes it back), and
-//! whose slow computes wait on a Preview toggle the form opens off.
+//! (`dialogs_routing_vcarve`), whose kinds add a second picker — the clearing tool — and whose
+//! engine kinds hold their rows nested (`params`, `inlay`), which [`flatten_held`] lifts, and with
+//! the 3D and picture kinds (`dialogs_routing_3d`), whose sources are one body or one canvas (a
+//! picture's drop-down, never a view pick for the canvas), whose picture rows nest under the
+//! engine's `image` object (`flatten_held` lifts it, [`insert_at`] writes it back), and whose slow
+//! computes wait on a Preview toggle the form opens off.
 
 use serde_json::{Map, Value, json};
 use solidcraft_engine::Sel;
@@ -77,10 +76,10 @@ pub(crate) enum Input {
     Side,
     Toggle,
     /// Lengths, typed in the job's units and separated by `;` or `,` (a Profile's or a Pocket's
-    /// pass depths, #71).
+    /// pass depths).
     Lengths,
-    /// A Thread Mill's thread series, from the app's thread catalogue, or Custom (#102). The form's
-    /// own: picking a series and a size fills the pitch and major diameter, and neither is sent.
+    /// A Thread Mill's thread series, from the app's thread catalogue, or Custom. The form's own:
+    /// picking a series and a size fills the pitch and major diameter, and neither is sent.
     ThreadSeries,
     /// The size in the series [`Input::ThreadSeries`] picks.
     ThreadSize,
@@ -258,7 +257,7 @@ const FILLS: &[(&str, &str)] = &[
     ("cross_hatch", "routing.2d.cross_hatch_fill"),
 ];
 const TAB_SHAPES: &[(&str, &str)] = &[("flat", "routing.2d.flat"), ("ramped", "routing.2d.ramped")];
-/// How fluting's ramps are sized, the engine's `RampBy` (#77).
+/// How fluting's ramps are sized, the engine's `RampBy`.
 const RAMP_BY: &[(&str, &str)] = &[("length", "routing.2d.ramp_by_length"), ("percent", "routing.2d.ramp_by_percent")];
 /// Fluting's ramp ends, the engine's `FluteRamp`.
 const RAMP_ENDS: &[(&str, &str)] =
@@ -289,7 +288,7 @@ const STARTS: &[(&str, &str)] = &[
     ("top_right", "routing.2d.start_top_right"),
     ("picked", "routing.2d.start_picked"),
 ];
-/// Where a laser cut starts (#87): Profile's starts without nearest the tool and places picked.
+/// Where a laser cut starts: Profile's starts without nearest the tool and places picked.
 const LASER_STARTS: &[(&str, &str)] = &[
     ("outline", "routing.2d.start_outline"),
     ("bottom_left", "routing.2d.start_bottom_left"),
@@ -314,7 +313,7 @@ pub(crate) const MOST: f64 = 10_000.0;
 pub(crate) const MOST_ALLOWANCE: f64 = 1_000.0;
 
 pub(crate) const START_DEPTH_ROW: Row = row("start_depth", "routing.2d.start_depth", Input::Length(0.0, MOST));
-/// How a Profile's or a Pocket's depth is split into passes, and each choice's own value (#71).
+/// How a Profile's or a Pocket's depth is split into passes, and each choice's own value.
 const PASSES: &[(&str, &str)] = &[
     ("tool", "routing.2d.passes_tool"),
     ("count", "routing.2d.passes_count"),
@@ -339,12 +338,12 @@ pub(crate) const fn start_section() -> Section {
 pub(crate) const OPEN_LINES: &str = "routing.2d.open_lines";
 pub(crate) const CROSSING_LINES: &str = "routing.2d.crossing_lines";
 pub(crate) const BOUNDARY_SHAPES: &str = "routing.3d.boundary_shapes";
-/// The pick box of the line a Photo V-carve's grooves follow (#103).
+/// The pick box of the line a Photo V-carve's grooves follow.
 pub(crate) const FOLLOW_LINES: &str = "routing.3d.follow_lines";
-/// The pick box of the body a 2D or V-carve cut is laid onto (#104): one body, or none to cut flat.
+/// The pick box of the body a 2D or V-carve cut is laid onto: one body, or none to cut flat.
 pub(crate) const LAY_ONTO: &str = "routing.2d.lay_onto";
 
-/// Whether the kind's cut can be laid onto a body's surface: the engine's rule (#81).
+/// Whether the kind's cut can be laid onto a body's surface: the engine's rule.
 fn lays_onto(def: &KindDef) -> bool {
     solidcraft_engine::feature_routing::compute::projects(&(def.default)())
 }
@@ -441,7 +440,7 @@ const DRILL_SECTIONS: &[Section] = &[
         START_DEPTH_ROW,
         row("peck", "routing.2d.peck", Input::Length(0.0, MOST)),
         row("full_retract", "routing.2d.full_retract", Input::Toggle),
-        // The short retract's lift and the re-entry gap (#72): only pecks have them.
+        // The short retract's lift and the re-entry gap: only pecks have them.
         Row { shown: Shown::WhenAbove("peck"), ..row("retract_gap", "routing.2d.retract_gap", Input::Length(0.01, 10.0)) },
         row("dwell_s", "routing.2d.dwell", Input::Seconds),
         Row { shown: Shown::WhenAbove("dwell_s"), ..row("dwell_each_peck", "routing.2d.dwell_each_peck", Input::Toggle) },
@@ -458,9 +457,9 @@ const DRILL_SECTIONS: &[Section] = &[
     side_section(),
 ];
 
-/// What sizes a chamfer, the engine's `ChamferSize` (#73).
+/// What sizes a chamfer, the engine's `ChamferSize`.
 const CHAMFER_SIZES: &[(&str, &str)] = &[("width", "ui.width"), ("depth", "ui.depth")];
-/// Which end of the bevel the line is at, the engine's `ChamferLine` (#73).
+/// Which end of the bevel the line is at, the engine's `ChamferLine`.
 const CHAMFER_LINES: &[(&str, &str)] = &[("bottom", "routing.2d.chamfer_line_bottom"), ("top", "routing.2d.chamfer_line_top")];
 
 const CHAMFER_SECTIONS: &[Section] = &[
@@ -551,12 +550,12 @@ const PRISM_SECTIONS: &[Section] = &[
     side_section(),
 ];
 
-/// The Laser Profile's tabs, which the command calls bridges. Its `step` (the offset's flattening step) has no row, as upstream's form has none: it is
-/// the maths' own, and the command still takes it.
+/// The Laser Profile's tabs, which the command calls bridges. Its `step` (the offset's flattening
+/// step) has no row.
 const BRIDGES: &str = "routing_laser:bridges";
 const POWER: &str = "routing_laser:power";
 const LASER_FILL: &str = "routing_laser:fill";
-/// A Laser Profile's fills (#80).
+/// A Laser Profile's fills.
 const LASER_FILLS: &[(&str, &str)] =
     &[("none", "routing.2d.no_fill"), ("hatch", "routing.laser.fill_hatch"), ("cross_hatch", "routing.2d.cross_hatch_fill")];
 
@@ -824,7 +823,7 @@ pub struct RoutingToolpath {
     /// When editing, each slot as the toolpath holds it (none where it holds no value): while a
     /// slot is still that, OK sends nothing for it and the toolpath keeps its own.
     held: Vec<Option<Slot>>,
-    /// The Thread Mill's preset rows: what they last filled in (#102).
+    /// The Thread Mill's preset rows: what they last filled in.
     thread: ThreadPick,
 }
 
@@ -996,7 +995,7 @@ impl RoutingToolpath {
         self.def.starts && self.value_of("start_at").as_ref().and_then(Value::as_str) == Some("picked")
     }
 
-    /// Whether a Photo V-carve's grooves follow a line picked in the view (#103).
+    /// Whether a Photo V-carve's grooves follow a line picked in the view.
     fn follows_line(&self) -> bool {
         self.def.source == Source::Canvas && self.value_of("direction").as_ref().and_then(Value::as_str) == Some("follow")
     }
@@ -1182,11 +1181,11 @@ fn slot_value(r: &Row, s: &Slot, units: solidcraft_engine::feature_routing::JobU
 /// The Thread Mill series' value for Custom: the pitch and diameter as typed.
 const THREAD_CUSTOM: &str = "custom";
 
-/// The series a Thread Mill's presets offer (#102): the app's thread catalogue's parallel threads of
-/// the 60° form, as each one's item, key and name. The toolpath's depth is the 60° form's
-/// (`thread_depth` 0 is 0.6134 × pitch), so a taper thread (NPT, R), whose diameter changes down the
-/// hole, and the other forms (Acme, trapezoidal, BSPP's 55°) are not offered: the form's numbers
-/// would cut them wrong.
+/// The series a Thread Mill's presets offer: the app's thread catalogue's parallel threads of the
+/// 60° form, as each one's item, key and name. The toolpath's depth is the 60° form's
+/// (`thread_depth` 0 is 0.6134 × pitch), so a taper thread (NPT, R), whose diameter changes down
+/// the hole, and the other forms (Acme, trapezoidal, BSPP's 55°) are not offered: the form's
+/// numbers would cut them wrong.
 fn mill_series() -> std::rc::Rc<[(solidcraft_kernel::threads::ThreadItem, String, String)]> {
     thread_local! {
         static SERIES: std::cell::OnceCell<std::rc::Rc<[(solidcraft_kernel::threads::ThreadItem, String, String)]>> = const { std::cell::OnceCell::new() };
@@ -1212,8 +1211,8 @@ fn mill_series() -> std::rc::Rc<[(solidcraft_kernel::threads::ThreadItem, String
     })
 }
 
-/// What a Thread Mill's preset rows last did (#102): the series and size picked (0: Custom), on
-/// which side, and the major diameter and pitch they filled in, while those are still the numbers.
+/// What a Thread Mill's preset rows last did: the series and size picked (0: Custom), on which
+/// side, and the major diameter and pitch they filled in, while those are still the numbers.
 #[derive(Clone, Debug, Default)]
 struct ThreadPick {
     /// Whether the form has looked for the thread of the numbers it opened on.
@@ -1256,11 +1255,11 @@ impl RoutingToolpath {
         }
     }
 
-    /// Keeps the Thread Mill's preset rows and its numbers together (#102), after the form is drawn:
-    /// a thread picked (a series, then a size) fills the pitch and the major diameter, which the
-    /// user sees and can change; either changed, the rows read Custom again, so a preset never
-    /// stands beside numbers it did not give. The form opens on the thread its numbers are, if any.
-    /// Only the numbers are sent. Whether anything changed.
+    /// Keeps the Thread Mill's preset rows and its numbers together, after the form is drawn: a
+    /// thread picked (a series, then a size) fills the pitch and the major diameter, which the user
+    /// sees and can change; either changed, the rows read Custom again, so a preset never stands
+    /// beside numbers it did not give. The form opens on the thread its numbers are, if any. Only
+    /// the numbers are sent. Whether anything changed.
     fn sync_thread(&mut self) -> bool {
         let (Some(si), Some(zi), Some(pi), Some(mi)) =
             (self.row_at("thread_series"), self.row_at("thread_size"), self.row_at("pitch"), self.row_at("major_diameter"))
@@ -1382,14 +1381,14 @@ fn units_per_mm(units: solidcraft_engine::feature_routing::JobUnits) -> f64 {
 
 /// One tool of the picker: the design's tool, as the dropdown shows it.
 pub(crate) struct ToolOpt {
-    /// The design tool's hidden id, which a toolpath holds it by (#97).
+    /// The design tool's hidden id, which a toolpath holds it by.
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) label: String,
 }
 
 /// Whether the picker's option `t` is the tool a toolpath holds: by the design tool's id when the
-/// toolpath has one (#97), else by its library name, in any case.
+/// toolpath has one, else by its library name, in any case.
 fn holds(t: &ToolOpt, id: Option<&str>, name: Option<&str>) -> bool {
     match id {
         Some(id) => t.id == id,
@@ -1490,9 +1489,9 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(DialogKind, Vec<SelInput>)> {
     Some((DialogKind::RoutingToolpath(s), inputs))
 }
 
-/// The form editing a toolpath opens on: its definition's keys are the commands' keys. `None`
-/// when the design holds no such toolpath, or it is not one the toolpath dialogs make. This is the
-/// entry point the Toolpaths folder (P6.2) and panel (P6.3) open Edit with.
+/// The form editing a toolpath opens on: its definition's keys are the commands' keys. `None` when
+/// the design holds no such toolpath, or it is not one the toolpath dialogs make. This is the entry
+/// point the Toolpaths folder and panel open Edit with.
 pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInput>)> {
     let routing = app.session.doc.routing.as_ref()?;
     let tp = routing.job.toolpaths.iter().find(|t| t.id.0 == toolpath_id)?;
@@ -1504,10 +1503,10 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
         obj.insert("material_side".into(), json!(if tp.side.is_one() { 1u64 } else { 2u64 }));
     }
     let mut s = RoutingToolpath::from_def(def, &held, tp.id.0, &tp.name, job_units(app));
-    // The toolpath holds the tool it cut with by the design tool's id (#97; an older one by the
-    // library name it came from): the picker opens on that tool when the design still has it.
-    // When it does not (the tool was deleted), the picker leads with the toolpath's own tool,
-    // chosen, and OK keeps it — it never falls back on another tool.
+    // The toolpath holds the tool it cut with by the design tool's id (an older one by the library
+    // name it came from): the picker opens on that tool when the design still has it. When it does
+    // not (the tool was deleted), the picker leads with the toolpath's own tool, chosen, and OK
+    // keeps it — it never falls back on another tool.
     let own = tp.kind.tool();
     let held_name = own.library_name.as_deref();
     let held_id = own.tool_id.as_deref();
@@ -1548,7 +1547,7 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
     // The further tools open the same way, each kept when the design no longer has it.
     if let Some(m) = def.more {
         let list = held.get(m.key).or_else(|| held.get("params").and_then(|p| p.get(m.key))).and_then(Value::as_array).cloned().unwrap_or_default();
-        // Each further tool by its id when it has one (#97), else its name.
+        // Each further tool by its id when it has one, else its name.
         let held: Vec<(Option<String>, String)> = list
             .iter()
             .filter_map(|t| {
@@ -1587,7 +1586,7 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
         Source::Body => matches!(sel, Sel::Profile { .. }),
         _ => false,
     };
-    // The body a 2D or V-carve cut is laid onto has its own box (#104).
+    // The body a 2D or V-carve cut is laid onto has its own box.
     let (onto, picks): (Vec<Sel>, Vec<Sel>) = picks.into_iter().partition(|sel| lays_onto(def) && matches!(sel, Sel::Body { .. }));
     let (beside, first): (Vec<Sel>, Vec<Sel>) = picks.into_iter().partition(second);
     s.held_picks = first.iter().chain(&beside).chain(&onto).cloned().collect();
@@ -1632,9 +1631,9 @@ fn held_picks(app: &SolveApp, sources: &[SourceRef]) -> Vec<Sel> {
     out
 }
 
-/// The shapes picked in the view as toolpath `sources` (#105): a profile pick its outer loop's
-/// curves, a curve pick its curve, grouped per sketch as `SourceRef` holds them. Picks of anything
-/// else, and picks the design can no longer resolve, are left out.
+/// The shapes picked in the view as toolpath `sources`: a profile pick its outer loop's curves, a
+/// curve pick its curve, grouped per sketch as `SourceRef` holds them. Picks of anything else, and
+/// picks the design can no longer resolve, are left out.
 pub(crate) fn view_sources(app: &SolveApp, picks: &[Sel]) -> Vec<Value> {
     let model = app.session.model.state();
     let mut loops: Vec<(u64, Vec<Vec<String>>)> = Vec::new();
@@ -1681,12 +1680,12 @@ fn shape_sources(loops: Vec<(u64, Vec<Vec<String>>)>, curves: Vec<(u64, Vec<Stri
     out
 }
 
-/// Opens the Edit form for a toolpath — the Toolpaths folder's double-click and row menu (P6.2):
-/// the toolpath's kind's form on its own parameters. False when the design holds no such
-/// toolpath, or it is not one the toolpath dialogs make.
+/// Opens the Edit form for a toolpath — the Toolpaths folder's double-click and row menu: the
+/// toolpath's kind's form on its own parameters. False when the design holds no such toolpath, or
+/// it is not one the toolpath dialogs make.
 ///
 /// Over another toolpath's form with changes it asks first; over this one's own it leaves that as
-/// it is (CAMCarve/routing#117).
+/// it is.
 pub fn open_edit(app: &mut SolveApp, toolpath_id: u64) -> bool {
     if let Some(d) = &app.dialog
         && let DialogKind::RoutingToolpath(s) = &d.kind
@@ -1748,7 +1747,7 @@ fn inputs_for(def: &KindDef) -> Vec<SelInput> {
             ];
         }
         // A canvas has no view pick: the picture's drop-down is the source. The line its grooves
-        // follow is picked in the view, under the direction row (#103).
+        // follow is picked in the view, under the direction row.
         Source::Canvas => return vec![SelInput::new(FOLLOW_LINES, selection::CURVES, true).follows_control()],
     };
     let mut inputs = vec![SelInput::new(label, accept, true)];
@@ -1756,7 +1755,7 @@ fn inputs_for(def: &KindDef) -> Vec<SelInput> {
         inputs.push(SelInput::new(OPEN_LINES, selection::CURVES, true).follows_control());
         inputs.push(SelInput::new(CROSSING_LINES, selection::CURVES, true).follows_control());
     }
-    // Last: the body the cut is laid onto, optional (#104).
+    // Last: the body the cut is laid onto, optional.
     if lays_onto(def) {
         inputs.push(SelInput::new(LAY_ONTO, selection::BODIES, false));
     }
@@ -2022,10 +2021,10 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
 
 /// The commands OK runs, and the live preview runs on a scratch copy: the kind's command, and
 /// `paths` for the same toolpath — its id when editing, and the id the create will take (the
-/// design's next one, which the scratch copy gives it) when making a new one. The result lands
-/// in the session's shared cache, which [`crate::routing_overlay`] reads back to draw the
-/// preview. Missing tool or sources are left out, not made up: the engine refuses the create
-/// with its own reason, and OK stays enabled (plan §5.4, 3.6).
+/// design's next one, which the scratch copy gives it) when making a new one. The result lands in
+/// the session's shared cache, which [`crate::routing_overlay`] reads back to draw the preview.
+/// Missing tool or sources are left out, not made up: the engine refuses the create with its own
+/// reason, and OK stays enabled.
 pub fn commands(app: &SolveApp, s: &RoutingToolpath, inputs: &[SelInput]) -> Result<Vec<(String, Value)>, String> {
     let mut p = s.params(app)?;
     let picks = &cut_picks(s, inputs);
@@ -2100,7 +2099,7 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
     }
     let mut loops: Vec<(u64, Vec<Vec<String>>)> = Vec::new();
     let mut curves: Vec<(u64, Vec<String>)> = Vec::new();
-    // The body the cut is laid onto, after the sketch sources (#104).
+    // The body the cut is laid onto, after the sketch sources.
     let mut onto: Option<Value> = None;
     let add_loop =
         |by_sketch: &mut Vec<(u64, Vec<Vec<String>>)>, sketch: u64, ids: Vec<String>| match by_sketch.iter_mut().find(|(s, _)| *s == sketch) {
@@ -2242,7 +2241,7 @@ mod tests {
         let list = h.app.session.execute("routing.list", &json!({})).unwrap();
         let tp = &list["toolpaths"][0];
         assert_eq!((tp["name"].as_str(), tp["kind"]["depth"].as_f64(), tp["kind"]["side"].as_str()), (Some("Outline"), Some(3.0), Some("inside")));
-        // What the form previewed is drawn on, up to date, with nothing more to press (#66).
+        // What the form previewed is drawn on, up to date, with nothing more to press.
         let id = tp["id"].as_u64().unwrap();
         let drawn = crate::routing_overlay::drawn_for(&h.app, &std::collections::HashSet::new());
         assert!(drawn.iter().any(|d| d.id == id && d.up_to_date && !d.lines.is_empty()), "the toolpath is drawn: {drawn:?}");
@@ -2297,9 +2296,8 @@ mod tests {
         );
     }
 
-    /// A laser toolpath's Edit opens the laser form filled in from the toolpath — P8.1 left it
-    /// opening nothing: the bridges, order and length it holds are the form's, and the picker
-    /// opens on the tool it cut with.
+    /// A laser toolpath's Edit opens the laser form filled in from the toolpath: the bridges, order
+    /// and length it holds are the form's, and the picker opens on the tool it cut with.
     #[test]
     fn a_laser_toolpaths_edit_opens_filled_from_it() {
         let (mut h, sketch) = routed();
@@ -2365,7 +2363,7 @@ mod tests {
         assert_eq!((s.id, s.name.as_str(), s.value_of("depth")), (Some(id), "Profile 1", Some(json!(4.0))), "the form opens on the toolpath");
         assert_eq!(s.value_of("material_side"), Some(json!(2)), "the side it holds");
         assert_eq!(s.tool, 0, "the picker opens on the tool it cut with");
-        // The form opens in the app, as the folder's Edit does (P6.2), and only the depth changes.
+        // The form opens in the app, as the folder's Edit does, and only the depth changes.
         h.app.dialog = Some(crate::dialogs::Dialog::new(kind, inputs));
         h.frames(2);
         set(&mut h, "depth", Slot::Number(7.5));
@@ -2382,7 +2380,7 @@ mod tests {
             (Some(id), Some(7.5), Some(false), Some(2)),
             "the edit keeps what the form does not show"
         );
-        // The changed toolpath is up to date on OK, and one Undo takes the change back (#66).
+        // The changed toolpath is up to date on OK, and one Undo takes the change back.
         let statuses = crate::routing_overlay::statuses(&h.app);
         assert!(statuses.iter().any(|s| s.id == id && !s.missing), "{statuses:?}");
         let state = h.app.session.execute("routing.list", &json!({})).unwrap()["toolpaths"][0]["state"].clone();
@@ -2391,10 +2389,10 @@ mod tests {
         assert_eq!(h.app.session.execute("routing.list", &json!({})).unwrap()["toolpaths"][0]["kind"]["depth"].as_f64(), Some(4.0));
     }
 
-    /// Review fix (P5.3a): an edit of a toolpath whose tool the design no longer holds (deleted in
-    /// the Tool Library; the toolpath keeps its copy) keeps that tool. The picker leads with it,
-    /// chosen, and OK sends no `tool`: the toolpath cuts on with its own Ø6.35 end mill, never
-    /// the first of the design's tools (the Ø12 one). Picking a design tool swaps it, by choice.
+    /// An edit of a toolpath whose tool the design no longer holds (deleted in the Tool Library;
+    /// the toolpath keeps its copy) keeps that tool. The picker leads with it, chosen, and OK sends
+    /// no `tool`: the toolpath cuts on with its own Ø6.35 end mill, never the first of the design's
+    /// tools (the Ø12 one). Picking a design tool swaps it, by choice.
     #[test]
     fn an_edit_keeps_a_tool_the_design_no_longer_holds() {
         let (mut h, sketch) = routed();
@@ -2426,9 +2424,8 @@ mod tests {
         assert_eq!(s.params(&h.app).unwrap().get("tool"), Some(&json!(wide)), "the design's tool by its id, when picked");
     }
 
-    /// Review fix (P5.3a): an edit's pick box opens on the toolpath's own sources, and OK with
-    /// them untouched sends no `sources`: a whole-sketch source stays one. A changed pick sends
-    /// the picks.
+    /// An edit's pick box opens on the toolpath's own sources, and OK with them untouched sends no
+    /// `sources`: a whole-sketch source stays one. A changed pick sends the picks.
     #[test]
     fn an_edit_shows_its_sources_and_keeps_them_untouched() {
         let (mut h, sketch) = routed();
@@ -2452,9 +2449,9 @@ mod tests {
         assert_eq!(cmds[0].1["sources"][0]["sketch"], json!(second), "a changed pick sends the picks");
     }
 
-    /// A Profile's passes (#71): the count, the last pass and the depths show only for their own
-    /// choice, and the depths are typed in the job's units, fractions too, and sent in mm. Text
-    /// that is not lengths is refused by name.
+    /// A Profile's passes: the count, the last pass and the depths show only for their own choice,
+    /// and the depths are typed in the job's units, fractions too, and sent in mm. Text that is not
+    /// lengths is refused by name.
     #[test]
     fn the_pass_depths_are_typed_in_the_jobs_units() {
         let (mut h, sketch) = routed();
@@ -2548,8 +2545,8 @@ mod tests {
         assert_eq!(made["toolpath"]["kind"]["direction"], "conventional");
     }
 
-    /// CAMCarve/routing#121: more shapes than one source may pick (64) make a toolpath all the
-    /// same, and its form opens on every one of them.
+    /// More shapes than one source may pick (64) make a toolpath all the same, and its form opens
+    /// on every one of them.
     #[test]
     fn seventy_holes_are_drilled_by_one_toolpath() {
         let (mut h, _) = routed();
@@ -2571,8 +2568,8 @@ mod tests {
         assert_eq!(inputs[0].items.len(), 70);
     }
 
-    /// CAMCarve/routing#112: opening a form and pressing OK changes no value, however large (or, for
-    /// an angle, below 0): the limits are the commands', and an untouched field is not sent.
+    /// Opening a form and pressing OK changes no value, however large (or, for an angle, below 0):
+    /// the limits are the commands', and an untouched field is not sent.
     #[test]
     fn a_form_opened_and_closed_changes_no_large_value() {
         let (mut h, sketch) = routed();
@@ -2647,8 +2644,7 @@ mod tests {
     }
 
     /// With no suitable tool the form offers one: New Tool opens on a kind the toolpath cuts with,
-    /// and the form is back with what was typed once it closes, made or cancelled
-    /// (CAMCarve/routing#116).
+    /// and the form is back with what was typed once it closes, made or cancelled.
     #[test]
     fn a_form_waits_with_what_was_typed_while_its_tool_is_made() {
         let (mut h, sketch) = routed();
@@ -2678,7 +2674,7 @@ mod tests {
     }
 
     /// Opening another toolpath over a form with changes asks: Cancel keeps the form, Discard opens
-    /// the other. With nothing changed it opens at once (CAMCarve/routing#117).
+    /// the other. With nothing changed it opens at once.
     #[test]
     fn opening_another_toolpath_asks_before_dropping_changes() {
         let (mut h, sketch) = routed();
@@ -2731,9 +2727,9 @@ mod tests {
     }
 
     /// A form taller than the window opens at its top: the check's missing-sources refusal is
-    /// guidance under the fields — the design has not failed, so nothing is to report — and it
-    /// does not scroll the form away from its first rows. The scroll of a refusal into view
-    /// (#8454) is for refusals that arrive while the form is in use, including one on OK.
+    /// guidance under the fields — the design has not failed, so nothing is to report — and it does
+    /// not scroll the form away from its first rows. The scroll of a refusal into view is for
+    /// refusals that arrive while the form is in use, including one on OK.
     #[test]
     fn a_tall_form_opens_unscrolled_with_its_hint_not_an_issue() {
         let (mut h, _sketch) = routed();
@@ -2742,21 +2738,21 @@ mod tests {
         h.app.start(THREAD_MILL);
         h.frames(3);
         h.frames_after_preview(3);
-        // The refusal-into-view scroll is animated (#8454): let it finish, so a form that scrolls
-        // does so all the way and the assertion below sees it.
+        // The refusal-into-view scroll is animated: let it finish, so a form that scrolls does so
+        // all the way and the assertion below sees it.
         h.frames(30);
         let refused = h.app.preview.error.clone().unwrap_or_default();
         assert!(refused.contains("sources"), "the check refuses the missing sources: {refused:?}");
         assert!(handle_at("dialog:create_issue").is_none(), "missing sources is guidance: nothing to report");
         let viewport = rect_of("dialog:body:viewport").expect("the dialog's fields");
-        // Its first row: the thread presets (#102), above the pitch.
+        // Its first row: the thread presets, above the pitch.
         let first = rect_of("dialog:routing_2d:thread_series").expect("the form's first row");
         assert!(viewport.contains_rect(first), "the form opens at its top: {first:?} in {viewport:?}");
     }
 
-    /// CAMCarve/routing#102: a thread picked on the Thread Mill form fills its pitch and major
-    /// diameter, which stay editable. An edit is kept and makes the rows Custom again; only the
-    /// numbers are sent, and a toolpath opened again finds the thread its numbers are.
+    /// A thread picked on the Thread Mill form fills its pitch and major diameter, which stay
+    /// editable. An edit is kept and makes the rows Custom again; only the numbers are sent, and a
+    /// toolpath opened again finds the thread its numbers are.
     #[test]
     fn a_thread_preset_fills_the_pitch_and_diameter() {
         use solidcraft_kernel::threads::ThreadItem;
@@ -2865,8 +2861,8 @@ mod tests {
         }
     }
 
-    /// CAMCarve/routing#55: a tool picked in the last "none" adds another picker; what is sent
-    /// lists them in order, an edit opens on them, and left alone it sends none.
+    /// A tool picked in the last "none" adds another picker; what is sent lists them in order, an
+    /// edit opens on them, and left alone it sends none.
     #[test]
     fn a_pocket_s_further_tools_are_picked_kept_and_taken_out() {
         let (mut h, sketch) = routed();
@@ -2909,8 +2905,7 @@ mod tests {
         assert_eq!(more_pickers(&full), full, "no room for one more");
     }
 
-    /// CAMCarve/routing#57: the second pick box's open lines are cut beside the shapes, on the
-    /// side chosen.
+    /// The second pick box's open lines are cut beside the shapes, on the side chosen.
     #[test]
     fn a_profile_s_open_lines_are_sent_with_their_side() {
         let (mut h, _) = routed();
@@ -2936,8 +2931,8 @@ mod tests {
         assert!(commands(&h.app, &s, &inputs).unwrap()[0].1.get("sources").is_none());
     }
 
-    /// Review on #104: a body, or a face of one, selected before the form opens never fills Lay
-    /// onto body by itself, so selecting the part and pressing Profile cuts flat.
+    /// A body, or a face of one, selected before the form opens never fills Lay onto body by
+    /// itself, so selecting the part and pressing Profile cuts flat.
     #[test]
     fn a_body_selected_before_the_form_is_not_laid_onto() {
         let (mut h, _sketch) = routed();
@@ -2960,9 +2955,9 @@ mod tests {
         }
     }
 
-    /// CAMCarve/routing#104: a 2D or V-carve cut laid onto a body. The forms of the kinds the engine
-    /// lays onto one have the optional box, and no other; the body picked is sent beside the
-    /// sketch, an edit opens on it and keeps it, and the box cleared cuts flat again.
+    /// A 2D or V-carve cut laid onto a body. The forms of the kinds the engine lays onto one have
+    /// the optional box, and no other; the body picked is sent beside the sketch, an edit opens on
+    /// it and keeps it, and the box cleared cuts flat again.
     #[test]
     fn a_cut_is_laid_onto_the_body_picked() {
         for def in KINDS.iter().chain(crate::dialogs_routing_vcarve::KINDS.iter()).chain(crate::dialogs_routing_3d::KINDS.iter()) {
@@ -3002,7 +2997,7 @@ mod tests {
         assert!(sent.as_array().is_some_and(|a| a.len() == 1 && a[0]["type"] == "profiles"), "{sent}");
     }
 
-    /// CAMCarve/routing#57: the even tabs become placed ones, one for each.
+    /// The even tabs become placed ones, one for each.
     #[test]
     fn even_tabs_become_placed_ones() {
         let (mut h, sketch) = routed();

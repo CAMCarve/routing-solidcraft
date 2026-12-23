@@ -1,18 +1,8 @@
 //! Laser cutting: the Laser Profile toolpath's parameters, the laser tool a new one starts from,
 //! and the laser's output settings (the machine's Laser section).
 //!
-//! Ported from `CAMCarve/carvepath` `crates/engine/src/laser.rs` (`PassOrder`, `LaserParams`,
-//! `laser_tool`, `LaserSetup`), Apache-2.0. The field names, defaults, serde shapes and validation
-//! messages are upstream's; the maths is solidcore's (`solidcore-toolpath`'s `laser_profile`, the
-//! profile's geometry with the tabs becoming bridges), and the writer is `gcode.rs`'s
-//! `laser_gcode`.
-//!
-//! | Rust            | Upstream            |
-//! |-----------------|---------------------|
-//! | [`PassOrder`]   | `PassOrder`         |
-//! | [`LaserParams`] | `LaserParams`       |
-//! | [`laser_tool`]  | `laser_tool`        |
-//! | [`LaserSetup`]  | `LaserSetup`        |
+//! The maths is solidcore's (`solidcore-toolpath`'s `laser_profile`, the profile's geometry with
+//! the tabs becoming bridges), and the writer is `gcode.rs`'s `laser_gcode`.
 //!
 //! Experimental: not yet tried on a real laser. Check the file, frame it and watch the first cut.
 
@@ -31,9 +21,8 @@ pub enum PassOrder {
     EachShape,
 }
 
-/// The Laser Profile toolpath's parameters. Upstream's `LaserParams`, the tool carried whole (the
-/// kerf, speed, power and passes read off it at compute and write time). `PartialEq`, as the
-/// feature crate's other parameter types carry it for `Kind`'s.
+/// The Laser Profile toolpath's parameters. `PartialEq`, as the feature crate's other parameter
+/// types carry it for `Kind`'s.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct LaserParams {
@@ -69,25 +58,25 @@ pub struct LaserParams {
     pub power_pct: f64,
     /// This toolpath's feed, mm/min (0: the tool's own).
     pub feed: f64,
-    /// Lines filling each shape's inside (CAMCarve/routing#80).
+    /// Lines filling each shape's inside.
     pub fill: LaserFill,
     /// The fill's lines this far apart, mm.
     pub fill_spacing: f64,
     /// The fill's lines at this angle from X, degrees.
     pub fill_angle_deg: f64,
-    /// The fill alone, the outline not cut (#80).
+    /// The fill alone, the outline not cut.
     pub fill_only: bool,
-    /// The head runs on this far, the laser off, before and after each fill line, mm (#80).
+    /// The head runs on this far, the laser off, before and after each fill line, mm.
     pub overscan: f64,
-    /// How many times the whole toolpath is gone over (#80).
+    /// How many times the whole toolpath is gone over.
     pub repeats: u32,
-    /// Where each closed cut starts (CAMCarve/routing#87): where its outline does, or nearest a
-    /// corner or the middle of a side of its box, so a square cut-out's lead starts along an edge,
-    /// where it has room. Nearest the tool and places picked are the router's alone.
+    /// Where each closed cut starts: where its outline does, or nearest a corner or the middle of a
+    /// side of its box, so a square cut-out's lead starts along an edge, where it has room. Nearest
+    /// the tool and places picked are the router's alone.
     pub start_at: crate::ops::StartAt,
 }
 
-/// Lines filling a Laser Profile's shapes (CAMCarve/routing#80).
+/// Lines filling a Laser Profile's shapes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LaserFill {
@@ -100,7 +89,7 @@ pub enum LaserFill {
 }
 
 impl Default for LaserParams {
-    /// Upstream's `LaserParams::default()`.
+    /// The defaults.
     fn default() -> Self {
         LaserParams {
             tool: laser_tool(),
@@ -138,10 +127,9 @@ pub fn laser_tool() -> Tool {
 }
 
 /// The laser's output settings (Machine Setup › Laser). Written for the xTool D1 Pro; any GRBL-
-/// family controller - GRBL, grblHAL, FluidNC - in laser mode ($32=1) reads the same, and only
-/// that family: Ruida DSP, Trocen, galvo and vendor protocols are out of scope
-/// (`docs/design/routing-laser-scope.md`). Upstream's `LaserSetup`, held by [`Setup`](crate::Setup)
-/// as the design's saved half.
+/// family controller - GRBL, grblHAL, FluidNC - in laser mode ($32=1) reads the same, and only that
+/// family: Ruida DSP, Trocen, galvo and vendor protocols are out of scope
+/// (`docs/design/routing-laser-scope.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct LaserSetup {
@@ -158,14 +146,13 @@ pub struct LaserSetup {
 }
 
 impl Default for LaserSetup {
-    /// Upstream's `LaserSetup::default()`.
+    /// The defaults.
     fn default() -> Self {
         LaserSetup { s_max: 1000.0, dynamic_power: true, enable_steppers: true, air_assist_codes: false, return_home: true }
     }
 }
 
 impl LaserSetup {
-    /// Upstream's `LaserSetup::check`: the full-power S within what a GRBL laser accepts.
     pub fn check(&self) -> Result<(), String> {
         if !(self.s_max >= 1.0 && self.s_max <= 100_000.0) {
             return Err("the laser's full-power S must be 1 to 100000".into());
@@ -179,7 +166,6 @@ mod tests {
     #![allow(clippy::unwrap_used, clippy::float_cmp, clippy::panic)]
     use super::*;
 
-    /// The defaults are upstream's, down to the last number (the D1 Pro's starting point).
     #[test]
     fn the_defaults_are_upstreams() {
         let p = LaserParams::default();
@@ -193,7 +179,7 @@ mod tests {
         assert!(p.bridge_avoid_corners);
         assert_eq!(p.step, 0.15);
         // The lead, overcut and toolpath overrides start at nothing: a toolpath that sets none
-        // exports exactly as before (#69).
+        // exports exactly as before.
         assert_eq!(p.lead, crate::ops::Lead::None);
         assert_eq!(p.lead_length, 5.0);
         assert_eq!(p.lead_angle_deg, 45.0);

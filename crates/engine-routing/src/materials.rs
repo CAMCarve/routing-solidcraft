@@ -7,9 +7,9 @@
 //! `routing.material.restore_starters`; one that can't be read is reported and never written over.
 //!
 //! The commands change the user's database, and an edit that drops a name links the design's
-//! cutting rows by the material's id (#96): they keep no undo step. The design has
-//! its own copy of the material its job was given ([`for_job`]). Each command is also given the
-//! folder (`*_in`), so a test runs it on a temporary one.
+//! cutting rows by the material's id: they keep no undo step. The design has its own copy of the
+//! material its job was given ([`for_job`]). Each command is also given the folder (`*_in`), so a
+//! test runs it on a temporary one.
 
 use std::path::{Path, PathBuf};
 
@@ -197,10 +197,10 @@ pub fn edit_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     edit_at(s, p, dir, crate::libraries::folder().as_deref())
 }
 
-/// `routing.material.edit` in the database in `dir`, with the tool library folder `tools` (#96).
-/// Cutting data links to a material by its hidden id, so renaming one needs no relinking. A name
-/// the material no longer goes by is given, as its id, to the design's cutting rows that went by
-/// that name alone; tool libraries holding such rows are left alone and named in a warning.
+/// `routing.material.edit` in the database in `dir`, with the tool library folder `tools`. Cutting
+/// data links to a material by its hidden id, so renaming one needs no relinking. A name the
+/// material no longer goes by is given, as its id, to the design's cutting rows that went by that
+/// name alone; tool libraries holding such rows are left alone and named in a warning.
 pub fn edit_at(s: &mut Session, p: &Value, dir: &Path, tools: Option<&Path>) -> Result<Value> {
     let keys: Vec<&str> = std::iter::once("material").chain(FIELD_KEYS.iter().copied()).collect();
     reject_unknown_fields(p, EDIT, &keys)?;
@@ -247,8 +247,8 @@ fn link_in_design(s: &mut Session, id: &str, lost: &[String], label: &str) {
     }
 }
 
-/// A new material's hidden id (#96): a GUID, never shown, which cutting data links to, so a
-/// material is renamed freely. (The starter materials keep the fixed ids they ship with.)
+/// A new material's hidden id: a GUID, never shown, which cutting data links to, so a material is
+/// renamed freely. (The starter materials keep the fixed ids they ship with.)
 fn new_id(db: &Materials, cmd: &str) -> Result<String> {
     for _ in 0..4 {
         let id = solidcraft_doc::ids::new_object_id().map_err(|e| EngineError::Internal(cmd.to_string(), e.to_string()))?.encode();

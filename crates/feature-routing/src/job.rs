@@ -1,34 +1,14 @@
 //! The toolpath list a design carries, in cutting order: each entry is a toolpath's kind and
 //! parameters under a stable id and a name the operator can change.
 //!
-//! Ported from `CAMCarve/carvepath` `crates/engine/src/job.rs` at `78e6a0c` (`InlayPart`, `Kind`,
-//! `ToolpathDef`, `Job` and its list editing, `job_tools`).
-//!
-//! | Rust                  | Upstream              |
-//! |-----------------------|-----------------------|
-//! | [`ToolpathId`]        | (new: a stable id)    |
-//! | [`InlayPart`]         | `InlayPart`           |
-//! | [`Kind`]              | `Kind`                |
-//! | [`ToolpathDef`]       | `ToolpathDef`         |
-//! | [`Job`]               | `Job`                 |
-//! | [`job_tools`]         | `job_tools`           |
-//!
-//! Deviations, all toward plan §5.1's document model:
 //! - A toolpath carries a stable [`ToolpathId`]; the list editing (`upsert`, `remove`, `move_to`)
-//!   keys on the id, where upstream keyed on the name, because the name changes (`.rename`) and
-//!   the commands update by id (§5.2). [`Job::fresh_name`] still mints names, as upstream's did.
-//! - `ToolpathDef` holds the definition and its [`SourceRef`]s. Upstream's `sketch`, `profiles`
-//!   and `curves` (a sketch name, profile indices, curve ids) are the source references, in the
-//!   native form (`source.rs`, P3.2: sketch feature ids and curve-id sets, not names and
-//!   indices); `drawn` and `form` were the plugin's drawing and form state (not ported); `Job`'s
-//!   `version` was never read, and its `sources` map — the staleness state — is P3.3's, and lives
-//!   on each toolpath (`ToolpathDef::inputs`, plan §5.1) rather than as a map keyed by id, so a
-//!   toolpath renumbered on load keeps its own fingerprint; its `seconds` map was not ported, the
-//!   estimate being worked out from the definitions when it is needed (`estimate_ops`).
-//! - `Kind::tool_mut` and `Kind::use_library_tool` are the tool library's (P2.2), ported with it.
-//! - [`job_tools`] reads the definitions, where upstream read the computed operations: a computed
-//!   V-carve runs its clearing tool before the bit, which the definition does not show. The
-//!   export's grouping (P2.4) reads the computed runs.
+//!   keys on the id, because the name changes (`.rename`) and the commands update by id.
+//!   [`Job::fresh_name`] mints names.
+//! - `ToolpathDef` holds the definition, its [`SourceRef`]s and the fingerprint of the inputs it
+//!   was last computed from (`ToolpathDef::inputs`), so a toolpath renumbered on load keeps its
+//!   own.
+//! - [`job_tools`] reads the definitions: a computed V-carve runs its clearing tool before the bit,
+//!   which the definition does not show. The export's grouping reads the computed runs.
 
 use std::collections::BTreeSet;
 
@@ -48,7 +28,7 @@ use crate::tool::{Tool, ToolKind};
 use crate::{RoutingError, err};
 
 /// A toolpath's stable id: the name can change, the id does not. As the document's other ids, a
-/// plain number; the document's id source mints them (P3.1, P4.1).
+/// plain number; the document's id source mints them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ToolpathId(pub u64);
@@ -134,7 +114,7 @@ const LATER_SETTINGS: &[(&str, &str, Before)] = &[
     ("", "order", Before::Null),
     ("", "more_tools", Before::Empty),
     ("", "edge_pass", Before::Word("last")),
-    // A Profile's or Pocket's passes (#71).
+    // A Profile's or Pocket's passes.
     ("", "passes", Before::Word("tool")),
     ("", "pass_count", Before::Number(2.0)),
     ("", "last_pass", Before::Number(0.5)),
@@ -149,7 +129,7 @@ const LATER_SETTINGS: &[(&str, &str, Before)] = &[
     ("params", "start_at", Before::Word("outline")),
     ("params", "start_points", Before::Empty),
     ("params", "sharpen_corners", Before::Off),
-    // An inlay's plug (#75).
+    // An inlay's plug.
     ("inlay", "plug_to_edge", Before::Off),
     // 3D.
     ("", "boundary", Before::Word("around")),
@@ -159,7 +139,7 @@ const LATER_SETTINGS: &[(&str, &str, Before)] = &[
     ("", "least_detail", Before::Number(0.05)),
     ("", "rest_offset", Before::Number(0.5)),
     ("", "depth_order", Before::Word("each_level")),
-    // The laser's toolpath power and feed over the tool's (#69): 0 is the tool's own, as always.
+    // The laser's toolpath power and feed over the tool's: 0 is the tool's own, as always.
     ("", "power_pct", Before::Number(0.0)),
     ("", "feed", Before::Number(0.0)),
 ];
@@ -242,7 +222,7 @@ impl Kind {
         use ToolKind::*;
         match self {
             Kind::Vcarve { .. } | Kind::Inlay { .. } | Kind::Prism(_) | Kind::PhotoVcarve(_) => &[VBit],
-            // A ball nose cuts a chamfer at a set angle (#73).
+            // A ball nose cuts a chamfer at a set angle.
             Kind::Chamfer(_) => &[VBit, BallNose],
             Kind::Profile(_) => &[EndMill, BullNose, VBit],
             Kind::Pocket(_) => &[EndMill, BullNose],
@@ -307,9 +287,9 @@ impl Kind {
         };
         starts.iter().chain(tabs)
     }
-    /// The kind without the places picked on a design's curves (CAMCarve/routing#82's templates):
-    /// its start points and tab points cleared, and a start at picked places back at the default.
-    /// What is left is the kind's own settings, which another design can take.
+    /// The kind without the places picked on a design's curves (for a template): its start points
+    /// and tab points cleared, and a start at picked places back at the default. What is left is
+    /// the kind's own settings, which another design can take.
     pub fn drop_places(&mut self) {
         match self {
             Kind::Profile(p) => {
@@ -345,31 +325,31 @@ impl Kind {
         let mut all = serde_json::to_value(self)?;
         let own: &[(&str, &str, Before)] = match self {
             Kind::Pocket(_) => &[("", "direction", Before::Word("climb")), ("", "order", Before::Word("as_selected"))],
-            // The retract gap and the dwell after every peck (#72): as drilling always was.
+            // The retract gap and the dwell after every peck: as drilling always was.
             Kind::Drill(_) => &[
                 ("", "order", Before::Word("optimized")),
                 ("", "retract_gap", Before::Number(solidcore_toolpath::RETRACT_GAP)),
                 ("", "dwell_each_peck", Before::Off),
             ],
             // Sized by its width, no overcut and the line at the bevel's bottom: the chamfer as it
-            // always was (#73).
+            // always was.
             Kind::Chamfer(_) => &[
                 ("", "order", Before::Word("as_selected")),
                 ("", "size_by", Before::Word("width")),
                 ("", "overcut", Before::Number(0.0)),
                 ("", "line_at", Before::Word("bottom")),
             ],
-            // Once over the pattern, no nose cone, no diamond drag (#76).
+            // Once over the pattern, no nose cone, no diamond drag.
             Kind::QuickEngrave(_) => &[
                 ("", "order", Before::Word("as_selected")),
                 ("", "pass_count", Before::Number(1.0)),
                 ("", "nose_cone", Before::Off),
                 ("", "diamond_drag", Before::Off),
             ],
-            // Ramps by their length, as they always were (#77).
+            // Ramps by their length, as they always were.
             Kind::Fluting(_) => &[("", "order", Before::Word("as_selected")), ("", "ramp_by", Before::Word("length"))],
             Kind::Prism(_) => &[("", "order", Before::Word("as_selected"))],
-            // As threads were always milled (#78).
+            // As threads were always milled.
             Kind::ThreadMill(_) => &[
                 ("", "order", Before::Word("as_selected")),
                 ("", "fit_allowance", Before::Number(0.0)),
@@ -378,22 +358,22 @@ impl Kind {
                 ("", "clear_first", Before::Off),
             ],
             Kind::Roughing3d(_) => &[("", "pattern", Before::Word("offset")), ("", "raster_angle_deg", Before::Number(0.0))],
-            // No fill, the outline cut, once over (#80).
+            // No fill, the outline cut, once over.
             Kind::LaserProfile(_) => &[
                 ("", "fill", Before::Word("none")),
                 ("", "fill_only", Before::Off),
                 ("", "overscan", Before::Number(0.0)),
                 ("", "repeats", Before::Number(1.0)),
-                // Where its outline starts, as every laser cut did (#87).
+                // Where its outline starts, as every laser cut did.
                 ("", "start_at", Before::Word("outline")),
             ],
-            // Grooves one way, at no angle (#79).
+            // Grooves one way, at no angle.
             Kind::PhotoVcarve(_) => &[("", "line_angle_deg", Before::Number(0.0)), ("", "cross_hatch", Before::Off)],
             Kind::Finishing3d(_) => &[("", "pattern", Before::Word("raster")), ("", "raster_angle_deg", Before::Number(0.0))],
             _ => &[],
         };
-        // The values of the passes' other choices cut nothing: changing one leaves the toolpath
-        // as it was (#71).
+        // The values of the passes' other choices cut nothing: changing one leaves the toolpath as
+        // it was.
         let unread: &[&str] = match self {
             Kind::Profile(ProfileParams { passes, .. }) | Kind::Pocket(PocketParams { passes, .. }) => match passes {
                 PassesBy::Tool => &["pass_count", "last_pass", "pass_depths"],
@@ -401,21 +381,21 @@ impl Kind {
                 PassesBy::Last => &["pass_count", "pass_depths"],
                 PassesBy::Each => &["pass_count", "last_pass"],
             },
-            // The ramp's size not read (#77).
+            // The ramp's size not read.
             Kind::Fluting(f) if f.ramp_by == crate::RampBy::Percent => &["ramp_length"],
             Kind::Fluting(_) => &["ramp_pct"],
-            // Without a fill, its spacing and angle (#80).
+            // Without a fill, its spacing and angle.
             Kind::LaserProfile(l) if l.fill == crate::LaserFill::None => &["fill_spacing", "fill_angle_deg"],
-            // The line angle, read only by grooves at an angle (#79).
+            // The line angle, read only by grooves at an angle.
             Kind::PhotoVcarve(p) if p.direction != crate::LineDir::Angle => &["line_angle_deg"],
-            // The size the chamfer is not given by, and the face angle a V-bit sets itself (#73).
+            // The size the chamfer is not given by, and the face angle a V-bit sets itself.
             Kind::Chamfer(c) => match (c.size_by, c.tool.kind == ToolKind::BallNose) {
                 (ChamferSize::Width, false) => &["depth", "angle_deg"],
                 (ChamferSize::Width, true) => &["depth"],
                 (ChamferSize::Depth, false) => &["width", "angle_deg"],
                 (ChamferSize::Depth, true) => &["width"],
             },
-            // A diamond drag is pressed, not cut to a depth; a cutter is not pressed (#76).
+            // A diamond drag is pressed, not cut to a depth; a cutter is not pressed.
             Kind::QuickEngrave(e) if e.diamond_drag => &["depth", "nose_cone"],
             Kind::QuickEngrave(_) => &["drag_pressure"],
             _ => &[],
@@ -486,16 +466,16 @@ impl Kind {
         t.tool_id = lib.tool_id.clone();
         t.material = lib.material.clone();
         t.material_id = lib.material_id.clone();
-        // The machine its feeds are for (#93), with the material.
+        // The machine its feeds are for, with the material.
         t.machine = lib.machine.clone();
         t.machine_id = lib.machine_id.clone();
         Ok(())
     }
 }
 
-/// One toolpath of the job: its kind and parameters, under a stable id and a name, cutting what
-/// its [`SourceRef`]s reference (D2). A design with no sources for a toolpath saves none: the
-/// field is skipped when empty.
+/// One toolpath of the job: its kind and parameters, under a stable id and a name, cutting what its
+/// [`SourceRef`]s reference. A design with no sources for a toolpath saves none: the field is
+/// skipped when empty.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct ToolpathDef {
     pub id: ToolpathId,
@@ -503,23 +483,22 @@ pub struct ToolpathDef {
     /// What this toolpath cuts, by persistent reference, in the order the design lists them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<SourceRef>,
-    /// The fingerprint of everything this toolpath was last computed from (plan §5.1, P3.3): its
-    /// sources' exact geometry, its parameters and tool, and the setups, as a [`Fingerprint`] the
-    /// document takes (`doc`'s `routing_fingerprint`). Different from the inputs as they are now,
-    /// the toolpath is stale and recomputes in the background (P4.4). None until it is computed;
-    /// skipped when None, so a design with no computed toolpaths saves the same bytes.
+    /// The fingerprint of everything this toolpath was last computed from: its sources' exact
+    /// geometry, its parameters and tool, and the setups, as a [`Fingerprint`] the document takes
+    /// (`doc`'s `routing_fingerprint`). Different from the inputs as they are now, the toolpath is
+    /// stale and recomputes in the background. None until it is computed; skipped when None, so a
+    /// design with no computed toolpaths saves the same bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<Fingerprint>,
-    /// Off, the toolpath stays in the design and computes as before, but the export leaves it out
-    /// (plan §5.1). Saved only when off, so a design with every toolpath on saves the same bytes.
+    /// Off, the toolpath stays in the design and computes as before, but the export leaves it out.
+    /// Saved only when off, so a design with every toolpath on saves the same bytes.
     #[serde(default = "on", skip_serializing_if = "is_on")]
     pub enabled: bool,
-    /// The face of the material it cuts, for a double-sided job (plan §5.1): side 2 is drawn as
-    /// seen from above with side 1 up and turned over before it is computed (the Job Setup's
+    /// The face of the material it cuts, for a double-sided job: side 2 is drawn as seen from above
+    /// with side 1 up and turned over before it is computed (the Job Setup's
     /// [`crate::JobSetup::turn_for`]). Saved only for side 2, so a design with every toolpath on
-    /// side 1 saves the same bytes.
-    /// Saved as `material_side`: the kind's fields are flattened beside it, and a profile's own
-    /// `side` (inside, outside or on) is one of them.
+    /// side 1 saves the same bytes. Saved as `material_side`: the kind's fields are flattened
+    /// beside it, and a profile's own `side` (inside, outside or on) is one of them.
     #[serde(rename = "material_side", default, skip_serializing_if = "Side::is_one")]
     pub side: Side,
     #[serde(flatten)]
@@ -789,7 +768,7 @@ mod tests {
         let t = k.tool();
         assert_eq!((t.kind, t.angle_deg, t.tip_radius), (ToolKind::TaperedBallNose, 7.2, 0.8));
 
-        // A kind refuses a tool it cannot cut with, in upstream's words.
+        // A kind refuses a tool it cannot cut with.
         let mut k = Kind::Vcarve { params: VCarveParams::default(), v_tool: Tool::default(), clear_tool: None };
         let refused = k.use_library_tool(&lib_tool).unwrap_err();
         assert_eq!(refused.0, "1/4 in end mill is a EndMill; V-carve needs VBit");
@@ -841,7 +820,7 @@ mod tests {
     }
 
     /// A pass setting's values that the chosen way of setting passes does not read cut nothing:
-    /// changing them leaves a toolpath's inputs as they were (#71). The value it reads does not.
+    /// changing them leaves a toolpath's inputs as they were. The value it reads does not.
     #[test]
     fn the_pass_values_a_choice_does_not_read_are_no_inputs() {
         let profile = |p: ProfileParams| Kind::Profile(p).inputs().unwrap();
@@ -896,8 +875,8 @@ mod tests {
         }
     }
 
-    /// CAMCarve/routing#82: a template keeps no places picked on the design's curves, an inlay's
-    /// leftover V-carve starts included.
+    /// A template keeps no places picked on the design's curves, an inlay's leftover V-carve starts
+    /// included.
     #[test]
     fn a_template_drops_every_picked_place() {
         let at = || vec![CurvePoint { sketch: 1, curve: "c".into(), at: 0.5 }];

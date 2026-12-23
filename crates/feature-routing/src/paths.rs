@@ -271,8 +271,8 @@ mod tests {
         assert!(job.finished() && job.results().is_empty());
     }
 
-    /// CAMCarve/routing#120: a toolpath whose computation panics fails with what the panic said,
-    /// the ones after it are computed, and the run ends, so another can start.
+    /// A toolpath whose computation panics fails with what the panic said, the ones after it are
+    /// computed, and the run ends, so another can start.
     #[test]
     fn a_panic_fails_its_toolpath_and_the_run_still_ends() {
         let queue: Vec<(ToolpathId, Fingerprint, u8)> = (0..3).map(|n| (ToolpathId(u64::from(n)), print(n), n)).collect();

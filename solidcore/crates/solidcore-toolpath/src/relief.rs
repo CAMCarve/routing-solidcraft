@@ -1,44 +1,6 @@
 //! 3D machining of a model from its [`Heightmap`]: 3D roughing (Z-level clearing that leaves an
 //! allowance) and 3D finishing (raster passes that follow the surface), as common in sign and
 //! relief CAM.
-//!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/relief.rs` (`RasterDir`, `FinishParams`,
-//! `raster`, `finishing`, `RoughParams`, `contours`, `simplify_loop`, `level_regions`,
-//! `link_clear`, `start_near`, `roughing`).
-//!
-//! | Rust               | Upstream          |
-//! |--------------------|-------------------|
-//! | [`RasterDir`]      | `RasterDir`       |
-//! | [`FinishSpec`]     | `FinishParams`    |
-//! | [`finishing`]      | `finishing`       |
-//! | [`RoughSpec`]      | `RoughParams`     |
-//! | [`roughing`]       | `roughing`        |
-//! | [`contours`]       | `contours`        |
-//! | [`level_regions`]  | `level_regions`   |
-//! | [`ReliefOpError`]  | the `Error`       |
-//!
-//! Deviations: the result is this crate's [`Toolpath`](crate::Toolpath); upstream's `Operation`
-//! also carries the name and the tool (the feature crate's, P2). Upstream's params also carried
-//! the model's placement (`ReliefSource`) and an optional image: those choose the map, which
-//! the caller builds ([`ReliefSource::heightmap`](crate::ReliefSource::heightmap),
-//! [`ImageRelief::heightmap`](crate::ImageRelief::heightmap)) and grows with
-//! [`Heightmap::bordered_for`] before calling, as upstream's `compute_relief` did. The tool is a
-//! [`Cutter`] with the step-over as a fraction (upstream's `tool.stepover`) and, for roughing,
-//! the step-down (upstream's `tool.pass_depth`) on the spec. Loops are [`Ring`]s and regions
-//! [`Region`]s; `point_in_loop` is [`Ring::contains`]. Guards the crate adds (each refuses
-//! where upstream cut wrongly, hung or produced non-finite moves): the map must pass
-//! [`Heightmap::check`]; the cutter must pass [`Cutter::validate`] (upstream checked only the
-//! diameter, so a NaN corner radius made every compensated height NaN); the allowance, the
-//! step-down and the ramp angle must be finite (an infinite allowance compensated the whole
-//! map to +∞); finishing's tolerance must be finite (an infinite one left each raster its two
-//! ends, the straight line between them cutting through the surface — P1.3's `simplify_tol`
-//! finding); and a roughing ring whose ramp refuses (an angle too shallow to reach depth within
-//! the ramp's cap) is an error, as in `profile` and `pocket`, where upstream's ramps could not
-//! refuse. Upstream's messages are kept for its own checks; the cutter's, from [`Cutter::validate`],
-//! are prefixed with the operation's name ("3D roughing: tool diameter must be above 0"), as
-//! upstream's `Tool::validate` prefixed them and as every other operation here does. The formulas, the marching-squares
-//! cases, the saddle rule, the 0.005 mm loop tolerance, the 0.1 mm ring step, the link test and
-//! the raster's zig-zag are upstream's otherwise.
 
 use std::collections::{HashMap, HashSet};
 
@@ -103,8 +65,7 @@ pub struct Bounds {
     pub offset: f64,
 }
 
-/// The 3D finishing operation's parameters: upstream's `FinishParams` without the model's
-/// placement. The defaults are upstream's.
+/// The 3D finishing operation's parameters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FinishSpec {
     /// Usually a ball nose.
@@ -153,15 +114,14 @@ impl Default for FinishSpec {
     }
 }
 
-/// The 3D roughing operation's parameters: upstream's `RoughParams` without the model's
-/// placement. The defaults are upstream's.
+/// The 3D roughing operation's parameters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RoughSpec {
     /// Usually an end mill.
     pub tool: Cutter,
     /// The step-over as a fraction of the cutter's diameter, above 0 and at most 1.
     pub stepover: f64,
-    /// The step-down between levels, mm (upstream's `tool.pass_depth`).
+    /// The step-down between levels, mm.
     pub stepdown: f64,
     /// Material left over the surface for finishing, mm.
     pub allowance: f64,
@@ -200,8 +160,7 @@ impl Default for RoughSpec {
     }
 }
 
-/// Why [`roughing`] or [`finishing`] refused. Upstream's messages for its own checks, verbatim;
-/// the crate's for the rest.
+/// Why [`roughing`] or [`finishing`] refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReliefOpError {
     /// The cutter failed [`Cutter::validate`].
@@ -421,8 +380,8 @@ fn left_by(
 
 impl FinishSpec {
     /// The spec's checks, apart from the operation: a command validates before it saves, the
-    /// operation validates again on every call. Upstream's negated comparisons: `!(x > tol)`
-    /// refuses NaN too (`x <= tol` would not), as in solidcore-kernel's sheet.rs.
+    /// operation validates again on every call. negated comparisons: `!(x > tol)` refuses NaN too
+    /// (`x <= tol` would not), as in solidcore-kernel's sheet.rs.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn validate(&self) -> Result<(), ReliefOpError> {
         self.tool
@@ -1273,7 +1232,6 @@ mod tests {
 
     #[test]
     fn contours_of_a_disc() {
-        // Ported from Carvepath's `contours_of_a_disc` (tests/relief.rs).
         let hm = dome();
         // Where the dome is above -3: a disc of radius sqrt(50).
         let loops = contours(&hm, |i, j| -3.0 - hm.z[j * hm.nx + i]);
@@ -1292,7 +1250,6 @@ mod tests {
 
     #[test]
     fn compensation_matches_brute_force() {
-        // Ported from Carvepath's `compensation_matches_brute_force` (tests/relief.rs).
         let hm = dome();
         for (tool, allowance) in [
             (ball(3.0), 0.0),
@@ -1321,7 +1278,6 @@ mod tests {
 
     #[test]
     fn a_tapered_ball_nose_leaves_less_in_a_narrow_valley_than_a_wide_ball() {
-        // Ported from Carvepath's test of the same name (tests/library.rs).
         // A V-shaped valley 1 mm wide at the top, 2 mm deep.
         let hm = Heightmap::from_fn(61, 61, -3.0, -3.0, 0.1, |x, _| {
             (x.abs() * 4.0 - 2.0).min(0.0)
@@ -1347,8 +1303,6 @@ mod tests {
 
     #[test]
     fn a_tapered_ball_nose_steps_over_a_fraction_of_its_tip() {
-        // Ported from Carvepath's test of the same name (tests/library.rs; its
-        // `stepover_width` rows are `stepover_base` times the fraction).
         let tapered = Cutter {
             diameter: 6.35,
             shape: CutterShape::TaperedBall {
@@ -1385,7 +1339,6 @@ mod tests {
 
     #[test]
     fn roughing_stays_above_allowance_and_reaches_the_floor() {
-        // Ported from Carvepath's test of the same name (tests/relief.rs).
         let hm = dome();
         let p = RoughSpec {
             tool: flat(3.0),
@@ -1440,9 +1393,8 @@ mod tests {
 
     #[test]
     fn roughing_clears_the_background() {
-        // Ported from Carvepath's test of the same name (tests/relief.rs): simulate an end mill
-        // over the background; everything outside the dome's footprint (grown by the tool and
-        // allowance) must come down to the floor.
+        // Simulate an end mill over the background; everything outside the dome's footprint (grown
+        // by the tool and allowance) must come down to the floor.
         let hm = dome();
         let p = RoughSpec {
             tool: flat(3.0),
@@ -1504,7 +1456,6 @@ mod tests {
 
     #[test]
     fn finishing_follows_the_surface() {
-        // Ported from Carvepath's test of the same name (tests/relief.rs).
         let hm = dome();
         let p = FinishSpec {
             tool: ball(3.0),
@@ -1585,9 +1536,6 @@ mod tests {
 
     #[test]
     fn a_bodys_sides_are_cut_down_to_the_floor_all_round() {
-        // Ported from Carvepath's test of the same name (tests/relief.rs, v0.1.5's border fix).
-        // Upstream went through its job's `compute_relief`, which grew the map; here the map is
-        // grown with `bordered_for`, the same margin, as the feature crate will.
         let hm = block_filling_its_map();
         let finish = FinishSpec {
             tool: ball(3.175),
@@ -1652,8 +1600,6 @@ mod tests {
 
     #[test]
     fn hostile_parameters_and_maps_are_refused() {
-        // Not ported: Carvepath never tested its 3D refusals. Upstream's messages for its own
-        // checks; the crate's for the finiteness, the cutter's shape and the map.
         let hm = dome();
         let rough = |p: RoughSpec| roughing(&hm, &p).map(|_| ()).unwrap_err().to_string();
         let finish = |p: FinishSpec| finishing(&hm, &p).map(|_| ()).unwrap_err().to_string();

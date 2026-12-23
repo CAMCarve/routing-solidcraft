@@ -1,11 +1,10 @@
-//! `routing.import_carvepath` (P10.1): a design's Carvepath plugin metadata — the job under
+//! `routing.import_carvepath`: a design's Carvepath plugin metadata — the job under
 //! `org.carvepath.job` (or the older `org.vcarve-plugin.job`), the setups under
 //! `org.carvepath.setup` and the tool copy under `org.carvepath.tools` — converted into the
 //! design's routing job. Anything that cannot be mapped is reported, never guessed: a laser
-//! toolpath is taken like any other (phase 8, P8.1, its tool checked to be a laser), a sketch or
-//! picture gone from the design leaves the toolpath without a source and said, and the plugin's
-//! metadata is left in place. The import is one undo step; a refusal leaves the design
-//! byte-identical.
+//! toolpath is taken like any other (its tool checked to be a laser), a sketch or picture gone from
+//! the design leaves the toolpath without a source and said, and the plugin's metadata is left in
+//! place. The import is one undo step; a refusal leaves the design byte-identical.
 //!
 //! The fixtures here build the metadata the way the plugin writes it (its `job.rs`, `setup.rs`
 //! and `library.rs` shapes, verified against the plugin's source); a design saved by the

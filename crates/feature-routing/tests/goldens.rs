@@ -15,28 +15,27 @@
 //! cover (it has the five dialects in millimetres and GRBL with M6 in inches), and the two laser
 //! files. `laser-xtool-d1.nc` is written by `laser_gcode` over the toolpath `compute` makes from
 //! the same regions and parameters Carvepath's builder used; it was Carvepath's golden until the
-//! preflight header (#68) made it no longer byte for byte, so it names SolidCraft as its own now.
-//! The dialect and unit files were generated once from this same `programs()` builder, hand-checked
+//! preflight header made it no longer byte for byte, so it names SolidCraft as its own now. The
+//! dialect and unit files were generated once from this same `programs()` builder, hand-checked
 //! against each controller's spellings, and committed; there is no bless mechanism — after a
-//! deliberate change of output, run the test, read the line it names, and update the file by hand
-//! (the Carvepath ones keep their substituted line).
+//! deliberate change of output, run the test, read the line it names, and update the file by hand.
 
 use solidcraft_feature_routing::{
     Comment, Dialect, DwellWord, JobSetup, MachineSetup, Move, Op, Pass, Pause, Post, Setup, SpindleStart, Syntax, Tool, ToolChange, ToolKind,
     Toolpath, Units, ZZero, job_gcode, job_gcode_post,
 };
 
-/// The laser golden, over the same geometry and parameters Carvepath's builder used: a plate with
-/// a square hole and a 240-point disc, cut twice with two bridges each, on the xTool D1 Pro's
-/// setup with air-assist codes. Built through `compute` (P4.3), as the app builds it.
+/// The laser golden, over the same geometry and parameters Carvepath's builder used: a plate with a
+/// square hole and a 240-point disc, cut twice with two bridges each, on the xTool D1 Pro's setup
+/// with air-assist codes. Built through `compute`, as the app builds it.
 fn laser() -> String {
     laser_on(&solidcraft_feature_routing::LaserSetup { air_assist_codes: true, ..solidcraft_feature_routing::LaserSetup::default() })
 }
 
-/// The same job on another laser's saved setup (#67): full power at S255, M3, no M17, no
-/// air-assist codes, and no return home. SolidCraft's own golden, generated once and hand-checked
-/// against `laser-xtool-d1.nc`: every S scaled from 1000 to 255, M3 for M4, no M17, M8 and M9 and
-/// the move home left out, the preflight's M4 line with the M4, and nothing else.
+/// The same job on another laser's saved setup: full power at S255, M3, no M17, no air-assist
+/// codes, and no return home. SolidCraft's own golden, generated once and hand-checked against
+/// `laser-xtool-d1.nc`: every S scaled from 1000 to 255, M3 for M4, no M17, M8 and M9 and the move
+/// home left out, the preflight's M4 line with the M4, and nothing else.
 fn laser_s255() -> String {
     use solidcraft_feature_routing::LaserSetup;
     laser_on(&LaserSetup { s_max: 255.0, dynamic_power: false, enable_steppers: false, air_assist_codes: false, return_home: false })
@@ -82,11 +81,9 @@ fn cut(pts: impl IntoIterator<Item = cad_values::Vec3>) -> Vec<Move> {
     pts.into_iter().map(|to| Move { to, rapid: false }).collect()
 }
 
-// Carvepath's golden test built its circle with std's `cos`/`sin` (`gcode_golden.rs` l.18–21),
-// and the goldens are byte for byte against those very points. The workspace pins
-// `cad_geom::det`'s trigonometry for the app's own maths, but the oracle's input is not the app's
-// maths: it is the input Carvepath's test used, on whatever libm blessed those files. Hence this
-// scoped allow; nothing else in the crate calls std trig.
+// The workspace pins `cad_geom::det`'s trigonometry for the app's own maths, but the oracle's input
+// is not the app's maths: it is the input Carvepath's test used, on whatever libm blessed those
+// files. Hence this scoped allow; nothing else in the crate calls std trig.
 #[allow(clippy::disallowed_methods)]
 fn job() -> Vec<Op> {
     let end_mill = Tool { kind: ToolKind::EndMill, diameter: 6.0, number: Some(1), ..Tool::default() };

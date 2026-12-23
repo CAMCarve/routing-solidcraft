@@ -1,10 +1,10 @@
-//! The 3D and picture toolpaths' dialogs (Routing plan §5.4, P5.3c): 3D Roughing, 3D Finishing
-//! and Photo V-Carve. The form and its state are the shared toolpath form
-//! (`dialogs_routing_2d`); the family's own parts are the sources — a body picked in the view, or
-//! a picture from the design's canvases in a drop-down (a canvas has no view pick) — the Model and
-//! Picture sections that follow the source and never show together, and the Preview toggle: 3D
-//! computes are slow (a body's sampling can take a minute or more on a curved body), so these
-//! dialogs open without previewing and compute nothing until the toggle is on.
+//! The 3D and picture toolpaths' dialogs: 3D Roughing, 3D Finishing and Photo V-Carve. The form and
+//! its state are the shared toolpath form (`dialogs_routing_2d`); the family's own parts are the
+//! sources — a body picked in the view, or a picture from the design's canvases in a drop-down (a
+//! canvas has no view pick) — the Model and Picture sections that follow the source and never show
+//! together, and the Preview toggle: 3D computes are slow (a body's sampling can take a minute or
+//! more on a curved body), so these dialogs open without previewing and compute nothing until the
+//! toggle is on.
 //!
 //! Roughing and Finishing cut either a body or a canvas's picture as a relief (`image` nests the
 //! picture's placement and depth, the engine's `RoutingImageRelief`); Photo V-Carve cuts a
@@ -35,9 +35,9 @@ pub fn canvas_options(app: &SolveApp) -> Vec<(CanvasId, String)> {
 /// Which way finishing's raster lines run, the engine's `RasterDir`.
 const RASTER_DIRS: &[(&str, &str)] =
     &[("x", "routing.3d.dir_x"), ("y", "routing.3d.dir_y"), ("xy", "routing.3d.dir_xy"), ("angle", "routing.3d.dir_angle")];
-/// Which way Photo V-Carve's grooves run, the engine's `LineDir`.
-/// Which way the grooves run: along X or Y, at an angle, or alongside a drawn line picked in the
-/// view (CAMCarve/routing#103), whose pick box stands under this row.
+/// Which way Photo V-Carve's grooves run, the engine's `LineDir`. Which way the grooves run: along
+/// X or Y, at an angle, or alongside a drawn line picked in the view, whose pick box stands under
+/// this row.
 const LINE_DIRS: &[(&str, &str)] =
     &[("x", "routing.3d.dir_x"), ("y", "routing.3d.dir_y"), ("angle", "routing.3d.dir_angle"), ("follow", "routing.3d.dir_follow")];
 
@@ -378,8 +378,8 @@ mod tests {
         let (mut h, canvas) = routed();
         h.app.start(PHOTO_VCARVE);
         h.frames(3);
-        // A canvas has no view pick: the one pick box is the line the grooves can follow (#103),
-        // shown under the direction row while they do.
+        // A canvas has no view pick: the one pick box is the line the grooves can follow, shown
+        // under the direction row while they do.
         let inputs = &h.app.dialog.as_ref().unwrap().inputs;
         assert!(
             matches!(&inputs[..], [one] if one.label == crate::dialogs_routing_2d::FOLLOW_LINES && one.follows_control),
@@ -413,9 +413,9 @@ mod tests {
         assert!(tp["kind"].get("image").is_none(), "Photo V-Carve's rows stand at the top level");
     }
 
-    /// CAMCarve/routing#103: grooves that follow a line. The form picks the line's curves under the
-    /// direction row; with none picked, or curves that don't join end to end, it shows the command's
-    /// refusal as it is. With one line it writes the toolpath, which opens again on that line.
+    /// Grooves that follow a line. The form picks the line's curves under the direction row; with
+    /// none picked, or curves that don't join end to end, it shows the command's refusal as it is.
+    /// With one line it writes the toolpath, which opens again on that line.
     #[test]
     fn photo_grooves_follow_the_line_picked() {
         let (mut h, _canvas) = routed();
@@ -470,8 +470,8 @@ mod tests {
 
     /// A picture with a random id is listed in the drop-down like a numbered one, and picking it
     /// writes the source in the characters its id writes as; an edit of that toolpath opens on it
-    /// again (#19: the list filtered to numbered ids, so a random-id picture vanished from it and
-    /// could never be picked from the form).
+    /// again (the list filtered to numbered ids, so a random-id picture vanished from it and could
+    /// never be picked from the form).
     #[test]
     fn a_random_id_picture_is_listed_picked_and_reopened() {
         let (mut h, _canvas) = routed();
@@ -589,8 +589,7 @@ mod tests {
         assert_eq!(tp["kind"]["image"]["depth"].as_f64(), Some(2.0), "the edit keeps the picture's depth");
     }
 
-    /// CAMCarve/routing#112: opening a form and pressing OK changes no value: a picture 700 mm wide
-    /// stays that wide.
+    /// Opening a form and pressing OK changes no value: a picture 700 mm wide stays that wide.
     #[test]
     fn a_form_opened_and_closed_changes_no_large_value() {
         let (mut h, canvas) = routed();
@@ -630,8 +629,8 @@ mod tests {
         }
     }
 
-    /// A held 3D kind finds its definition back (the Toolpaths folder's Edit, P6.2), and the
-    /// definition carries the family's traits: the body-or-canvas source and the Preview toggle.
+    /// A held 3D kind finds its definition back (the Toolpaths folder's Edit), and the definition
+    /// carries the family's traits: the body-or-canvas source and the Preview toggle.
     #[test]
     fn a_held_3d_kind_finds_its_definition_back() {
         let (mut h, canvas) = routed();

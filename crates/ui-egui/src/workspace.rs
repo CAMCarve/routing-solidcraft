@@ -2731,10 +2731,10 @@ mod tests {
             assert!(
                 n <= 4
                     || (s.tab == "SKETCH" && ((s.panel == "CONSTRAIN" && n == 7) || (s.panel == "CREATE" && n == 5)))
-                    // The Toolpaths panel's own button leads the section (§8.3), beside the four kinds.
+                    // The Toolpaths panel's own button leads the section, beside the four kinds.
                     || (s.tab == "ROUTING" && s.panel == "TOOLPATHS" && n == 5)
-                    // The Machines panel's button joins the setup commands (#92), as the Material
-                    // panel's does: the job's machine and the machine library are set up together.
+                    // The Machines panel's button joins the setup commands, as the Material panel's
+                    // does: the job's machine and the machine library are set up together.
                     || (s.tab == "ROUTING" && s.panel == "SETUP" && n == 5),
                 "{}/{} promotes {n} commands",
                 s.tab,

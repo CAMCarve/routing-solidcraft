@@ -1,9 +1,9 @@
-//! Where a toolpath's sources stand with the design after it changed (P3.2, decision D2): a
-//! toolpath's [`SourceRef`]s are persistent references to what it cuts; after an edit, a profile
-//! reorder or a body split, this works out what each reference names now. The outcomes mirror the
-//! welds' ([`crate::weld_follow::WeldStatus`]): a source found and stable computes; any other
-//! outcome is "needs attention", keeps the toolpath's last good result visible, and never silently
-//! retargets — a lost pick is never followed onto another profile, a body or a curve.
+//! Where a toolpath's sources stand with the design after it changed: a toolpath's [`SourceRef`]s
+//! are persistent references to what it cuts; after an edit, a profile reorder or a body split,
+//! this works out what each reference names now. The outcomes mirror the welds'
+//! ([`crate::weld_follow::WeldStatus`]): a source found and stable computes; any other outcome is
+//! "needs attention", keeps the toolpath's last good result visible, and never silently retargets —
+//! a lost pick is never followed onto another profile, a body or a curve.
 //!
 //! Resolution is strict on purpose. Sheet metal's lenient selection falls back to the best-matching
 //! profile with a note (`crate::profile_refs::profile_selection_indices_lenient`); a fallback is a
@@ -56,8 +56,8 @@ pub fn source_status(doc: &Document, state: &ModelState, source: &SourceRef) -> 
                 Err(status) => return status,
             };
             if loops.is_empty() {
-                // Every closed profile of the sketch, as Carvepath's empty pick was: whatever
-                // exists now. Whether any profile exists at all is the compute's concern (P4).
+                // Every closed profile of the sketch. Whether any profile exists at all is the
+                // compute's concern (P4).
                 return SourceStatus::Found;
             }
             let mut ambiguous: Option<SourceStatus> = None;

@@ -1,8 +1,6 @@
-//! The OB lettering fixture: Carvepath's `crates/engine/tests/data/ob_sketch.json`
-//! (the lettering "Ob"), ported to `Seg2`s. Every curve is a conic of shape ratio
-//! 0.5 — an ordinary quadratic Bézier, weight 1 — or a line, so the ported fixture
-//! flattens through the same formulae as upstream's and the oracle's numbers carry
-//! over. Generated from the JSON; the profiles are the sketch's, in its order.
+//! The OB lettering fixture (the letters "Ob") as `Seg2`s. Every curve is a conic of shape ratio
+//! 0.5 — an ordinary quadratic Bézier, weight 1 — or a line. The profiles are the sketch's, in its
+//! order.
 
 use cad_values::{Seg2, Vec2};
 

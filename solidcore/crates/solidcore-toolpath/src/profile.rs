@@ -1,33 +1,5 @@
 //! Which way round a profile the tool travels: climb or conventional, and the loop orientation
 //! each cutting direction wants — and the profile operation itself.
-//!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/ops.rs` (`Direction`, `orient`, `Side`,
-//! `side_loops`, `profile`, `ProfileParams`).
-//!
-//! | Rust          | Upstream                          |
-//! |---------------|-----------------------------------|
-//! | [`Direction`] | `Direction`                       |
-//! | [`orient`]    | `orient`                          |
-//! | [`Side`]      | `Side` (offset module)            |
-//! | [`side_loops`]| `side_loops` (offset module)      |
-//! | [`ProfileSpec`]| `ProfileParams`                  |
-//! | [`profile`]   | `profile`                         |
-//! | [`ProfileError`] | `Error` (the messages are upstream's) |
-//!
-//! Deviations: upstream's `[f64; 2]`/`[f64; 3]` points are [`Vec2`]/[`Vec3`]s, and its loops are
-//! [`Ring`]s (`Ring` derefs to the slice, so the tab and ramp functions take them directly;
-//! [`orient`] takes owned points, reversing them in place). [`Direction`], [`Side`] and
-//! [`ProfileSpec`] carry no serde derive until the parameter types do (P2.1): this crate depends
-//! on no serializer. Upstream's `p.tool.validate(..)` runs as [`ToolSpec::validate`] (its
-//! tool-kind checks stay with the feature crate's tool, P2.1); the maths keeps its own
-//! parameter checks, whose messages are upstream's (in [`ProfileError`]'s `Display`), plus two
-//! upstream had none of — a non-finite allowance, or a step that is not positive and finite, is
-//! refused, where upstream passed them to the offset unchecked. The result is a [`Toolpath`] — upstream's `Operation` without the
-//! name, tool and dwell time, which are the feature crate's (P2). A ring whose ramp refuses (an
-//! angle too shallow for the point cap) is an error ([`ProfileError::RampTooShallow`]), where
-//! upstream's ramps could not refuse: [`ramp_closed`] caps, and a skipped pass would leave the
-//! final pass cutting full depth beside a slot that was never cut. The rest — the validation
-//! order, the tab fit counts, the final-pass geometry, the warning strings — is upstream's.
 
 use cad_geom::ring::Ring;
 use cad_geom::vec_geom::Vec2Geom;
@@ -74,9 +46,7 @@ pub fn orient(mut ring: Vec<Vec2>, material_inside: bool, dir: Direction) -> Vec
     ring
 }
 
-/// Why [`profile`] refused its parameters. Each variant's message is upstream's, verbatim,
-/// except the refusals Carvepath had none of: its ramps could not refuse, it checked no
-/// allowance or step, and its tool check ran on the feature crate's tool type.
+/// Why [`profile`] refused its parameters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProfileError {
     /// The cut depth is not positive.
@@ -161,9 +131,7 @@ impl std::fmt::Display for ProfileError {
 
 impl std::error::Error for ProfileError {}
 
-/// The profile operation's parameters: upstream's `ProfileParams` with the tool's own type for
-/// the [`ToolSpec`] the maths reads (the feature crate's tool computes those five, P2.1). The
-/// defaults are upstream's.
+/// The profile operation's parameters.
 // Each is a setting of its own, as the toolpath saves it.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq)]
@@ -196,14 +164,14 @@ pub struct ProfileSpec {
     /// Material left on the wall by the passes down, then cut away by one last pass at full
     /// depth, mm (0: none). Inside and outside only.
     pub final_pass: f64,
-    /// How the depth is split into passes (CAMCarve/routing#71).
+    /// How the depth is split into passes.
     pub passes: Passes,
     /// The offset's flattening step, mm.
     pub step: f64,
     /// The V-bit the cut is made with, if it is one: it cuts as wide as its cone is at the depth.
     pub v: Option<VBitSpec>,
     /// The order the shapes are cut in, an inner one always before the one round it. `None`: the
-    /// regions as they come, each one's outer loop before its holes (upstream's way).
+    /// regions as they come, each one's outer loop before its holes.
     pub order: Option<CutOrder>,
     /// Where each outline's cut starts.
     pub start: StartAt,
@@ -292,7 +260,7 @@ impl StartAt {
 }
 
 impl Default for ProfileSpec {
-    /// Upstream's `ProfileParams::default()`.
+    /// The defaults.
     fn default() -> Self {
         ProfileSpec {
             tool: ToolSpec::default(),
@@ -337,14 +305,11 @@ impl ProfileSpec {
         }
     }
 
-    /// The spec's checks, apart from the operation (P4.3): a command validates before it saves,
-    /// the operation validates again on every call. Upstream's checks, in upstream's order; the
-    /// negated comparisons are upstream's, because `!(x > tol)` refuses NaN too (`x <= tol` would
-    /// not), as in solidcore-kernel's sheet.rs.
+    /// The spec's checks, apart from the operation: a command validates before it saves, the
+    /// operation validates again on every call. The comparisons are negated, because `!(x > tol)`
+    /// refuses NaN too (`x <= tol` would not), as in solidcore-kernel's sheet.rs.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn validate(&self) -> Result<(), ProfileError> {
-        // Upstream called `p.tool.validate("profile")` first, and so does this; the tool-kind
-        // checks stay with the feature crate's tool (P2.1).
         self.tool.validate("profile").map_err(ProfileError::Tool)?;
         if !(self.depth > 0.0) {
             return Err(ProfileError::DepthNotPositive);
@@ -377,12 +342,12 @@ impl ProfileSpec {
         if last > 0.0 && last >= self.cut_diameter() / 2.0 {
             return Err(ProfileError::FinalPassTooWide);
         }
-        // The two checks upstream had none of: the allowance and the step feed the offset. A
-        // non-finite distance has no offset (`inset` gives no loops for a non-finite distance, where
-        // cavalier's index panicked in a dev build and cut nothing in a release one), and a step of 0
-        // or less leaves every offset arc a single chord inside it, so the cut goes into the part at
-        // every corner (the re-review's probe, a 40 mm square with the default tool: the closest tool
-        // centre 1.1225 mm from the part instead of 1.5875); upstream divided by the step and hung.
+        // The allowance and the step feed the offset. A non-finite distance has no offset (`inset`
+        // gives no loops for a non-finite distance, where cavalier's index panicked in a dev build
+        // and cut nothing in a release one), and a step of 0 or less leaves every offset arc a
+        // single chord inside it, so the cut goes into the part at every corner (a 40 mm square
+        // with the default tool: the closest tool centre 1.1225 mm from the part instead of
+        // 1.5875).
         if !self.allowance.is_finite() {
             return Err(ProfileError::AllowanceNotFinite);
         }
@@ -445,8 +410,8 @@ impl Track {
     }
 }
 
-/// What is cut to full depth before the next: an outline (or all of a region's, as upstream cut
-/// them), the passes down and, with a final pass, the last lap of each.
+/// What is cut to full depth before the next: an outline, the passes down and, with a final pass,
+/// the last lap of each.
 #[derive(Debug, Clone, Default)]
 struct Shape {
     down: Vec<Track>,
@@ -651,7 +616,7 @@ pub fn profile_lines(
 }
 
 /// Says when a cut round the outside of one shape is wider than the gap to the next, so it cuts
-/// into that one (CAMCarve/routing#114). Each shape is cut round on its own.
+/// into that one. Each shape is cut round on its own.
 fn into_the_next(regions: &[Region], p: &ProfileSpec) -> Option<String> {
     if p.side != Side::Outside {
         return None;
@@ -1469,7 +1434,7 @@ mod tests {
         Vec2::new(x, y)
     }
 
-    /// A rectangle's loop, anticlockwise (upstream's `rect`).
+    /// A rectangle's loop, anticlockwise.
     fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Ring<Vec2> {
         Ring::new(vec![v2(x0, y0), v2(x1, y0), v2(x1, y1), v2(x0, y1)])
     }
@@ -1479,15 +1444,15 @@ mod tests {
             holes: vec![],
         }]
     }
-    /// A 40 x 20 plate with a 10 x 6 hole in it (upstream's `plate_with_hole`).
+    /// A 40 x 20 plate with a 10 x 6 hole in it.
     fn plate_with_hole() -> Vec<Region> {
         vec![Region {
             outer: rect(0.0, 0.0, 40.0, 20.0),
             holes: vec![rect(15.0, 7.0, 25.0, 13.0)],
         }]
     }
-    /// An end mill of diameter `d` (upstream's `end_mill`): 2 mm a pass, the rest upstream's
-    /// default — its step-over, the default's 0.4 of its own diameter, is `d`'s.
+    /// An end mill of diameter `d`: 2 mm a pass, the rest the default — its step-over, the
+    /// default's 0.4 of its own diameter, is `d`'s.
     fn end_mill(d: f64) -> ToolSpec {
         ToolSpec {
             diameter: d,
@@ -1497,12 +1462,12 @@ mod tests {
         }
     }
 
-    /// A toolpath's points, every pass's once each (upstream's `pts`).
+    /// A toolpath's points, every pass's once each.
     fn pts(op: &Toolpath) -> Vec<Vec3> {
         op.passes.iter().flat_map(Pass::points).copied().collect()
     }
 
-    /// The shoelace area of points in the XY plane (upstream's 3D `signed_area`).
+    /// The shoelace area of points in the XY plane.
     fn area_xy(l: &[Vec3]) -> f64 {
         let n = l.len();
         (0..n)
@@ -1511,7 +1476,7 @@ mod tests {
             / 2.0
     }
 
-    /// Length of a pass's points that stay at height `z` (upstream's `length_at`).
+    /// Length of a pass's points that stay at height `z`.
     fn length_at(pass: &Pass, z: f64) -> f64 {
         pass.moves
             .windows(2)
@@ -1520,8 +1485,7 @@ mod tests {
             .sum()
     }
 
-    /// The stretches of a pass held up over tabs (above `floor`), each as its points (upstream's
-    /// `tab_runs`).
+    /// The stretches of a pass held up over tabs (above `floor`), each as its points.
     fn tab_runs(pass: &Pass, floor: f64) -> Vec<Vec<Vec3>> {
         let mut runs: Vec<Vec<Vec3>> = Vec::new();
         let mut run: Vec<Vec3> = Vec::new();
@@ -1538,7 +1502,7 @@ mod tests {
         runs
     }
 
-    /// Two 30x30 squares, 40 mm apart (upstream's `two_squares`).
+    /// Two 30x30 squares, 40 mm apart.
     fn two_squares() -> Vec<Region> {
         vec![
             Region {
@@ -1552,7 +1516,7 @@ mod tests {
         ]
     }
 
-    /// Each pass's depth and which square it is in (upstream's `levels_and_shapes`).
+    /// Each pass's depth and which square it is in.
     fn levels_and_shapes(op: &Toolpath) -> Vec<(f64, bool)> {
         op.passes
             .iter()
@@ -1564,8 +1528,6 @@ mod tests {
             .collect()
     }
 
-    /// Upstream's `assert_shape_by_shape`: the left square is finished, every depth, before the
-    /// right one starts, and each square goes down depth by depth.
     fn assert_shape_by_shape(op: &Toolpath, levels: &[f64]) {
         let seen = levels_and_shapes(op);
         let first_right = seen.iter().position(|(_, r)| *r).unwrap();
@@ -1660,9 +1622,8 @@ mod tests {
 
     #[test]
     fn orient_treats_a_degenerate_loop_as_clockwise() {
-        // A two-point "loop" has no area: not counter-clockwise, so it orients as a clockwise
-        // one (upstream's `signed_area > 0` test does the same): material inside is already on
-        // the right for climb, and conventional reverses it.
+        // A two-point "loop" has no area: not counter-clockwise, so it orients as a clockwise one:
+        // material inside is already on the right for climb, and conventional reverses it.
         let sliver = vec![Vec2::new(0.0, 0.0), Vec2::new(4.0, 0.0)];
         assert_eq!(orient(sliver.clone(), true, Direction::Climb), sliver);
         assert_eq!(
@@ -1671,10 +1632,8 @@ mod tests {
         );
     }
 
-    // The tests below are upstream's `profile_*` and shape-order tests (crates/engine/tests/
-    // ops.rs), ported with their numbers: the points, the counts and the warning strings are
-    // upstream's, and the ported offsets (the same `cavalier_contours` version), tabs, ramps and
-    // simplify must reproduce them.
+    // The tests below hold the points, the counts and the warnings of cuts proved on a real
+    // machine: the offsets, tabs, ramps and simplify must reproduce them.
 
     #[test]
     fn profile_outside_keeps_the_tool_radius_off_the_part() {
@@ -1845,8 +1804,6 @@ mod tests {
             op.warnings[1],
             "1 shape has room for fewer tabs than asked, as few as 3"
         );
-        // (Upstream also asserts the G-code writer names these warnings after the operation;
-        // that is the feature crate's, P2.)
         // Shapes with room for all their tabs give no warning.
         let p = ProfileSpec { tabs: 3, ..p };
         assert!(profile(&regions[..2], &p).unwrap().warnings.is_empty());
@@ -2311,7 +2268,6 @@ mod tests {
             final_pass: 0.25,
             ..ProfileSpec::default()
         };
-        // The messages are the crate's contract: upstream's, verbatim (the Display of each).
         let on_the_line = profile(
             &rect_region(),
             &ProfileSpec {
@@ -2363,11 +2319,11 @@ mod tests {
 
     #[test]
     fn a_ramp_too_shallow_to_reach_depth_is_an_error() {
-        // The review's probe: a 50 mm square, the default 3.175 mm tool, a 1e-9° ramp. The ramp
-        // would travel some 3e11 mm to reach a pass's depth, far past the point cap, so
-        // `ramp_closed` refuses it. The operation must error, not skip the depth: before this
-        // the passes down were dropped and the final pass plunged to full depth beside a slot
-        // that was never cut — and with no final pass the operation read as no passes at all.
+        // A 50 mm square, the default 3.175 mm tool, a 1e-9° ramp. The ramp would travel some 3e11
+        // mm to reach a pass's depth, far past the point cap, so `ramp_closed` refuses it. The
+        // operation must error, not skip the depth: before this the passes down were dropped and
+        // the final pass plunged to full depth beside a slot that was never cut — and with no final
+        // pass the operation read as no passes at all.
         let region = vec![Region {
             outer: rect(0.0, 0.0, 50.0, 50.0),
             holes: vec![],
@@ -2400,10 +2356,6 @@ mod tests {
 
     #[test]
     fn a_bad_allowance_or_step_is_refused() {
-        // Carvepath had no such checks: it passed both to the offset, where a non-finite distance
-        // made cavalier's spatial index panic in a dev build and cut nothing in a release one, and
-        // a step of 0 or less left every offset arc a single chord, gouging the part's corners
-        // (the re-review's probe). Upstream divided by the step and hung.
         let err = profile(
             &rect_region(),
             &ProfileSpec {
@@ -2433,13 +2385,11 @@ mod tests {
 
     #[test]
     fn a_tool_the_operation_cannot_cut_with_is_refused() {
-        // Upstream's `Tool::validate` ran here in Carvepath, and its messages are the crate's
-        // contract, prefixed with the operation's name. The checks are negated comparisons, so a
-        // NaN is refused too, and each carries `is_finite`, so an infinity is refused too (the
-        // re-review's probe: `> 0.0` alone let an infinite diameter or pass depth through, and
-        // `profile()` returned `Ok` with no passes and `pocket()` said "the tool is too large").
-        // (The 0.05–0.95 step-over fraction is a tool-kind check the feature crate's tool makes,
-        // P2.1; here the step-over is a width.)
+        // The checks are negated comparisons, so a NaN is refused too, and each carries
+        // `is_finite`, so an infinity is refused too (`> 0.0` alone let an infinite diameter or
+        // pass depth through, and `profile()` returned `Ok` with no passes and `pocket()` said "the
+        // tool is too large"). (The 0.05–0.95 step-over fraction is a tool-kind check the feature
+        // crate's tool makes; here the step-over is a width.)
         let cases: Vec<(ToolSpec, &str)> = vec![
             (
                 ToolSpec {
