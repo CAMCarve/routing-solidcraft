@@ -32,7 +32,7 @@
 //!   upstream's, the laser's cuts refused past the material where a router's are only a warning.
 
 use crate::checks::Check;
-use cad_values::{Vec2, Vec3};
+use cad_values::Vec3;
 
 use crate::gcode::{Op, check_against, check_tools, job_gcode_notes, laser_gcode};
 use crate::setup::{JobSetup, MachineSetup, Post, Setup, Side, ToolChange};
