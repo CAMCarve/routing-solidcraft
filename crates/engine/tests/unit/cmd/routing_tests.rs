@@ -2653,7 +2653,10 @@ fn an_engraved_rings_fill_leaves_its_hole_empty() {
         let moves = pass["moves"].as_array().unwrap();
         cuts.extend(moves.windows(2).filter(|w| w[1]["rapid"] == false).map(|w| [at(&w[0]), at(&w[1])]));
     }
-    let mid = |[a, b]: &[[f64; 2]; 2]| ((a[0] + b[0]) / 2.0).hypot((a[1] + b[1]) / 2.0);
+    let mid = |[a, b]: &[[f64; 2]; 2]| {
+        let (x, y) = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0);
+        (x * x + y * y).sqrt()
+    };
     assert!(cuts.iter().any(|c| mid(c) > 9.0 && mid(c) < 19.0), "the ring is filled");
     let inside = nearest(&cuts, [0.0, 0.0]);
     assert!(inside > 8.0 - 1e-3, "nothing is cut inside the hole's line, the nearest {inside} from the middle");
