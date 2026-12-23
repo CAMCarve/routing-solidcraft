@@ -455,8 +455,9 @@ mod tests {
             h.app.dialog.as_ref().map(|d| d.error.clone().unwrap_or_default())
         };
         pick(&mut h, &[]);
+        // With no line the canvas goes alone, and the engine's source check says what is missing.
         let refused = ok(&mut h).expect("no line: the form stays open");
-        assert!(refused.contains("none is picked"), "the command's refusal: {refused:?}");
+        assert!(refused.contains("the line's `curves`"), "the command's refusal: {refused:?}");
         pick(&mut h, &curves);
         let refused = ok(&mut h).expect("two lines apart: the form stays open");
         assert!(refused.contains("join end to end"), "the command's refusal: {refused:?}");
