@@ -256,20 +256,21 @@ pub fn job_gcode_notes(ops: &[Op], title: &str, post: &Post, only_tool: Option<&
     if let Some(h) = post.home {
         out.line(&format!("G0 X{:.4} Y{:.4}", u(h.x), u(h.y)));
     }
-    let mut current: Option<String> = None;
+    let mut current: Option<&crate::Tool> = None;
     let mut tool_no = 0;
     // The speed last set, in whole rpm as written.
     let mut speed = f64::NAN;
     for o in &ops {
         let name = o.tool.name();
         let rpm = o.tool.rpm.round();
-        if current.as_deref() == Some(name.as_str()) && rpm != speed {
+        let loaded = current.is_some_and(|t| t.same_cutter(&o.tool));
+        if loaded && rpm != speed {
             // The same tool at another speed: out of the material, then the new speed.
             out.line(&format!("G0 Z{safe}"));
             spindle_on(&mut out, rpm, post);
             speed = rpm;
         }
-        if current.as_deref() != Some(name.as_str()) {
+        if !loaded {
             tool_no += 1;
             if current.is_some() {
                 out.line(&format!("G0 Z{safe}"));
@@ -314,7 +315,7 @@ pub fn job_gcode_notes(ops: &[Op], title: &str, post: &Post, only_tool: Option<&
             }
             spindle_on(&mut out, rpm, post);
             speed = rpm;
-            current = Some(name);
+            current = Some(&o.tool);
         }
         out.comment(&format!("-- {} --", o.name));
         let dwell = if o.toolpath.dwell_s > 0.0 { Some(o.toolpath.dwell_s) } else { None };
@@ -649,6 +650,31 @@ mod tests {
 
     fn m(x: f64, y: f64, z: f64, rapid: bool) -> Move {
         Move { to: Vec3::new(x, y, z), rapid }
+    }
+
+    /// CAMCarve/routing#108: two cutters that have had one name are two cutters, and a toolpath
+    /// that still has its tool's old name needs no tool change.
+    #[test]
+    fn a_tool_change_goes_by_the_tool_not_its_name() {
+        let tool =
+            |id: &str, name: &str, diameter: f64| Tool { tool_id: Some(id.into()), library_name: Some(name.into()), diameter, ..Tool::default() };
+        let cut = |x: f64| vec![m(x, 0.0, 5.0, true), m(x, 0.0, -1.0, false), m(x + 10.0, 0.0, -1.0, false)];
+        let stops = |a: Tool, b: Tool| {
+            let g = job_gcode(&[op("A", a, cut(0.0)), op("B", b, cut(20.0))], "Job", 5.0, None).unwrap();
+            g.lines().filter(|l| l.trim() == "M0").count()
+        };
+        let one = tool("a", "Bit", 6.0);
+        // The same tool, then one that was renamed between the two toolpaths: no stop.
+        let same = stops(one.clone(), one.clone());
+        assert_eq!(stops(one.clone(), tool("a", "Spiral", 6.0)), same);
+        // Another tool under the first one's old name, and the same tool with another shape.
+        assert_eq!(stops(one.clone(), tool("b", "Bit", 3.0)), same + 1);
+        assert_eq!(stops(one.clone(), tool("b", "Bit", 6.0)), same + 1);
+        assert_eq!(stops(one, tool("a", "Bit", 3.0)), same + 1);
+        // Older toolpaths have no id: the name and the shape tell them apart.
+        let old = |name: &str, diameter: f64| Tool { tool_id: None, ..tool("", name, diameter) };
+        assert_eq!(stops(old("Bit", 6.0), old("Bit", 6.0)), same);
+        assert_eq!(stops(old("Bit", 6.0), old("Bit", 3.0)), same + 1);
     }
 
     #[test]

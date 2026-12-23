@@ -1029,6 +1029,29 @@ impl ToolSnapshot {
         let machine = setup.machine_key();
         feeds_from(tool, &setup.cut_material(), machine, |k| self.find(k, machine))
     }
+    /// Gives `tool`, a toolpath's own copy, the name and the number its design tool has now on the
+    /// job's machine, so a program names and loads the right one. They change nothing that is cut,
+    /// so they are read when a program is written, and never make a toolpath out of date. An older
+    /// toolpath's tool, with no hidden id, goes by its name and gains the id. A tool the design no
+    /// longer has keeps its name but not its number, which can be another tool's by now or on this
+    /// machine: one without a number is loaded by hand.
+    pub fn name_and_number(&self, tool: &mut Tool, setup: &crate::setup::Setup) {
+        let machine = setup.machine_key();
+        let found = match (&tool.tool_id, &tool.library_name) {
+            (Some(id), _) => self.tools.iter().find(|t| t.id == *id),
+            (None, Some(name)) => self.tools.iter().find(|t| t.name.eq_ignore_ascii_case(name)),
+            // Neither says which tool it was: it stays as it is.
+            (None, None) => return,
+        };
+        match found {
+            Some(t) => {
+                tool.tool_id = Some(t.id.clone()).filter(|id| !id.is_empty());
+                tool.library_name = Some(t.name.clone());
+                tool.number = t.number_on(machine);
+            }
+            None => tool.number = None,
+        }
+    }
     /// The toolpath as the job cuts it: each of its tools with the job material's cutting data
     /// ([`ToolSnapshot::feeds_for_job`]). Its passes depend on them, so this, and not the toolpath
     /// as it was made, is what is computed and fingerprinted.
