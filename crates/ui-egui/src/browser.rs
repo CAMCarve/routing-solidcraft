@@ -4076,7 +4076,7 @@ pub fn toolpath_items(app: &SolveApp, id: u64) -> Vec<Item> {
         Item::sep(),
         Item::action("routing.toolpath.regenerate", "Regenerate", "update").with(json!({ "toolpath": id })),
         Item::sep(),
-        Item::action("routing.toolpath.delete", "Delete", "delete").with(json!({ "toolpath": id })),
+        Item::action("ui.toolpathDelete", "Delete", "delete").with(json!({ "toolpath": id })),
     ]
 }
 

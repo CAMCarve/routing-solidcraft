@@ -157,6 +157,7 @@ mod finish_field;
 mod font_literals_tests;
 pub mod fonts;
 pub mod forms_prototype;
+pub(crate) mod routing_confirm;
 pub(crate) mod routing_form_tools;
 pub mod routing_machine_pick;
 pub mod routing_machines_panel;
@@ -1107,6 +1108,7 @@ pub struct SolveApp {
     /// ([`dialogs_routing_export::resume`]).
     pub(crate) routing_export_pending: Option<dialogs_routing_export::Pending>,
     /// An export whose serious warnings are being asked about (`dialogs_routing_export`).
+    pub(crate) routing_confirm: Option<routing_confirm::Confirm>,
     pub(crate) routing_form_aside: Option<routing_form_tools::Aside>,
     pub(crate) routing_export_ask: Option<dialogs_routing_export::Ask>,
     /// A drawing view being drawn on a worker (see [`drawing_jobs`]).
@@ -1724,6 +1726,7 @@ impl SolveApp {
             routing_regenerating: None,
             routing_tried: Default::default(),
             routing_export_pending: None,
+            routing_confirm: None,
             routing_form_aside: None,
             routing_export_ask: None,
             drawing_job: None,
@@ -6933,6 +6936,7 @@ impl SolveApp {
         // A file's import options are asked on Home too, where Open and Import start.
         import_options::show(self, ui.ctx());
         dialogs_routing_export::show_ask(self, ui.ctx());
+        routing_confirm::show(self, ui.ctx());
         insert_design_options::show(self, ui.ctx());
         revision_dialog::show(self, ui.ctx());
         parts_gallery::show(self, ui.ctx());
