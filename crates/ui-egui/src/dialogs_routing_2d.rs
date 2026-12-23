@@ -2488,8 +2488,9 @@ mod tests {
         assert!(refused.contains("sources"), "the check refuses the missing sources: {refused:?}");
         assert!(handle_at("dialog:create_issue").is_none(), "missing sources is guidance: nothing to report");
         let viewport = rect_of("dialog:body:viewport").expect("the dialog's fields");
-        let pitch = rect_of("dialog:routing_2d:pitch").expect("the form's first row");
-        assert!(viewport.contains_rect(pitch), "the form opens at its top: {pitch:?} in {viewport:?}");
+        // Its first row: the thread presets (#102), above the pitch.
+        let first = rect_of("dialog:routing_2d:thread_series").expect("the form's first row");
+        assert!(viewport.contains_rect(first), "the form opens at its top: {first:?} in {viewport:?}");
     }
 
     /// CAMCarve/routing#102: a thread picked on the Thread Mill form fills its pitch and major
