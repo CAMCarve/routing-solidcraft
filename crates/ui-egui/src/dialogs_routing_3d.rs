@@ -36,8 +36,6 @@ pub fn canvas_options(app: &SolveApp) -> Vec<(CanvasId, String)> {
 const RASTER_DIRS: &[(&str, &str)] =
     &[("x", "routing.3d.dir_x"), ("y", "routing.3d.dir_y"), ("xy", "routing.3d.dir_xy"), ("angle", "routing.3d.dir_angle")];
 /// Which way Photo V-Carve's grooves run, the engine's `LineDir`.
-/// Grooves along X, along Y or at an angle (#79). Following a drawn line is the command's for
-/// now: the form's source is the canvas alone, and picking the line beside it waits on the form.
 /// Which way the grooves run: along X or Y, at an angle, or alongside a drawn line picked in the
 /// view (CAMCarve/routing#103), whose pick box stands under this row.
 const LINE_DIRS: &[(&str, &str)] =
@@ -415,10 +413,6 @@ mod tests {
         assert!(tp["kind"].get("image").is_none(), "Photo V-Carve's rows stand at the top level");
     }
 
-    /// A picture with a random id is listed in the drop-down like a numbered one, and picking it
-    /// writes the source in the characters its id writes as; an edit of that toolpath opens on it
-    /// again (#19: the list filtered to numbered ids, so a random-id picture vanished from it and
-    /// could never be picked from the form).
     /// CAMCarve/routing#103: grooves that follow a line. The form picks the line's curves under the
     /// direction row; with none picked, or curves that don't join end to end, it shows the command's
     /// refusal as it is. With one line it writes the toolpath, which opens again on that line.
@@ -474,6 +468,10 @@ mod tests {
         assert!(sent[0].1.get("sources").is_none(), "kept, so not sent again");
     }
 
+    /// A picture with a random id is listed in the drop-down like a numbered one, and picking it
+    /// writes the source in the characters its id writes as; an edit of that toolpath opens on it
+    /// again (#19: the list filtered to numbered ids, so a random-id picture vanished from it and
+    /// could never be picked from the form).
     #[test]
     fn a_random_id_picture_is_listed_picked_and_reopened() {
         let (mut h, _canvas) = routed();
