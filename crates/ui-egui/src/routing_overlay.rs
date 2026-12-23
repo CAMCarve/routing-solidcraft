@@ -277,6 +277,14 @@ pub(crate) fn preview_lines(s: &Session, p: &Preview, cmds: &[(String, Value)]) 
     Some((id, display_lines(&placed, tp, &ops)))
 }
 
+/// What the export would ask about before writing the toolpath a routing dialog's preview computed,
+/// a line each: the `serious` checks of the reply [`preview_lines`] reads. `None` when there are none.
+pub(crate) fn preview_serious(p: &Preview, cmds: &[(String, Value)]) -> Option<String> {
+    let reply = cmds.iter().zip(p.replies.iter()).find(|((c, _), _)| c == "routing.toolpath.paths")?.1;
+    let serious: Vec<&str> = reply["serious"].as_array()?.iter().filter_map(Value::as_str).collect();
+    (!serious.is_empty()).then(|| serious.join("\n"))
+}
+
 /// Draws the toolpaths over the view. Joined segments of one kind are drawn as one line, so a
 /// toolpath costs a shape per run, not per move. A routing dialog's live preview is drawn
 /// highlighted over them, and the toolpath it edits is left out, so its design's own result is

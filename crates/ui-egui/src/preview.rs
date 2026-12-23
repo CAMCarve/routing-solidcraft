@@ -166,7 +166,8 @@ pub struct Built {
     /// Why the feature failed, when the scene only shows its tool body.
     pub error: Option<String>,
     /// What the feature says about itself when it builds without failing (a warning of its
-    /// reply): the sheet metal hardware dialog shows it.
+    /// reply), or the export's serious warnings about a previewed toolpath: the sheet metal
+    /// hardware dialog and the toolpath forms show it.
     pub warning: Option<String>,
     /// Extent of what the preview shows (the view's depth range must cover it).
     pub bounds: Aabb3,
@@ -1810,7 +1811,7 @@ fn compute_whole_outcome(s: &Session, cmds: &[(String, Value)], colors: Colors, 
     b.applied = features().find_map(|id| result(id)?.fitted_range(id));
     // What the features warn of while they build: the sheet metal hardware dialog says so.
     let warnings: Vec<&str> = p.replies.iter().filter_map(|r| r.get("warning").and_then(Value::as_str)).filter(|w| !w.is_empty()).collect();
-    b.warning = (!warnings.is_empty()).then(|| warnings.join(" "));
+    b.warning = (!warnings.is_empty()).then(|| warnings.join(" ")).or_else(|| crate::routing_overlay::preview_serious(&p, cmds));
     b.tapered = features()
         .find_map(|id| Some((id, result(id)?.tapered(id)?)))
         .map(|(id, tapers)| {

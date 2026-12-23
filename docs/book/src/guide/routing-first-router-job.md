@@ -54,7 +54,8 @@ You can click a shape's edges in place of its area. Edges that join end to end a
 Areas that touch are cut as one, round the outside of them all.
 
 The view draws the toolpath over the sketch. Look at it before going on: it must run beside the
-plate's edges, never across it.
+plate's edges, never across it. If something about the cut looks wrong, such as a depth past the sheet,
+the form says so at its end.
 
 ## 6. Export
 
