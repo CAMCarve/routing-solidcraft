@@ -42,7 +42,7 @@ use super::offset::{open_offset, side_loops, Side, ToolError, ToolSpec};
 use super::order::{cutting_order, cutting_order_by, CutOrder, Stop};
 use super::pocket::start_nearest;
 use super::ramp::{back_and_forth, ramp_angle, ramp_closed, spiral, RampShape};
-use super::region::{distance_to_loops, seg_dist, signed_area, Region};
+use super::region::{distance_to_loops, narrowest_gap, seg_dist, signed_area, Region};
 use super::rest::strays;
 use super::tabs::{
     apply_ramped_tabs, apply_tabs, ring_length, tab_centres, tab_intervals, tab_slope, TabShape,
@@ -625,6 +625,8 @@ pub fn profile_lines(
     for shape in order.iter().filter_map(|&i| shapes.get(i)) {
         job.cut(shape, &mut at, &mut passes)?;
     }
+    let mut warnings = job.missed.warnings(job.span);
+    warnings.extend(into_the_next(regions, p));
     Ok(Toolpath {
         passes: passes
             .iter()
@@ -632,8 +634,21 @@ pub fn profile_lines(
             .collect(),
         dwell_s: 0.0,
         dwell_each_peck: false,
-        warnings: job.missed.warnings(job.span),
+        warnings,
     })
+}
+
+/// Says when a cut round the outside of one shape is wider than the gap to the next, so it cuts
+/// into that one (CAMCarve/routing#114). Each shape is cut round on its own.
+fn into_the_next(regions: &[Region], p: &ProfileSpec) -> Option<String> {
+    if p.side != Side::Outside {
+        return None;
+    }
+    let wide = p.cut_diameter() + p.allowance + p.final_pass;
+    let gap = narrowest_gap(regions, wide - 1e-3)?;
+    Some(format!(
+        "two shapes are {gap:.2} mm apart and the cut round each takes {wide:.2} mm, so it cuts into the next shape: move them apart, or use a thinner tool"
+    ))
 }
 
 /// One profile operation's numbers, and what it could not do so far.

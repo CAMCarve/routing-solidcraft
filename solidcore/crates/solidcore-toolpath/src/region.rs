@@ -30,6 +30,7 @@
 //! [`chain_loop`]; upstream indexed the outer loops directly, here they are iterated, so an
 //! out-of-range index is not a panic but a loop that simply is not there.
 
+use cad_geom::aabb2::Aabb2;
 use cad_geom::ring::Ring;
 use cad_geom::vec_geom::Vec2Geom;
 use cad_values::{Seg2, Vec2};
@@ -98,6 +99,35 @@ pub fn distance_to_loops(p: Vec2, loops: &[Ring<Vec2>]) -> f64 {
         .flat_map(|l| l.iter().zip(l.iter().cycle().skip(1)))
         .map(|(a, b)| seg_dist(p, *a, *b))
         .fold(f64::MAX, f64::min)
+}
+
+/// The narrowest gap between the outlines of two different regions, when it is under `within`: a
+/// cutter that wide going round one of them cuts into the other. `None` when every two stand at
+/// least that far apart. Two outlines that cross count as the gap at their nearest corner.
+pub fn narrowest_gap(regions: &[Region], within: f64) -> Option<f64> {
+    let boxes: Vec<Aabb2> = regions
+        .iter()
+        .map(|r| {
+            let mut b = Aabb2::EMPTY;
+            r.outer.iter().for_each(|p| b.add(*p));
+            b
+        })
+        .collect();
+    let mut least = within;
+    // The nearest points of two outlines include a corner of one of them.
+    for (i, (a, box_a)) in regions.iter().zip(&boxes).enumerate() {
+        for (j, (b, box_b)) in regions.iter().zip(&boxes).enumerate() {
+            if i == j || !box_a.inflated(least).meets(box_b) {
+                continue;
+            }
+            for p in a.loops().flat_map(|l| l.iter()) {
+                if box_b.distance_to(*p) < least {
+                    least = least.min(b.edge_distance(*p));
+                }
+            }
+        }
+    }
+    (least < within).then_some(least)
 }
 
 /// One profile of a sketch: its outer loop's curves, then each hole's curves, each a chain
@@ -229,7 +259,9 @@ mod tests {
     use cad_geom::ring::Ring;
     use cad_values::{Seg2, Vec2};
 
-    use super::{inked_profiles, signed_area, sketch_circles, Region, SketchProfile};
+    use super::{
+        inked_profiles, narrowest_gap, signed_area, sketch_circles, Region, SketchProfile,
+    };
 
     fn ring(pts: &[[f64; 2]]) -> Ring<Vec2> {
         Ring::new(pts.iter().map(|&[x, y]| Vec2::new(x, y)).collect())
@@ -245,6 +277,34 @@ mod tests {
         assert!(!empty.contains(Vec2::new(0.0, 0.0)));
         assert_eq!(empty.edge_distance(Vec2::new(0.0, 0.0)), f64::INFINITY);
         assert_eq!(signed_area(&[]), 0.0);
+    }
+
+    /// Hand-checked: squares 4 mm apart side by side, one 3-4-5 away across the corner, and one
+    /// standing 2 mm inside another's hole.
+    #[test]
+    fn the_narrowest_gap_is_between_two_regions_and_only_under_the_limit() {
+        let square =
+            |x: f64, y: f64, s: f64| ring(&[[x, y], [x + s, y], [x + s, y + s], [x, y + s]]);
+        let part = |outer: Ring<Vec2>| Region {
+            outer,
+            holes: vec![],
+        };
+        let row = [part(square(0.0, 0.0, 10.0)), part(square(14.0, 0.0, 10.0))];
+        assert_eq!(narrowest_gap(&row, 6.35), Some(4.0));
+        assert_eq!(
+            narrowest_gap(&row, 4.0),
+            None,
+            "a cutter as wide as the gap"
+        );
+        assert_eq!(narrowest_gap(&row[..1], 6.35), None);
+        let across = [part(square(0.0, 0.0, 10.0)), part(square(13.0, 14.0, 5.0))];
+        assert_eq!(narrowest_gap(&across, 6.35), Some(5.0));
+        let ringed = Region {
+            outer: square(0.0, 0.0, 40.0),
+            holes: vec![square(10.0, 10.0, 20.0)],
+        };
+        let nested = [ringed, part(square(12.0, 12.0, 16.0))];
+        assert_eq!(narrowest_gap(&nested, 6.35), Some(2.0));
     }
 
     #[test]

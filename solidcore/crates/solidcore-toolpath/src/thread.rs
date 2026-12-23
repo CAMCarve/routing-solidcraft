@@ -127,6 +127,14 @@ pub enum ThreadError {
         /// The thread's major diameter, mm.
         thread_diameter: f64,
     },
+    /// The thread mill goes down the middle of the hole before it cuts, and is wider than the hole
+    /// is there: the thread's minor diameter (CAMCarve/routing#114).
+    ToolWiderThanHole {
+        /// The tool's cutting diameter, mm.
+        tool_diameter: f64,
+        /// The thread's minor diameter, mm.
+        hole_diameter: f64,
+    },
     /// The thread depth or the major diameter is not a finite number (the review's finding:
     /// `+∞` passed and made every move non-finite; 0 still means the default).
     ThreadDepthOrMajorDiameterNotFinite,
@@ -161,6 +169,14 @@ impl std::fmt::Display for ThreadError {
                 f,
                 "thread milling: a {tool_diameter:.2} mm thread mill is too big for a \
                  {thread_diameter:.2} mm thread"
+            ),
+            ThreadError::ToolWiderThanHole {
+                tool_diameter,
+                hole_diameter,
+            } => write!(
+                f,
+                "thread milling: a {tool_diameter:.2} mm thread mill does not go down the \
+                 {hole_diameter:.2} mm hole the thread is cut in: use a smaller one"
             ),
             ThreadError::ThreadDepthOrMajorDiameterNotFinite => {
                 f.write_str("thread milling: the thread depth and major diameter must be finite")
@@ -322,6 +338,13 @@ pub fn thread_mill(circles: &[(Vec2, f64)], p: &ThreadSpec) -> Result<Toolpath, 
         };
         if p.clear_first {
             passes.push(bore(c, first_rc, p)?);
+        }
+        let minor_r = drawn_r - depth;
+        if p.internal && r_tool > minor_r + 1e-9 {
+            return Err(ThreadError::ToolWiderThanHole {
+                tool_diameter: p.tool.diameter,
+                hole_diameter: (minor_r * 2.0).max(0.0),
+            });
         }
         let out = major_r + r_tool + 1.0;
         for k in 1..=p.radial_passes {
@@ -695,6 +718,23 @@ mod tests {
                 .to_string(),
             "thread milling: a 4.00 mm thread mill is too big for a 2.00 mm thread"
         );
+        // It fits inside a 5 mm thread but not down its 3.77 mm hole (5 - 2 x 0.6134), where it
+        // would be plunged into solid material; a boss has no hole to go down.
+        let hole = [(Vec2::ZERO, 2.5)];
+        assert_eq!(
+            thread_mill(&hole, &ThreadSpec::default())
+                .unwrap_err()
+                .to_string(),
+            "thread milling: a 4.00 mm thread mill does not go down the 3.77 mm hole the thread is cut in: use a smaller one"
+        );
+        let mut small = ThreadSpec::default();
+        small.tool.diameter = 3.7;
+        assert!(thread_mill(&hole, &small).is_ok());
+        let boss = ThreadSpec {
+            internal: false,
+            ..ThreadSpec::default()
+        };
+        assert!(thread_mill(&hole, &boss).is_ok());
     }
 
     #[test]

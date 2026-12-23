@@ -12,10 +12,10 @@
 
 use cad_values::{Vec2, Vec3};
 use solidcore_toolpath::{
-    BallChamferSpec, Bounds, ChamferSpec, Clearing, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, LaserSpec, LeadSpec, LineAt, Pass, Path,
+    BallChamferSpec, Bounds, ChamferSpec, Clearing, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, LaserSpec, LeadSpec, LineAt, Pass, Passes, Path,
     PocketSpec, PrismSpec, ProfileSpec, Region, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec, ball_chamfer, chamfer,
-    chamfer_depth, drill, flute, inlay, inlay_plug_shift, laser_profile, layer_step, order_circles, order_paths, order_regions, outline_of,
-    pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, thread_mill, vcarve_regions,
+    chamfer_depth, depths_of, drill, flute, inlay, inlay_plug_shift, laser_profile, layer_step, order_circles, order_paths, order_regions,
+    outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, thread_mill, vcarve_regions,
 };
 
 use solidcore_toolpath::{
@@ -899,13 +899,14 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
             let Outlines { regions, lines, starts, tabs } = geometry.outlines(kind.label())?;
             let spec = spec_profile(p, starts, tabs);
             let cut = |spec: &ProfileSpec| profile_lines(regions, lines, spec).map_err(|e| RoutingError(e.to_string()));
-            let passes = pass_count(p.depth, p.tool.pass_depth);
+            let passes = depths_of(p.depth, p.tool.pass_depth, &spec.passes).len().max(1);
             // The work budget ([`MAX_MOVES`]): one pass answers for the whole, so the probe — the
             // same cut at a single pass, the tool's pass depth lifted to the full depth — is
             // computed first and its count read against the bound before the rest is. With a
             // single pass asked, the probe is the computation itself and its result is the answer.
             let mut probe = spec.clone();
             probe.tool.pass_depth = p.depth;
+            probe.passes = Passes::Tool;
             let toolpath = match cut(&probe) {
                 Ok(one) => {
                     within_budget(&one, passes)?;
@@ -928,12 +929,12 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
             let spec = spec_pocket(p);
             let more: Vec<ToolSpec> = p.more_tools.iter().map(tool_spec).collect();
             let cut = |spec: &PocketSpec, more: &[ToolSpec]| pocket_tools(regions, more, spec).map_err(|e| RoutingError(e.to_string()));
-            let passes: Vec<usize> = kind.tools().iter().map(|t| pass_count(p.depth, t.pass_depth)).collect();
+            let passes: Vec<usize> = kind.tools().iter().map(|t| depths_of(p.depth, t.pass_depth, &spec.passes).len().max(1)).collect();
             let most = passes.iter().copied().max().unwrap_or(1);
             // The work budget ([`MAX_MOVES`]), as for a profile: the probe first, the bound read
             // against it before the rest is computed.
             let whole = |t: &ToolSpec| ToolSpec { pass_depth: p.depth, ..*t };
-            let probe = PocketSpec { tool: whole(&spec.tool), ..spec.clone() };
+            let probe = PocketSpec { tool: whole(&spec.tool), passes: Passes::Tool, ..spec.clone() };
             let cuts = match cut(&probe, &more.iter().map(whole).collect::<Vec<_>>()) {
                 Ok(one) => {
                     for (t, n) in one.iter().zip(&passes) {
@@ -1018,6 +1019,17 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
             if let (true, Some(last)) = (params.start_at == StartAt::Picked && lost > 0, ops.last_mut()) {
                 last.toolpath.warnings.push(format!("{lost} of the picked start points are gone with their curves: pick them again"));
             }
+            if let Some(last) = ops.last_mut() {
+                // With no clearing tool the V-bit runs down the middle of a wide shape once, at the
+                // maximum depth, and what it can't reach on either side stays (#114).
+                if clear_tool.is_none() && result.stats.clamped_points > 0 {
+                    last.toolpath.warnings.push(format!(
+                        "part of the shape is wider than the V-bit cuts at the maximum depth of {} mm, and what it can't reach is left standing: add a clearing tool, or carve deeper",
+                        crate::tool::fmt_num(params.max_depth)
+                    ));
+                }
+                last.toolpath.warnings.extend(flat_tip_note(v_tool));
+            }
             from_depth(ops, params.start_depth)
         }
         Kind::Inlay { inlay: ip, params, v_tool, clear_tool, part } => {
@@ -1057,6 +1069,12 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
                     ops
                 }
             })
+            .map(|mut ops| {
+                if let Some(last) = ops.last_mut() {
+                    last.toolpath.warnings.extend(flat_tip_note(v_tool));
+                }
+                ops
+            })
         }
         Kind::Roughing3d(p) => {
             let (map, bounds) = relief_of(kind, geometry)?;
@@ -1079,7 +1097,8 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
                 Geometry::Image { guide, .. } => guide.to_vec(),
                 _ => Vec::new(),
             };
-            let toolpath = photo_vcarve(gray, &PhotoSpec { guide, ..spec_photo(p) }).map_err(|e| RoutingError(e.to_string()))?;
+            let mut toolpath = photo_vcarve(gray, &PhotoSpec { guide, ..spec_photo(p) }).map_err(|e| RoutingError(e.to_string()))?;
+            toolpath.warnings.extend(flat_tip_note(&p.tool));
             result_within(&toolpath)?;
             from_depth(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }], p.start_depth)
         }
@@ -1100,6 +1119,17 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
             single(name, &tool, toolpath)
         }
     }
+}
+
+/// What a V-bit's flat tip does to a cut worked out for a pointed one, whose depth sets its width:
+/// every cut comes out wider by the tip (#114). `None` for a pointed bit.
+fn flat_tip_note(tool: &Tool) -> Option<String> {
+    (tool.kind == ToolKind::VBit && tool.tip_diameter > 0.0).then(|| {
+        format!(
+            "the V-bit's flat tip is {0} mm wide and the cut is worked out for a pointed one, so every cut comes out {0} mm wider: use a pointed V-bit",
+            crate::tool::fmt_num(tool.tip_diameter)
+        )
+    })
 }
 
 /// The operations started `depth` below the material's top.
@@ -2094,5 +2124,71 @@ mod laser_tests {
         bad(LaserParams { lead: Lead::Arc, lead_radius: 0.0, ..Default::default() });
         bad(LaserParams { overcut: -1.0, ..Default::default() });
         bad(LaserParams { overcut: f64::NAN, ..Default::default() });
+    }
+}
+
+/// Setups that can't cut what was asked say so (CAMCarve/routing#114).
+#[cfg(test)]
+mod setup_tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    use crate::ops::PassesBy;
+
+    fn square(x: f64, side: f64) -> Region {
+        rectangle(x, 0.0, x + side, side)
+    }
+
+    fn said(kind: &Kind, regions: &[Region]) -> Vec<String> {
+        compute(kind, "Cut", &Geometry::Regions(regions)).unwrap().into_iter().flat_map(|o| o.toolpath.warnings).collect()
+    }
+
+    #[test]
+    fn shapes_closer_than_the_cut_are_said() {
+        let profile = |diameter: f64, side: Side| {
+            let tool = Tool { diameter, ..Tool::default() };
+            Kind::Profile(ProfileParams { tool, side, depth: 3.0, ..ProfileParams::default() })
+        };
+        let row = [square(0.0, 20.0), square(24.0, 20.0)];
+        let warned = said(&profile(6.0, Side::Outside), &row);
+        assert!(warned.len() == 1 && warned[0].contains("4.00 mm apart") && warned[0].contains("takes 6.00 mm"), "{warned:?}");
+        assert_eq!(said(&profile(4.0, Side::Outside), &row), Vec::<String>::new(), "a tool as wide as the gap");
+        assert_eq!(said(&profile(6.0, Side::Inside), &row), Vec::<String>::new());
+        assert_eq!(said(&profile(6.0, Side::Outside), &row[..1]), Vec::<String>::new());
+    }
+
+    /// A 20 mm square and a 90 degree bit held to 3 mm: it reaches 3 mm from each edge and leaves
+    /// the middle. A clearing tool takes it, and a bit let down 10 mm reaches it all.
+    #[test]
+    fn a_v_carve_wider_than_the_bit_reaches_is_said() {
+        let carve = |max_depth: f64, clear: bool, tip: f64| Kind::Vcarve {
+            params: VCarveParams { max_depth, ..VCarveParams::default() },
+            v_tool: Tool { kind: ToolKind::VBit, diameter: 30.0, angle_deg: 90.0, tip_diameter: tip, ..Tool::default() },
+            clear_tool: clear.then(|| Tool { diameter: 3.0, ..Tool::default() }),
+        };
+        let shape = [square(0.0, 20.0)];
+        let warned = said(&carve(3.0, false, 0.0), &shape);
+        assert!(warned.len() == 1 && warned[0].contains("maximum depth of 3 mm"), "{warned:?}");
+        assert_eq!(said(&carve(3.0, true, 0.0), &shape), Vec::<String>::new());
+        assert_eq!(said(&carve(11.0, false, 0.0), &shape), Vec::<String>::new());
+        // The same cut with a flat tip: the passes are the pointed bit's, so it cuts wider.
+        let ops = |tip| compute(&carve(11.0, false, tip), "Cut", &Geometry::Regions(&shape)).unwrap();
+        assert_eq!(ops(0.5)[0].toolpath.passes, ops(0.0)[0].toolpath.passes);
+        let warned = said(&carve(11.0, false, 0.5), &shape);
+        assert!(warned.len() == 1 && warned[0].contains("0.5 mm wider"), "{warned:?}");
+    }
+
+    /// The work budget counts each pass once, however the passes are set: 100 passes asked for by
+    /// number are 100 times one pass, not 100 times 100.
+    #[test]
+    fn set_passes_are_counted_once_in_the_budget() {
+        let tool = Tool { diameter: 6.0, pass_depth: 0.1, ..Tool::default() };
+        let shapes: Vec<Region> = (0..2).map(|k| square(f64::from(k) * 40.0, 20.0)).collect();
+        for passes in [PassesBy::Tool, PassesBy::Count] {
+            let p = ProfileParams { tool: tool.clone(), depth: 10.0, passes, pass_count: 100, ..ProfileParams::default() };
+            let ops = compute(&Kind::Profile(p), "Cut", &Geometry::Regions(&shapes)).unwrap();
+            assert_eq!(ops[0].toolpath.passes.len(), 2 * 100, "{passes:?}");
+            let p = PocketParams { tool: tool.clone(), depth: 10.0, passes, pass_count: 100, ..PocketParams::default() };
+            assert!(compute(&Kind::Pocket(p), "Cut", &Geometry::Regions(&shapes)).is_ok(), "{passes:?}");
+        }
     }
 }
