@@ -347,7 +347,8 @@ mod tests {
         s.clear = 0;
         assert_eq!(s.params(&h.app).unwrap().get("clear_tool"), Some(&Value::Null), "none: the V-bit alone");
         s.clear = 2;
-        assert_eq!(s.params(&h.app).unwrap().get("clear_tool"), Some(&json!("Bull")), "the design's first clearing tool after the kept one");
+        let bull = h.app.session.doc.routing.as_ref().unwrap().tools.find("Bull", "").unwrap().id.clone();
+        assert_eq!(s.params(&h.app).unwrap().get("clear_tool"), Some(&json!(bull)), "the design's first clearing tool after the kept one");
         let p = s.params(&h.app).unwrap();
         h.app.session.execute(VCARVE, &Value::Object(p)).unwrap();
         let list = h.app.session.execute("routing.list", &json!({})).unwrap();
