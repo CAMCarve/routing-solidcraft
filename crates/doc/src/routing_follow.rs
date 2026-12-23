@@ -11,7 +11,7 @@
 //! one profile is lost or ambiguous, never resolved to its nearest match. Statuses are computed,
 //! never saved (the weld precedent): a design saves references only.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use solidcraft_feature_routing::{SourceRef, ToolpathDef};
 use solidcraft_sketch::{CurvePick, profile_by_curves};
@@ -39,6 +39,36 @@ pub enum SourceStatus {
     Failed(String),
 }
 
+/// The profiles of `ss` that `loops` pick, each by the curves round it, by index and each once;
+/// or the first pick that names none, or can't be told from its twins. Where lines cross, several
+/// profiles can be bounded by the same curves (the three areas of two overlapping circles): their
+/// picks are alike, so one alone names none of them, but as many picks as there are twins name
+/// them all, and nothing is guessed.
+pub fn profiles_of_loops<'a>(ss: &SolvedSketch, loops: &'a [Vec<String>]) -> Result<Vec<usize>, (&'a [String], CurvePick)> {
+    let set = |curves: &[String]| curves.iter().cloned().collect::<BTreeSet<String>>();
+    let mut out: Vec<usize> = Vec::new();
+    for curves in loops {
+        let found = match profile_by_curves(&ss.profiles, curves) {
+            Ok(i) => vec![i],
+            Err(CurvePick::Ambiguous(n)) => {
+                let want = set(curves);
+                let twins: Vec<usize> = ss.profiles.iter().enumerate().filter(|(_, p)| set(&p.outer_curves) == want).map(|(i, _)| i).collect();
+                if twins.len() != n || loops.iter().filter(|l| set(l) == want).count() < n {
+                    return Err((curves, CurvePick::Ambiguous(n)));
+                }
+                twins
+            }
+            Err(e) => return Err((curves, e)),
+        };
+        for i in found {
+            if !out.contains(&i) {
+                out.push(i);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Each of `toolpath`'s sources, worked out in the order the design lists them. The toolpath
 /// computes only when every status is [`SourceStatus::Found`]; one that is not makes the toolpath
 /// "needs attention". A toolpath with no sources works out to no statuses: what an empty source
@@ -60,28 +90,20 @@ pub fn source_status(doc: &Document, state: &ModelState, source: &SourceRef) -> 
                 // exists now. Whether any profile exists at all is the compute's concern (P4).
                 return SourceStatus::Found;
             }
-            let mut ambiguous: Option<SourceStatus> = None;
-            for curves in loops {
-                match profile_by_curves(&ss.profiles, curves) {
-                    Ok(_) => {}
-                    Err(CurvePick::Missing) => {
-                        return SourceStatus::Lost(format!(
-                            "no profile of sketch `{}` is bounded by exactly the curves {:?} (a curve was deleted, or another curve now cuts the region)",
-                            ss.name, curves
-                        ));
-                    }
-                    Err(CurvePick::Ambiguous(n)) => {
-                        ambiguous.get_or_insert(SourceStatus::Ambiguous {
-                            why: format!(
-                                "{} profiles of sketch `{}` are bounded by exactly the curves {:?}; the candidates are offered, never taken by themselves",
-                                n, ss.name, curves
-                            ),
-                            candidates: n,
-                        });
-                    }
-                }
+            match profiles_of_loops(ss, loops) {
+                Ok(_) => SourceStatus::Found,
+                Err((curves, CurvePick::Missing)) => SourceStatus::Lost(format!(
+                    "no profile of sketch `{}` is bounded by exactly the curves {:?} (a curve was deleted, or another curve now cuts the region)",
+                    ss.name, curves
+                )),
+                Err((curves, CurvePick::Ambiguous(n))) => SourceStatus::Ambiguous {
+                    why: format!(
+                        "{} profiles of sketch `{}` are bounded by exactly the curves {:?}; the candidates are offered, never taken by themselves",
+                        n, ss.name, curves
+                    ),
+                    candidates: n,
+                },
             }
-            ambiguous.unwrap_or(SourceStatus::Found)
         }
         SourceRef::Curves { sketch, curves } => {
             let ss = match solved(doc, state, *sketch) {

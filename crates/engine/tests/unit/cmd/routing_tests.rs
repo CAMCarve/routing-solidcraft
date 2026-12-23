@@ -5882,6 +5882,81 @@ fn a_start_depth_takes_the_whole_cut_down() {
     }
 }
 
+/// The least distance from the tool's centre to any of `centres`, over everything an operation
+/// cuts, and how many laps it makes.
+fn clear_of(op: &Value, centres: &[[f64; 2]]) -> (f64, usize) {
+    let passes = op["passes"].as_array().unwrap();
+    let points = passes.iter().flat_map(|p| p["moves"].as_array().unwrap()).map(|m| [0, 1].map(|k| m["to"][k].as_f64().unwrap()));
+    let far = |q: [f64; 2], c: &[f64; 2]| ((q[0] - c[0]) * (q[0] - c[0]) + (q[1] - c[1]) * (q[1] - c[1])).sqrt();
+    let least = points.flat_map(|q| centres.iter().map(move |c| far(q, c))).fold(f64::INFINITY, f64::min);
+    (least, passes.len())
+}
+
+/// The outside of a sketch whose lines cross: a new profile or laser cut goes once round the
+/// joined outline of the regions picked, though the three areas of two overlapping circles are
+/// bounded by the same two curves. One such area alone can't be told from the others, and is
+/// refused.
+#[test]
+fn a_profile_cuts_round_the_outside_of_touching_shapes() {
+    const R: f64 = 1.5875;
+    let circle = |x: i32| ("sketch.circle.center", json!({"center": [x, 0], "radius": 10}));
+    let (mut s, sketch, profiles) = drawn_session(&[circle(0), circle(12)]);
+    assert_eq!(profiles.len(), 3, "{profiles:?}");
+    let picked = json!([{"type": "profiles", "sketch": sketch, "loops": profiles}]);
+    let given = |sources: &Value, more: Value| {
+        let mut p = json!({"tool": "Bit", "sources": sources, "depth": 3.0, "ramp_angle_deg": 0.0});
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        p
+    };
+    for sources in [all_profiles(sketch), picked.clone()] {
+        let op = computed_op(&mut s, "routing.toolpath.profile", given(&sources, json!({})));
+        let (x0, x1, y0, y1, ..) = extents(&op);
+        for (got, want) in [(x0, -10.0 - R), (x1, 22.0 + R), (y0, -10.0 - R), (y1, 10.0 + R)] {
+            assert!((got - want).abs() < 0.02, "{got} for {want}");
+        }
+        let (least, laps) = clear_of(&op, &[[0.0, 0.0], [12.0, 0.0]]);
+        assert!(least > 10.0 + R - 0.02 && laps == 1, "{least} from a centre, {laps} laps");
+    }
+    refuse(&mut s, "routing.toolpath.profile", given(&json!([{"type": "profiles", "sketch": sketch, "loops": [profiles[0]]}]), json!({})));
+
+    run(&mut s, "routing.tool.add", json!({"name": "Laser", "kind": "laser", "diameter": 0.2, "power_pct": 80.0}));
+    let laser = |sources: &Value| json!({"tool": "Laser", "sources": sources});
+    let op = computed_op(&mut s, "routing.toolpath.laser_profile", laser(&picked));
+    let (x0, x1, ..) = extents(&op);
+    assert!((x0 + 10.1).abs() < 0.02 && (x1 - 22.1).abs() < 0.02, "{x0}..{x1}");
+    assert!(clear_of(&op, &[[0.0, 0.0], [12.0, 0.0]]).0 > 10.07);
+}
+
+/// A rectangle with a line across it, cut outside by its four edges, picked as lines: one lap
+/// round it, the line across left alone. A laser cuts the same edges, and refuses ones that don't
+/// join up.
+#[test]
+fn a_profile_cuts_the_outside_by_the_edges_picked() {
+    const R: f64 = 1.5875;
+    let (mut s, sketch, _) = drawn_session(&[
+        ("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [40, 20]})),
+        ("sketch.line", json!({"points": [[20, 0], [20, 20]]})),
+    ]);
+    let seen = run(&mut s, "sketch.inspect", json!({"sketch": sketch}));
+    let ids: Vec<Value> = seen["curves"].as_array().unwrap().iter().map(|c| c["id"].clone()).collect();
+    assert_eq!(ids.len(), 5, "{seen}");
+    let edges = |n: usize| json!([{"type": "curves", "sketch": sketch, "curves": ids[..n]}]);
+    let op = computed_op(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": edges(4), "depth": 3.0, "ramp_angle_deg": 0.0}));
+    let (x0, x1, y0, y1, ..) = extents(&op);
+    for (got, want) in [(x0, -R), (x1, 40.0 + R), (y0, -R), (y1, 20.0 + R)] {
+        assert!((got - want).abs() < 1e-3, "{got} for {want}");
+    }
+    assert_eq!(op["passes"].as_array().unwrap().len(), 1);
+    run(&mut s, "routing.tool.add", json!({"name": "Laser", "kind": "laser", "diameter": 0.2, "power_pct": 80.0}));
+    let op = computed_op(&mut s, "routing.toolpath.laser_profile", json!({"tool": "Laser", "sources": edges(4)}));
+    let (x0, x1, ..) = extents(&op);
+    assert!((x0 + 0.1).abs() < 1e-3 && (x1 - 40.1).abs() < 1e-3, "{x0}..{x1}");
+    let made = run(&mut s, "routing.toolpath.laser_profile", json!({"tool": "Laser", "sources": edges(3)}));
+    let id = made["toolpath"]["id"].as_u64().unwrap();
+    let e = s.execute("routing.toolpath.paths", &json!({"toolpath": id})).unwrap_err().to_string();
+    assert!(e.contains("don't join into a closed shape"), "{e}");
+}
+
 /// An open line is cut along itself, or the tool's radius to its left or its right as it was
 /// drawn.
 #[test]

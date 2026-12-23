@@ -25,6 +25,7 @@
 
 use serde_json::{Map, Value, json};
 use solidcraft_engine::Sel;
+use solidcraft_engine::doc::routing_follow::profiles_of_loops;
 use solidcraft_engine::feature_routing::compute::MAX_MORE_TOOLS;
 use solidcraft_engine::feature_routing::{CanvasId, JobType, Kind, LaserParams, ProfileParams, SourceRef, ToolKind};
 use solidcraft_ui_text::tr;
@@ -149,7 +150,9 @@ pub(crate) const fn section(id: &'static str, label: &'static str, rows: &'stati
 /// What the kind's sources pick in the view.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Source {
-    /// Closed profiles (Profile, Pocket, Chamfer, Prism).
+    /// Closed profiles, and lines (Profile, Laser Profile).
+    Outlines,
+    /// Closed profiles (Pocket, Chamfer, Prism).
     Profiles,
     /// Specific curves (Quick Engrave, Fluting).
     Curves,
@@ -336,7 +339,7 @@ pub(crate) const fn start_section() -> Section {
 }
 
 /// The pick boxes the form's controls show under themselves.
-pub(crate) const OPEN_LINES: &str = "routing.2d.open_lines";
+pub(crate) const OUTLINES: &str = "routing.2d.outlines";
 pub(crate) const CROSSING_LINES: &str = "routing.2d.crossing_lines";
 pub(crate) const BOUNDARY_SHAPES: &str = "routing.3d.boundary_shapes";
 /// The pick box of the line a Photo V-carve's grooves follow (#103).
@@ -625,7 +628,7 @@ const KINDS: &[KindDef] = &[
         command: PROFILE,
         title: "cmd.routing.toolpath.profile",
         sections: PROFILE_SECTIONS,
-        source: Source::Profiles,
+        source: Source::Outlines,
         clear: false,
         preview_toggle: false,
         more: None,
@@ -721,7 +724,7 @@ const KINDS: &[KindDef] = &[
         command: LASER_PROFILE,
         title: "cmd.routing.toolpath.laser_profile",
         sections: LASER_SECTIONS,
-        source: Source::Profiles,
+        source: Source::Outlines,
         clear: false,
         preview_toggle: false,
         more: None,
@@ -1581,7 +1584,6 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
     let picks = held_picks(app, &tp.sources);
     let mut inputs = inputs_for(def);
     let second = |sel: &Sel| match def.source {
-        Source::Profiles => def.tabs && matches!(sel, Sel::SketchCurve { .. }),
         Source::Body => matches!(sel, Sel::Profile { .. }),
         _ => false,
     };
@@ -1614,10 +1616,8 @@ fn held_picks(app: &SolveApp, sources: &[SourceRef]) -> Vec<Sel> {
                     out.extend((0..ss.profiles.len()).map(|index| Sel::Profile { sketch: *sketch, index }));
                     continue;
                 }
-                for curves in loops {
-                    let Some(index) = ss.profiles.iter().position(|p| &p.outer_curves == curves) else { return Vec::new() };
-                    out.push(Sel::Profile { sketch: *sketch, index });
-                }
+                let Ok(picked) = profiles_of_loops(ss, loops) else { return Vec::new() };
+                out.extend(picked.into_iter().map(|index| Sel::Profile { sketch: *sketch, index }));
             }
             SourceRef::Curves { sketch, curves } => {
                 out.extend(curves.iter().map(|id| Sel::SketchCurve { id: id.clone(), sketch: Some(*sketch) }));
@@ -1773,6 +1773,7 @@ pub(crate) fn reopens_unchanged(h: &mut crate::scenario::Harness, command: &str,
 /// The sources' pick box: many picks, the kind's own geometry.
 fn inputs_for(def: &KindDef) -> Vec<SelInput> {
     let (label, accept) = match def.source {
+        Source::Outlines => (OUTLINES, selection::PROFILES | selection::CURVES),
         Source::Profiles => ("ui.profiles", selection::PROFILES),
         Source::Curves => ("ui.curves", selection::CURVES),
         Source::Circles => ("ui.profiles", selection::PROFILES | selection::CURVES),
@@ -1789,7 +1790,6 @@ fn inputs_for(def: &KindDef) -> Vec<SelInput> {
     };
     let mut inputs = vec![SelInput::new(label, accept, true)];
     if def.tabs {
-        inputs.push(SelInput::new(OPEN_LINES, selection::CURVES, true).follows_control());
         inputs.push(SelInput::new(CROSSING_LINES, selection::CURVES, true).follows_control());
     }
     // Last: the body the cut is laid onto, optional (#104).
@@ -1918,7 +1918,6 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
         if let Some(bucket) = sec_of.get(i).and_then(|si| buckets.get_mut(*si)) {
             // The pick boxes a control shows stand right under it.
             let field = match r.key {
-                "open_side" => field.reveals(&[OPEN_LINES]),
                 "boundary" if follows_shape => field.reveals(&[BOUNDARY_SHAPES]),
                 "direction" if follows_line => field.reveals(&[FOLLOW_LINES]),
                 _ => field,
@@ -2114,7 +2113,7 @@ fn cut_picks(s: &RoutingToolpath, inputs: &[SelInput]) -> Vec<Sel> {
     if s.def.source == Source::Canvas {
         return if s.follows_line() { selection::items(inputs, 0).to_vec() } else { Vec::new() };
     }
-    let beside = s.def.tabs || (s.def.source == Source::Body && s.follows_shape());
+    let beside = s.def.source == Source::Body && s.follows_shape();
     let onto = inputs.iter().find(|i| i.label == LAY_ONTO).map_or(&[][..], |i| i.items.as_slice());
     selection::items(inputs, 0).iter().chain(if beside { selection::items(inputs, 1) } else { &[] }).chain(onto).cloned().collect()
 }
@@ -2169,7 +2168,7 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
     };
     for sel in picks {
         match sel {
-            Sel::Profile { sketch, index } if matches!(def.source, Source::Profiles | Source::Circles | Source::Body) => {
+            Sel::Profile { sketch, index } if matches!(def.source, Source::Outlines | Source::Profiles | Source::Circles | Source::Body) => {
                 let ids = app.session.model.state().sketch(*sketch).and_then(|ss| ss.profiles.get(*index)).map(|pr| pr.outer_curves.clone());
                 if let Some(ids) = ids
                     && !ids.is_empty()
@@ -2177,7 +2176,7 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
                     add_loop(&mut loops, *sketch, ids);
                 }
             }
-            Sel::SketchCurve { id, sketch } if def.tabs || matches!(def.source, Source::Curves | Source::Circles | Source::Canvas) => {
+            Sel::SketchCurve { id, sketch } if matches!(def.source, Source::Outlines | Source::Curves | Source::Circles | Source::Canvas) => {
                 let Some(sketch) = sketch.or(app.session.active_sketch) else { continue };
                 add_curve(&mut curves, sketch, id.clone());
             }
@@ -2895,8 +2894,43 @@ mod tests {
         assert_eq!(more_pickers(&full), full, "no room for one more");
     }
 
-    /// CAMCarve/routing#57: the second pick box's open lines are cut beside the shapes, on the
-    /// side chosen.
+    /// The edges of a sketch go in a Profile's and a Laser Profile's first pick box, as its
+    /// regions do; a cut outside goes once round regions that touch, twins with the same curves
+    /// round them included, and the form opens on them again.
+    #[test]
+    fn edges_and_touching_regions_are_picked_in_the_first_box() {
+        let (mut h, _) = routed();
+        let sketch = h.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Circles"})).unwrap()["sketch"].as_u64().unwrap();
+        for x in [200, 212] {
+            h.app.session.execute("sketch.circle.center", &json!({"center": [x, 0], "radius": 10})).unwrap();
+        }
+        h.app.session.execute("sketch.finish", &json!({})).unwrap();
+        let edge = crate::viewport::Hit::SketchCurve { sketch, id: "c1".into(), straight: false, point: Default::default(), ink_frame: None };
+        for command in [PROFILE, LASER_PROFILE] {
+            let def = def_of_command(command).unwrap();
+            assert!(inputs_for(def)[0].accepts(&edge, None, |_, _| false).is_some(), "{command} takes an edge");
+        }
+        h.app.start(PROFILE);
+        h.frames(3);
+        let picks: Vec<Sel> = (0..3).map(|index| Sel::Profile { sketch, index }).collect();
+        h.app.dialog.as_mut().unwrap().inputs[0].items = picks.clone();
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let id = h.app.session.execute("routing.list", &json!({})).unwrap()["toolpaths"][0]["id"].as_u64().unwrap();
+        let paths = h.app.session.execute("routing.toolpath.paths", &json!({"toolpath": id})).unwrap();
+        let least = paths["ops"][0]["passes"].as_array().unwrap().iter().flat_map(|p| p["moves"].as_array().unwrap()).map(|m| {
+            let at = |k: usize| m["to"][k].as_f64().unwrap();
+            [200.0, 212.0].into_iter().map(|x| ((at(0) - x) * (at(0) - x) + at(1) * at(1)).sqrt()).fold(f64::INFINITY, f64::min)
+        });
+        assert!(least.fold(f64::INFINITY, f64::min) > 10.0, "no cut inside either circle");
+        let Some((_, inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
+        assert_eq!(inputs[0].items, picks);
+    }
+
+    /// Lines are picked in the same box as closed shapes, and an open one is cut on the side
+    /// chosen.
     #[test]
     fn a_profile_s_open_lines_are_sent_with_their_side() {
         let (mut h, _) = routed();
@@ -2907,7 +2941,7 @@ mod tests {
         h.app.start(PROFILE);
         h.frames(3);
         choose(&mut h, "open_side", "left");
-        let input = h.app.dialog.as_mut().unwrap().inputs.iter_mut().find(|i| i.label == OPEN_LINES).unwrap();
+        let input = h.app.dialog.as_mut().unwrap().inputs.iter_mut().find(|i| i.label == OUTLINES).unwrap();
         input.items = vec![Sel::SketchCurve { id: curve.clone(), sketch: Some(line) }];
         h.frames(2);
         h.step(&json!({"key": "Enter"})).unwrap();
@@ -2918,7 +2952,7 @@ mod tests {
         assert_eq!(tp["kind"]["open_side"], "left");
         let id = tp["id"].as_u64().unwrap();
         let Some((DialogKind::RoutingToolpath(s), inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
-        assert!(inputs.iter().any(|i| i.label == OPEN_LINES && i.items.len() == 1), "an edit opens on its line");
+        assert!(inputs.iter().any(|i| i.label == OUTLINES && i.items.len() == 1), "an edit opens on its line");
         assert!(commands(&h.app, &s, &inputs).unwrap()[0].1.get("sources").is_none());
     }
 
