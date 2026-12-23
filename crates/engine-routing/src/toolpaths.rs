@@ -1764,7 +1764,7 @@ fn boundary_shape(model: &ModelState, tp: &ToolpathDef, turn: Option<TurnOver>, 
     if shapes.is_empty() {
         return Err(bad(cmd, format!("{}: the boundary is a shape and none is picked: pick its closed profiles", tp.name)));
     }
-    let regions = regions_from(model, tp, &shapes, true, cmd)?;
+    let regions = regions_from(model, tp, &shapes, cmd)?;
     Ok(turn.map_or_else(|| regions.clone(), |t| regions.iter().map(|r| t.region(r)).collect()))
 }
 
@@ -1782,12 +1782,13 @@ fn curve_on_top(model: &ModelState, sketch: u64, curve: &str) -> Option<Vec<cad_
     Some(polyline(&ss.sketch.segs(ci), SOURCE_STEP).into_iter().map(|q| top.point(q)).collect())
 }
 
-/// What a profile or a V-carve cuts: the closed shapes its sources pick, and the open lines of
+/// What a profile or a V-carve cuts: the closed shapes its sources pick, those of one sketch that
+/// touch joined into the outline they make together (CAMCarve/routing#131), and the open lines of
 /// those a profile picks as curves. Curves that close on themselves are shapes.
 fn outlines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<Region>, Vec<Path>)> {
     let by_curve = |s: &&SourceRef| matches!(s, SourceRef::Curves { .. }) && matches!(tp.kind, Kind::Profile(_));
     let (curves, shapes): (Vec<&SourceRef>, Vec<&SourceRef>) = tp.sources.iter().partition(by_curve);
-    let mut regions = if shapes.is_empty() && !curves.is_empty() { Vec::new() } else { regions_from(model, tp, &shapes, false, cmd)? };
+    let mut regions = if shapes.is_empty() && !curves.is_empty() { Vec::new() } else { regions_from(model, tp, &shapes, cmd)? };
     let mut lines = Vec::new();
     for source in curves {
         let ss = sketch_of(model, tp, source, cmd)?;
@@ -2051,8 +2052,10 @@ fn lines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<Path
         }
         paths.extend(chain_paths(&segs, SOURCE_STEP).iter().map(|p| top.path(p)));
         let ids: Vec<&str> = picked.iter().filter_map(|ci| ss.sketch.curves.get(*ci)).map(|c| c.id.as_str()).collect();
-        let inside: Vec<SketchProfile> =
-            ss.profiles.iter().filter(|pr| pr.outer_curves.iter().all(|id| ids.contains(&id.as_str()))).map(sketch_profile).collect();
+        // Touching shapes are filled as one, so no line between them is left standing.
+        let inside: Vec<&solidcraft_sketch::Profile> =
+            ss.profiles.iter().filter(|pr| pr.outer_curves.iter().all(|id| ids.contains(&id.as_str()))).collect();
+        let inside = joined_profiles(&inside).map_err(|e| bad(cmd, format!("sketch `{}`: the picked profiles could not be joined: {e}", ss.name)))?;
         let (found, _skipped) = inked_regions(&inside, SOURCE_STEP).map_err(|e| bad(cmd, format!("sketch `{}`: {e}", ss.name)))?;
         regions.extend(found.iter().map(|r| top.region(r)));
     }
@@ -2065,14 +2068,15 @@ fn lines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<Path
 /// leaves them (the counter of an "O"); a pick is the profiles its curves bound, as upstream's
 /// `picked_regions` took them. Upstream's messages: `job.rs`'s `compute`.
 ///
-/// A pocket clears an area, so the profiles of one sketch that touch are one region to it, their
-/// joined outline ([`joined_profiles`]); the other kinds follow each profile's own outline.
+/// The profiles of one sketch that touch are one region, their joined outline
+/// ([`joined_profiles`]): a pocket clears the area they make together, and a chamfer, a prism, an
+/// inlay or a laser follows its edge, never a line between two of them (CAMCarve/routing#48, #131).
 fn regions_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Region>> {
-    regions_from(model, tp, &tp.sources.iter().collect::<Vec<_>>(), matches!(tp.kind, Kind::Pocket(_)), cmd)
+    regions_from(model, tp, &tp.sources.iter().collect::<Vec<_>>(), cmd)
 }
 
-/// [`regions_of`] for some of the toolpath's sources; `joins`: profiles that touch are one region.
-fn regions_from(model: &ModelState, tp: &ToolpathDef, sources: &[&SourceRef], joins: bool, cmd: &str) -> Result<Vec<Region>> {
+/// [`regions_of`] for some of the toolpath's sources.
+fn regions_from(model: &ModelState, tp: &ToolpathDef, sources: &[&SourceRef], cmd: &str) -> Result<Vec<Region>> {
     if sources.is_empty() {
         return Err(bad(cmd, format!("{}: the toolpath has no sources: pick what it cuts", tp.name)));
     }
@@ -2111,8 +2115,8 @@ fn regions_from(model: &ModelState, tp: &ToolpathDef, sources: &[&SourceRef], jo
             });
             found.collect::<Result<Vec<usize>>>()?
         };
-        // Two sources may pick from one sketch: a pocket joins what they pick together.
-        match picks.iter_mut().find(|(of, _)| joins && of.feature == ss.feature) {
+        // Two sources may pick from one sketch: what they pick is joined together.
+        match picks.iter_mut().find(|(of, _)| of.feature == ss.feature) {
             Some((_, all)) => all.extend(picked),
             None => picks.push((ss, picked)),
         }
@@ -2126,11 +2130,8 @@ fn regions_from(model: &ModelState, tp: &ToolpathDef, sources: &[&SourceRef], jo
             ss.profiles.get(*i).ok_or_else(|| bad(cmd, format!("profile {i} of sketch `{}` is gone (it was deleted): pick it again", ss.name)))
         });
         let profiles = found.collect::<Result<Vec<&solidcraft_sketch::Profile>>>()?;
-        let shapes = if joins {
-            joined_profiles(&profiles).map_err(|e| bad(cmd, format!("sketch `{}`: the picked profiles could not be joined: {e}", ss.name)))?
-        } else {
-            profiles.into_iter().map(sketch_profile).collect()
-        };
+        let shapes =
+            joined_profiles(&profiles).map_err(|e| bad(cmd, format!("sketch `{}`: the picked profiles could not be joined: {e}", ss.name)))?;
         for shape in shapes {
             let (regions, _skipped) = inked_regions(&[shape], SOURCE_STEP).map_err(|e| bad(cmd, format!("sketch `{}`: {e}", ss.name)))?;
             out.extend(regions.iter().map(|r| top.region(r)));
@@ -2139,7 +2140,7 @@ fn regions_from(model: &ModelState, tp: &ToolpathDef, sources: &[&SourceRef], jo
     Ok(out)
 }
 
-/// The picked profiles of one sketch as the areas a pocket clears: those that share a sketch
+/// The picked profiles of one sketch as the areas a toolpath cuts: those that share a sketch
 /// curve are united, so a line between two of them bounds nothing, and one that shares none is
 /// itself. Exact (the kernel's planar union), before any flattening: two profiles flatten an arc
 /// they share at different points, which would leave slivers between them.
