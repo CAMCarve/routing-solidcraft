@@ -7900,6 +7900,7 @@ pub(crate) fn takes_full_height(kind: &Kind) -> bool {
 pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     // Before the form is drawn, so what its buttons asked for shows in it and in the view alike.
     crate::routing_places::answer(app);
+    crate::dialogs_routing_2d::answer_filter(app);
     // The Custom Opacity card is drawn after this dialog and owns the keyboard while it is open.
     let opacity_card = crate::opacity_menu::asking(app);
     let escape_routed_here =
