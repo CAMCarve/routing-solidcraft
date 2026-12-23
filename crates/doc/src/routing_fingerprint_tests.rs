@@ -494,7 +494,7 @@ fn a_canvas_source_rides_the_fingerprint_by_its_picture() {
     let resized = crate::canvas::Canvas { width: 30.0, height: Some(15.0), ..picture.clone() };
     assert_eq!(at(&resized), before, "a resize at the picture's own proportions is the same cut");
     let stretched = crate::canvas::Canvas { height: Some(20.0), ..picture.clone() };
-    assert_ne!(at(&stretched), before, "a canvas stretched apart from its picture's shape is a new cut (#45)");
+    assert_ne!(at(&stretched), before, "a canvas stretched apart from its picture's shape is a new cut");
     // The stretch rides the fingerprint only when shown: an unstretched canvas keeps the shape the
     // fingerprint had before proportions were in it, key for key (the digest is opaque, so its
     // input is read).

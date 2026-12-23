@@ -37,6 +37,7 @@ pub(crate) const RESTORE: &str = "routing.machine.restore_starters";
 pub(crate) const IMPORT: &str = "routing.machine.import";
 pub(crate) const EXPORT: &str = "routing.machine.export";
 
+/// Every key `routing.machine.add` and `.edit` knows besides the machine itself.
 const FIELD_KEYS: &[&str] = &[
     "name",
     "notes",
