@@ -2672,7 +2672,9 @@ fn an_engraved_rings_fill_leaves_its_hole_empty() {
     };
     assert!(cuts.iter().any(|c| mid(c) > 9.0 && mid(c) < 19.0), "the ring is filled");
     let inside = nearest(&cuts, [0.0, 0.0]);
-    assert!(inside > 8.0 - 1e-3, "nothing is cut inside the hole's line, the nearest {inside} from the middle");
+    // The hole's line is cut as chords, a little inside the circle; a filled hole is cut through
+    // its middle.
+    assert!(inside > 8.0 - 0.05, "nothing is cut inside the hole's line, the nearest {inside} from the middle");
 }
 
 /// A session with one rectangle from `p0` to `p1` and a pocket of it called P.
