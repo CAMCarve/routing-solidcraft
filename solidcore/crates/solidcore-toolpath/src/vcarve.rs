@@ -1,36 +1,9 @@
-//! V-carving: the depth a [`VCarveSpec`]'s bit cuts at every point of a region's medial axis,
-//! with flat-area clearing where the depth cap stops the bit from reaching the edges.
+//! V-carving: the depth a [`VCarveSpec`]'s bit cuts at every point of a region's medial axis, with
+//! flat-area clearing where the depth cap stops the bit from reaching the edges.
 //!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/lib.rs` (`Params`, `Toolpath`, `Stats`,
-//! `validate`, `vcarve_regions`, `order_passes`) — the V-carve maths, minus the sketch input the
-//! plugin's JSON carried.
-//!
-//! | Rust             | Upstream              |
-//! |------------------|-----------------------|
-//! | [`VCarveSpec`]   | `Params`              |
-//! | [`VCarveError`]  | the validate `Error`  |
-//! | [`VCarveResult`] | `Toolpath`            |
-//! | [`VCarveStats`]  | `Stats`               |
-//! | [`vcarve_regions`] | `vcarve_regions`    |
-//!
-//! Deviations: upstream's `[f64; 2]`/`[f64; 3]` points are [`Vec2`]s/`Vec3`s and its loops are
-//! [`Ring`]s. Upstream's v-carve `Toolpath` is not this crate's [`Toolpath`](crate::Toolpath)
-//! (one CAM operation: passes and warnings), so the result is [`VCarveResult`]. Upstream's
-//! `vcarve(sketch, params)`
-//! wrapper validated, chained the sketch's profiles and set `stats.skipped_counters`; the crate
-//! has no sketch type, so the caller composes [`inked_regions`](super::region::inked_regions)
-//! with [`vcarve_regions`] and sets the count itself. Upstream's `Params` also carried the
-//! machine's quantities (safe Z, feeds, rpm), which the G-code stage (P2.3) and the feature
-//! crate's (P2.1) own parameters carry; this spec carries the geometry.
-//!
-//! [`ramp_angle_deg`] is validated here, as upstream's `validate` checks it, but [`vcarve_regions`]
-//! never reads it: the ramp it sets is the G-code stage's ([`ramp_loop`], already public).
-//!
-//! The checks are upstream's negated comparisons: `!(x > 0.0)` refuses NaN too (`x <= 0.0`
-//! would not), and each also refuses an infinity, where upstream let one through to the offset,
-//! which panicked on a debug assertion and gave nothing in a release one (as in
-//! [`ToolSpec::validate`](super::offset::ToolSpec::validate)). Upstream's messages read the same
-//! for an infinity.
+//! The checks are negated comparisons: `!(x > 0.0)` refuses NaN too (`x <= 0.0` would not), and
+//! each also refuses an infinity, which the offset can't take (as in
+//! [`ToolSpec::validate`](super::offset::ToolSpec::validate)).
 
 use cad_geom::det;
 use cad_geom::ring::Ring;
@@ -46,9 +19,7 @@ use super::profile::StartAt;
 use super::region::{seg_dist, Region};
 use super::Toolpath;
 
-/// The V-carve operation's parameters: upstream's `Params` without the machine's quantities
-/// (safe Z, feeds, rpm — the feature crate's operation parameters carry those, P2.1). The
-/// defaults are upstream's.
+/// The V-carve operation's parameters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VCarveSpec {
     /// Included angle of the V-bit, degrees (60, 90, …).
@@ -57,8 +28,8 @@ pub struct VCarveSpec {
     pub max_depth: f64,
     /// How far below the surface the carve starts, mm: an inlay's plug seats that deep in its
     /// pocket. The floor's clearing goes down through it in its own layers, so its first is no
-    /// deeper than the others (CAMCarve/routing#115); the V-bit's passes and the depths they
-    /// report are from the carve's own top. 0: from the surface.
+    /// deeper than the others; the V-bit's passes and the depths they report are from the carve's
+    /// own top. 0: from the surface.
     pub start_depth: f64,
     /// Boundary sampling step, mm. Smaller = more accurate, slower.
     pub step: f64,
@@ -76,12 +47,11 @@ pub struct VCarveSpec {
     /// Highest ridge the V-bit may leave on a floor the end mill can't reach (narrower than
     /// the end mill), mm. Sets the spacing of extra V-bit floor passes. 0 = no extra passes.
     pub floor_ridge: f64,
-    /// End mill entry: ramp down along each clearing loop at this angle, degrees from
-    /// horizontal. 0 = plunge straight down. Read by the G-code stage's [`ramp_loop`], and
-    /// validated here as upstream's `validate` does.
+    /// End mill entry: ramp down along each clearing loop at this angle, degrees from horizontal. 0
+    /// = plunge straight down. Read by the G-code stage's [`ramp_loop`], and validated here.
     pub ramp_angle_deg: f64,
     /// The order the shapes are carved in. [`CutOrder::Optimized`]: every pass the nearest one
-    /// left, over all the shapes (upstream's way); the others carve each shape to its end first.
+    /// left, over all the shapes; the others carve each shape to its end first.
     pub order: CutOrder,
     /// Where the carving starts: where the machine does with [`StartAt::Outline`] or
     /// [`StartAt::Nearest`], a place on the shapes' box, or the places picked.
@@ -94,7 +64,7 @@ pub struct VCarveSpec {
     pub clearing: Option<Clearing>,
     /// Carry the centre line on into each outside corner, rising to the top at its point, so the
     /// corners come out sharp rather than rounded where the sampled centre line stops short of
-    /// them (CAMCarve/routing#74; off: upstream's carve).
+    /// them.
     pub sharpen_corners: bool,
 }
 
@@ -116,7 +86,7 @@ pub struct Clearing {
 }
 
 impl Default for VCarveSpec {
-    /// Upstream's `Params::default()`.
+    /// The defaults.
     fn default() -> Self {
         VCarveSpec {
             bit_angle_deg: 60.0,
@@ -139,12 +109,11 @@ impl Default for VCarveSpec {
     }
 }
 
-// The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
-// would not), as in solidcore-kernel's sheet.rs.
+// The checks below are negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol` would not), as
+// in solidcore-kernel's sheet.rs.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 impl VCarveSpec {
-    /// Upstream's `validate`: the parameter limits, in upstream's order and with upstream's
-    /// messages.
+    /// Whether every setting is in its range. The first that is not is the error.
     pub fn validate(&self) -> Result<(), VCarveError> {
         if !(1.0..179.0).contains(&self.bit_angle_deg) {
             return Err(VCarveError::BitAngleOutOfRange);
@@ -171,14 +140,6 @@ impl VCarveSpec {
         if self.flat_tool_diameter > 0.0 && !(0.05..=0.95).contains(&self.stepover) {
             return Err(VCarveError::StepoverOutOfRange);
         }
-        // The crate's own: upstream never checked `simplify_tol`. A non-finite tolerance leaves
-        // `simplify` keeping only each pass's two endpoints, so a curved centre line becomes one
-        // straight cut across whatever lies between its ends (the review's probe: a half annulus,
-        // radii 8 to 10, whose centre line cut across the letter's counter, up to 1.72 mm deep).
-        // A negative one keeps every point (`worst > tol` is always true, so even the points a
-        // zero tolerance drops stay), the opposite of a collapse, and meaningless as a request
-        // to simplify, so it is refused too. Zero and a large finite tolerance are what they
-        // say, so both stay allowed.
         if !(self.simplify_tol >= 0.0 && self.simplify_tol.is_finite()) {
             return Err(VCarveError::SimplifyTolInvalid);
         }
@@ -203,8 +164,7 @@ impl VCarveSpec {
     }
 }
 
-/// Why [`vcarve_regions`] refused its parameters: upstream's `validate` messages, verbatim,
-/// plus the refusals the crate adds — the triangulation's own, and `simplify_tol`'s.
+/// Why [`vcarve_regions`] refused its parameters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VCarveError {
     /// The bit angle is not between 1 and 179 degrees.
@@ -217,7 +177,7 @@ pub enum VCarveError {
     RampAngleOutOfRange,
     /// The step-over is not between 0.05 and 0.95 of the flat tool's diameter.
     StepoverOutOfRange,
-    /// `simplify_tol` is negative or not finite (the crate's own: upstream never checked it).
+    /// `simplify_tol` is negative or not finite.
     SimplifyTolInvalid,
     /// A region's boundary refused the triangulation.
     Triangulation(TriangulationError),
@@ -272,9 +232,8 @@ pub struct VCarveResult {
 pub struct VCarveStats {
     /// Regions carved.
     pub regions: usize,
-    /// Profiles nested an odd number of times (the counter of an "O"), left uncut. The caller
-    /// sets this from [`inked_regions`](super::region::inked_regions)'s count, as upstream's
-    /// `vcarve` did.
+    /// Profiles nested an odd number of times (the counter of an "O"), left uncut. The caller sets
+    /// this from [`inked_regions`](super::region::inked_regions)'s count.
     pub skipped_counters: usize,
     /// V-bit passes.
     pub passes: usize,
@@ -359,7 +318,7 @@ pub fn vcarve_regions(regions: &[Region], p: &VCarveSpec) -> Result<VCarveResult
                     for l in &mill_loops {
                         let mut pass: Vec<Vec3> =
                             l.iter().map(|q| Vec3::new(q.x, q.y, z)).collect();
-                        // The loop closes on its first point, as upstream's pass did.
+                        // The loop closes on its first point.
                         if let Some(&first) = pass.first() {
                             pass.push(first);
                         }
@@ -513,12 +472,12 @@ pub fn vcarve_regions(regions: &[Region], p: &VCarveSpec) -> Result<VCarveResult
     })
 }
 
-/// Carries the centre line on into each outside corner of `region` (#74): the end of an axis
-/// pass nearest the corner goes straight on to the corner's point, each point as deep as the
-/// V-bit may go there without crossing the outline (its distance to it over the half angle's
-/// tangent, at most the carve's depth), so the last is on the top at the point. A corner whose
-/// nearest free end is already on it, or past the reach, or whose way to it leaves the region, is
-/// left as it is; each end is carried to one corner at most. Returns how many were sharpened.
+/// Carries the centre line on into each outside corner of `region`: the end of an axis pass nearest
+/// the corner goes straight on to the corner's point, each point as deep as the V-bit may go there
+/// without crossing the outline (its distance to it over the half angle's tangent, at most the
+/// carve's depth), so the last is on the top at the point. A corner whose nearest free end is
+/// already on it, or past the reach, or whose way to it leaves the region, is left as it is; each
+/// end is carried to one corner at most. Returns how many were sharpened.
 fn sharpen_corners(
     region: &Region,
     axis_passes: &mut [Vec<Vec3>],
@@ -673,8 +632,6 @@ mod tests {
         Vec2::new(x, y)
     }
 
-    /// Upstream's `rect_sketch`: a 20 x 4 mm rectangle, chained through the same
-    /// `inked_regions` a sketch goes through (its medial axis is known exactly).
     fn rect_regions() -> Vec<Region> {
         let line = |a: [f64; 2], b: [f64; 2]| Seg2::Line {
             a: v2(a[0], a[1]),
@@ -692,7 +649,7 @@ mod tests {
         inked_regions(&[prof], 0.15).unwrap().0
     }
 
-    /// The distance from `p` to the nearest segment of any pass (upstream's `near_pass`).
+    /// The distance from `p` to the nearest segment of any pass.
     fn near_pass(p: Vec2, passes: &[Vec<Vec3>]) -> f64 {
         passes
             .iter()
@@ -703,7 +660,6 @@ mod tests {
 
     #[test]
     fn rectangle_centreline_depth_is_exact() {
-        // Ported from Carvepath's `rectangle_centreline_depth_is_exact`.
         // 90° bit: depth = distance to edge. Centre line y = 2 sits 2 mm from the long edges.
         let p = VCarveSpec {
             bit_angle_deg: 90.0,
@@ -750,9 +706,6 @@ mod tests {
 
     #[test]
     fn ob_lettering_carves_two_regions_and_skips_counters() {
-        // Ported from Carvepath's `ob_lettering_carves_two_regions_and_skips_counters`.
-        // Upstream's `vcarve` set `skipped_counters` itself; here the caller counts from
-        // `inked_regions`, so the test checks the count there.
         let (regions, skipped) = inked_regions(&ob_profiles(), 0.15).unwrap();
         let tp = vcarve_regions(&regions, &VCarveSpec::default()).unwrap();
         assert_eq!(tp.stats.regions, 2, "O and b");
@@ -762,9 +715,8 @@ mod tests {
 
     #[test]
     fn ob_groove_never_cuts_past_the_letter_edges() {
-        // Ported from Carvepath's `ob_groove_never_cuts_past_the_letter_edges`.
-        // For every toolpath point the cone footprint (depth * tan(θ/2)) must not
-        // exceed the distance to the nearest edge, i.e. the cut stays in the letter.
+        // For every toolpath point the cone footprint (depth * tan(θ/2)) must not exceed the
+        // distance to the nearest edge, i.e. the cut stays in the letter.
         let p = VCarveSpec::default();
         let tp = vcarve_regions(&ob_regions(), &p).unwrap();
         let tan_half = det::tan(p.bit_angle_deg.to_radians() / 2.0);
@@ -790,10 +742,9 @@ mod tests {
 
     #[test]
     fn ob_depth_matches_stroke_width() {
-        // Ported from Carvepath's `ob_depth_matches_stroke_width`.
-        // The O's side stroke is 21.22 - 18.45 = 2.77 mm wide, so a 60° bit at its
-        // centre goes (2.77/2)/tan(30°) = 2.40 mm deep. The deepest spot overall is
-        // where the b's stem meets its bowl (about 3.1 mm across: ~2.7 mm deep).
+        // The O's side stroke is 21.22 - 18.45 = 2.77 mm wide, so a 60° bit at its centre goes
+        // (2.77/2)/tan(30°) = 2.40 mm deep. The deepest spot overall is where the b's stem meets
+        // its bowl (about 3.1 mm across: ~2.7 mm deep).
         let tp = vcarve_regions(&ob_regions(), &VCarveSpec::default()).unwrap();
         let d = tp.stats.deepest_mm;
         assert!(d > 2.4 && d < 3.0, "deepest {d}");
@@ -812,7 +763,6 @@ mod tests {
 
     #[test]
     fn max_depth_clamps() {
-        // Ported from Carvepath's `max_depth_clamps`.
         let p = VCarveSpec {
             max_depth: 1.0,
             ..VCarveSpec::default()
@@ -826,7 +776,6 @@ mod tests {
 
     #[test]
     fn no_flat_tool_means_no_clearing() {
-        // Ported from Carvepath's `no_flat_tool_means_no_clearing`.
         let p = VCarveSpec {
             max_depth: 1.0,
             ..VCarveSpec::default()
@@ -838,10 +787,9 @@ mod tests {
 
     #[test]
     fn rectangle_floor_is_pocketed_and_walls_traced() {
-        // Ported from Carvepath's `rectangle_floor_is_pocketed_and_walls_traced`.
-        // 20 x 4 rectangle, 90° bit capped at 1 mm: the floor is x 1..19, y 1..3.
-        // A 1 mm end mill (r 0.5) pockets it: first loop inset 1.5 (y 1.5..2.5),
-        // then 1.9 (y 1.9..2.1), then nothing.
+        // 20 x 4 rectangle, 90° bit capped at 1 mm: the floor is x 1..19, y 1..3. A 1 mm end mill
+        // (r 0.5) pockets it: first loop inset 1.5 (y 1.5..2.5), then 1.9 (y 1.9..2.1), then
+        // nothing.
         let p = VCarveSpec {
             bit_angle_deg: 90.0,
             max_depth: 1.0,
@@ -912,9 +860,8 @@ mod tests {
 
     #[test]
     fn ob_clearing_stays_off_the_walls() {
-        // Ported from Carvepath's `ob_clearing_stays_off_the_walls`.
-        // 60° bit capped at 1 mm: walls meet the floor w = tan(30°) = 0.577 mm in from
-        // the outline; a 1 mm end mill's centre must stay at least w + r from it.
+        // 60° bit capped at 1 mm: walls meet the floor w = tan(30°) = 0.577 mm in from the outline;
+        // a 1 mm end mill's centre must stay at least w + r from it.
         let p = VCarveSpec {
             max_depth: 1.0,
             flat_tool_diameter: 1.0,
@@ -957,7 +904,6 @@ mod tests {
 
     #[test]
     fn stepdown_makes_layers() {
-        // Ported from Carvepath's `stepdown_makes_layers`.
         let p = VCarveSpec {
             max_depth: 1.0,
             flat_tool_diameter: 1.0,
@@ -977,13 +923,10 @@ mod tests {
 
     #[test]
     fn narrow_floor_gets_vbit_floor_passes_with_low_ridges() {
-        // Ported from Carvepath's
-        // `narrow_floor_gets_vbit_floor_passes_with_low_ridges`.
-        // 20 x 4 rectangle, 90° bit capped at 1 mm: floor y 1..3 (2 mm wide).
-        // A 3 mm end mill (r 1.5) can't fit (needs inset 2.5 > half-width 2), so
-        // the V-bit covers the floor. With floor_ridge 0.1 the passes are ≤ 0.2 mm
-        // apart: every floor point is within 0.1 mm of a tip pass at depth 1,
-        // so ridges stay ≤ 0.1 mm (tan 45° = 1).
+        // 20 x 4 rectangle, 90° bit capped at 1 mm: floor y 1..3 (2 mm wide). A 3 mm end mill (r
+        // 1.5) can't fit (needs inset 2.5 > half-width 2), so the V-bit covers the floor. With
+        // floor_ridge 0.1 the passes are ≤ 0.2 mm apart: every floor point is within 0.1 mm of a
+        // tip pass at depth 1, so ridges stay ≤ 0.1 mm (tan 45° = 1).
         let p = VCarveSpec {
             bit_angle_deg: 90.0,
             max_depth: 1.0,
@@ -1022,9 +965,8 @@ mod tests {
 
     #[test]
     fn floor_passes_skip_what_the_end_mill_cleared() {
-        // Ported from Carvepath's `floor_passes_skip_what_the_end_mill_cleared`.
-        // With a 1 mm end mill that fits, the extra V-bit floor passes add nothing
-        // inside the pocketed area of the rectangle.
+        // With a 1 mm end mill that fits, the extra V-bit floor passes add nothing inside the
+        // pocketed area of the rectangle.
         let p = VCarveSpec {
             bit_angle_deg: 90.0,
             max_depth: 1.0,
@@ -1040,11 +982,8 @@ mod tests {
 
     #[test]
     fn vcarve_spec_refuses_bad_parameters_with_upstreams_messages() {
-        // Not ported from upstream: Carvepath had no tests for its `validate`. Pins
-        // the typed refusals and their messages, and the NaN and infinity refusals
-        // the negated comparisons add (upstream let an infinity through to the
-        // offset, which panicked in a debug build and gave nothing in a release
-        // one; a NaN fails every comparison and sailed through).
+        // Pins the typed refusals and their messages, and the NaN and infinity refusals the negated
+        // comparisons add.
         let bad = |p: VCarveSpec, want: &str| {
             let e = p.validate().expect_err("refused");
             assert_eq!(e.to_string(), want);
@@ -1142,11 +1081,8 @@ mod tests {
             },
             "stepover must be between 0.05 and 0.95 of the flat tool's diameter",
         );
-        // The step-over fraction is checked only with a flat tool set (upstream's
-        // condition). The bit angle's range is half-open — 179 itself is refused,
-        // as upstream's was (the same `(1.0..179.0).contains(...)`), though the
-        // message says "between 1 and 179": parity first, the quirk is upstream's.
-        // The ramp and step-over ranges are inclusive.
+        // The step-over fraction is checked only with a flat tool set. The ramp and step-over
+        // ranges are inclusive.
         VCarveSpec {
             flat_tool_diameter: 0.0,
             stepover: 0.99,
@@ -1197,14 +1133,11 @@ mod tests {
 
     #[test]
     fn a_non_finite_simplify_tol_is_refused() {
-        // Not ported from upstream: Carvepath never checked `simplify_tol` (it had no
-        // tests for its `validate` at all). The message is the crate's own. A
-        // non-finite or negative tolerance leaves `simplify` keeping only each pass's
-        // two endpoints, so a curved centre line becomes one straight cut across
-        // whatever lies between its ends — the review's probe: a half annulus, radii 8
-        // to 10, whose centre line cut across the letter's counter, up to 1.72 mm deep.
-        // Zero keeps the passes whole and a large finite tolerance simplifies hard, so
-        // both stay allowed.
+        // The message is the crate's own. A non-finite or negative tolerance leaves `simplify`
+        // keeping only each pass's two endpoints, so a curved centre line becomes one straight cut
+        // across whatever lies between its ends: a half annulus, radii 8 to 10, whose centre line
+        // cut across the letter's counter, up to 1.72 mm deep. Zero keeps the passes whole and a
+        // large finite tolerance simplifies hard, so both stay allowed.
         for tol in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.005] {
             let e = VCarveSpec {
                 simplify_tol: tol,
@@ -1334,9 +1267,9 @@ mod tests {
             }
         }
     }
-    /// CAMCarve/routing#74: with corner sharpening the centre line goes on into every outside
-    /// corner and reaches the top at its point, never deeper than the outline allows on the way;
-    /// inside corners and a curve's sampled vertices are left alone, and off changes nothing.
+    /// With corner sharpening the centre line goes on into every outside corner and reaches the top
+    /// at its point, never deeper than the outline allows on the way; inside corners and a curve's
+    /// sampled vertices are left alone, and off changes nothing.
     #[test]
     fn sharpened_corners_reach_the_top_at_every_outside_corner() {
         let shape = |outer: Vec<Seg2>| {

@@ -1,9 +1,6 @@
-//! Fingerprints of a toolpath's inputs (P3.3): what counts as a change and what doesn't. The
-//! rules are Carvepath's oracle test `a_toolpath_is_out_of_date_when_its_sketch_body_or_setup_changes`
-//! (`crates/engine/tests/job.rs` at `78e6a0c`), ported: solver noise below 0.1 µm and the solver's
-//! flags don't count, a moved curve, a changed setup, a gone source do — and the plan's widening
-//! over Carvepath, that the toolpath's own parameters and tool are in the fingerprint too (the
-//! plugin recomputed on every edit, so its fingerprint never carried them).
+//! Fingerprints of a toolpath's inputs: what counts as a change and what doesn't. The rules: solver
+//! noise below 0.1 µm and the solver's flags don't count, a moved curve, a changed setup, a gone
+//! source do — and the toolpath's own parameters and tool are in the fingerprint too.
 
 use cad_values::Vec2;
 use serde_json::json;
@@ -113,7 +110,7 @@ fn setup() -> Setup {
     Setup { job: Some(JobSetup { thickness: 18.0, ..Default::default() }), ..Default::default() }
 }
 
-/// The toolpath's fingerprint as it stands now — what P4.4 saves when a computation finishes.
+/// The toolpath's fingerprint as it stands now — what is saved when a computation finishes.
 fn computed(state: &ModelState, setup: &Setup, def: &ToolpathDef) -> Fingerprint {
     fingerprint(state, &[], setup, def).unwrap_or_else(|why| panic!("the fingerprint should compute: {why}"))
 }
@@ -126,8 +123,8 @@ fn with_inputs(state: &ModelState, setup: &Setup, def: &ToolpathDef) -> Toolpath
 }
 
 /// A 100 × 40 × 10 plate named `Plate`, with a 5 × 5 × 5 pocket cut from the top at each x in
-/// `pocket_xs` (the review's probe geometry: the pockets span y 17.5–22.5, centred, and z 5 to
-/// the top face); the plate's feature id and the pockets', in order.
+/// `pocket_xs` (the pockets span y 17.5–22.5, centred, and z 5 to the top face); the plate's
+/// feature id and the pockets', in order.
 fn pocketed_plate(doc: &mut Document, pocket_xs: &[f64]) -> (u64, Vec<u64>) {
     let kind: FeatureKind = serde_json::from_value(
         json!({"type": "box", "corner": ["0", "0", "0"], "length": "100", "width": "40", "height": "10", "operation": "new_body"}),
@@ -216,7 +213,7 @@ fn moving_a_picked_curve_makes_it_stale() {
     let (mut doc, sketch) = two_sketches();
     let model = evaluated(&doc);
     let def = with_inputs(&model.state(), &setup(), &profile_toolpath(sketch));
-    // The oracle's 1 mm move: the circle grows, its id kept.
+    // A 1 mm move: the circle grows, its id kept.
     edit_circle(&mut doc, sketch, "c1", 11.0);
     let model = evaluated(&doc);
     let state = model.state();
@@ -231,8 +228,7 @@ fn solver_noise_and_flags_do_not_count() {
     let (mut doc, sketch) = two_sketches();
     let model = evaluated(&doc);
     let def = with_inputs(&model.state(), &setup(), &profile_toolpath(sketch));
-    // The oracle's noise rule: a move far below a micron is solver noise, not a change (the
-    // quantum is 0.1 µm, Carvepath's `settled`).
+    // The noise rule: a move far below a micron is solver noise, not a change.
     edit_circle(&mut doc, sketch, "c1", 10.0 + 1e-9);
     let model = evaluated(&doc);
     let state = model.state();
@@ -253,7 +249,7 @@ fn a_setup_change_makes_it_stale() {
     let (doc, sketch) = two_sketches();
     let model = evaluated(&doc);
     let def = with_inputs(&model.state(), &setup(), &profile_toolpath(sketch));
-    // The oracle's setup rule: the material gets thinner.
+    // The setup rule: the material gets thinner.
     let mut thinner = setup();
     thinner.job.as_mut().unwrap().thickness = 12.0;
     assert_eq!(toolpath_state(&doc, &model.state(), &thinner, &def), ToolpathState::Stale);
@@ -274,8 +270,8 @@ fn a_parameter_or_tool_change_makes_it_stale() {
     let (doc, sketch) = two_sketches();
     let model = evaluated(&doc);
     let def = with_inputs(&model.state(), &setup(), &profile_toolpath(sketch));
-    // The plan's widening over Carvepath: the toolpath's own parameters and bit are inputs of
-    // its computation, and the native compute is a background job, so an edit must stale it.
+    // The toolpath's own parameters and bit are inputs of its computation, and the native compute
+    // is a background job, so an edit must stale it.
     let mut deeper = def.clone();
     match &mut deeper.kind {
         Kind::Profile(p) => p.depth = 7.0,
@@ -296,7 +292,7 @@ fn a_rename_does_not_stale() {
     let model = evaluated(&doc);
     let def = with_inputs(&model.state(), &setup(), &profile_toolpath(sketch));
     // Native's stable id makes the rename inert: the fingerprint is taken of the inputs, and the
-    // name is not one (Carvepath keyed on names, where a rename moved the toolpath).
+    // name is not one.
     let mut renamed = def.clone();
     renamed.name = "Profile one".into();
     assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &renamed), ToolpathState::UpToDate);
@@ -307,9 +303,9 @@ fn a_gone_source_needs_attention_not_merely_stale() {
     let (mut doc, sketch) = two_sketches();
     let model = evaluated(&doc);
     let def = with_inputs(&model.state(), &setup(), &profile_toolpath(sketch));
-    // The oracle's gone-source rule, with P3.2's stronger outcome: the curve is deleted, the
-    // sketch still solves onto c2's profile — but the pick is lost, and a lost source must be
-    // picked again, not queued for a recomputation that cannot run.
+    // The gone-source rule: the curve is deleted, the sketch still solves onto c2's profile — but
+    // the pick is lost, and a lost source must be picked again, not queued for a recomputation that
+    // cannot run.
     delete_curve(&mut doc, sketch, "c1");
     let model = evaluated(&doc);
     match toolpath_state(&doc, &model.state(), &setup(), &def) {
@@ -388,8 +384,8 @@ fn a_toolpath_without_sources_still_fingerprints_its_parameters() {
 fn a_never_computed_toolpath_is_never_computed() {
     let (doc, sketch) = two_sketches();
     let model = evaluated(&doc);
-    // No fingerprint saved: the toolpath has never been computed, which is not "stale" (P4.4
-    // queues it) and not "up to date" (nothing to show).
+    // No fingerprint saved: the toolpath has never been computed, which is not "stale" and not "up
+    // to date" (nothing to show).
     let def = profile_toolpath(sketch);
     assert_eq!(def.inputs, None);
     assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &def), ToolpathState::NeverComputed);
@@ -415,9 +411,9 @@ fn the_fingerprint_payload_is_the_inputs_and_their_geometry() {
     edit_circle(&mut doc2, sketch, "c2", 9.0);
     let model2 = evaluated(&doc2);
     assert_ne!(computed(&model2.state(), &setup(), &def), fp, "the same sketch's geometry is in every pick's fingerprint");
-    // ...and an edit inside the picked sketch stales the toolpath even when the curve moved is
-    // not the one picked: the whole solved sketch is what the fingerprint is taken of (Carvepath's
-    // rule), and the pick itself is never retargeted — it is found, and the toolpath is stale.
+    // ...and an edit inside the picked sketch stales the toolpath even when the curve moved is not
+    // the one picked: the whole solved sketch is what the fingerprint is taken of, and the pick
+    // itself is never retargeted — it is found, and the toolpath is stale.
     assert_eq!(toolpath_state(&doc2, &model2.state(), &setup(), &def), ToolpathState::Stale);
     // ...and so does the toolpath's own depth changed.
     let mut def2 = def.clone();
@@ -430,11 +426,10 @@ fn the_fingerprint_payload_is_the_inputs_and_their_geometry() {
 
 #[test]
 fn a_symmetric_body_edit_makes_it_stale() {
-    // Review 2026-12-12, finding 1, the probe: a 100 × 40 × 10 plate with two 5 × 5 × 5 pockets
-    // at x = 20–25 and 75–80, both moved 10 mm inwards, symmetrically about the plate's centre.
-    // The move keeps volume, area, centroid and box, so the four whole-body numbers alone left the
-    // toolpath up to date and it would have cut the old pockets; the body's faces ride the
-    // fingerprint, and they moved.
+    // A 100 × 40 × 10 plate with two 5 × 5 × 5 pockets at x = 20–25 and 75–80, both moved 10 mm
+    // inwards, symmetrically about the plate's centre. The move keeps volume, area, centroid and
+    // box, so the four whole-body numbers alone left the toolpath up to date and it would have cut
+    // the old pockets; the body's faces ride the fingerprint, and they moved.
     let mut doc = Document::new("Bodied");
     let (_plate, pockets) = pocketed_plate(&mut doc, &[20.0, 75.0]);
     let model = evaluated(&doc);
@@ -451,8 +446,8 @@ fn a_symmetric_body_edit_makes_it_stale() {
 
 #[test]
 fn a_pocket_moved_to_its_mirror_position_makes_it_stale() {
-    // Review 2026-12-12, finding 1, the mirror case: the plate's one pocket moved to its mirror
-    // position across the centre plane (x = 50), from 20–25 to 75–80.
+    // The mirror case: the plate's one pocket moved to its mirror position across the centre plane
+    // (x = 50), from 20–25 to 75–80.
     let mut doc = Document::new("Bodied");
     let (_plate, pockets) = pocketed_plate(&mut doc, &[20.0]);
     let model = evaluated(&doc);
@@ -466,9 +461,8 @@ fn a_pocket_moved_to_its_mirror_position_makes_it_stale() {
 /// A canvas source counts through its picture: new bytes, a new orientation or a new proportion
 /// make the toolpath stale; moving or fading the canvas on the screen, or resizing it at the
 /// picture's own proportions, leaves it up to date (the toolpath places the picture itself at its
-/// own width). A canvas stretched apart from its picture's shape is cut as it shows (#45), and its
-/// shown proportions are part of the fingerprint. A deleted canvas cannot be fingerprinted, and
-/// says why.
+/// own width). A canvas stretched apart from its picture's shape is cut as it shows, and its shown
+/// proportions are part of the fingerprint. A deleted canvas cannot be fingerprinted, and says why.
 #[test]
 fn a_canvas_source_rides_the_fingerprint_by_its_picture() {
     let (doc, _) = two_sketches();
@@ -500,9 +494,10 @@ fn a_canvas_source_rides_the_fingerprint_by_its_picture() {
     let resized = crate::canvas::Canvas { width: 30.0, height: Some(15.0), ..picture.clone() };
     assert_eq!(at(&resized), before, "a resize at the picture's own proportions is the same cut");
     let stretched = crate::canvas::Canvas { height: Some(20.0), ..picture.clone() };
-    assert_ne!(at(&stretched), before, "a canvas stretched apart from its picture's shape is a new cut (#45)");
-    // The stretch rides the fingerprint only when shown: an unstretched canvas keeps the shape
-    // the fingerprint had before #45, key for key (the digest is opaque, so its input is read).
+    assert_ne!(at(&stretched), before, "a canvas stretched apart from its picture's shape is a new cut");
+    // The stretch rides the fingerprint only when shown: an unstretched canvas keeps the shape the
+    // fingerprint had before proportions were in it, key for key (the digest is opaque, so its
+    // input is read).
     let input = |c: &crate::canvas::Canvas| {
         super::source_input(&model.state(), std::slice::from_ref(c), &def.sources[0], &mut std::collections::BTreeMap::new()).unwrap()
     };
@@ -521,8 +516,8 @@ fn a_canvas_source_rides_the_fingerprint_by_its_picture() {
 
 /// A canvas whose shown proportions land a hair either side of the picture's own — as every plain
 /// resize does, since a ratio like 531/800 stores below its midpoint while the shown height over
-/// the shown width stores above it for most widths — is not a stretch (#45's review): an exact
-/// comparison, or one rounded to the fourth decimal, would read the plainest resize as a new cut.
+/// the shown width stores above it for most widths — is not a stretch: an exact comparison, or one
+/// rounded to the fourth decimal, would read the plainest resize as a new cut.
 #[test]
 fn a_resize_at_the_midpoint_of_its_ratio_is_not_a_stretch() {
     let (doc, _) = two_sketches();
@@ -560,8 +555,8 @@ fn a_resize_at_the_midpoint_of_its_ratio_is_not_a_stretch() {
 }
 
 /// An anchored canvas shows across its anchor's frame, so the frame's proportions are the shown
-/// ones: a frame at the picture's own shape leaves the cut as it was, a frame stretched taller is
-/// a new cut (#45). A frame without a top-left corner stands the picture at its own proportions.
+/// ones: a frame at the picture's own shape leaves the cut as it was, a frame stretched taller is a
+/// new cut. A frame without a top-left corner stands the picture at its own proportions.
 #[test]
 fn an_anchored_canvas_counts_the_frame_it_shows() {
     // A sketch holding the three named corners a canvas follows, their positions the design's.
@@ -614,8 +609,8 @@ fn an_anchored_canvas_counts_the_frame_it_shows() {
     assert_ne!(at(&tall_model, &canvas(Some(anchor(tall_sketch, Some("tl"))))), shown, "a frame stretched apart from the picture's shape");
     // A frame a hair off the picture's shape — the solver accepts up to 1e-6 mm, so a frame
     // dimensioned to the picture's shape can land a hair either side after a solve — keeps the
-    // fingerprint: the cut has not changed (#45's review). The frame's own points are exact here;
-    // the test stands in for the solver's hair.
+    // fingerprint: the cut has not changed. The frame's own points are exact here; the test stands
+    // in for the solver's hair.
     let (near_doc, near_sketch) = anchored(5.0 + 1e-8);
     let near_model = evaluated(&near_doc);
     assert_eq!(

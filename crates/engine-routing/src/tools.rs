@@ -1,6 +1,6 @@
 //! `routing.tool.*`: the design's tools — added, changed, copied and deleted in the design alone.
-//! The design keeps the tools it uses (`RoutingJob.tools`, plan §5.1), so these commands read and
-//! write no file: a tool library reaches the design only through `routing.library.*`.
+//! The design keeps the tools it uses (`RoutingJob.tools`), so these commands read and write no
+//! file: a tool library reaches the design only through `routing.library.*`.
 //!
 //! Every value is checked, and then the library's own [`check_tool`], before anything is saved,
 //! so a refusal leaves the design byte-identical; a change is one undo step, the session's. The
@@ -72,7 +72,7 @@ const DELETE_KEYS: &[&str] = &["tool"];
 pub(crate) struct JobPair {
     pub(crate) material: Option<String>,
     pub(crate) machine: Option<String>,
-    /// The hidden id of the job's machine, when it was picked from the machine library (#93).
+    /// The hidden id of the job's machine, when it was picked from the machine library.
     pub(crate) machine_id: Option<String>,
     /// The material as cutting data is looked up for it.
     pub(crate) cut: CutMaterial,
@@ -129,7 +129,7 @@ pub(crate) fn index_of(tools: &ToolSnapshot, key: &str, pair: &JobPair, cmd: &st
         if names.is_empty() {
             bad(cmd, format!("no tool `{key}`: the design has no tools yet (routing.tool.add, or routing.library.open)"))
         } else {
-            // At most the first few names: a design may hold thousands (review P4.2, nit 2).
+            // At most the first few names: a design may hold thousands.
             let more = names.len().saturating_sub(NAMED_IN_ERRORS);
             let shown = names.iter().take(NAMED_IN_ERRORS).copied().collect::<Vec<_>>().join(", ");
             let tail = if more > 0 { format!(" and {more} more") } else { String::new() };
@@ -158,8 +158,8 @@ fn checked_name(name: &str, tools: &ToolSnapshot, except: Option<&str>, cmd: &st
     Ok(name.to_string())
 }
 
-/// A new design tool's hidden id (#97): a GUID, never shown, which toolpaths follow the tool by,
-/// so a tool is renamed freely. (Tools from a tool library keep the ids they came with.)
+/// A new design tool's hidden id: a GUID, never shown, which toolpaths follow the tool by, so a
+/// tool is renamed freely. (Tools from a tool library keep the ids they came with.)
 fn new_id(tools: &ToolSnapshot, cmd: &str) -> Result<String> {
     for _ in 0..4 {
         let id = solidcraft_doc::ids::new_object_id().map_err(|e| EngineError::Internal(cmd.to_string(), e.to_string()))?.encode();
@@ -171,7 +171,7 @@ fn new_id(tools: &ToolSnapshot, cmd: &str) -> Result<String> {
 }
 
 /// The number after the highest any design tool has on `machine`, else the lowest free one, within
-/// the range `number` takes (1 to 9999, review P4.2, nit 1); refused when every one is taken.
+/// the range `number` takes (1 to 9999); refused when every one is taken.
 fn next_number(tools: &ToolSnapshot, machine: MachineKey<'_>, cmd: &str) -> Result<u32> {
     let taken = |n: u32| tools.tools.iter().any(|t| t.number_on(machine) == Some(n));
     let after = tools.tools.iter().filter_map(|t| t.number_on(machine)).max().unwrap_or(0).saturating_add(1);
@@ -197,7 +197,7 @@ fn cutting_entry<'a>(t: &'a mut LibTool, pair: &JobPair, given: &[(&str, bool)],
         t.cutting.iter().position(on)
     } else {
         // By the material's id, then in the lookup's own order of names, so the entry written is
-        // the one the toolpaths read (#96).
+        // the one the toolpaths read.
         let by_id = pair.cut.id().and_then(|id| t.cutting.iter().position(|c| c.material_id.as_deref() == Some(id) && on(c)));
         by_id.or_else(|| {
             pair.cut.names().find_map(|n| {
@@ -222,7 +222,7 @@ fn cutting_entry<'a>(t: &'a mut LibTool, pair: &JobPair, given: &[(&str, bool)],
         }
     };
     let row = t.cutting.get_mut(at).ok_or_else(|| EngineError::Internal(cmd.to_string(), "the cutting entry just made is missing".into()))?;
-    // A row that went by names alone gains the ids it was found for, on this write (#93, #96).
+    // A row that went by names alone gains the ids it was found for, on this write.
     if pair.material.is_some() && row.material_id.is_none() {
         row.material_id = pair.cut.id().map(str::to_string);
     }
@@ -398,7 +398,7 @@ pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
         id: new_id(&tools, ADD)?,
         name,
         // None until the call gives some: defaults here would read as the material's own data, and
-        // an export would cut with them (CAMCarve/routing#34).
+        // an export would cut with them.
         cutting: Vec::new(),
         numbers: vec![pair.number(next_number(&tools, pair.key(), ADD)?)],
         ..LibTool::default()
@@ -466,7 +466,7 @@ pub(crate) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
     }
     // The copy is the same cutter with its own id, name and number on the job's machine. Its
     // numbers on other machines are the original's, so they are not copied: two tools sharing a
-    // number would be one tool to the machine (review P4.2, nit 5).
+    // number would be one tool to the machine.
     let copy = LibTool { id: new_id(&tools, COPY)?, name, numbers: vec![pair.number(next_number(&tools, pair.key(), COPY)?)], ..from.clone() };
     let id = copy.id.clone();
     let mut all = tools.tools;

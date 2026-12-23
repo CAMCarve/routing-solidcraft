@@ -1,14 +1,9 @@
-//! Turning a toolpath's kind into cuttable geometry (P4.3): the kind's parameters become a
-//! solidcore spec and the resolved geometry goes in, and what comes out is the writer's [`Op`]s —
-//! the same ops the G-code writer reads, so a toolpath computed here exports without another
-//! conversion. The geometry maths stays in solidcore (the layer rule); this crate keeps the
-//! choices: which spec each kind's parameters build, which tool quantity the maths reads, and
-//! what an operation is named.
-//!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/job.rs` (`compute`) and
-//! `crates/engine/src/ops.rs` (the operations), Apache-2.0, re-licensed into SolidCraft by
-//! CAMCarve. The references a toolpath cuts are resolved by the caller (the app crate, which has
-//! the design); this module computes from what they resolve to and nothing else.
+//! Turning a toolpath's kind into cuttable geometry: the kind's parameters become a solidcore spec
+//! and the resolved geometry goes in, and what comes out is the writer's [`Op`]s — the same ops the
+//! G-code writer reads, so a toolpath computed here exports without another conversion. The
+//! geometry maths stays in solidcore (the layer rule); this crate keeps the choices: which spec
+//! each kind's parameters build, which tool quantity the maths reads, and what an operation is
+//! named.
 
 use cad_values::{Vec2, Vec3};
 use solidcore_toolpath::{
@@ -57,9 +52,9 @@ pub enum Geometry<'a> {
     },
     /// Circles as (centre, radius): what drilling and thread milling cut.
     Circles(&'a [(Vec2, f64)]),
-    /// Closed regions and the job's material, its lower-left and upper-right corners (`None`:
-    /// the material has no size of its own, it fits the part): what an inlay cuts, its plug's
-    /// background run out to the material's edges when asked (#75).
+    /// Closed regions and the job's material, its lower-left and upper-right corners (`None`: the
+    /// material has no size of its own, it fits the part): what an inlay cuts, its plug's
+    /// background run out to the material's edges when asked.
     OnSheet {
         /// The closed shapes.
         regions: &'a [Region],
@@ -69,9 +64,9 @@ pub enum Geometry<'a> {
     /// Chained sketch lines, and the closed regions among them: fluting follows the open lines,
     /// quick engrave follows every line and fills the regions when asked.
     Lines {
-        /// The sketch's curves chained end to end (upstream's `sketch_paths`).
+        /// The sketch's curves chained end to end.
         paths: &'a [Path],
-        /// The closed regions the same curves bound (upstream's `sketch_regions`).
+        /// The closed regions the same curves bound.
         regions: &'a [Region],
     },
     /// A body's top surface, sampled where [`model_grid`] says: what the 3D kinds cut.
@@ -83,7 +78,7 @@ pub enum Geometry<'a> {
         setup: &'a Setup,
         /// The shapes the boundary follows, when it follows any.
         shape: &'a [Region],
-        /// The drawn line Photo V-carve's grooves follow, when they follow one (#79).
+        /// The drawn line Photo V-carve's grooves follow, when they follow one.
         guide: &'a [Vec2],
     },
 }
@@ -111,7 +106,7 @@ pub struct ModelSamples {
     /// The body's highest point straight above each grid point (model Z), row-major from the
     /// bottom row; `None` where the body is not there.
     pub samples: Vec<Option<f64>>,
-    /// The job's setups: the model's position and gap in the material (P2.1's rule).
+    /// The job's setups: the model's position and gap in the material.
     pub setup: Setup,
     /// The shapes the boundary follows, when it follows any.
     pub shape: Vec<Region>,
@@ -188,10 +183,9 @@ impl Geometry<'_> {
     }
 }
 
-/// The most passes one cut may ask for (review P4.3's finding 1): `pass_depths` splits the depth
-/// by the tool's pass depth without limit, and `paths` computes and serialises the whole result in
-/// one synchronous call, so a tiny pass depth (a typo, a radians angle, a unit slip) is an
-/// out-of-memory away. Carvepath never needed more than a few hundred.
+/// The most passes one cut may ask for: `pass_depths` splits the depth by the tool's pass depth
+/// without limit, and `paths` computes and serialises the whole result in one synchronous call, so
+/// a tiny pass depth (a typo, a radians angle, a unit slip) is an out-of-memory away.
 const MAX_PASSES: usize = 1_000;
 /// The ramp angle: 0 plunges, a ramp runs in this band, and anything else is refused — outside it
 /// a ramp is a mistake that cuts something other than asked, and a shallower angle only adds
@@ -206,10 +200,9 @@ const MAX_ALLOWANCE_MM: f64 = 1_000.0;
 const MAX_DISTANCE_MM: f64 = 10_000.0;
 /// The most tools one toolpath may run after its first.
 pub const MAX_MORE_TOOLS: usize = 8;
-/// The finest flattening and sampling step a kind may ask for, mm. A step is how finely curves
-/// are followed: fluting samples each line at it, and the offsets flatten their arcs at it, so the
-/// work grows as one over the step. Carvepath's step is 0.15 mm; a hundredth of a millimetre is
-/// below anything a router cuts.
+/// The finest flattening and sampling step a kind may ask for, mm. A step is how finely curves are
+/// followed: fluting samples each line at it, and the offsets flatten their arcs at it, so the work
+/// grows as one over the step.
 const MIN_STEP_MM: f64 = 0.01;
 /// The most helical turns one thread may ask for: its length over the pitch, times the radial
 /// passes (each turn is a few dozen moves round each circle).
@@ -217,18 +210,18 @@ const MAX_THREAD_TURNS: usize = 2_000;
 /// The narrowest spacing an engraving's fill may ask for, mm: the fill's rows (or loops) are its
 /// fill step-over times the cut's width apart, and their count grows as one over it.
 const MIN_FILL_SPACING_MM: f64 = 0.01;
-/// A diamond drag's pressure, mm below the top (#76): a spring's pre-load, not a depth of cut.
+/// A diamond drag's pressure, mm below the top: a spring's pre-load, not a depth of cut.
 const MIN_DRAG_PRESSURE_MM: f64 = 0.05;
 const MAX_DRAG_PRESSURE_MM: f64 = 5.0;
-/// The most moves one toolpath may compute in all (review P4.3's re-review, finding 2). The input
-/// bounds keep every parameter finite, but the work is the region's size over the tool's diameter
-/// times the pass count: a tiny diameter multiplies a pocket's rings without end (a Ø 0.01 tool
-/// over 100 passes computed 3.7 million moves — minutes of work and gigabytes of memory — before
-/// the result was refused). Every depth pass of a profile or a pocket cuts the same XY paths, so
-/// one pass answers for the whole: its move count times the pass count is what the cut asks for,
-/// and past this bound it is refused before the rest is computed ([`within_budget`]). The count
-/// is an estimate — tabs, ramps and the links between depth passes move a few moves either way —
-/// so `paths` keeps its report cap, the same number, as the last line of defence.
+/// The most moves one toolpath may compute in all. The input bounds keep every parameter finite,
+/// but the work is the region's size over the tool's diameter times the pass count: a tiny diameter
+/// multiplies a pocket's rings without end (a Ø 0.01 tool over 100 passes computed 3.7 million
+/// moves — minutes of work and gigabytes of memory — before the result was refused). Every depth
+/// pass of a profile or a pocket cuts the same XY paths, so one pass answers for the whole: its
+/// move count times the pass count is what the cut asks for, and past this bound it is refused
+/// before the rest is computed ([`within_budget`]). The count is an estimate — tabs, ramps and the
+/// links between depth passes move a few moves either way — so `paths` keeps its report cap, the
+/// same number, as the last line of defence.
 pub const MAX_MOVES: usize = 250_000;
 
 /// The count `pass_depths` makes: the depth over the tool's pass depth, at least one — the same
@@ -237,12 +230,12 @@ fn pass_count(depth: f64, pass_depth: f64) -> usize {
     (depth / pass_depth - 1e-9).ceil().max(1.0) as usize
 }
 
-/// The bounds on what a cut may ask for (review P4.3's finding 1). They run where the spec checks
-/// run — before the write and before every compute — so a design file holding an out-of-bound
-/// value is refused on the path that would use it, and P4.4's background regeneration inherits
-/// the same bounds. The maths itself stays in solidcore: these are the model's choices about what
-/// a toolpath may ask a machine for. The work the bounds cannot see — the region's size over the
-/// tool's diameter — is bounded at compute time instead ([`MAX_MOVES`], the re-review's finding 2).
+/// The bounds on what a cut may ask for. They run where the spec checks run — before the write and
+/// before every compute — so a design file holding an out-of-bound value is refused on the path
+/// that would use it, and the background regeneration inherits the same bounds. The maths itself
+/// stays in solidcore: these are the model's choices about what a toolpath may ask a machine for.
+/// The work the bounds cannot see — the region's size over the tool's diameter — is bounded at
+/// compute time instead ([`MAX_MOVES`]).
 ///
 /// The inputs are the ones the checks that ran before refuse otherwise: `depth` and `pass_depth`
 /// finite and above 0 (the tool's and the spec's own checks), so the count below is finite.
@@ -321,7 +314,7 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
             }
             step_within(p.step)?;
             if p.tool.kind == ToolKind::BallNose {
-                // A ball nose's passes come down the face a stepover apart (#73).
+                // A ball nose's passes come down the face a stepover apart.
                 let spec = spec_ball_chamfer(p);
                 spec.validate().map_err(|e| RoutingError(e.to_string()))?;
                 let face = (spec.depth() + spec.overcut) / cad_geom::det::cos(spec.angle_deg.to_radians());
@@ -407,14 +400,14 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
             distances(&[("pocket_start_depth", ip.pocket_start_depth)])?;
             inlay(&[], &spec_inlay(ip, None), &spec_vcarve(params, v_tool, clear_tool.as_ref(), &[])).map_err(|e| RoutingError(e.to_string()))?;
             // A plug cut beside its pocket shares its sheet: run out to the edges, it would clear
-            // the pocket away (#75).
+            // the pocket away.
             if ip.plug_to_edge && *part == InlayPart::Both {
                 return err(
                     "the plug's background can run to the sheet's edges only when the plug is cut on its own sheet: set the part to the plug (male), or turn off running it to the edges",
                 );
             }
             // The plug's background must be cleared flat around it: an uncut background keeps the
-            // plug from seating in the pocket (upstream's rule and wording).
+            // plug from seating in the pocket.
             if *part != InlayPart::Female && clear_tool.is_none() {
                 return err(
                     "the plug (male) needs a flat end mill to clear its background (a clearing tool); without it the uncut background keeps the plug from seating",
@@ -471,8 +464,7 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
             check_photo(p)?;
         }
         Kind::LaserProfile(p) => {
-            // The tool-kind refusal is upstream's, from the operation (its `profile`'s first
-            // check); the spec carries no kind (P2.1), so it lives here.
+            // The spec carries no kind, so it lives here.
             if p.tool.kind != ToolKind::Laser {
                 return err("laser profile: the tool must be a laser");
             }
@@ -582,7 +574,7 @@ pub fn turned_picture(kind: &Kind, gray: &Gray, turn: TurnOver) -> (Kind, Gray) 
     let place = match &mut kind {
         Kind::Roughing3d(RoughParams { image: Some(img), .. }) | Kind::Finishing3d(FinishParams { image: Some(img), .. }) => &mut img.place,
         Kind::PhotoVcarve(p) => {
-            // Grooves at an angle are mirrored with the picture (#79).
+            // Grooves at an angle are mirrored with the picture.
             p.line_angle_deg = turn.angle_deg(p.line_angle_deg);
             &mut p.place
         }
@@ -594,9 +586,9 @@ pub fn turned_picture(kind: &Kind, gray: &Gray, turn: TurnOver) -> (Kind, Gray) 
     (kind, turned)
 }
 
-/// An image relief as the cut sees it (upstream's `compute_image`): the picture's height map at
-/// the toolpath's sampling and the Job Setup's resolution, white at the material top (less the
-/// top offset) and black the relief's depth below it, the stock around it at that depth.
+/// An image relief as the cut sees it: the picture's height map at the toolpath's sampling and the
+/// Job Setup's resolution, white at the material top (less the top offset) and black the relief's
+/// depth below it, the stock around it at that depth.
 fn image_map(img: &ImageRelief, source: &ReliefSource, gray: &Gray, setup: &Setup, diameter: f64) -> Result<Heightmap, RoutingError> {
     let relief = SpecRelief { place: spec_place(&img.place), depth: img.depth };
     relief.heightmap(gray, source.resolution, spec_source(source, setup).detail, source.top_offset, diameter).map_err(|e| RoutingError(e.to_string()))
@@ -661,8 +653,7 @@ pub fn model_footprint(source: &ReliefSource, min: [f64; 3], max: [f64; 3], turn
 }
 
 /// The model as the cut sees it: the samples as heights below the material top, lowered by the
-/// setup's model position and gap (upstream's `gap_for_map`: the gap above a model as thick as
-/// its depth below its own top).
+/// setup's model position and gap.
 fn relief_map(source: &ReliefSource, m: &ModelSamples) -> Result<Heightmap, RoutingError> {
     let mut map = spec_source(source, &m.setup).heightmap(&m.grid, m.min, m.max, &m.samples).map_err(|e| RoutingError(e.to_string()))?;
     let gap = m.setup.model_gap_above(map.model_depth() - source.top_offset)?.unwrap_or(0.0);
@@ -670,9 +661,9 @@ fn relief_map(source: &ReliefSource, m: &ModelSamples) -> Result<Heightmap, Rout
     Ok(map)
 }
 
-/// Whether a kind may be laid onto a 3D model's surface (CAMCarve/routing#81): the 2D and
-/// V-carve kinds a sketch gives, which cut down from the top. Not an inlay's plug, glued in flat,
-/// a prism, a thread, the laser, or the kinds cut from a model or a picture already.
+/// Whether a kind may be laid onto a 3D model's surface: the 2D and V-carve kinds a sketch gives,
+/// which cut down from the top. Not an inlay's plug, glued in flat, a prism, a thread, the laser,
+/// or the kinds cut from a model or a picture already.
 pub fn projects(kind: &Kind) -> bool {
     matches!(
         kind,
@@ -680,10 +671,10 @@ pub fn projects(kind: &Kind) -> bool {
     )
 }
 
-/// A 2D or V-carve toolpath's operations laid onto a body's surface (#81): each cutting move
-/// as far below the surface under it as it was below the material's top. The surface is the body
-/// as a 3D toolpath reads it (its top at the material's top, placed as the Job Setup places a
-/// model); where the body is not, it is the material's top, and the cut is as drawn there.
+/// A 2D or V-carve toolpath's operations laid onto a body's surface: each cutting move as far below
+/// the surface under it as it was below the material's top. The surface is the body as a 3D
+/// toolpath reads it (its top at the material's top, placed as the Job Setup places a model); where
+/// the body is not, it is the material's top, and the cut is as drawn there.
 pub fn projected(ops: Vec<Op>, m: &ModelSamples) -> Result<Vec<Op>, RoutingError> {
     let mut surface = relief_map(&ReliefSource::default(), m)?;
     for (z, sample) in surface.z.iter_mut().zip(&m.samples) {
@@ -700,9 +691,8 @@ pub fn projected(ops: Vec<Op>, m: &ModelSamples) -> Result<Vec<Op>, RoutingError
         .collect()
 }
 
-/// The source as the maths reads it, with the Job Setup's modelling resolution as its detail
-/// (upstream's `with_detail`: 1, 1.6 or 2.5 times the standard sampling; a toolpath with its own
-/// spacing keeps it). No Job Setup: the standard.
+/// The source as the maths reads it, with the Job Setup's modelling resolution as its detail. No
+/// Job Setup: the standard.
 fn spec_source(s: &ReliefSource, setup: &Setup) -> SpecSource {
     let detail = setup.job.map_or(1.0, |j| j.resolution.detail());
     SpecSource { scale: s.scale, z_scale: s.z_scale, top_offset: s.top_offset, resolution: s.resolution, detail }
@@ -830,8 +820,8 @@ fn not_negative(sizes: &[(&str, f64)]) -> Result<(), RoutingError> {
     Ok(())
 }
 
-/// Passes set by a count or a list within [`MAX_PASSES`] (CAMCarve/routing#71); the maths checks
-/// the rest. A choice that does not read them leaves them unchecked.
+/// Passes set by a count or a list within [`MAX_PASSES`]; the maths checks the rest. A choice that
+/// does not read them leaves them unchecked.
 fn set_passes_within(by: crate::ops::PassesBy, count: u32, each: &[f64]) -> Result<(), RoutingError> {
     match by {
         crate::ops::PassesBy::Count => passes_within(count as usize, "passes", "ask for fewer"),
@@ -869,9 +859,9 @@ fn result_within(toolpath: &Toolpath) -> Result<(), RoutingError> {
     Ok(())
 }
 
-/// The work budget ([`MAX_MOVES`], review P4.3's re-review, finding 2): `probe` is the same cut
-/// for a single pass, and every depth pass cuts the same XY paths, so its move count times the
-/// pass count is what the cut asks for — refused past the bound, before the rest is computed.
+/// The work budget ([`MAX_MOVES`]): `probe` is the same cut for a single pass, and every depth pass
+/// cuts the same XY paths, so its move count times the pass count is what the cut asks for —
+/// refused past the bound, before the rest is computed.
 fn within_budget(probe: &Toolpath, passes: usize) -> Result<(), RoutingError> {
     let per_pass: usize = probe.passes.iter().map(|pass| pass.moves.len()).sum();
     let total = per_pass.saturating_mul(passes);
@@ -890,8 +880,8 @@ fn within_budget(probe: &Toolpath, passes: usize) -> Result<(), RoutingError> {
 }
 
 /// The kind's operations over the geometry its sources resolve to: one [`Op`] per operation the
-/// kind makes, named as upstream's `compute` names them (a single-operation kind takes the
-/// toolpath's name), each carrying the tool the kind cuts with.
+/// kind makes, named for what it does (a single-operation kind takes the toolpath's name), each
+/// carrying the tool the kind cuts with.
 pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, RoutingError> {
     compute_until(kind, name, geometry, &|| false)
 }
@@ -980,10 +970,10 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
         }
         Kind::QuickEngrave(p) => {
             let (paths, regions) = geometry.lines(kind.label())?;
-            // The fill reads the regions only when one is asked for, as upstream's `compute` did.
+            // The fill reads the regions only when one is asked for.
             let regions: &[Region] = if p.fill == Fill::None { &[] } else { regions };
             let (paths, regions) = (in_order(paths, p.order, order_paths), in_order(regions, p.order, order_regions));
-            // A diamond drag runs with the spindle off (#76): a speed of 0 writes M5.
+            // A diamond drag runs with the spindle off: a speed of 0 writes M5.
             let tool = if p.diamond_drag { Tool { rpm: 0.0, ..p.tool.clone() } } else { p.tool.clone() };
             let mut ops = single(name, &tool, quick_engrave(&paths, &regions, &spec_engrave(p)).map_err(|e| RoutingError(e.to_string()))?)?;
             if p.diamond_drag {
@@ -998,8 +988,8 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
                     ));
                 }
             }
-            // In a nose cone the cutter's reach past the nose sets the depth (#76): say so where
-            // the toolpath's notes are read.
+            // In a nose cone the cutter's reach past the nose sets the depth: say so where the
+            // toolpath's notes are read.
             if p.nose_cone {
                 for op in &mut ops {
                     op.toolpath.notes.push(format!(
@@ -1027,7 +1017,7 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
             }
             if let Some(last) = ops.last_mut() {
                 // With no clearing tool the V-bit runs down the middle of a wide shape once, at the
-                // maximum depth, and what it can't reach on either side stays (#114).
+                // maximum depth, and what it can't reach on either side stays.
                 if clear_tool.is_none() && result.stats.clamped_points > 0 {
                     last.toolpath.warnings.push(format!(
                         "part of the shape is wider than the V-bit cuts at the maximum depth of {} mm, and what it can't reach is left standing: add a clearing tool, or carve deeper",
@@ -1120,7 +1110,7 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
             // The passes are the tool's (at most 100, `Tool::validate`'s bound), so the result is
             // read against the budget once computed, as the kinds without a depth-derived pass
             // count are. The maths reads the tool as saved: the kerf is the kerf, and this
-            // toolpath's power and feed (#69) ride on the operation's tool, not the spec.
+            // toolpath's power and feed ride on the operation's tool, not the spec.
             let toolpath = laser_profile(regions, &spec_laser(p)).map_err(|e| RoutingError(e.to_string()))?;
             let mut tool = p.tool.clone();
             if p.power_pct > 0.0 {
@@ -1135,7 +1125,7 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
 }
 
 /// What a V-bit's flat tip does to a cut worked out for a pointed one, whose depth sets its width:
-/// every cut comes out wider by the tip (#114). `None` for a pointed bit.
+/// every cut comes out wider by the tip. `None` for a pointed bit.
 fn flat_tip_note(tool: &Tool) -> Option<String> {
     (tool.kind == ToolKind::VBit && tool.tip_diameter > 0.0).then(|| {
         format!(
@@ -1253,9 +1243,9 @@ fn map_box(m: &Heightmap) -> Region {
     rectangle(m.x0, m.y0, m.x_max(), m.y_max())
 }
 
-/// The five quantities the maths reads (P2.1's split): the tool's cutting diameter, its deepest
-/// cut per pass, its step-over as a width, and its two feeds. The tool kind's checks are the
-/// feature crate's ([`Tool::validate`]); the toolpath holds the tool, so no library is read here.
+/// The five quantities the maths reads: the tool's cutting diameter, its deepest cut per pass, its
+/// step-over as a width, and its two feeds. The tool kind's checks are the feature crate's
+/// ([`Tool::validate`]); the toolpath holds the tool, so no library is read here.
 fn tool_spec(t: &Tool) -> ToolSpec {
     ToolSpec { diameter: t.diameter, pass_depth: t.pass_depth, stepover_width: t.stepover_width(), feed: t.feed, plunge_feed: t.plunge_feed }
 }
@@ -1327,7 +1317,7 @@ fn spec_profile(p: &ProfileParams, starts: &[Option<Vec2>], tabs: &[Option<Vec2>
 }
 
 /// The laser parameters as the operation's spec: the same fields, the tool reduced to what the
-/// maths reads, and the passes beside it (upstream's `Tool::laser_passes`, the feature crate's).
+/// maths reads, and the passes beside it.
 fn spec_laser(p: &LaserParams) -> LaserSpec {
     LaserSpec {
         tool: tool_spec(&p.tool),
@@ -1437,10 +1427,10 @@ fn within(ops: Vec<Op>) -> Result<Vec<Op>, RoutingError> {
     Ok(ops)
 }
 
-/// A V-carve result as operations (upstream's `vcarve_operations`): the clearing tool's, when
-/// there is one and something to clear, each loop entered by a ramp down from the layer above
-/// (or the surface); then the V-bit's, at the bit angle the carve was computed for. The clearing
-/// is named "<name> (clearing)" and comes first. `depth` is the carve's deepest, for the layers.
+/// A V-carve result as operations: the clearing tool's, when there is one and something to clear,
+/// each loop entered by a ramp down from the layer above (or the surface); then the V-bit's, at the
+/// bit angle the carve was computed for. The clearing is named "<name> (clearing)" and comes first.
+/// `depth` is the carve's deepest, for the layers.
 fn vcarve_ops(
     result: &VCarveResult,
     params: &VCarveParams,
@@ -1480,9 +1470,8 @@ fn vcarve_ops(
     Ok(ops)
 }
 
-/// The V-carve parameters as the operation's spec: the clearing tool's diameter is the flat
-/// tool's (none: 0, the V-bit alone), and the bit angle the V-bit's own (upstream kept a copy in
-/// the parameters, which a tool change could leave behind).
+/// The V-carve parameters as the operation's spec: the clearing tool's diameter is the flat tool's
+/// (none: 0, the V-bit alone), and the bit angle the V-bit's own.
 ///
 /// One clearing tool going round in climb loops at the ramp's angle is cut as it always was;
 /// anything else is cleared as a pocket.
@@ -1614,8 +1603,8 @@ fn spec_chamfer(p: &ChamferParams) -> ChamferSpec {
     }
 }
 
-/// A ball nose's chamfer parameters as the operation's spec (#73): the ball's radius, the face's
-/// angle, and the tool's stepover down the face.
+/// A ball nose's chamfer parameters as the operation's spec: the ball's radius, the face's angle,
+/// and the tool's stepover down the face.
 fn spec_ball_chamfer(p: &ChamferParams) -> BallChamferSpec {
     BallChamferSpec {
         radius: p.tool.radius(),
@@ -1642,13 +1631,13 @@ fn spec_prism(p: &PrismParams) -> PrismSpec {
     PrismSpec { tool: vbit_spec(&p.tool), height: p.height, direction: direction_spec(p.direction), step: p.step }
 }
 
-/// The quick-engrave parameters as the operation's spec: a V-bit's cone sizes the cut's width,
-/// any other tool cuts its own diameter (upstream's `quick_engrave`).
+/// The quick-engrave parameters as the operation's spec: a V-bit's cone sizes the cut's width, any
+/// other tool cuts its own diameter.
 fn spec_engrave(p: &EngraveParams) -> EngraveSpec {
     EngraveSpec {
         tool: tool_spec(&p.tool),
         v: (p.tool.kind == crate::ToolKind::VBit).then(|| vbit_spec(&p.tool)),
-        // A diamond drag goes once to its pressure (#76).
+        // A diamond drag goes once to its pressure.
         depth: if p.diamond_drag { p.drag_pressure } else { p.depth },
         fill: match p.fill {
             Fill::None => solidcore_toolpath::Fill::None,
@@ -2078,7 +2067,7 @@ mod laser_tests {
     }
 
     /// The toolpath's own power and feed ride on its operation's tool for this run; 0 leaves the
-    /// tool's own, as always (#69).
+    /// tool's own, as always.
     #[test]
     fn a_toolpath_carries_its_own_power_and_feed() {
         let tool = crate::laser::laser_tool();
@@ -2089,7 +2078,7 @@ mod laser_tests {
     }
 
     /// A lead comes on and off the cut from the waste beside it, and an overcut runs on past the
-    /// start: both reach the toolpath, on the line and without a warning (#69).
+    /// start: both reach the toolpath, on the line and without a warning.
     #[test]
     fn a_lead_and_an_overcut_reach_the_toolpath() {
         // One pass, so the lengths read as one round of the square.
@@ -2112,7 +2101,7 @@ mod laser_tests {
         assert!((more - 5.0).abs() < 1e-6, "{more}");
     }
 
-    /// The bounds on the new settings, in the operation's own words (#69).
+    /// The bounds on the new settings, in the operation's own words.
     #[test]
     fn a_bad_lead_overcut_or_override_is_refused() {
         let tool = crate::laser::laser_tool();
@@ -2142,7 +2131,7 @@ mod laser_tests {
     }
 }
 
-/// Setups that can't cut what was asked say so (CAMCarve/routing#114).
+/// Setups that can't cut what was asked say so.
 #[cfg(test)]
 mod setup_tests {
     #![allow(clippy::unwrap_used)]

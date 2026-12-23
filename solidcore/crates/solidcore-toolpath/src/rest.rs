@@ -1,6 +1,5 @@
 //! What an earlier, larger tool left for the next one: the stretches of the smaller tool's paths
-//! where it still takes something off. No upstream counterpart: Carvepath cut a pocket with one
-//! tool.
+//! where it still takes something off.
 
 use std::collections::HashMap;
 

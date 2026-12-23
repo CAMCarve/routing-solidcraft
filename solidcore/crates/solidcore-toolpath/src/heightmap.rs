@@ -7,44 +7,10 @@
 //! background a relief sits on. Toolpath coordinates: machine XY in mm, Z0 = top of the stock,
 //! cutting down into negative Z. The model's top sits at Z0 (less `top_offset`).
 //!
-//! How a body is sampled is decision #2 (`docs/DECISIONS.md` in CAMCarve/routing): the kernel's
-//! exact ray fire (`solidcore-ops` `Body::fire_rays`), not the display mesh. This crate sits
-//! below the kernel, so it takes the samples as numbers: [`ReliefSource::grid`] says where to
-//! sample, the caller fires a ray straight down at each [`GridSpec::point`], and
-//! [`ReliefSource::heightmap`] places what came back.
-//!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/relief.rs` (`ReliefSource`, `GridSpec`,
-//! `MAX_SAMPLES`, `Heightmap`) and `crates/engine/src/setup.rs` (`model_depth`, `lower_model`),
-//! and the border margin of `crates/engine/src/job.rs` (`compute_relief`).
-//!
-//! | Rust                         | Upstream                                  |
-//! |------------------------------|-------------------------------------------|
-//! | [`ReliefSource`]             | `ReliefSource` (`check`, `grid`, `heightmap`) |
-//! | [`GridSpec`]                 | `GridSpec`                                |
-//! | [`MAX_SAMPLES`]              | `MAX_SAMPLES`                             |
-//! | [`Heightmap`]                | `Heightmap`                               |
-//! | [`Heightmap::bordered_for`]  | `compute_relief`'s `border`               |
-//! | [`Heightmap::model_depth`]   | `setup::model_depth`                      |
-//! | [`Heightmap::lower`]         | `setup::lower_model`                      |
-//!
-//! Deviations: upstream's `[f64; 2]`/`[f64; 3]` points are [`Vec2`]/`[f64; 3]` boxes, and its
-//! `Tool` is a [`Cutter`]. The grid is read through `.get()` (the crate denies direct
-//! indexing); a point off the grid is the floor, as upstream's `at` made it. Guards where
-//! upstream overflowed, hung or produced non-finite moves: [`ReliefSource::check`] and
-//! [`ReliefSource::grid`] refuse values that are not finite (an infinite scale or box passed
-//! `> 0` and sized the grid from infinities); [`Heightmap::with_border`] gives `None` for a
-//! margin that is not finite or a grid whose size overflows (upstream's `ceil() as usize`
-//! turned an infinite margin into `usize::MAX` and overflowed `nx + 2k`);
-//! [`ReliefSource::grid`] refuses a resolution too small to coarsen to [`MAX_SAMPLES`] (a
-//! subnormal one, which `res * 1.1` leaves unchanged, so the loop would never end; upstream's
-//! `inf as usize + 1` overflowed there); and
-//! [`Heightmap::check`] is the shape the operations require of a map built by hand (its fields
-//! are public, as upstream's were). Upstream's `compute_relief` grew the map inline before each
-//! 3D operation; [`Heightmap::bordered_for`] is that margin, so the feature crate (P2) applies
-//! v0.1.5's fix by calling it. Upstream's `gap_for_map` reads the Job Setup's model position
-//! (P2.1's) and is not ported here; [`Heightmap::model_depth`] and [`Heightmap::lower`] are the
-//! maths it uses. The formulas, the tiling, the kernel's sort and early exit, and the
-//! tolerances are upstream's otherwise.
+//! How a body is sampled is the caller's: the kernel's exact ray fire (`solidcore-ops`
+//! `Body::fire_rays`), not the display mesh. This crate sits below the kernel, so it takes the
+//! samples as numbers: [`ReliefSource::grid`] says where to sample, the caller fires a ray straight
+//! down at each [`GridSpec::point`], and [`ReliefSource::heightmap`] places what came back.
 
 use cad_geom::det;
 use cad_values::{Vec2, Vec3};
@@ -74,7 +40,7 @@ pub struct ReliefSource {
 }
 
 impl Default for ReliefSource {
-    /// Upstream's `ReliefSource::default()`.
+    /// The defaults.
     fn default() -> Self {
         ReliefSource {
             scale: 1.0,
@@ -117,8 +83,7 @@ impl GridSpec {
     }
 }
 
-/// Why a model could not be placed or sampled. Each message is upstream's, verbatim, except
-/// where noted.
+/// Why a model could not be placed or sampled.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReliefError {
     /// The scale or the Z scale is not above 0.
@@ -129,7 +94,7 @@ pub enum ReliefError {
     ResolutionNegative,
     /// The model's box has no extent in X or Y.
     NoExtent,
-    /// A quantity is not a finite number (the crate's own: upstream let infinities through).
+    /// A quantity is not a finite number.
     NotFinite,
     /// The samples do not match the grid: how many came, and the grid's size.
     SampleCount {
@@ -142,8 +107,7 @@ pub enum ReliefError {
     },
     /// No sample met the model.
     NoHits,
-    /// The resolution is too fine to coarsen to the sample cap: a subnormal number (the crate's
-    /// own: upstream overflowed).
+    /// The resolution is too fine to coarsen to the sample cap: a subnormal number.
     ResolutionTooFine,
 }
 
@@ -171,9 +135,9 @@ impl std::fmt::Display for ReliefError {
 impl std::error::Error for ReliefError {}
 
 impl ReliefSource {
-    /// Upstream's `check`, plus the finiteness of every quantity.
-    // The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
-    // would not), as in solidcore-kernel's sheet.rs.
+    /// Whether a relief can be made with these settings: each in its range, and every number finite.
+    // The checks below are negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol` would
+    // not), as in solidcore-kernel's sheet.rs.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn check(&self) -> Result<(), ReliefError> {
         if !(self.scale > 0.0) || !(self.z_scale > 0.0) {
@@ -336,8 +300,7 @@ pub struct Heightmap {
     pub z: Vec<f64>,
 }
 
-/// Why a [`Heightmap`] is not one the operations can use (the crate's own: upstream's maps
-/// were only ever built by its own code).
+/// Why a [`Heightmap`] is not one the operations can use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MapError;
 
@@ -436,8 +399,7 @@ impl Heightmap {
         self.z.iter().copied().fold(f64::MAX, f64::min)
     }
 
-    /// How deep the model goes below the material top (its deepest point, the floor included),
-    /// mm (upstream's `setup::model_depth`).
+    /// How deep the model goes below the material top (its deepest point, the floor included), mm.
     pub fn model_depth(&self) -> f64 {
         self.z
             .iter()
@@ -447,7 +409,7 @@ impl Heightmap {
             .fold(0.0, f64::max)
     }
 
-    /// Lower the model by `dz`, mm (upstream's `setup::lower_model`).
+    /// Lower the model by `dz`, mm.
     pub fn lower(&mut self, dz: f64) {
         for z in &mut self.z {
             *z -= dz;
@@ -495,11 +457,10 @@ impl Heightmap {
         })
     }
 
-    /// The map grown for a 3D operation with `cutter` leaving `allowance`: the tool runs past
-    /// the body's box, so its edge comes down beside the body and cuts the body's sides to the
-    /// floor. Its reach (radius and allowance) only touches the body's edge; another radius
-    /// gives roughing a band of floor wide enough to clear round it (upstream's
-    /// `compute_relief` border: the diameter, the allowance and two samples).
+    /// The map grown for a 3D operation with `cutter` leaving `allowance`: the tool runs past the
+    /// body's box, so its edge comes down beside the body and cuts the body's sides to the floor.
+    /// Its reach (radius and allowance) only touches the body's edge; another radius gives roughing
+    /// a band of floor wide enough to clear round it.
     pub fn bordered_for(&self, cutter: &Cutter, allowance: f64) -> Option<Heightmap> {
         self.with_border(cutter.diameter + allowance.max(0.0) + 2.0 * self.d)
     }
@@ -674,12 +635,12 @@ impl Heightmap {
         }
     }
 
-    /// A flat toolpath laid onto this surface (CAMCarve/routing#81): every cutting move as far
-    /// below the surface under it as it was below the material's top, its depths measured from
-    /// the surface. A cutting move is split at the map's spacing, so it follows the surface
-    /// between its ends; one that follows a rapid (a plunge) is shifted at its end alone. Rapids
-    /// are left as they were: they are above the material's top, and the surface is not above it.
-    /// `None` when the split moves would be more than [`MAX_PROJECTED_MOVES`].
+    /// A flat toolpath laid onto this surface: every cutting move as far below the surface under it
+    /// as it was below the material's top, its depths measured from the surface. A cutting move is
+    /// split at the map's spacing, so it follows the surface between its ends; one that follows a
+    /// rapid (a plunge) is shifted at its end alone. Rapids are left as they were: they are above
+    /// the material's top, and the surface is not above it. `None` when the split moves would be
+    /// more than [`MAX_PROJECTED_MOVES`].
     pub fn project(&self, t: &Toolpath) -> Option<Toolpath> {
         let step = self.d.max(1e-3);
         let mut count = 0usize;
@@ -778,7 +739,6 @@ mod tests {
 
     #[test]
     fn heightmap_from_samples_places_the_model() {
-        // Ported from Carvepath's `heightmap_from_samples_places_the_model` (tests/relief.rs).
         let src = ReliefSource {
             scale: 2.0,
             top_offset: 0.5,
@@ -838,8 +798,6 @@ mod tests {
 
     #[test]
     fn bad_placements_are_refused() {
-        // Upstream's messages for its checks; the finiteness is the crate's (an infinite scale
-        // or box passed upstream's `> 0` and sized the grid from infinities).
         let bx = ([0.0, 0.0, 0.0], [10.0, 10.0, 1.0]);
         let refused = |src: ReliefSource| src.grid(bx.0, bx.1, 3.0).unwrap_err().to_string();
         for scale in [0.0, f64::NAN] {
@@ -989,8 +947,6 @@ mod tests {
 
     #[test]
     fn model_depth_and_lowering() {
-        // Upstream's `model_depth`/`lower_model` (setup.rs): the deepest point, the floor
-        // included, and the whole model moved down.
         let mut hm = Heightmap {
             nx: 2,
             ny: 1,
@@ -1042,9 +998,8 @@ mod tests {
         }
     }
 
-    /// CAMCarve/routing#81: a flat cut laid onto a surface sloping down 1 mm in every 10 along
-    /// X keeps its depth below the surface all along, the cut split to follow it; the rapids
-    /// stay where they were.
+    /// A flat cut laid onto a surface sloping down 1 mm in every 10 along X keeps its depth below
+    /// the surface all along, the cut split to follow it; the rapids stay where they were.
     #[test]
     fn a_flat_toolpath_projected_onto_a_slope_keeps_its_depth_below_it() {
         use crate::{Move, Pass, Toolpath};

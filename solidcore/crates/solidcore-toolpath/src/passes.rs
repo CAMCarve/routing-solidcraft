@@ -1,22 +1,5 @@
 //! The passes of a toolpath as the machine draws them: the moves it makes between them, and the
 //! direction ticks a preview draws into each pass.
-//!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/ops.rs` (`joined_by_travel`,
-//! `with_direction_ticks`).
-//!
-//! | Rust                     | Upstream               |
-//! |--------------------------|------------------------|
-//! | [`joined_by_travel`]     | `joined_by_travel`     |
-//! | [`with_direction_ticks`] | `with_direction_ticks` |
-//! | [`ticks_along`]          | — (new: the overlay's screen-space ticks need the stations and directions apart) |
-//!
-//! Deviations: upstream's `[f64; 3]` points are [`Vec3`]s and its `[f64; 2]` offsets [`Vec2`]s.
-//! The formulas, the 1e-9 "same spot" test over all three coordinates, the lift height and the
-//! tick geometry are upstream's. Upstream's only caller (`drawing`, not ported) fed the spacing
-//! from its own point budget, a positive finite value; here [`with_direction_ticks`] is public
-//! API, so a positive finite spacing is required — a zero or negative one would never advance the
-//! tick position and would spend the whole budget piling ticks at the start (the review's finding
-//! 2).
 
 use cad_values::{Vec2, Vec3};
 
@@ -50,8 +33,8 @@ pub fn joined_by_travel(passes: &[Vec<Vec3>], safe_z: f64) -> Vec<Vec3> {
 /// plunges get none. At most `budget` ticks are added; it is lowered by the number used.
 ///
 /// `spacing` must be positive and finite: a zero or negative one would never advance the tick
-/// position, and the whole budget would be spent piling ticks at the start point (the review's
-/// finding 2). Anything else gives the pass's own points, the budget untouched.
+/// position, and the whole budget would be spent piling ticks at the start point. Anything else
+/// gives the pass's own points, the budget untouched.
 pub fn with_direction_ticks(pass: &Pass, spacing: f64, size: f64, budget: &mut usize) -> Vec<Vec3> {
     let mut out: Vec<Vec3> = Vec::with_capacity(pass.moves.len());
     let Some(first) = pass.moves.first() else {
@@ -103,14 +86,10 @@ pub struct Tick {
     pub direction: Vec3,
 }
 
-/// The points and directions at a fixed `spacing` along `path`: where direction ticks go and
-/// which way each points. No upstream counterpart — the overlay's screen-space ticks (Routing
-/// plan §8.2) need the stations and directions apart, where [`with_direction_ticks`] draws the
-/// arrowhead into the line itself; the walk is the same one, half a spacing in and then every
-/// `spacing` of travelled length, each station taking the direction of the segment it falls on
-/// (a station exactly at a joint takes the segment ending there). Segments no longer than 1e-6
-/// carry no tick and do not advance. `spacing` must be positive and finite, as
-/// [`with_direction_ticks`] requires it; anything else gives no stations.
+/// The points and directions at a fixed `spacing` along `path`: where direction ticks go and which
+/// way each points. Segments no longer than 1e-6 carry no tick and do not advance. `spacing` must
+/// be positive and finite, as [`with_direction_ticks`] requires it; anything else gives no
+/// stations.
 pub fn ticks_along(path: &[Vec3], spacing: f64) -> Vec<Tick> {
     let mut out = Vec::new();
     if !(spacing > 0.0 && spacing.is_finite()) || path.len() < 2 {
@@ -153,10 +132,9 @@ mod tests {
 
     #[test]
     fn passes_are_joined_by_the_moves_between_them() {
-        // Ported from Carvepath's `passes_are_joined_by_the_moves_between_them`
-        // (crates/engine/tests/ops.rs): the same passes at the same safe height give the same
-        // line — up over the last point, across at the safe height, down to the next pass's
-        // start; a pass starting where the last ended needs no move; an empty pass is skipped.
+        // The same passes at the same safe height give the same line — up over the last point,
+        // across at the safe height, down to the next pass's start; a pass starting where the last
+        // ended needs no move; an empty pass is skipped.
         let a = vec![v3(0.0, 0.0, -1.0), v3(10.0, 0.0, -1.0)];
         let b = vec![v3(10.0, 0.0, -2.0), v3(0.0, 0.0, -2.0)];
         let c = vec![v3(0.0, 0.0, -2.0), v3(0.0, 5.0, -2.0)];
@@ -208,10 +186,9 @@ mod tests {
 
     #[test]
     fn ticks_point_the_way_the_tool_moves() {
-        // Ported from Carvepath's `ticks_point_the_way_the_tool_moves`
-        // (crates/engine/tests/ops.rs): along +X, 100 mm at Z -1, ticks every 20 mm with the
-        // wings behind the tip; reversed travel puts the wings on the other side; the budget caps
-        // the ticks; rapids and plunges get none.
+        // Along +X, 100 mm at Z -1, ticks every 20 mm with the wings behind the tip; reversed
+        // travel puts the wings on the other side; the budget caps the ticks; rapids and plunges
+        // get none.
         let pass = Pass {
             moves: vec![
                 Move {
@@ -268,10 +245,10 @@ mod tests {
 
     #[test]
     fn a_bad_spacing_draws_no_ticks_and_spends_no_budget() {
-        // The review's finding 2: with a zero or negative spacing the tick position never
-        // advances, so the whole budget is spent piling ticks at the start point (a 100 mm pass
-        // with a budget of 1000 gave 5 002 points and an empty budget). A positive finite spacing
-        // is required; anything else gives the pass's own points, the budget untouched.
+        // With a zero or negative spacing the tick position never advances, so the whole budget is
+        // spent piling ticks at the start point (a 100 mm pass with a budget of 1000 gave 5 002
+        // points and an empty budget). A positive finite spacing is required; anything else gives
+        // the pass's own points, the budget untouched.
         let pass = Pass {
             moves: vec![
                 Move {
@@ -294,7 +271,7 @@ mod tests {
             );
             assert_eq!(budget, 1000, "spacing {spacing} spends no budget");
         }
-        // A good spacing still ticks, as the oracle above says.
+        // A good spacing still ticks, as above.
         let mut budget = 1000;
         let pts = with_direction_ticks(&pass, 20.0, 2.0, &mut budget);
         assert_eq!(pts.len(), 27, "five ticks, as the oracle says");
@@ -303,9 +280,9 @@ mod tests {
 
     #[test]
     fn ticks_sit_every_spacing_along_a_polyline() {
-        // The same walk as `with_direction_ticks`' oracle: along +X, 100 mm at Z -1, stations
-        // every 20 mm sit at 10, 30, 50, 70, 90 — half a spacing in first — each pointing the
-        // way the line runs. Reversed travel reverses every direction.
+        // The same walk as above: along +X, 100 mm at Z -1, stations every 20 mm sit at 10, 30, 50,
+        // 70, 90 — half a spacing in first — each pointing the way the line runs. Reversed travel
+        // reverses every direction.
         let line: Vec<Vec3> = (0..=100).map(|x| v3(f64::from(x), 0.0, -1.0)).collect();
         let ticks = ticks_along(&line, 20.0);
         assert_eq!(

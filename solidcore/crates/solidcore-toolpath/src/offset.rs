@@ -1,37 +1,8 @@
-//! Offsetting a region's loops: the 2D offset every cut's path is built from, and the side of
-//! the region a cut is on.
+//! Offsetting a region's loops: the 2D offset every cut's path is built from, and the side of the
+//! region a cut is on.
 //!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/clearing.rs` (`inset`, `pocket`, `pline`,
-//! `flatten_pline`) and `crates/engine/src/ops.rs` (`Side`, `side_loops`).
-//!
-//! | Rust                 | Upstream                                          |
-//! |----------------------|---------------------------------------------------|
-//! | [`Side`]             | `Side`                                            |
-//! | [`ToolSpec`]         | the tool quantities the operations read off `Tool` |
-//! | [`inset`]            | `inset`                                           |
-//! | [`concentric_loops`] | `clearing::pocket` (imported in `ops.rs` as `concentric_loops`) |
-//! | [`side_loops`]       | `side_loops`                                      |
-//!
-//! The offset itself is `cavalier_contours` (routing#4): the version Carvepath and SolidCraft's
-//! `crates/io` use, so the ported offsets cut what Carvepath cut and the oracle tests keep
-//! upstream's numbers. Every call into it goes through [`inset`], behind whose signature the
-//! offset can be replaced if SolidCraft's maintainers ever refuse the dependency.
-//!
-//! Deviations: upstream's `[f64; 2]` points are [`Vec2`]s and its loops are [`Ring`]s (`Ring`
-//! derefs to the slice, so the slice-based functions take the loops directly; [`orient`] and
-//! [`Piece`] take owned points where they reverse or reorder them). [`flatten_pline`] calls the
-//! pinned transcendentals (`det`) instead of `f64`'s trigonometry, as the rest of the crate
-//! does. An arc whose step is not positive or not finite, or whose length is not finite, is left
-//! at its two ends, and one whose chord count would pass [`MAX_ARC_POINTS`] samples at the cap,
-//! where upstream divided by the step and allocated without bound. [`inset`] is upstream's with
-//! one addition: a non-finite `d` gives no loops, where upstream passed it to cavalier unchecked
-//! (its spatial index panics on the debug assertions in a dev build, and returns nothing in a
-//! release one). [`Side`] and [`side_loops`] are upstream's, [`concentric_loops`] with its
-//! 10 000-loop cap. [`ToolSpec`] carries no tool kind and no cutting data beyond the five
-//! quantities the operations read: the tool types are the feature crate's (P2.1), which computes
-//! `stepover_width` from its own tool. Upstream's `Tool::validate` runs as [`ToolSpec::validate`]
-//! for those five quantities; the tool-kind checks and the 0.05–0.95 step-over fraction stay
-//! with the feature crate's tool.
+//! The offset itself is `cavalier_contours`, the version SolidCraft's `crates/io` uses. Every call
+//! into it goes through [`inset`], behind whose signature the offset can be replaced.
 
 use cad_geom::det;
 use cad_geom::ring::Ring;
@@ -55,10 +26,7 @@ pub enum Side {
     On,
 }
 
-/// The tool quantities the profile and pocket operations read. Upstream's `Tool` is the feature
-/// crate's parameter type (P2.1), with cutting data per material and machine; the operations
-/// read only these five, and the feature crate's tool computes them (`stepover_width` is a
-/// fraction of the diameter for an end mill, of the ball tip for a tapered ball nose).
+/// The tool quantities the profile and pocket operations read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolSpec {
     /// Cutting diameter, mm.
@@ -74,7 +42,7 @@ pub struct ToolSpec {
 }
 
 impl Default for ToolSpec {
-    /// Upstream's `Tool::default()` (an end mill): the same five quantities at the same values.
+    /// The defaults (an end mill): the same five quantities at the same values.
     fn default() -> Self {
         ToolSpec {
             diameter: 3.175,
@@ -92,19 +60,13 @@ impl ToolSpec {
         self.diameter / 2.0
     }
 
-    /// Upstream's `Tool::validate`, for the five quantities this spec carries, minus the
-    /// tool-kind checks: upstream's `Tool` is every kind (laser, V-bit, bull-nose, tapered ball
-    /// nose), and its 0.05–0.95 step-over fraction is a kind check the feature crate's tool
-    /// makes (P2.1), whose step-over is a fraction of the diameter and, for a tapered ball nose,
-    /// off its tip. This spec carries the step-over as a width, so the check is that the width
-    /// is positive, finite and no more than the diameter. Every check also refuses an infinity:
-    /// `> 0.0` alone lets one through, and an infinite quantity gave silent or untrue results
-    /// (the re-review's probe: an infinite diameter or pass depth made `profile()` return `Ok`
-    /// with no passes and `pocket()` say "the tool is too large"); upstream's messages read the
-    /// same for an infinity. `what` names the operation, for the message's prefix, as upstream's
-    /// does (`format!("{what}: {m}")`).
-    // The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
-    // would not), as in solidcore-kernel's sheet.rs.
+    /// This spec carries the step-over as a width, so the check is that the width is positive,
+    /// finite and no more than the diameter. Every check also refuses an infinity: `> 0.0` alone
+    /// lets one through, and an infinite quantity gave silent or untrue results (an infinite
+    /// diameter or pass depth made `profile()` return `Ok` with no passes and `pocket()` say "the
+    /// tool is too large"). `what` names the operation, for the message's prefix.
+    // The checks below are negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol` would
+    // not), as in solidcore-kernel's sheet.rs.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn validate(&self, what: &'static str) -> Result<(), ToolError> {
         let bad = |check| ToolError { what, check };
@@ -131,8 +93,7 @@ impl ToolSpec {
     }
 }
 
-/// Why a [`ToolSpec`] failed [`ToolSpec::validate`]: upstream's `Tool::validate` messages,
-/// prefixed with the operation's name, as upstream's did.
+/// Why a [`ToolSpec`] failed [`ToolSpec::validate`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ToolError {
     /// The operation's name, the message's prefix.
@@ -203,8 +164,7 @@ fn flatten_pline<P: PlineSource<Num = f64>>(p: &P, step: f64) -> Vec<Vec2> {
             let a0 = det::atan2(a.y - cy, a.x - cx);
             let arc = r * theta.abs();
             // A step that is not positive or not finite, or an arc length that is not finite,
-            // leaves the arc at its two ends (upstream divided by the step and allocated
-            // without bound); a usable one caps at MAX_ARC_POINTS chords.
+            // leaves the arc at its two ends; a usable one caps at MAX_ARC_POINTS chords.
             let segs = if step.is_finite() && step > 0.0 && arc.is_finite() {
                 (arc / step).ceil().max(2.0).min(MAX_ARC_POINTS as f64) as usize
             } else {
@@ -246,11 +206,11 @@ pub(crate) fn open_offset(line: &[Vec2], d: f64, step: f64) -> Vec<Vec<Vec2>> {
         .collect()
 }
 
-/// A region as filled loops (outer + holes), offset inward by `d` (negative: outward). Returns
-/// the offset loops (outer boundaries and holes alike), flattened: the shape's anticlockwise
-/// loops first, then its clockwise ones, each at least three points. A non-finite `d` gives no
-/// loops: upstream passed it to cavalier unchecked, whose spatial index panics on its debug
-/// assertions in a dev build and returns nothing in a release one.
+/// A region as filled loops (outer + holes), offset inward by `d` (negative: outward). Returns the
+/// offset loops (outer boundaries and holes alike), flattened: the shape's anticlockwise loops
+/// first, then its clockwise ones, each at least three points. A non-finite `d` gives no loops:
+/// cavalier's spatial index panics on its debug assertions in a dev build and returns nothing in a
+/// release one.
 pub fn inset(outer: &[Vec2], holes: &[Ring<Vec2>], d: f64, step: f64) -> Vec<Ring<Vec2>> {
     if !d.is_finite() {
         return Vec::new();
@@ -277,8 +237,7 @@ pub fn inset(outer: &[Vec2], holes: &[Ring<Vec2>], d: f64, step: f64) -> Vec<Rin
 ///
 /// With loops more than `r` apart the tool does not reach the middle of the last one, nor all of a
 /// lobe or a corner the next loop is not in: a loop `r` further in goes round what would be left
-/// standing (CAMCarve/routing#115). Loops further apart than the tool is wide are an open fill:
-/// they are left as asked.
+/// standing. Loops further apart than the tool is wide are an open fill: they are left as asked.
 pub fn concentric_loops(
     outer: &[Vec2],
     holes: &[Ring<Vec2>],
@@ -289,8 +248,6 @@ pub fn concentric_loops(
 ) -> Vec<Ring<Vec2>> {
     let mut rings: Vec<Vec<Ring<Vec2>>> = Vec::new();
     let mut d = start + r;
-    // Upstream's cap: a stepover too small to ever clear the region stops at 10 000 loops
-    // rather than stepping for ever.
     for _ in 0..10_000 {
         let loops = inset(outer, holes, d, step);
         if loops.is_empty() {
@@ -459,9 +416,9 @@ mod tests {
         );
     }
 
-    /// CAMCarve/routing#115: whatever the stepover, the tool passes over every point it can get to.
-    /// Measured on a grid over a square whose middle the last loop stopped 3 mm short of, a round
-    /// pocket, and two rooms with a neck between, one of which runs out of loops first.
+    /// Whatever the stepover, the tool passes over every point it can get to. Measured on a grid
+    /// over a square whose middle the last loop stopped 3 mm short of, a round pocket, and two
+    /// rooms with a neck between, one of which runs out of loops first.
     #[test]
     fn the_loops_leave_nothing_standing_at_any_stepover() {
         let round = Ring::new(
@@ -570,10 +527,8 @@ mod tests {
 
     #[test]
     fn a_non_finite_distance_gives_no_loops() {
-        // Upstream passed `d` to cavalier unchecked: its spatial index panicked on the debug
-        // assertions in a dev build and returned nothing in a release one. `inset` refuses a
-        // non-finite distance itself; the operations refuse the non-finite allowances and the
-        // steps that are not positive and finite, which feed it.
+        // `inset` refuses a non-finite distance itself; the operations refuse the non-finite
+        // allowances and the steps that are not positive and finite, which feed it.
         let s = square(0.0, 0.0, 10.0, 10.0);
         for d in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             assert!(inset(&s, &[], d, 0.15).is_empty(), "d = {d}");

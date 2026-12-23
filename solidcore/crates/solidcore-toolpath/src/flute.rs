@@ -1,30 +1,6 @@
 //! Fluting: the tool runs along each open line, its depth following the ramp profile — full
 //! depth along the whole line, ramping down from the start, up to the end, or both (a flute
 //! that tapers in and out) — in passes no deeper than the pass depth.
-//!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/ops.rs` (`FluteRamp`, `FluteParams`,
-//! `flute`, `flute_factor`).
-//!
-//! | Rust            | Upstream         |
-//! |-----------------|------------------|
-//! | [`FluteRamp`]   | `FluteRamp`      |
-//! | [`FluteSpec`]   | `FluteParams`    |
-//! | [`flute`]       | `flute`          |
-//! | [`FluteError`]  | the `Error`      |
-//!
-//! Deviations: the result is this crate's [`Toolpath`](crate::Toolpath) (passes, dwell,
-//! warnings); upstream's `Operation` also carries the name and the tool (the feature crate's,
-//! P2). Upstream's `[f64; 2]`/`[f64; 3]` points are [`Vec2`]/[`Vec3`]s and its `len2` is
-//! [`Vec2Geom::dist`] (the pinned `det::hypot`, the same bits). [`FluteSpec::step`] is carried
-//! for the feature crate's parameter parity but the operation never reads it: upstream's flute
-//! samples its lines at a fixed 0.5 mm so the ramps keep their shape, and so does this. Guards
-//! where upstream panicked or hung: an empty path is skipped (upstream indexed `points[0]`),
-//! and a segment's sample count is capped ([`MAX_SAMPLES`], where upstream's
-//! `(len / 0.5).ceil() as usize` turned an infinite length into `usize::MAX` points). The
-//! sampling, the cumulative arc lengths, the ramp shapes and the 0.002 mm simplification are
-//! upstream's otherwise; [`flute`] runs [`ToolSpec::validate`] as upstream's did, and the depth
-//! also carries `is_finite` (the review's finding: `+∞` passed and `pass_depths` gave nothing,
-//! so the flute returned `Ok` with no passes, saying nothing).
 
 use cad_geom::det;
 use cad_geom::vec_geom::Vec2Geom;
@@ -53,7 +29,7 @@ pub enum FluteRamp {
     Both,
 }
 
-/// The fluting operation's parameters: upstream's `FluteParams`. The defaults are upstream's.
+/// The fluting operation's parameters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FluteSpec {
     /// Usually a ball nose or a V-bit.
@@ -64,13 +40,13 @@ pub struct FluteSpec {
     pub ramp: FluteRamp,
     /// Length of each ramp, mm (0: half the line, a full taper).
     pub ramp_length: f64,
-    /// Each ramp as this percentage of its line's length, in place of `ramp_length`
-    /// (CAMCarve/routing#77; `None`: by `ramp_length`). More than 0, at most 100.
+    /// Each ramp as this percentage of its line's length, in place of `ramp_length` (`None`: by
+    /// `ramp_length`). More than 0, at most 100.
     pub ramp_pct: Option<f64>,
     /// Smooth (eased) ramps instead of straight ones.
     pub smooth: bool,
-    /// The offset's flattening step, mm. Carried for parameter parity; the operation samples
-    /// its lines at 0.5 mm regardless (upstream's flute never read this).
+    /// The offset's flattening step, mm. Carried for parameter parity; the operation samples its
+    /// lines at 0.5 mm regardless.
     pub step: f64,
 }
 
@@ -92,16 +68,16 @@ impl Default for FluteSpec {
     }
 }
 
-/// Why [`flute`] refused its parameters or found nothing to flute. Each message is upstream's,
-/// verbatim; [`FluteError::Tool`] is the tool's own.
+/// Why [`flute`] refused its parameters or found nothing to flute. [`FluteError::Tool`] is the
+/// tool's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FluteError {
-    /// The depth is not positive and finite (the review's finding: `+∞` passed and fluted
-    /// nothing), or the ramp length is negative.
+    /// The depth is not positive and finite (`+∞` passed and fluted nothing), or the ramp length is
+    /// negative.
     DepthOrRampLengthInvalid,
     /// No open line to flute along.
     NoOpenLines,
-    /// The ramp's percentage is not more than 0 and at most 100 (CAMCarve/routing#77).
+    /// The ramp's percentage is not more than 0 and at most 100.
     RampPercentInvalid,
     /// The tool failed [`ToolSpec::validate`]; the message is the tool's own, already prefixed
     /// with the operation's name.
@@ -127,8 +103,8 @@ impl std::fmt::Display for FluteError {
 
 impl std::error::Error for FluteError {}
 
-/// Depth factor (0..1) at arc length `s` of a flute of length `total` (upstream's
-/// `flute_factor`): 1 where the cut is full depth, easing toward 0 at the ramped ends.
+/// Depth factor (0..1) at arc length `s` of a flute of length `total`: 1 where the cut is full
+/// depth, easing toward 0 at the ramped ends.
 fn flute_factor(s: f64, total: f64, p: &FluteSpec) -> f64 {
     let both = p.ramp == FluteRamp::Both;
     let l = if let Some(pct) = p.ramp_pct {
@@ -167,14 +143,13 @@ fn flute_factor(s: f64, total: f64, p: &FluteSpec) -> f64 {
 }
 
 impl FluteSpec {
-    /// The spec's checks, apart from the operation (P4.3): a command validates before it saves,
-    /// the operation validates again on every call. Upstream's checks, in upstream's order; the
-    /// negated comparisons are upstream's, because `!(x > tol)` refuses NaN too (`x <= tol` would
-    /// not), as in solidcore-kernel's sheet.rs.
+    /// The spec's checks, apart from the operation: a command validates before it saves, the
+    /// operation validates again on every call. The comparisons are negated, because `!(x > tol)`
+    /// refuses NaN too (`x <= tol` would not), as in solidcore-kernel's sheet.rs.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn validate(&self) -> Result<(), FluteError> {
         self.tool.validate("fluting").map_err(FluteError::Tool)?;
-        // The finiteness check is the crate's addition (the review's finding).
+        // The finiteness check is the crate's addition.
         if !(self.depth > 0.0 && self.depth.is_finite()) || self.ramp_length < 0.0 {
             return Err(FluteError::DepthOrRampLengthInvalid);
         }
@@ -199,8 +174,6 @@ pub fn flute(paths: &[Path], p: &FluteSpec) -> Result<Toolpath, FluteError> {
     for path in open {
         // Fine points so ramps keep their shape.
         let Some(&first) = path.points.first() else {
-            // Upstream indexed `points[0]` and panicked on an empty path; an empty path flutes
-            // nothing.
             continue;
         };
         let mut pts: Vec<Vec2> = vec![first];
@@ -264,7 +237,6 @@ mod tests {
 
     #[test]
     fn fluting_ramps_in_and_out() {
-        // Ported from Carvepath's `fluting_ramps_in_and_out`.
         let line = vec![Path {
             points: vec![Vec2::ZERO, Vec2::new(100.0, 0.0)],
             closed: false,
@@ -331,7 +303,6 @@ mod tests {
 
     #[test]
     fn fluting_refuses_bad_parameters_with_upstreams_messages() {
-        // The refusals Carvepath never tested, its messages verbatim.
         let line = vec![Path {
             points: vec![Vec2::ZERO, Vec2::new(10.0, 0.0)],
             closed: false,
@@ -368,7 +339,7 @@ mod tests {
             flute(&[], &FluteSpec::default()).unwrap_err().to_string(),
             "fluting: the sketch has no open lines to flute along"
         );
-        // The tool's own check, as upstream's ran it.
+        // The tool's own check.
         let p = FluteSpec {
             tool: ToolSpec {
                 diameter: 0.0,
@@ -384,7 +355,6 @@ mod tests {
 
     #[test]
     fn an_empty_path_flutes_nothing_instead_of_panicking() {
-        // Upstream indexed `points[0]` and panicked; the guard skips the path.
         let empty = vec![Path {
             points: vec![],
             closed: false,
@@ -393,8 +363,8 @@ mod tests {
         assert!(op.passes.is_empty());
     }
 
-    /// CAMCarve/routing#77: a ramp given as a percentage of its line is that share of each
-    /// line's own length, so a long and a short line ramp alike; out of range it is refused.
+    /// A ramp given as a percentage of its line is that share of each line's own length, so a long
+    /// and a short line ramp alike; out of range it is refused.
     #[test]
     fn a_ramp_as_a_percentage_of_each_line() {
         let line = |len: f64| Path {

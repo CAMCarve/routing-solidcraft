@@ -1,9 +1,9 @@
-//! File › Export G-code… and the Toolpaths panel's Export (Routing plan, phase 7): the design's
-//! toolpaths that are on, in cutting order, each ticked or not, and how the job's files are
-//! written — one per toolpath, one per tool, or one for the whole job. OK asks for a folder and
-//! runs `routing.export_gcode` with the ticked rows; a design without a job, or with nothing
-//! ticked, refuses before the picker opens. A toolpath that is off is not listed (the engine
-//! refuses to write one): a line under the rows says how many are off.
+//! File › Export G-code… and the Toolpaths panel's Export: the design's toolpaths that are on, in
+//! cutting order, each ticked or not, and how the job's files are written — one per toolpath, one
+//! per tool, or one for the whole job. OK asks for a folder and runs `routing.export_gcode` with
+//! the ticked rows; a design without a job, or with nothing ticked, refuses before the picker
+//! opens. A toolpath that is off is not listed (the engine refuses to write one): a line under the
+//! rows says how many are off.
 //!
 //! The window thread never computes a toolpath (`solidcraft-performance`): the export answers
 //! from the results the session keeps for each toolpath's inputs as they are now, and when one
@@ -50,8 +50,8 @@ pub struct RoutingExport {
     /// Number each file after what it holds.
     pub numbered: bool,
     /// What is cut reaches outside the material's set size and position: the window says so and
-    /// offers Size to part (CAMCarve/routing#49). Ticked only for a design saved before that choice
-    /// existed: a size the user set is replaced only when they tick it. `None`: nothing reaches out.
+    /// offers Size to part. Ticked only for a design saved before that choice existed: a size the
+    /// user set is replaced only when they tick it. `None`: nothing reaches out.
     pub fit_to_part: Option<bool>,
 }
 
@@ -528,10 +528,10 @@ mod tests {
         );
     }
 
-    /// CAMCarve/routing#49, #50: a design whose set size the cut reaches outside says so in the
-    /// window and offers Size to part. Where the user set the size it is unticked, and OK keeps the
-    /// size unless they tick it; a design saved before there was that choice has it ticked. One whose
-    /// cut stays inside is asked nothing, nor is one whose toolpath reaching out is off.
+    /// A design whose set size the cut reaches outside says so in the window and offers Size to
+    /// part. Where the user set the size it is unticked, and OK keeps the size unless they tick it;
+    /// a design saved before there was that choice has it ticked. One whose cut stays inside is
+    /// asked nothing, nor is one whose toolpath reaching out is off.
     #[test]
     fn a_part_outside_its_material_is_offered_its_own_size() {
         // The material's corner, whether the design is from before the choice, whether its box is
@@ -629,10 +629,10 @@ mod tests {
         h.app.messages.iter().map(|m| m.text.clone()).collect()
     }
 
-    /// Review fix (P7.1): the window thread never computes a toolpath for the export. A job never
-    /// computed is computed by a regeneration beside the window — `start` returns with nothing
-    /// written and the computation counted on the worker — and the files are written the frame
-    /// the tick adopts it, from what it kept: nothing more is computed.
+    /// The window thread never computes a toolpath for the export. A job never computed is computed
+    /// by a regeneration beside the window — `start` returns with nothing written and the
+    /// computation counted on the worker — and the files are written the frame the tick adopts it,
+    /// from what it kept: nothing more is computed.
     #[test]
     fn an_export_of_uncomputed_toolpaths_computes_beside_the_window_then_writes() {
         let (mut h, sketch) = routed();
@@ -686,8 +686,8 @@ mod tests {
         assert!(said.iter().any(|m| m.contains("Cut:")), "the status names the toolpath and why: {said:?}");
     }
 
-    /// CAMCarve/routing#113: an export with a serious warning writes nothing until it is answered:
-    /// Cancel leaves the folder empty, Export Anyway writes the file.
+    /// An export with a serious warning writes nothing until it is answered: Cancel leaves the
+    /// folder empty, Export Anyway writes the file.
     #[test]
     fn a_serious_warning_is_asked_about_before_anything_is_written() {
         let (mut h, sketch) = routed();

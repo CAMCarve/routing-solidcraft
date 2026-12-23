@@ -1,10 +1,9 @@
-//! The Toolpaths panel (Routing plan §8.3, P6.3, redesigned): the job's toolpaths in cutting
-//! order as real two-line rows — the kind's icon, the name and the kept result's estimate over
-//! the state's badge and its reason in plain sight — under a toolbar (the find box, the
-//! All / Attention filter, Regenerate All, the New menu and Export) and over a summary strip
-//! pinned below: how many toolpaths there are, their total time, how many need attention, and
-//! the job's material and machine as chips. The toolbar's Toolpaths (`ui.start` of
-//! `routing.list`) opens it.
+//! The Toolpaths panel: the job's toolpaths in cutting order as real two-line rows — the kind's
+//! icon, the name and the kept result's estimate over the state's badge and its reason in plain
+//! sight — under a toolbar (the find box, the All / Attention filter, Regenerate All, the New menu
+//! and Export) and over a summary strip pinned below: how many toolpaths there are, their total
+//! time, how many need attention, and the job's material and machine as chips. The toolbar's
+//! Toolpaths (`ui.start` of `routing.list`) opens it.
 //!
 //! The footer of seven buttons is gone. The row's own menu is the Browser's
 //! ([`crate::browser::toolpath_items`]: edit, duplicate, rename, turn on or off, move,
@@ -109,9 +108,9 @@ enum Action {
     Material(crate::routing_material_pick::Pick),
     /// The job's machine chip: the machine setup form opens.
     MachineSetup,
-    /// Templates: the picked toolpath, or every one, kept as a file (#105).
+    /// Templates: the picked toolpath, or every one, kept as a file.
     SaveTemplate,
-    /// Templates: a file's toolpaths made over the shapes picked in the view (#105).
+    /// Templates: a file's toolpaths made over the shapes picked in the view.
     LoadTemplate,
 }
 
@@ -213,8 +212,8 @@ fn with_panel(app: &mut SolveApp, document: &str, f: impl FnOnce(&mut SolveApp, 
     }
 }
 
-/// Save as template (#105): the picked toolpath, or every one, as `routing.template.save` gives
-/// it, written where the user says. Nothing in the design changes.
+/// Save as template: the picked toolpath, or every one, as `routing.template.save` gives it,
+/// written where the user says. Nothing in the design changes.
 fn save_template(app: &mut SolveApp, d: &mut ToolpathsPanel) {
     let params = d.picked.map_or_else(|| json!({}), |id| json!({"toolpaths": [id]}));
     let template = match app.run("routing.template.save", params) {
@@ -241,8 +240,8 @@ fn save_template(app: &mut SolveApp, d: &mut ToolpathsPanel) {
 /// so this is far more than any real one (the tool libraries read 8 MiB).
 const MAX_TEMPLATE_BYTES: usize = 8 << 20;
 
-/// Load template (#105): a template file's toolpaths, made over the shapes picked in the view now,
-/// in one undo step. A template naming a tool the design lacks is refused as the engine words it.
+/// Load template: a template file's toolpaths, made over the shapes picked in the view now, in one
+/// undo step. A template naming a tool the design lacks is refused as the engine words it.
 fn load_template(app: &mut SolveApp, d: &mut ToolpathsPanel) {
     let sources = crate::dialogs_routing_2d::view_sources(app, &app.session.selection);
     let document = d.document.clone();
@@ -296,9 +295,9 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
         d.error = None;
         d.refused_at = None;
     }
-    // The selection is the pick's source (Routing plan §8.2): a toolpath picked in the view or
-    // in the Browser's row lights the panel's row the same way a panel row click does, and
-    // nothing selected takes the pick away.
+    // The selection is the pick's source: a toolpath picked in the view or in the Browser's row
+    // lights the panel's row the same way a panel row click does, and nothing selected takes the
+    // pick away.
     let selected = app.session.selection.iter().find_map(|s| match s {
         Sel::Toolpath { id } => Some(*id),
         _ => None,
@@ -325,8 +324,8 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
     let rows_top = ui.cursor().top();
     // The summary strip (a row of chips, so a button's height) and its separator keep their room
     // below the scroll; the refusal its own room below the strip, its real height however many
-    // lines it wraps to at the panel's width (CAMCarve/routing#46). It takes half the panel at most,
-    // so a very long one can't squeeze the rows out, and scrolls in that.
+    // lines it wraps to at the panel's width. It takes half the panel at most, so a very long one
+    // can't squeeze the rows out, and scrolls in that.
     let strip = SEPARATOR + ui.spacing().interact_size.y.max(t.control_height - t.space_4) + gap * 3.0;
     let available = ui.available_height().max(1.0);
     let says = d.error.as_ref().map_or(0.0, |e| SEPARATOR + crate::routing_shared::wrapped_height(ui, e) + gap * 3.0);
@@ -362,8 +361,8 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
     // The row's own events: the pick, the Edit form, the row menu, the eye, the tick and the drag.
     if let Some(id) = events.click {
         d.picked = Some(id);
-        // The pick is the selection's too: the overlay highlights the lines and the
-        // Browser lights the row (Routing plan §8.2).
+        // The pick is the selection's too: the overlay highlights the lines and the Browser lights
+        // the row.
         crate::viewport::select(app, Some(Sel::Toolpath { id }), false, false);
     }
     if let Some(id) = events.edit {
@@ -448,8 +447,8 @@ fn toolbar(ui: &mut egui::Ui, d: &mut ToolpathsPanel, gate: &Gate, picked: Optio
     });
 }
 
-/// The Templates menu (#105): save toolpaths as a template file, and load one onto the shapes
-/// picked in the view. An item that can't act now is greyed out with the reason on hover.
+/// The Templates menu: save toolpaths as a template file, and load one onto the shapes picked in
+/// the view. An item that can't act now is greyed out with the reason on hover.
 fn templates_menu(ui: &mut egui::Ui, gate: &Gate, picked: Option<&str>, action: &mut Option<Action>) {
     let save = match picked {
         Some(name) => tr!("routing_panel.save_template_one", name = name).to_string(),
@@ -650,8 +649,8 @@ fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total:
     }
     let height = t.font_body + t.font_small + t.space_12 + t.space_4;
     // The grip drags only while every toolpath is drawn: a filtered list hides rows, and a landing
-    // point read against the hidden ones would put the dragged row past them (the owner's review
-    // of the first drag test). A filter that hides nothing keeps the reorder.
+    // point read against the hidden ones would put the dragged row past them. A filter that hides
+    // nothing keeps the reorder.
     let drag_ok = rows.len() == total;
     // Every row's place and rect, for the drag's landing point once the rows are drawn.
     let mut record: Vec<(u64, usize, egui::Rect)> = Vec::with_capacity(rows.len());
@@ -1147,7 +1146,7 @@ mod tests {
         h.frames(4);
     }
 
-    /// CAMCarve/routing#33: like the Tool Library, the panel kept to the room it opened with.
+    /// Like the Tool Library, the panel kept to the room it opened with.
     #[test]
     fn with_many_toolpaths_the_panel_opens_tall() {
         let (mut h, sketch) = routed();
@@ -1189,8 +1188,8 @@ mod tests {
     }
 
     /// A refusal under the rows is whole however many lines it wraps to, with more toolpaths than
-    /// fit, and the strip above it too: its room was one line's, and the panel's edge cut the rest
-    /// (CAMCarve/routing#46). One too long for the panel leaves the rows half of it.
+    /// fit, and the strip above it too: its room was one line's, and the panel's edge cut the rest.
+    /// One too long for the panel leaves the rows half of it.
     #[test]
     fn a_wrapped_refusal_is_whole_with_more_toolpaths_than_fit() {
         let (mut h, sketch) = routed();
@@ -1257,9 +1256,9 @@ mod tests {
         assert!(rows.iter().all(|r| r.enabled), "the job's toolpaths are on");
     }
 
-    /// Review fix (P6.3): an estimate writes the toolpath's program, so it is worked out once per
-    /// kept result — an edit elsewhere in the design reuses it — and again when the result, the
-    /// setup or a tool's feeds change.
+    /// An estimate writes the toolpath's program, so it is worked out once per kept result — an
+    /// edit elsewhere in the design reuses it — and again when the result, the setup or a tool's
+    /// feeds change.
     #[test]
     fn an_estimate_is_worked_out_once_per_kept_result() {
         let (mut h, sketch) = routed();
@@ -1281,9 +1280,9 @@ mod tests {
         assert_eq!(worked(&h), first + 1, "a new result is estimated anew");
     }
 
-    /// CAMCarve/routing#113: a cut 25 mm deep in 18 mm of material says so on its row, and is
-    /// there under Attention; made 4 mm deep, it is not. A tool given another size since says
-    /// "Tool changed", and the row's button takes it.
+    /// A cut 25 mm deep in 18 mm of material says so on its row, and is there under Attention; made
+    /// 4 mm deep, it is not. A tool given another size since says "Tool changed", and the row's
+    /// button takes it.
     #[test]
     fn a_row_says_what_the_export_would_and_that_its_tool_changed() {
         let (mut h, sketch) = routed();
@@ -1455,9 +1454,9 @@ mod tests {
         assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
     }
 
-    /// The grip is off while a filter hides rows: the landing point is read against the drawn
-    /// rows, and a drop below the last visible one would put the row past the hidden ones (the
-    /// owner's review). A drag under a filter moves nothing; clearing it reorders as before.
+    /// The grip is off while a filter hides rows: the landing point is read against the drawn rows,
+    /// and a drop below the last visible one would put the row past the hidden ones. A drag under a
+    /// filter moves nothing; clearing it reorders as before.
     #[test]
     fn a_drag_under_a_filter_moves_nothing() {
         let (mut h, sketch) = routed();
@@ -1486,8 +1485,8 @@ mod tests {
         assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
     }
 
-    /// The New menu offers the laser too (#58 merged the ribbon button): its row opens the laser
-    /// form, the same dialog the ribbon's button opens.
+    /// The New menu offers the laser too: its row opens the laser form, the same dialog the
+    /// ribbon's button opens.
     #[test]
     fn the_new_menu_offers_the_laser_too() {
         let (mut h, _sketch) = routed();
@@ -1509,8 +1508,7 @@ mod tests {
     }
 
     /// A laser row names its kind with the command's translated label — the catalog's, as the
-    /// ribbon's button and the New menu carry it — not a hard-coded English word (the owner's
-    /// review).
+    /// ribbon's button and the New menu carry it — not a hard-coded English word.
     #[test]
     fn a_laser_row_names_its_kind_with_the_translated_label() {
         let (mut h, sketch) = routed();
@@ -1583,9 +1581,9 @@ mod tests {
         assert!(enabled, "the job has a setup and a toolpath on, so Export can act");
     }
 
-    /// CAMCarve/routing#105: the Templates menu saves the toolpaths as a file and loads one onto
-    /// the shapes picked in the view. Load is greyed out with nothing picked, and a template naming
-    /// a tool the design lacks is refused in the engine's words.
+    /// The Templates menu saves the toolpaths as a file and loads one onto the shapes picked in the
+    /// view. Load is greyed out with nothing picked, and a template naming a tool the design lacks
+    /// is refused in the engine's words.
     #[test]
     fn a_template_is_saved_and_loaded_onto_the_shapes_picked() {
         let dir = std::env::temp_dir().join(format!("solidcraft-routing-template-{}", std::process::id()));

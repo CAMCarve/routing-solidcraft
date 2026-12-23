@@ -7,10 +7,9 @@
 //! `routing.machine.restore_starters`; one that can't be read, or that is newer than this build
 //! reads, is reported and never written over.
 //!
-//! The commands change the user's library, and an edit's rename the names the design shows (#93):
-//! they keep no undo step. A machine is
-//! found by its id or its name in any case. Each command is also given the folder (`*_in`), so a
-//! test runs it on a temporary one.
+//! The commands change the user's library, and an edit's rename the names the design shows: they
+//! keep no undo step. A machine is found by its id or its name in any case. Each command is also
+//! given the folder (`*_in`), so a test runs it on a temporary one.
 
 use std::path::{Path, PathBuf};
 
@@ -169,10 +168,10 @@ fn apply_fields(m: &mut Machine, p: &Value, cmd: &str) -> Result<()> {
     if let Some(v) = opt_enum::<Dialect>(p, "dialect", cmd)? {
         m.dialect = v;
     }
-    // The fields that may be unset read their `null` as "clear it" (review of #107, finding 2):
-    // the units follow the job again, the spindle start follows the wait again, the plunge starts
-    // from the clearance height again, and the limits go back to unset, so #94 checks none of
-    // them. The rest keep `null` as "not given".
+    // The fields that may be unset read their `null` as "clear it": the units follow the job again,
+    // the spindle start follows the wait again, the plunge starts from the clearance height again,
+    // and the limits go back to unset, so the export checks none of them. The rest keep `null` as
+    // "not given".
     if let Some(v) = clearable_enum::<Units>(p, "units", cmd)? {
         m.units = v;
     }
@@ -296,7 +295,7 @@ pub fn add_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     result(&db, Some(id), ADD)
 }
 
-/// A machine given a tool library links to it by the library's hidden id too (#98), so renaming the
+/// A machine given a tool library links to it by the library's hidden id too, so renaming the
 /// library's file keeps the link; one the folder lacks, or an older file without an id, is linked
 /// by its name alone until it has one. Cleared with the library.
 fn link_library(m: &mut Machine, p: &Value, tools: Option<&Path>, cmd: &str) -> Result<()> {
@@ -319,13 +318,13 @@ pub fn edit_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     edit_at(s, p, dir, crate::libraries::folder().as_deref())
 }
 
-/// `routing.machine.edit` in the library in `dir`, with the tool library folder `tools` (#93).
-/// Designs and tool data link to a machine by its hidden id, so a rename needs no relinking; it
-/// only refreshes the name shown, and gives the id to older rows that went by the name alone, in
-/// the design's tools and the machine's own tool library. The folder's other libraries are left
-/// alone; those still holding rows by the old name alone are named in a warning. The command keeps
-/// no undo step (the library file can't be undone): an undo of an earlier step takes the design
-/// back whole, its machine's name and the rows with it, which still agree.
+/// `routing.machine.edit` in the library in `dir`, with the tool library folder `tools`. Designs
+/// and tool data link to a machine by its hidden id, so a rename needs no relinking; it only
+/// refreshes the name shown, and gives the id to older rows that went by the name alone, in the
+/// design's tools and the machine's own tool library. The folder's other libraries are left alone;
+/// those still holding rows by the old name alone are named in a warning. The command keeps no undo
+/// step (the library file can't be undone): an undo of an earlier step takes the design back whole,
+/// its machine's name and the rows with it, which still agree.
 pub fn edit_at(s: &mut Session, p: &Value, dir: &Path, tools: Option<&Path>) -> Result<Value> {
     let keys: Vec<&str> = std::iter::once("machine").chain(FIELD_KEYS.iter().copied()).collect();
     reject_unknown_fields(p, EDIT, &keys)?;
@@ -421,9 +420,9 @@ pub fn copy_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     result(&db, Some(id), COPY)
 }
 
-/// A new machine's hidden id (#93): a GUID, never shown, which designs and tool data link to, so
-/// a machine is renamed freely. (The starter machines keep the fixed ids they ship with.) Drawn
-/// again in the unlikely case that the library holds it already.
+/// A new machine's hidden id: a GUID, never shown, which designs and tool data link to, so a
+/// machine is renamed freely. (The starter machines keep the fixed ids they ship with.) Drawn again
+/// in the unlikely case that the library holds it already.
 fn new_id(db: &Machines, cmd: &str) -> Result<String> {
     for _ in 0..4 {
         let id = solidcraft_doc::ids::new_object_id().map_err(|e| EngineError::Internal(cmd.to_string(), e.to_string()))?.encode();
@@ -449,11 +448,11 @@ fn json_path(p: &Value, cmd: &str, what: &str) -> Result<String> {
     Ok(path)
 }
 
-/// `routing.machine.import` into the library in `dir` (#95): the file's machines are added. One
-/// the library has by the same id, set otherwise, stays as the library has it and is reported,
-/// unless the call's `replace` lists it (CAMCarve/routing#119); one whose name another machine has
-/// is left out and reported. A newer or broken file is refused, and so is an import that would leave the
-/// library failing its checks: nothing is written.
+/// `routing.machine.import` into the library in `dir`: the file's machines are added. One the
+/// library has by the same id, set otherwise, stays as the library has it and is reported, unless
+/// the call's `replace` lists it; one whose name another machine has is left out and reported. A
+/// newer or broken file is refused, and so is an import that would leave the library failing its
+/// checks: nothing is written.
 pub fn import_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     reject_unknown_fields(p, IMPORT, &["path", "replace"])?;
     let replace = crate::ids_to_replace(p, IMPORT)?;
@@ -498,8 +497,8 @@ pub(crate) fn run_export(s: &mut Session, p: &Value) -> Result<Value> {
     export_in(s, p, &dir)
 }
 
-/// `routing.machine.export` from the library in `dir` (#95): the machines named (all, when none
-/// are) written to `path` as a machines file `routing.machine.import` reads back.
+/// `routing.machine.export` from the library in `dir`: the machines named (all, when none are)
+/// written to `path` as a machines file `routing.machine.import` reads back.
 pub fn export_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     reject_unknown_fields(p, EXPORT, &["path", "machines"])?;
     let path = json_path(p, EXPORT, "the .json file to write the machines to")?;

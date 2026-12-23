@@ -7,10 +7,10 @@
 //! the job's in the Machine Setup (whose own Units is the G-code's) — fractions and inch
 //! expressions included (the kit's length field parses them); the commands take mm.
 //!
-//! The Machine Setup picks the job's machine from the user's list (#91): picking one fills every
-//! row from it, and OK sends the pick with only the rows changed since, which the job then holds
-//! as its own. A row the job holds as its own is marked, with Reset to machine; the form's machine
-//! actions run their commands from [`crate::routing_machine_pick`].
+//! The Machine Setup picks the job's machine from the user's list: picking one fills every row from
+//! it, and OK sends the pick with only the rows changed since, which the job then holds as its own.
+//! A row the job holds as its own is marked, with Reset to machine; the form's machine actions run
+//! their commands from [`crate::routing_machine_pick`].
 
 use serde_json::{Map, Value, json};
 use solidcraft_engine::doc::routing_place::shown_setup;
@@ -51,7 +51,7 @@ enum Shown {
     With(&'static str),
     Without(&'static str),
     WhenIs(&'static str, &'static str),
-    /// A laser's setting: only while the design has a laser (#67).
+    /// A laser's setting: only while the design has a laser.
     Laser,
 }
 
@@ -122,7 +122,7 @@ const MACHINE_ROWS: &[Row] = &[
     row("spindle_start", "routing.setup.spindle_start", Input::Choice(SPINDLE_STARTS)),
     Row { shown: Shown::WhenIs("spindle_start", "wait"), ..row("spindle_delay_s", "routing.setup.spindle_delay", Input::Seconds) },
     row("summary", "routing.setup.summary", Input::Toggle),
-    // The laser's own settings, sent as `laser` (#67).
+    // The laser's own settings, sent as `laser`.
     Row { shown: Shown::Laser, ..row("laser.s_max", "routing.setup.laser_s_max", Input::Number(1.0, 100_000.0)) },
     Row { shown: Shown::Laser, ..row("laser.dynamic_power", "routing.setup.laser_dynamic_power", Input::Toggle) },
     Row { shown: Shown::Laser, ..row("laser.enable_steppers", "routing.setup.laser_steppers", Input::Toggle) },
@@ -130,7 +130,7 @@ const MACHINE_ROWS: &[Row] = &[
     Row { shown: Shown::Laser, ..row("laser.return_home", "routing.setup.laser_return_home", Input::Toggle) },
 ];
 
-/// The spindle's rows: hidden for a machine with no spindle (#91).
+/// The spindle's rows: hidden for a machine with no spindle.
 const SPINDLE_ROWS: &[&str] = &["tool_change", "spindle_start", "spindle_delay_s"];
 
 /// The laser's defaults, for a design with none saved: the model's own (`LaserSetup::default`),
@@ -169,7 +169,7 @@ pub struct RoutingSetup {
     /// no machine known, the design has one.
     pub(crate) laser: bool,
     /// The Machine Setup shows the spindle's rows (tool change, spindle start and wait): no machine
-    /// known, or one with a spindle (#91).
+    /// known, or one with a spindle.
     pub(crate) spindle: bool,
     /// The user's machines, for the picker, as read when the form opened or a machine command ran.
     pub(crate) machines: Vec<MachineState>,
@@ -291,7 +291,7 @@ impl RoutingSetup {
     }
 
     /// The rows that follow the machine: the laser's with a laser, the spindle's with a spindle;
-    /// with no machine known, the laser's while the design has a laser (#67) and the spindle's.
+    /// with no machine known, the laser's while the design has a laser and the spindle's.
     pub(crate) fn follow_machine(&mut self, design_has_laser: bool) {
         let (laser, spindle) = self.known().map_or((design_has_laser, true), |m| (m.laser, m.spindle));
         self.laser = laser;
@@ -348,7 +348,7 @@ impl RoutingSetup {
         }
     }
 
-    /// Whether a row shows: its own rule, and the spindle's rows only with a spindle (#91).
+    /// Whether a row shows: its own rule, and the spindle's rows only with a spindle.
     fn visible(&self, r: &Row) -> bool {
         if self.machine && !self.spindle && SPINDLE_ROWS.contains(&r.key) {
             return false;
@@ -519,11 +519,10 @@ pub(crate) fn job_gcode_units(app: &SolveApp) -> &'static str {
     }
 }
 
-/// The unit the length rows show and take their entries in: the Job Setup form's own Units
-/// choice — the form holds millimetres, so switching it converts every length still in the form,
-/// the way Carvepath's form did — or, for the Machine Setup, the Job Setup's: the Machine Setup's
-/// own Units is the G-code's, not the lengths' (Carvepath's machine form showed the job's units
-/// and kept its Units for the program).
+/// The unit the length rows show and take their entries in: the Job Setup form's own Units choice —
+/// the form holds millimetres, so switching it converts every length still in the form — or, for
+/// the Machine Setup, the Job Setup's: the Machine Setup's own Units is the G-code's, not the
+/// lengths'.
 fn length_units(app: &SolveApp, s: &RoutingSetup) -> &'static str {
     if s.machine {
         let units = app.session.doc.routing.as_ref().map_or_default(|r| r.setup.job.as_ref().map_or_default(|j| j.units));
@@ -546,7 +545,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
     let units = length_units(app, s);
     let decimals = app.preferences.length_decimals;
     let shown: Vec<bool> = rows.iter().map(|r| s.visible(r)).collect();
-    // A row the job holds as its own reads so, with Reset to machine under it (#91).
+    // A row the job holds as its own reads so, with Reset to machine under it.
     let marked: Vec<bool> = rows.iter().map(|r| s.machine && s.overridden(r.key)).collect();
     let labels: Vec<String> = rows
         .iter()
@@ -574,7 +573,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
     let headings: Vec<(usize, &str)> = choices.headings.iter().map(|(at, heading)| (*at, heading.as_str())).collect();
     let opened = choices.place(&s.name).unwrap_or(0);
     let mut picked = opened;
-    // The Machine Setup's machine (#91), read before the rows borrow the form.
+    // The Machine Setup's machine, read before the rows borrow the form.
     let machines = Choices::new(&s.machines, &s.name);
     let machine_labels: Vec<&str> = machines.labels.iter().map(String::as_str).collect();
     let linked = s.linked().and_then(|l| l.id.clone());
@@ -930,8 +929,8 @@ mod tests {
         assert!(h.app.session.execute(MACHINE, &json!({})).unwrap()["machine"].is_null(), "nothing written");
     }
 
-    /// CAMCarve/routing#67: the Machine Setup has a Laser section only while the design has a
-    /// laser; OK there saves the laser's settings with the machine's in one undo step.
+    /// The Machine Setup has a Laser section only while the design has a laser; OK there saves the
+    /// laser's settings with the machine's in one undo step.
     #[test]
     fn the_machine_form_sets_the_lasers_output_when_the_design_has_one() {
         let mut h = Harness::new();
@@ -972,7 +971,7 @@ mod tests {
         assert!(read["laser"].is_null() && read["machine"].is_null(), "{read}");
     }
 
-    /// #91's tests read and change the user's machine library: they take turns at it with the
+    /// These tests read and change the user's machine library: they take turns at it with the
     /// Machines panel's tests and hold the file as it was ([`crate::scenario::HeldFile`]), starting
     /// from the starter machines alone. `None` where the system has no data folder.
     fn on_machines() -> Option<(Harness, std::sync::MutexGuard<'static, ()>, crate::scenario::HeldFile)> {

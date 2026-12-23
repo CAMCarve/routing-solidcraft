@@ -3961,9 +3961,9 @@ pub(crate) fn toolpath_word(state: crate::routing_overlay::RowStatus) -> &'stati
     }
 }
 
-/// The Toolpaths folder (P6.2): every toolpath in cutting order, its state as a word and a badge,
-/// its tool, and the eye that hides its overlay lines. The folder is the design's own: its eye is
-/// the folder's, and each toolpath keeps its eye while the folder hides the rows.
+/// The Toolpaths folder: every toolpath in cutting order, its state as a word and a badge, its
+/// tool, and the eye that hides its overlay lines. The folder is the design's own: its eye is the
+/// folder's, and each toolpath keeps its eye while the folder hides the rows.
 fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &mut Actions) {
     // Collect the rows' data first, the Canvases folder's way: the design's borrow must not
     // outlive the eye toggles, the renames and the Edit opens below, which take the app mutably.
@@ -3999,7 +3999,7 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
         let tip = status.and_then(|s| s.why.clone()).map(|why| crate::ui_kit::StatusTip { warning: Some(why), ..Default::default() });
         let key = format!("toolpath:{id}");
         // The row lights when the toolpath is selected — a panel row, a view click or another
-        // Browser row picked it (Routing plan §8.2).
+        // Browser row picked it.
         let selected = app.session.selection.iter().any(|s| matches!(s, Sel::Toolpath { id: picked } if *picked == id));
         let r = node_row(
             rows,
@@ -4023,8 +4023,8 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
             },
         );
         if r.clicked {
-            // A row click picks the toolpath, as the panel's rows do: the selection is the
-            // pick's source (Routing plan §8.2).
+            // A row click picks the toolpath, as the panel's rows do: the selection is the pick's
+            // source.
             crate::viewport::select(app, Some(Sel::Toolpath { id }), false, false);
         }
         if r.eye {

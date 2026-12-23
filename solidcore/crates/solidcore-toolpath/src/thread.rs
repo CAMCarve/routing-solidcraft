@@ -1,30 +1,6 @@
 //! Thread milling: helical passes round each circle, climb milling. A right-hand helix turns
 //! counter-clockwise as it rises, so internal threads climb from the bottom up and external ones
 //! from the top down. Radial passes step out (internal) or in (external) to full thread depth.
-//!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/ops.rs` (`ThreadParams`, `thread_mill`).
-//!
-//! | Rust             | Upstream         |
-//! |------------------|------------------|
-//! | [`ThreadSpec`]   | `ThreadParams`   |
-//! | [`thread_mill`]  | `thread_mill`    |
-//! | [`ThreadError`]  | the `Error`      |
-//!
-//! Deviations: the result is this crate's [`Toolpath`](crate::Toolpath) (passes, dwell,
-//! warnings); upstream's `Operation` also carries the name and the tool (the feature crate's,
-//! P2). Upstream's `[f64; 2]`/`[f64; 3]` points are [`Vec2`]/[`Vec3`]s. Upstream's `thread_mill`
-//! checked no tool (it never called `validate`), and neither does this: the checks are its own,
-//! whose messages are upstream's (in [`ThreadError`]'s `Display`, the too-big one's numbers
-//! included), except the two the crate adds: the pitch, length and tool-diameter checks also
-//! carry `is_finite`, and the thread depth and major diameter are refused when they are not
-//! finite (the review's finding: `+∞` passed and made every move non-finite; 0 still means the
-//! default). The helix's sample count is capped ([`MAX_HELIX_SEGS`]): a thread past the cap is
-//! refused instead of coarsened (the review's finding: upstream drew 72 segments per turn at any
-//! length, and capping the count spread the helix out — 0.031 mm of chord sag at 2 000 turns;
-//! upstream's own count saturated to `usize::MAX` moves on an infinite turn count). The
-//! radii, the 0.6134 pitch fraction, the 72 samples per turn, the approach moves and the climb
-//! directions are upstream's otherwise; the approach heights use
-//! [`DRILL_CLEARANCE`](crate::drill::DRILL_CLEARANCE), as upstream's shared it.
 
 use cad_geom::det;
 use cad_values::{Vec2, Vec3};
@@ -34,14 +10,12 @@ use super::offset::ToolSpec;
 use super::profile::Direction;
 use super::{Move, Pass, Toolpath};
 
-/// Helix samples per pass, the cap at which [`thread_mill`] refuses instead of coarsening:
-/// past it the helix would spread below upstream's 72 samples per turn (the review's finding),
-/// and upstream's own count saturated to `usize::MAX` moves on an infinite turn count
-/// (curve.rs's `MAX_CHORDS`, the same shape of guard).
+/// Helix samples per pass, the cap at which [`thread_mill`] refuses instead of coarsening: past it
+/// the helix would spread below 72 samples per turn (curve.rs's `MAX_CHORDS`, the same shape of
+/// guard).
 const MAX_HELIX_SEGS: usize = 1 << 16;
 
-/// The thread milling operation's parameters: upstream's `ThreadParams`. The defaults are
-/// upstream's.
+/// The thread milling operation's parameters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ThreadSpec {
     /// A single-form thread mill: its cutting diameter.
@@ -65,17 +39,16 @@ pub struct ThreadSpec {
     pub min_diameter: f64,
     /// Only circles with a diameter in this range, mm (0: no limit).
     pub max_diameter: f64,
-    /// How much looser the thread is cut, radially, mm (CAMCarve/routing#78): a hole's thread
-    /// that much further out, a boss's that much further in. 0: the thread as drawn.
+    /// How much looser the thread is cut, radially, mm: a hole's thread that much further out, a
+    /// boss's that much further in. 0: the thread as drawn.
     pub fit_allowance: f64,
-    /// Climb milling (upstream's, the default) or conventional: the helix's travel reversed, the
-    /// thread's hand kept (#78).
+    /// Climb milling or conventional: the helix's travel reversed, the thread's hand kept.
     pub direction: Direction,
-    /// How many thread points the tool has, one pitch apart (#78): each band of that many pitches
-    /// is cut in one turn. 1: a single-form tool, one helix the thread's length.
+    /// How many thread points the tool has, one pitch apart: each band of that many pitches is cut
+    /// in one turn. 1: a single-form tool, one helix the thread's length.
     pub tool_points: usize,
     /// A hole's thread only: bore the hole out to the thread's minor diameter first, in helical
-    /// turns of the tool's pass depth (#78).
+    /// turns of the tool's pass depth.
     pub clear_first: bool,
 }
 
@@ -108,10 +81,9 @@ impl Default for ThreadSpec {
     }
 }
 
-/// Why [`thread_mill`] refused its parameters or found nothing to thread. Each message is
-/// upstream's, verbatim, except the two the crate adds: `ThreadDepthOrMajorDiameterNotFinite`
-/// and `ThreadTooLong` (the review's findings); [`ThreadError::ToolTooBig`]'s numbers are the
-/// tool's and the thread's. No `Eq`: its too-big variant carries f64s.
+/// Why [`thread_mill`] refused its parameters or found nothing to thread.
+/// [`ThreadError::ToolTooBig`]'s numbers are the tool's and the thread's. No `Eq`: its too-big
+/// variant carries f64s.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ThreadError {
     /// The pitch, length, tool diameter or radial passes are not positive.
@@ -128,27 +100,27 @@ pub enum ThreadError {
         thread_diameter: f64,
     },
     /// The thread mill goes down the middle of the hole before it cuts, and is wider than the hole
-    /// is there: the thread's minor diameter (CAMCarve/routing#114).
+    /// is there: the thread's minor diameter.
     ToolWiderThanHole {
         /// The tool's cutting diameter, mm.
         tool_diameter: f64,
         /// The thread's minor diameter, mm.
         hole_diameter: f64,
     },
-    /// The thread depth or the major diameter is not a finite number (the review's finding:
-    /// `+∞` passed and made every move non-finite; 0 still means the default).
+    /// The thread depth or the major diameter is not a finite number (`+∞` passed and made every
+    /// move non-finite; 0 still means the default).
     ThreadDepthOrMajorDiameterNotFinite,
-    /// The thread is too long for the helix's segment cap: at 72 samples per turn, past the
-    /// cap the helix would be coarsened below upstream's resolution (the review's finding).
+    /// The thread is too long for the helix's segment cap: at 72 samples per turn, past the cap the
+    /// helix would be coarsened below that.
     ThreadTooLong,
-    /// The fit allowance is negative or not finite (#78).
+    /// The fit allowance is negative or not finite.
     AllowanceInvalid,
-    /// The tool's thread points are not 1 to [`MAX_TOOL_POINTS`] (#78).
+    /// The tool's thread points are not 1 to [`MAX_TOOL_POINTS`].
     ToolPointsInvalid,
-    /// Clearing first was asked of a boss's thread, which has no hole to clear (#78).
+    /// Clearing first was asked of a boss's thread, which has no hole to clear.
     ClearNotInternal,
     /// The tool is too wide to bore the hole to the thread's minor diameter, or its pass depth is
-    /// not positive and finite (#78).
+    /// not positive and finite.
     ClearImpossible,
 }
 
@@ -204,14 +176,13 @@ impl std::fmt::Display for ThreadError {
 impl std::error::Error for ThreadError {}
 
 impl ThreadSpec {
-    /// The spec's checks, apart from the operation (P4.3): a command validates before it saves,
-    /// the operation validates again on every call. Upstream's checks, in upstream's order; the
-    /// negated comparisons are upstream's, because `!(x > tol)` refuses NaN too (`x <= tol` would
-    /// not), as in solidcore-kernel's sheet.rs.
+    /// The spec's checks, apart from the operation: a command validates before it saves, the
+    /// operation validates again on every call. The comparisons are negated, because `!(x > tol)`
+    /// refuses NaN too (`x <= tol` would not), as in solidcore-kernel's sheet.rs.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn validate(&self) -> Result<(), ThreadError> {
-        // The finiteness checks are the crate's addition (the review's finding: `+∞` passed and
-        // made every move non-finite).
+        // The finiteness checks are the crate's addition (`+∞` passed and made every move
+        // non-finite).
         if !(self.pitch > 0.0
             && self.pitch.is_finite()
             && self.length > 0.0
@@ -226,7 +197,7 @@ impl ThreadSpec {
             return Err(ThreadError::FeedsNotPositive);
         }
         // 0 still means the default (0.6134 × pitch; the circle's radius), and a finite negative
-        // falls to the default as upstream's did.
+        // falls to the default.
         if !(self.thread_depth.is_finite() && self.major_diameter.is_finite()) {
             return Err(ThreadError::ThreadDepthOrMajorDiameterNotFinite);
         }
@@ -269,15 +240,15 @@ pub fn thread_mill(circles: &[(Vec2, f64)], p: &ThreadSpec) -> Result<Toolpath, 
         return Err(ThreadError::NoCircles);
     }
     let turns = p.length / p.pitch;
-    // The review's finding: capping the segments instead of refusing would coarsen the helix
-    // below upstream's 72 samples per turn, so a thread past the cap is refused.
+    // Capping the segments instead of refusing would coarsen the helix below 72 samples per turn,
+    // so a thread past the cap is refused.
     if turns * 72.0 > MAX_HELIX_SEGS as f64 {
         return Err(ThreadError::ThreadTooLong);
     }
     // Rising helix turns CCW for a right-hand thread.
     let ccw_rising = p.right_hand;
     // Climb milling (CW spindle): internal bottom-up, external top-down; conventional the other
-    // way (#78), the hand kept, since the turning sense follows the rise.
+    // way, the hand kept, since the turning sense follows the rise.
     let climb = p.direction == Direction::Climb;
     let rising = p.internal == climb;
     let dir = if ccw_rising == rising { 1.0 } else { -1.0 };
@@ -285,9 +256,9 @@ pub fn thread_mill(circles: &[(Vec2, f64)], p: &ThreadSpec) -> Result<Toolpath, 
     // the height and the angle there. One angle for every pass and band keeps them in phase.
     let z_of = |t: f64| if rising { -p.length + t } else { -t };
     let a_of = |t: f64| dir * std::f64::consts::TAU * t / p.pitch;
-    // The stretches of `t` each helix covers, and its segment count: a single-form tool's one
-    // helix the thread's length; a multi-point tool's one turn per band (#78), its lowest point
-    // never below the thread's length.
+    // The stretches of `t` each helix covers, and its segment count: a single-form tool's one helix
+    // the thread's length; a multi-point tool's one turn per band, its lowest point never below the
+    // thread's length.
     let n = p.tool_points;
     let stretches: Vec<(f64, f64, usize)> = if n == 1 {
         vec![(0.0, p.length, (turns * 72.0).ceil().max(8.0) as usize)]
@@ -315,7 +286,7 @@ pub fn thread_mill(circles: &[(Vec2, f64)], p: &ThreadSpec) -> Result<Toolpath, 
         } else {
             r
         };
-        // The fit allowance moves the thread's full depth out of a hole, into a boss (#78).
+        // The fit allowance moves the thread's full depth out of a hole, into a boss.
         let major_r = if p.internal {
             drawn_r + p.fit_allowance
         } else {
@@ -411,10 +382,10 @@ pub fn thread_mill(circles: &[(Vec2, f64)], p: &ThreadSpec) -> Result<Toolpath, 
     })
 }
 
-/// Bores a hole out to the thread's minor diameter before it is threaded (#78): the tool centre
-/// `rc` from the hole's centre `c`, down in helical turns of the tool's pass depth to the
-/// thread's length, a full circle there to flatten the bottom, then back to the middle. Climbing
-/// turns counter-clockwise inside a hole; conventional, clockwise.
+/// Bores a hole out to the thread's minor diameter before it is threaded: the tool centre `rc` from
+/// the hole's centre `c`, down in helical turns of the tool's pass depth to the thread's length, a
+/// full circle there to flatten the bottom, then back to the middle. Climbing turns
+/// counter-clockwise inside a hole; conventional, clockwise.
 fn bore(c: Vec2, rc: f64, p: &ThreadSpec) -> Result<Pass, ThreadError> {
     if rc <= 1e-6 || !rc.is_finite() {
         return Err(ThreadError::ClearImpossible);
@@ -511,8 +482,6 @@ mod tests {
 
     #[test]
     fn internal_right_hand_thread_climbs_counter_clockwise() {
-        // Ported from Carvepath's
-        // `internal_right_hand_thread_climbs_counter_clockwise`.
         // M6 x 1 in a 6 mm hole with a 3 mm thread mill.
         let p = ThreadSpec {
             tool: ToolSpec {
@@ -562,7 +531,6 @@ mod tests {
 
     #[test]
     fn external_and_left_hand_threads() {
-        // Ported from Carvepath's `external_and_left_hand_threads`.
         let tool = ToolSpec {
             diameter: 3.0,
             ..ToolSpec::default()
@@ -623,8 +591,6 @@ mod tests {
 
     #[test]
     fn thread_milling_refuses_bad_parameters_with_upstreams_messages() {
-        // The refusals Carvepath never tested, its messages verbatim; the non-finite rows are
-        // the review's finding (`+∞` passed and made every move non-finite).
         let circles = [(Vec2::ZERO, 3.0)];
         for p in [
             ThreadSpec {
@@ -710,8 +676,7 @@ mod tests {
                 .to_string(),
             "thread milling: no circles to thread (check the diameter limits)"
         );
-        // The too-big refusal carries its numbers, as upstream's formatted them (default 4 mm
-        // mill in a 2 mm hole).
+        // The too-big refusal carries its numbers.
         assert_eq!(
             thread_mill(&[(Vec2::ZERO, 1.0)], &ThreadSpec::default())
                 .unwrap_err()
@@ -739,9 +704,9 @@ mod tests {
 
     #[test]
     fn a_thread_past_the_helix_cap_is_refused_not_coarsened() {
-        // The review's finding: capping the segments would spread the helix out below
-        // upstream's 72 samples per turn, so the cap refuses instead. 910 turns fit the
-        // 65 536-segment cap (910 × 72 = 65 520); 911 do not (65 592).
+        // Capping the segments would spread the helix out below 72 samples per turn, so the cap
+        // refuses instead. 910 turns fit the 65 536-segment cap (910 × 72 = 65 520); 911 do not (65
+        // 592).
         let circles = [(Vec2::ZERO, 3.0)];
         let p = ThreadSpec {
             pitch: 1.0,
@@ -764,10 +729,10 @@ mod tests {
         &pass.moves[3..pass.moves.len() - 1]
     }
 
-    /// CAMCarve/routing#78: a fit allowance moves a hole's thread out; conventional milling
-    /// reverses the helix's travel and keeps its hand; a multi-point tool cuts a turn per band of
-    /// its points, every turn in phase with the thread and none below its length; a hole is bored
-    /// to the minor diameter first when asked.
+    /// A fit allowance moves a hole's thread out; conventional milling reverses the helix's travel
+    /// and keeps its hand; a multi-point tool cuts a turn per band of its points, every turn in
+    /// phase with the thread and none below its length; a hole is bored to the minor diameter first
+    /// when asked.
     #[test]
     fn allowance_direction_points_and_clearing_first() {
         let c = Vec2::new(10.0, 10.0);

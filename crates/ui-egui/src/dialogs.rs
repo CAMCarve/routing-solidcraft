@@ -2607,10 +2607,10 @@ impl Dialog {
             // Export writes its files through its own command after the folder picker; nothing
             // to build before it.
             Kind::RoutingExport(_) => return false,
-            // A toolpath dialog previews its cut through the shared routing cache (plan §5.4,
-            // 3.6): the kind's command plus `paths`, run on a scratch copy. The 3D kinds'
-            // computes are slow: their form opens without previewing, and `previews()` follows
-            // the form's Preview toggle, so nothing computes until the toggle is on.
+            // A toolpath dialog previews its cut through the shared routing cache: the kind's
+            // command plus `paths`, run on a scratch copy. The 3D kinds' computes are slow: their
+            // form opens without previewing, and `previews()` follows the form's Preview toggle, so
+            // nothing computes until the toggle is on.
             Kind::RoutingToolpath(k) => return k.previews(),
             Kind::Frame(_)
             | Kind::EndCap(_)
@@ -4308,8 +4308,8 @@ pub(crate) fn fillet_least_setback(ctx: &egui::Context, s: &Session, items: &[Se
     least
 }
 
-/// A box the selection from before the form never fills: a toolpath's Lay onto body
-/// (CAMCarve/routing#104) is picked on purpose, so a part selected before Profile cuts flat.
+/// A box the selection from before the form never fills: a toolpath's Lay onto body is picked on
+/// purpose, so a part selected before Profile cuts flat.
 fn never_preselected(i: &SelInput) -> bool {
     i.label == crate::dialogs_routing_2d::LAY_ONTO
 }
@@ -6730,8 +6730,8 @@ fn missing_pick(error: &str) -> bool {
     awaiting_selection(error)
         || error.get(..5).is_some_and(|start| start.eq_ignore_ascii_case("pick "))
         // A routing toolpath's required inputs: the engine's own words for what the form still
-        // needs — a tool, the sources. Guidance like "select a plane first", not a failure of
-        // the design, so nothing to report (#3292, #3773).
+        // needs — a tool, the sources. Guidance like "select a plane first", not a failure of the
+        // design, so nothing to report.
         || error.contains("`tool` is required")
         || error.contains("`sources` is required")
 }
@@ -12652,9 +12652,9 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
         Kind::RoutingToolpath(s) => {
             let mut cmds = crate::dialogs_routing_2d::commands(app, s, &d.inputs)?;
             // OK also takes up the moves the form computed, so the toolpath is drawn as it was
-            // previewed instead of waiting for Regenerate (CAMCarve/routing#66). It finds the
-            // toolpath through the `routing.toolpath.paths` step every kind's commands end with: a
-            // kind without that step would be left for Regenerate, as before.
+            // previewed instead of waiting for Regenerate. It finds the toolpath through the
+            // `routing.toolpath.paths` step every kind's commands end with: a kind without that
+            // step would be left for Regenerate, as before.
             if !preview {
                 cmds.extend(crate::dialogs_routing_2d::adopt_command(&cmds));
             }

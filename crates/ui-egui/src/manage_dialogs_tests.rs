@@ -1827,7 +1827,7 @@ fn tool_library_name(folder: &std::path::Path) -> (String, std::path::PathBuf) {
 
 /// The library opened last is remembered across restarts, and every new design is seeded with it,
 /// as the personal materials are: its tools copied in, the design naming it, a clean design left
-/// clean and its history untouched (#64).
+/// clean and its history untouched.
 #[test]
 fn the_tool_library_opened_last_is_remembered_and_seeds_new_designs() {
     let Some(folder) = solidcraft_engine::recovery::data_dir() else { return };
@@ -1868,8 +1868,8 @@ fn the_tool_library_opened_last_is_remembered_and_seeds_new_designs() {
     let _ = std::fs::remove_file(&file);
 }
 
-/// CAMCarve/routing#119: saving the design's tools over a library that has one otherwise leaves the
-/// library's own and asks; the ticked ones are replaced, and Keep all replaces none.
+/// Saving the design's tools over a library that has one otherwise leaves the library's own and
+/// asks; the ticked ones are replaced, and Keep all replaces none.
 #[test]
 fn saving_a_tool_library_asks_before_it_writes_over_a_tool() {
     let Some(folder) = solidcraft_engine::recovery::data_dir() else { return };
@@ -1900,7 +1900,7 @@ fn saving_a_tool_library_asks_before_it_writes_over_a_tool() {
     let _ = std::fs::remove_file(&file);
 }
 
-/// Opening a different tool library updates what is remembered, and it stays until then (#64).
+/// Opening a different tool library updates what is remembered, and it stays until then.
 #[test]
 fn opening_a_different_tool_library_updates_what_is_remembered() {
     let Some(folder) = solidcraft_engine::recovery::data_dir() else { return };
@@ -1924,7 +1924,7 @@ fn opening_a_different_tool_library_updates_what_is_remembered() {
 }
 
 /// A remembered library that is gone seeds nothing: the design stays empty and clean, and no
-/// refusal is raised (#64).
+/// refusal is raised.
 #[test]
 fn a_remembered_tool_library_that_is_gone_seeds_nothing() {
     // The open may make the folder with the starter set in it, so it takes the turn where there is one.
@@ -1939,7 +1939,7 @@ fn a_remembered_tool_library_that_is_gone_seeds_nothing() {
 }
 
 /// Seeding never replaces a design's own tools: a design with tools keeps them and names no
-/// library, however a library is remembered (#64).
+/// library, however a library is remembered.
 #[test]
 fn seeding_never_replaces_a_designs_own_tools() {
     let Some(folder) = solidcraft_engine::recovery::data_dir() else { return };
@@ -1965,7 +1965,7 @@ fn seeding_never_replaces_a_designs_own_tools() {
 }
 
 /// A design an agent or a plugin kept to some folders starts has the remembered library's tools
-/// too: the app opens its own library, which is outside those folders (#64).
+/// too: the app opens its own library, which is outside those folders.
 #[test]
 fn a_new_design_of_a_caller_kept_to_some_folders_takes_the_remembered_tool_library() {
     use solidcraft_engine::io::vfs;
@@ -1995,7 +1995,7 @@ fn a_new_design_of_a_caller_kept_to_some_folders_takes_the_remembered_tool_libra
 }
 
 /// New Design on a blank design seeded earlier takes the library remembered now, and only its
-/// tools. One whose library is gone, or with anything of the user's in it, keeps what it has (#64).
+/// tools. One whose library is gone, or with anything of the user's in it, keeps what it has.
 #[test]
 fn a_blank_design_seeded_earlier_takes_the_library_opened_last() {
     let Some(folder) = solidcraft_engine::recovery::data_dir() else { return };

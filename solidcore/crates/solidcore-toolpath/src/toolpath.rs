@@ -1,35 +1,20 @@
 //! The result of one CAM operation: the passes the machine cuts, in order, and the warnings
 //! about what the parameters could not give.
-//!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/ops.rs` (`Operation`, `Pass`, `Move`).
-//!
-//! | Rust       | Upstream    |
-//! |------------|-------------|
-//! | [`Toolpath`] | `Operation` |
-//! | [`Pass`]   | `Pass`      |
-//! | [`Move`]   | `Move`      |
-//!
-//! Deviations: upstream's `Operation` also carries the operation's name and the tool it was cut
-//! with; those are the feature crate's (P2), which owns the tool library and the machine's post.
-//! A pass is its moves in order, each a point and a flag for rapid or feed
-//! (upstream's `Pass`/`Move`); [`Pass::cut`] is upstream's, every move a cut, and the joining
-//! moves between passes are [`joined_by_travel`]'s, as the G-code writer's are.
-//! [`Toolpath::cut_length`] is upstream's `Operation::cut_length` (P1.7): within each pass only,
-//! as upstream's, so the travel between passes the writer adds is not counted.
 
-use cad_values::Vec3;
+use cad_geom::Aabb2;
+use cad_values::{Vec2, Vec3};
 
-/// One move of the tool: where it goes, and whether the machine runs it as a rapid or as a cut
-/// at the feed rate (upstream's `Move`).
+/// One move of the tool: where it goes, and whether the machine runs it as a rapid or as a cut at
+/// the feed rate.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Move {
     /// Where the tool goes, mm.
     pub to: Vec3,
-    /// True for a rapid: the writer's G0, not a cut (upstream's `Move::rapid`).
+    /// True for a rapid: the writer's G0, not a cut.
     pub rapid: bool,
 }
 
-/// A run of moves: one pass of a toolpath (upstream's `Pass`).
+/// A run of moves: one pass of a toolpath.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Pass {
     /// The moves, in order.
@@ -37,8 +22,7 @@ pub struct Pass {
 }
 
 impl Pass {
-    /// A pass where every move cuts: the tool feeds through every point (upstream's
-    /// `Pass::cut`).
+    /// A pass where every move cuts: the tool feeds through every point.
     pub fn cut(points: impl IntoIterator<Item = Vec3>) -> Pass {
         Pass {
             moves: points
@@ -48,7 +32,7 @@ impl Pass {
         }
     }
 
-    /// The pass's first point, where the tool enters it (upstream's `Pass::start`).
+    /// The pass's first point, where the tool enters it.
     pub fn start(&self) -> Option<Vec3> {
         self.moves.first().map(|m| m.to)
     }
@@ -64,13 +48,11 @@ impl Pass {
 pub struct Toolpath {
     /// The passes, in cutting order.
     pub passes: Vec<Pass>,
-    /// Pause at the bottom of each drilled hole, seconds (upstream's `Operation::dwell_s`): the
-    /// writer's dwell line (P2.3) and the time estimate's dwell integration (P1.7) read it. Every
-    /// operation but drilling leaves it at 0.
+    /// Pause at the bottom of each drilled hole, seconds: the writer's dwell line and the time
+    /// estimate's dwell integration read it. Every operation but drilling leaves it at 0.
     pub dwell_s: f64,
-    /// Pause after every peck of a drilled hole, not only at its bottom (CAMCarve/routing#72):
-    /// the writer's dwell line follows each peck's feed down. Every operation but drilling
-    /// leaves it off.
+    /// Pause after every peck of a drilled hole, not only at its bottom: the writer's dwell line
+    /// follows each peck's feed down. Every operation but drilling leaves it off.
     pub dwell_each_peck: bool,
     /// What makes the cut something other than what was asked for, as the caller's messages: a tab
     /// that holds nothing, a shape cut into its neighbour. Someone should read these before cutting.
@@ -81,9 +63,8 @@ pub struct Toolpath {
 }
 
 impl Toolpath {
-    /// Moves every point of every pass by `by`, rapids included: a job's operations placed in
-    /// the machine's coordinates, X0 Y0 at the Job Setup's datum and Z0 on its chosen face
-    /// (upstream's `place_side`, for the side facing up).
+    /// Moves every point of every pass by `by`, rapids included: a job's operations placed in the
+    /// machine's coordinates, X0 Y0 at the Job Setup's datum and Z0 on its chosen face.
     pub fn shift(&mut self, by: Vec3) {
         for pass in &mut self.passes {
             for m in &mut pass.moves {
@@ -102,8 +83,7 @@ impl Toolpath {
         }
     }
 
-    /// The deepest point of any pass, mm below the top (upstream's `Operation::deepest`; it
-    /// counts every move, rapids included, as upstream's does).
+    /// The deepest point of any pass, mm below the top.
     pub fn deepest(&self) -> f64 {
         self.passes
             .iter()
@@ -112,8 +92,18 @@ impl Toolpath {
             .fold(0.0, f64::max)
     }
 
-    /// The length the tool cuts, mm: every feed move within a pass, rapids excluded (upstream's
-    /// `Operation::cut_length`).
+    /// The box the tool's centre cuts in, seen from above: every feed move's end, rapids left out.
+    /// Empty when nothing is cut.
+    pub fn cut_bounds(&self) -> Aabb2 {
+        let cuts = self
+            .passes
+            .iter()
+            .flat_map(|p| &p.moves)
+            .filter(|m| !m.rapid);
+        cuts.map(|m| Vec2::new(m.to.x, m.to.y)).collect()
+    }
+
+    /// The length the tool cuts, mm: every feed move within a pass, rapids excluded.
     pub fn cut_length(&self) -> f64 {
         self.passes
             .iter()
@@ -131,7 +121,7 @@ impl Toolpath {
 
 /// Whether the tool goes straight down from `from` to `to`: the same X and Y, within a nanometre,
 /// and a lower Z. The writer's plunge — it feeds down at the plunge feed and dwells at the bottom
-/// of a drilled hole (upstream's `vertical_down`, ops.rs l.1655).
+/// of a drilled hole.
 pub fn straight_down(from: Vec3, to: Vec3) -> bool {
     (to.x - from.x).abs() < 1e-9 && (to.y - from.y).abs() < 1e-9 && to.z < from.z
 }
@@ -142,9 +132,8 @@ mod tests {
 
     #[test]
     fn the_cut_length_counts_feed_moves_within_passes() {
-        // Not ported: Carvepath never tested `cut_length`. Hand-checked: a 3-4-5 feed move (5),
-        // a rapid of 10 (not counted), a 12 mm plunge (12); the second pass's 1 mm, but not the
-        // travel between the passes: 18 mm.
+        // Hand-checked: a 3-4-5 feed move (5), a rapid of 10 (not counted), a 12 mm plunge (12);
+        // the second pass's 1 mm, but not the travel between the passes: 18 mm.
         let m = |x: f64, y: f64, z: f64, rapid: bool| Move {
             to: Vec3::new(x, y, z),
             rapid,
@@ -164,6 +153,13 @@ mod tests {
             ..Toolpath::default()
         };
         assert_eq!(tp.cut_length(), 18.0);
+        // The box of what is cut: the rapid's end is where the next cut goes down, so it is in.
+        let b = tp.cut_bounds();
+        assert_eq!((b.min, b.max), (Vec2::new(0.0, 0.0), Vec2::new(51.0, 4.0)));
+        let mut away = tp.clone();
+        away.passes[0].moves.push(m(-90.0, 90.0, 5.0, true));
+        assert_eq!(away.cut_bounds(), b, "a rapid cuts nothing");
+        assert!(Toolpath::default().cut_bounds().is_empty());
         assert_eq!(Toolpath::default().cut_length(), 0.0);
     }
 

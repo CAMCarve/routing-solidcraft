@@ -1,20 +1,5 @@
 //! The tools a design carries: the cutter's kind and shape, its cutting data (feeds, speed,
 //! step-over, flutes), and the limits [`Tool::validate`] enforces.
-//!
-//! Ported from `CAMCarve/carvepath` `crates/engine/src/ops.rs` at `78e6a0c` (`ToolKind`, `Tool`).
-//!
-//! | Rust                | Upstream        |
-//! |---------------------|-----------------|
-//! | [`ToolKind`]        | `ToolKind`      |
-//! | [`Tool`]            | `Tool`          |
-//! | [`Tool::validate`]  | `Tool::validate`|
-//!
-//! Deviations: the exact profile maths (`profile_height`) and the shape checks for the 3D
-//! operations live on `solidcore-toolpath`'s `Cutter`; the tool's geometry quantities the maths
-//! reads (`ToolSpec`'s five) are computed here and handed over at compute time (P4.3). Upstream's
-//! `> 0` checks let infinity through; those now also refuse it, under upstream's messages, as
-//! solidcore's `Cutter::validate` and `ToolSpec::validate` do.
-//! The flank's `tan` goes through `cad_geom::det`, the same bits on every platform as solidcore's.
 
 use crate::{RoutingError, err};
 use cad_geom::det;
@@ -79,20 +64,20 @@ pub struct Tool {
     /// The tool library entry it came from.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub library_name: Option<String>,
-    /// The design tool's hidden id (#97): what the toolpath follows the tool by, so a renamed tool
-    /// keeps its toolpaths. `None` (older toolpaths): found by `library_name`, else its number.
+    /// The design tool's hidden id: what the toolpath follows the tool by, so a renamed tool keeps
+    /// its toolpaths. `None` (older toolpaths): found by `library_name`, else its number.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_id: Option<String>,
     /// The material whose cutting data its feeds and speed are, when it came from the Tool
     /// Database: a G-code export for another material takes that material's instead.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub material: Option<String>,
-    /// That material's hidden id in the material database, when known (#96): a renamed material
-    /// is still the one the feeds were for.
+    /// That material's hidden id in the material database, when known: a renamed material is still
+    /// the one the feeds were for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub material_id: Option<String>,
-    /// The machine those feeds are for, by name, when known (#93): a job moved to another machine
-    /// takes that machine's. `None` (older toolpaths): any machine's.
+    /// The machine those feeds are for, by name, when known: a job moved to another machine takes
+    /// that machine's. `None` (older toolpaths): any machine's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub machine: Option<String>,
     /// That machine's hidden id, when known.
@@ -218,11 +203,9 @@ impl Tool {
         let shape = |t: &Tool| [t.diameter, t.angle_deg, t.tip_diameter, t.corner_radius, t.tip_radius].map(f64::to_bits);
         self.kind == other.kind && shape(self) == shape(other)
     }
-    /// The limits every operation reads: upstream's checks, in upstream's order, under upstream's
-    /// messages, with `what` the operation's name as the message's prefix. Infinity is refused
-    /// where upstream's `> 0` let it through. Two checks are the crate's own, where upstream had
-    /// none and no solidcore spec carries the value: the spindle speed (the program's `S` word;
-    /// 0 stays allowed) and the V-bit's flat tip diameter (matching `VBitSpec::validate`'s).
+    /// The limits every operation reads. Infinity is refused too. Two checks are only here, as no
+    /// solidcore spec carries the value: the spindle speed (the program's `S` word; 0 stays
+    /// allowed) and the V-bit's flat tip diameter (matching `VBitSpec::validate`'s).
     pub fn validate(&self, what: &str) -> Result<(), RoutingError> {
         let bad = |m: &str| err(format!("{what}: {m}"));
         if self.kind == ToolKind::Laser {
@@ -247,7 +230,7 @@ impl Tool {
             return bad("V-bit angle must be between 1 and 179 degrees");
         }
         // The crate's own, matching `VBitSpec::validate`'s: a negative tip put the tool centre
-        // inside the part, and upstream never checked it (the P1.3 review's finding).
+        // inside the part.
         if self.kind == ToolKind::VBit && !(self.tip_diameter >= 0.0 && self.tip_diameter.is_finite()) {
             return bad("the V-bit's flat tip diameter must not be negative");
         }
@@ -262,8 +245,8 @@ impl Tool {
             return bad("feeds must be positive");
         }
         // The crate's own: the speed reaches the program's `S` word, and no solidcore spec carries
-        // it, so nothing downstream refuses it either. 0 stays allowed (the review's finding 2);
-        // the laser branch above returns before this, so a spindle-less toolpath is unaffected.
+        // it, so nothing downstream refuses it either. 0 stays allowed; the laser branch above
+        // returns before this, so a spindle-less toolpath is unaffected.
         if !(self.rpm >= 0.0 && self.rpm.is_finite()) {
             return bad("the spindle speed must be 0 or above");
         }
@@ -306,7 +289,7 @@ mod tests {
         assert!(t.number.is_none() && t.library_name.is_none() && t.material.is_none());
         assert_eq!((t.power_pct, t.passes, t.air_assist), (0.0, 0, false));
         // The five quantities the maths reads (solidcore-toolpath's `ToolSpec::default`), at the
-        // same values: the conversion (P4.3) hands these over unchanged.
+        // same values: the conversion hands these over unchanged.
         assert_eq!(t.stepover_width(), 0.4 * 3.175);
     }
 
@@ -368,13 +351,12 @@ mod tests {
         let e = |t: Tool| t.validate("profile").unwrap_err().to_string();
         assert_eq!(e(Tool { diameter: 0.0, ..Tool::default() }), "profile: tool diameter must be positive");
         assert_eq!(e(Tool { diameter: f64::INFINITY, ..Tool::default() }), "profile: tool diameter must be positive");
-        // A V-bit's diameter is informational: exempt, as upstream's.
+        // A V-bit's diameter is informational: exempt.
         assert!(Tool { kind: ToolKind::VBit, diameter: 0.0, ..Tool::default() }.validate("profile").is_ok());
         assert_eq!(e(Tool { kind: ToolKind::VBit, angle_deg: 0.5, ..Tool::default() }), "profile: V-bit angle must be between 1 and 179 degrees");
         assert_eq!(e(Tool { kind: ToolKind::VBit, angle_deg: 180.0, ..Tool::default() }), "profile: V-bit angle must be between 1 and 179 degrees");
         assert!(Tool { kind: ToolKind::VBit, angle_deg: 1.0, ..Tool::default() }.validate("profile").is_ok());
         assert!(Tool { kind: ToolKind::VBit, angle_deg: 178.5, ..Tool::default() }.validate("profile").is_ok());
-        // Upstream's range is `1.0..179.0`, half-open: 179 is out, as its message's "between" does not say.
         assert_eq!(e(Tool { kind: ToolKind::VBit, angle_deg: 179.0, ..Tool::default() }), "profile: V-bit angle must be between 1 and 179 degrees");
         assert_eq!(
             e(Tool { kind: ToolKind::BullNose, diameter: 4.0, corner_radius: 2.5, ..Tool::default() }),

@@ -1,6 +1,4 @@
-//! Which shape is cut next, where a toolpath has several. No upstream counterpart: Carvepath cut
-//! its shapes as they were picked (and its holes nearest first), which stays the answer for a
-//! toolpath saved before there was a choice.
+//! Which shape is cut next, where a toolpath has several.
 
 use cad_geom::vec_geom::Vec2Geom;
 use cad_values::Vec2;

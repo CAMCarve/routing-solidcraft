@@ -290,8 +290,8 @@ pub fn rows(app: &crate::SolveApp, host: &mut impl ToolBody, s: &mut MachineForm
     let decimals = app.preferences.length_decimals;
     let f = &mut s.fields;
     // The spindle's rows show only for a machine with a spindle, and the laser's only for one with
-    // a laser (#92). A hidden row keeps its value, so turning the toggle back on loses nothing;
-    // the toggles' new state shows from the next frame.
+    // a laser. A hidden row keeps its value, so turning the toggle back on loses nothing; the
+    // toggles' new state shows from the next frame.
     let (spindle, laser) = (f.spindle, f.laser);
     let mut limits = vec![
         Field::text("travel_x", tr!("routing_machine.travel_x"), &mut f.travel_x, "").target("dialog:routing_machine:travel_x"),

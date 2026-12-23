@@ -1,44 +1,23 @@
-//! Fitting the longest arc onto a run of points: what the G-code writer's G2/G3 words need —
-//! how many points the arc covers after its start, its centre, and the way it turns. A run whose
-//! depth changes in step with the angle turned is one helical arc (a ramp around a circle),
-//! which the writer emits as a helix.
+//! Fitting the longest arc onto a run of points: what the G-code writer's G2/G3 words need — how
+//! many points the arc covers after its start, its centre, and the way it turns. A run whose depth
+//! changes in step with the angle turned is one helical arc (a ramp around a circle), which the
+//! writer emits as a helix.
 //!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/ops.rs` (`fit_arc`, `circle_through`,
-//! `run_turn`, `ARC_TOLERANCE_MM`, `ARC_MIN_STEPS`, `ARC_MAX_RADIUS_MM`).
-//!
-//! | Rust                  | Upstream             |
-//! |-----------------------|----------------------|
-//! | [`fit_arc`]           | `fit_arc`            |
-//! | [`ARC_TOLERANCE_MM`]  | `ARC_TOLERANCE_MM`   |
-//! | [`ARC_MIN_STEPS`]     | `ARC_MIN_STEPS`      |
-//! | [`ARC_MAX_RADIUS_MM`] | `ARC_MAX_RADIUS_MM`  |
-//!
-//! Deviations: upstream's `[f64; 3]` points are [`Vec3`]s and its `[f64; 2]` centres [`Vec2`]s;
-//! its atan2, cos and hypot are the pinned `det` ones, the same bits; upstream indexed its points
-//! and its runs directly (`pts[e]`, `run[0]`), here the indices go through `.get()` — the walk
-//! never reaches outside the points. The formulas are upstream's, v0.1.4's fix included: the way
-//! the run turns is read off its going round the centre (in `run_turn`), not off the bend of its
-//! first three points, which on a gentle arc can bend the other way within the tolerance — and
-//! the wrong G2/G3 sends the controller the long way round the circle.
-//!
-//! The tolerance, the minimum steps and the maximum radius are the constants here, as upstream's
-//! writer and laser pass them; they are not parameters from a design. The writer (P2.3) is what
-//! turns a fit into G2/G3 words. Upstream's callers only ever passed those constants, so upstream
-//! never fed [`fit_arc`] a hostile one; here they are public API, so a non-negative finite `tol`
-//! is required (a NaN or infinite tolerance refuses nothing and would make any one-way run an
-//! arc — the review's finding 1). `max_r` and `min_steps` are left as upstream's.
+//! The tolerance, the minimum steps and the maximum radius are the constants here, as the writers
+//! pass them; they are not parameters from a design. The writer is what turns a fit into G2/G3
+//! words. The way the run turns is read off its going round the centre, not off the bend of its
+//! first three points, which on a gentle arc can bend the other way within the tolerance.
 
 use cad_geom::det;
 use cad_values::{Vec2, Vec3};
 
-/// How far, mm, a run of points may stray from the circle to be one arc (upstream's
-/// `ARC_TOLERANCE_MM`).
+/// How far, mm, a run of points may stray from the circle to be one arc.
 pub const ARC_TOLERANCE_MM: f64 = 0.005;
 
-/// The least steps a run must have to be looked at as an arc (upstream's `ARC_MIN_STEPS`).
+/// The least steps a run must have to be looked at as an arc.
 pub const ARC_MIN_STEPS: usize = 4;
 
-/// The largest radius, mm, an arc may have (upstream's `ARC_MAX_RADIUS_MM`).
+/// The largest radius, mm, an arc may have.
 pub const ARC_MAX_RADIUS_MM: f64 = 2000.0;
 
 /// The longest arc starting at `pts[0]`: how many points it covers after the start, its centre
@@ -88,8 +67,8 @@ pub fn fit_arc(
 }
 
 /// An arc's centre relative to its start, in the plane: the I and J a controller's G2/G3 word
-/// carries (upstream's writer works them out from the fit's centre, ops.rs l.1663). `start` is
-/// the arc's first point; its Z is ignored, as the arc is planar and I and J are always in XY.
+/// carries. `start` is the arc's first point; its Z is ignored, as the arc is planar and I and J
+/// are always in XY.
 pub fn arc_offsets(start: Vec3, centre: Vec2) -> (f64, f64) {
     (centre.x - start.x, centre.y - start.y)
 }
@@ -173,10 +152,9 @@ mod tests {
 
     #[test]
     fn points_along_a_circle_are_one_arc_turning_their_way() {
-        // Ported from Carvepath's `points_along_a_circle_are_one_arc_turning_their_way`
-        // (crates/engine/tests/ops.rs): the same quarter turn of the same circle at the same
-        // sampling fits as one arc, the same way round; the reverse runs clockwise; an arc then a
-        // straight run stops where the circle does.
+        // The same quarter turn of the same circle at the same sampling fits as one arc, the same
+        // way round; the reverse runs clockwise; an arc then a straight run stops where the circle
+        // does.
         let ccw = arc_points(Vec2::new(10.0, 5.0), 3.175, 0.0, 90.0, 24, -2.0);
         let (e, c, turns_ccw) =
             fit_arc(&ccw, ARC_TOLERANCE_MM, ARC_MIN_STEPS, ARC_MAX_RADIUS_MM).unwrap();
@@ -213,12 +191,10 @@ mod tests {
 
     #[test]
     fn a_nearly_straight_arc_turns_the_way_its_points_go_round_the_centre() {
-        // Ported from Carvepath's
-        // `a_nearly_straight_arc_turns_the_way_its_points_go_round_the_centre`
-        // (crates/engine/tests/ops.rs) — v0.1.4's fix: a gentle arc, as 3D roughing makes, 2
-        // degrees of a 71.6 mm circle, counter-clockwise. Its second point lies 4 µm inside the
-        // circle (within the tolerance), so the first three points alone bend clockwise. G2 here
-        // would send the controller 358 degrees the long way round.
+        // A gentle arc, as 3D roughing makes, 2 degrees of a 71.6 mm circle, counter-clockwise. Its
+        // second point lies 4 µm inside the circle (within the tolerance), so the first three
+        // points alone bend clockwise. G2 here would send the controller 358 degrees the long way
+        // round.
         let mut gentle = arc_points(Vec2::ZERO, 71.6, 88.0, 90.0, 8, -1.0);
         let a = 88.25_f64.to_radians();
         gentle[1] = Vec3::new(
@@ -250,9 +226,8 @@ mod tests {
 
     #[test]
     fn a_steady_ramp_around_a_circle_is_one_helical_arc() {
-        // Ported from Carvepath's `a_steady_ramp_around_a_circle_is_one_helical_arc`
-        // (crates/engine/tests/ops.rs): a half turn whose depth falls 0.02 mm a step is one
-        // helical arc, still turning counter-clockwise.
+        // A half turn whose depth falls 0.02 mm a step is one helical arc, still turning
+        // counter-clockwise.
         let mut helix = arc_points(Vec2::ZERO, 5.0, 0.0, 180.0, 72, 0.0);
         for (i, p) in helix.iter_mut().enumerate() {
             p.z = -0.02 * i as f64;
@@ -265,11 +240,9 @@ mod tests {
 
     #[test]
     fn lines_coarse_polygons_and_uneven_depths_are_not_arcs() {
-        // Ported from Carvepath's
-        // `lines_coarse_polygons_and_uneven_depths_are_not_arcs`
-        // (crates/engine/tests/ops.rs): a straight run, an octagon's corners (on a circle, but
-        // its sides bow far from it), a depth that changes unevenly along the circle, and a full
-        // circle (no single arc sweeps a whole turn) are not one arc.
+        // A straight run, an octagon's corners (on a circle, but its sides bow far from it), a
+        // depth that changes unevenly along the circle, and a full circle (no single arc sweeps a
+        // whole turn) are not one arc.
         let fit = |p: &[Vec3]| fit_arc(p, ARC_TOLERANCE_MM, ARC_MIN_STEPS, ARC_MAX_RADIUS_MM);
         let line: Vec<Vec3> = (0..10)
             .map(|i| Vec3::new(f64::from(i), 0.0, -1.0))
@@ -290,11 +263,11 @@ mod tests {
 
     #[test]
     fn a_bad_tolerance_refuses_every_run() {
-        // The review's finding 1: with a NaN or infinite `tol`, the distance and sagitta checks
-        // (`x > tol`) refuse nothing, and any one-way run that turns steadily through its first,
-        // middle and last points becomes an arc however far its other points stray from the
-        // circle — an octagon's corners among them. The guard refuses before the walk; the
-        // "not arcs" cases still give `None`, and so does a run the real tolerance fits.
+        // With a NaN or infinite `tol`, the distance and sagitta checks (`x > tol`) refuse nothing,
+        // and any one-way run that turns steadily through its first, middle and last points becomes
+        // an arc however far its other points stray from the circle — an octagon's corners among
+        // them. The guard refuses before the walk; the "not arcs" cases still give `None`, and so
+        // does a run the real tolerance fits.
         let line: Vec<Vec3> = (0..10)
             .map(|i| Vec3::new(f64::from(i), 0.0, -1.0))
             .collect();

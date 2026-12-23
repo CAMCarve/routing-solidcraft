@@ -1,15 +1,13 @@
-//! What a toolpath cuts, by persistent reference (decision D2): the design saves references, not
-//! geometry, and the toolpath follows the design by them — the way welds name their picks. A
-//! reference is the identity data only — a sketch feature's id with the curve ids of the profiles
-//! or curves picked, or a body's name; finding what a reference names now is the document's
-//! (`doc`'s `routing_follow`), and a reference that can't be found is said, never quietly moved
-//! onto something else.
+//! What a toolpath cuts, by persistent reference: the design saves references, not geometry, and
+//! the toolpath follows the design by them — the way welds name their picks. A reference is the
+//! identity data only — a sketch feature's id with the curve ids of the profiles or curves picked,
+//! or a body's name; finding what a reference names now is the document's (`doc`'s
+//! `routing_follow`), and a reference that can't be found is said, never quietly moved onto
+//! something else.
 //!
 //! Profiles are picked by the curve ids bounding each one's outer loop, the way sheet metal's
 //! `ProfileSel::Curves` does (`doc`'s `profile_refs`): content, not position, so a pick survives
-//! reorders and parameter edits. Carvepath picked by profile index (its `ToolpathDef::profiles`,
-//! `crates/engine/src/job.rs` at `78e6a0c`), which an edit that reorders the profiles breaks; the
-//! curve-id set is the native form of the same pick.
+//! reorders and parameter edits.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -55,7 +53,7 @@ impl fmt::Display for CanvasId {
     }
 }
 
-/// What one toolpath cuts, by persistent reference (D2). A toolpath holds a list of them; which
+/// What one toolpath cuts, by persistent reference. A toolpath holds a list of them; which
 /// reference resolves to what now, and what happens when it does not, is `doc`'s
 /// (`crate::routing_follow`'s `SourceStatus`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -63,34 +61,33 @@ impl fmt::Display for CanvasId {
 pub enum SourceRef {
     /// A sketch's closed profiles: the sketch feature's id, and for each picked profile the ids of
     /// the curves bounding its outer loop. An empty pick list is every closed profile of the
-    /// sketch, as Carvepath's was. Content-based: it survives the sketch's reordering and edits,
-    /// and a curve deleted from it is lost, never retargeted onto another profile.
+    /// sketch. Content-based: it survives the sketch's reordering and edits, and a curve deleted
+    /// from it is lost, never retargeted onto another profile.
     Profiles { sketch: u64, loops: Vec<Vec<String>> },
     /// Specific sketch curves by id — open lines for Fluting and Quick Engrave. Curve ids survive
     /// solves, parameter edits and splits; deleting the curve loses the id for good.
     Curves { sketch: u64, curves: Vec<String> },
-    /// A body, by its name in the model (3D toolpaths cut the model, as Carvepath's did through
-    /// its `sketch` field). A cut that splits the body makes the source ambiguous — the pieces are
-    /// offered, never taken by themselves, the welds' rule for a split face — until `seen_pieces`
-    /// answers for every piece (P4's re-pick command fills it, or the user adds a piece as a
-    /// source of its own). A body renamed in the design is followed ([`SourceRef::rename_bodies`],
-    /// CAMCarve/routing#99): SolidCraft keeps a body by its name and renames what names it, so the
-    /// source does the same. A body deleted is lost until the source is picked again.
+    /// A body, by its name in the model. A cut that splits the body makes the source ambiguous —
+    /// the pieces are offered, never taken by themselves, the welds' rule for a split face — until
+    /// `seen_pieces` answers for every piece (P4's re-pick command fills it, or the user adds a
+    /// piece as a source of its own). A body renamed in the design is followed
+    /// ([`SourceRef::rename_bodies`]): SolidCraft keeps a body by its name and renames what names
+    /// it, so the source does the same. A body deleted is lost until the source is picked again.
     Body {
         name: String,
         /// The split pieces the user has already answered for, by their names: a piece not here
         /// keeps the source ambiguous, so a later split is caught too. Skipped when empty.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         seen_pieces: Vec<String>,
-        /// The name the body was picked by, once it has been renamed (#99): the toolpath's
-        /// fingerprint reads this one, so a rename alone leaves the toolpath up to date. `None`
-        /// (and skipped) while the body has the name it was picked by, as in every older design.
+        /// The name the body was picked by, once it has been renamed: the toolpath's fingerprint
+        /// reads this one, so a rename alone leaves the toolpath up to date. `None` (and skipped)
+        /// while the body has the name it was picked by, as in every older design.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         picked_as: Option<String>,
     },
     /// A canvas, by its id in the design: the picture an image toolpath cuts (an image relief,
-    /// Photo V-carve), kept with the design (decision D2's image source, 2026-12-13). A deleted
-    /// canvas is lost, never retargeted onto another.
+    /// Photo V-carve), kept with the design. A deleted canvas is lost, never retargeted onto
+    /// another.
     Canvas { canvas: CanvasId },
 }
 
@@ -125,9 +122,9 @@ impl CurvePoint {
 
 impl SourceRef {
     /// Follow the design's body renames, `old` to `new`, all at once (a chain or a swap is one
-    /// step): a body source names its body's new name, and keeps the name it was picked by for
-    /// its fingerprint; its answered split pieces follow too (#99). A body given a renamed body's
-    /// old name is not taken in its place. Whether anything changed.
+    /// step): a body source names its body's new name, and keeps the name it was picked by for its
+    /// fingerprint; its answered split pieces follow too. A body given a renamed body's old name is
+    /// not taken in its place. Whether anything changed.
     pub fn rename_bodies(&mut self, renames: &HashMap<&str, &str>) -> bool {
         let SourceRef::Body { name, seen_pieces, picked_as } = self else {
             return false;
@@ -255,9 +252,8 @@ mod tests {
         answered.validate().unwrap();
     }
 
-    /// CAMCarve/routing#99: a body source follows its body's rename and keeps the name it was
-    /// picked by; renamed back, it keeps none; a swap is one step; answered pieces follow; other
-    /// sources are left alone.
+    /// A body source follows its body's rename and keeps the name it was picked by; renamed back,
+    /// it keeps none; a swap is one step; answered pieces follow; other sources are left alone.
     #[test]
     fn a_body_source_follows_its_body_renamed() {
         let body = |name: &str, pieces: &[&str], picked_as: Option<&str>| SourceRef::Body {

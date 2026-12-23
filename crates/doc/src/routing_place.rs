@@ -1,11 +1,11 @@
-//! The material's box when no size is set (CAMCarve/routing#49): the box that just holds the part,
-//! wherever it is drawn. The one reading of it, for the G-code, the checks against the material,
-//! the turn-over of side 2 and the fingerprints, so they always agree.
+//! The material's box when no size is set: the box that just holds the part, wherever it is drawn.
+//! The one reading of it, for the G-code, the checks against the material, the turn-over of side 2
+//! and the fingerprints, so they always agree.
 //!
-//! The part is what the job's toolpaths cut — all of them, on or off and exported or not, so
-//! files exported apart share one zero — with every shown body lying under or over it, so a pocket
-//! in the corner of a plate is measured from the plate. A hidden body is left out (a spare or a
-//! fixture beside the part, CAMCarve/routing#70), unless a toolpath cuts it.
+//! The part is what the job's toolpaths cut — all of them, on or off and exported or not, so files
+//! exported apart share one zero — with every shown body lying under or over it, so a pocket in the
+//! corner of a plate is measured from the plate. A hidden body is left out (a spare or a fixture
+//! beside the part), unless a toolpath cuts it.
 
 use std::collections::BTreeSet;
 

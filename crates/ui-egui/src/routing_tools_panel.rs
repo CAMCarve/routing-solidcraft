@@ -1,10 +1,9 @@
-//! The Tool Library panel (Routing plan §8.4, P6.4, redesigned): the design's tools grouped by
-//! kind, with a toolbar on top — the find box and the kind filter, the one primary action (New
-//! Tool, which opens the Edit form in create mode), the job's material and machine as chips, and
-//! the Library menu — and real two-line rows: the cutter's silhouette, its name, its number on the
-//! job's machine and its diameter, over its cutting data for the job's material (or the hint that
-//! it has none). The ribbon's Tool Libraries button (`ui.start` of `routing.library.list`) opens
-//! it.
+//! The Tool Library panel: the design's tools grouped by kind, with a toolbar on top — the find box
+//! and the kind filter, the one primary action (New Tool, which opens the Edit form in create
+//! mode), the job's material and machine as chips, and the Library menu — and real two-line rows:
+//! the cutter's silhouette, its name, its number on the job's machine and its diameter, over its
+//! cutting data for the job's material (or the hint that it has none). The ribbon's Tool Libraries
+//! button (`ui.start` of `routing.library.list`) opens it.
 //!
 //! The tool actions are the engine's own commands, each in the design's undo: New (the create form,
 //! which sends `routing.tool.add`), Copy, Edit (the [`crate::dialogs_routing_tool`] form) and
@@ -385,14 +384,13 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
     toolbar(app, ui, d, &gate, &mut action);
     let rows_top = ui.cursor().top();
 
-    // The rows scroll; the refusal keeps its own room below, as the BOM panel
-    // keeps its editor's. Each line is a separator and a label: its room is the separator's, the
-    // label's real height however many lines the text wraps to at the panel's width — measured as
-    // the Materials panel measures its strip's — and the spacing around it. A line of body text's
-    // height left a wrapped line's extra rows out, and the panel's edge cut their last pixels
-    // (CAMCarve/routing#44). The strip is kept to half the panel at most, so a very long refusal
-    // cannot squeeze the rows out; what then does not fit stays reachable, scrolling inside the
-    // strip as the Materials panel's says do.
+    // The rows scroll; the refusal keeps its own room below, as the BOM panel keeps its editor's.
+    // Each line is a separator and a label: its room is the separator's, the label's real height
+    // however many lines the text wraps to at the panel's width — measured as the Materials panel
+    // measures its strip's — and the spacing around it. A line of body text's height left a wrapped
+    // line's extra rows out, and the panel's edge cut their last pixels. The strip is kept to half
+    // the panel at most, so a very long refusal cannot squeeze the rows out; what then does not fit
+    // stays reachable, scrolling inside the strip as the Materials panel's says do.
     let available = ui.available_height().max(1.0);
     let gap = ui.spacing().item_spacing.y;
     let refusal = d.error.clone();
@@ -704,9 +702,8 @@ fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel, events: &mut RowE
         let mut open = d.open_kinds.get(key).copied().unwrap_or(true);
         // The header names the kind with the kind's own catalog label — the same string the New
         // menu, the kind filter and the Edit Tool form carry — and brackets the count: "End mill
-        // (3)", not "End mills (3)". Pluralising each kind's name would make the header a
-        // different string from the kind's name everywhere else, and the count already carries
-        // the number. (Review decision, recorded with the panel's fixes.)
+        // (3)", not "End mills (3)". Pluralising each kind's name would make the header a different
+        // string from the kind's name everywhere else, and the count already carries the number.
         let label = format!("{} ({})", solidcraft_ui_text::tr_by_id(key), group.len());
         group_header(ui, &format!("routing-tools:group:{}", kind_id(*kind)), Some(kind_icon(*kind)), label, &mut open);
         d.open_kinds.insert(key.to_string(), open);
@@ -830,7 +827,7 @@ mod tests {
         assert!(h.widget("Flat").is_some() && h.widget("V").is_some(), "clearing the box brings them back");
     }
 
-    /// CAMCarve/routing#33: the panel opened with room for two tools and free space below it.
+    /// The panel opened with room for two tools and free space below it.
     #[test]
     fn with_many_tools_the_panel_opens_tall() {
         let add = |h: &mut Harness| {
@@ -852,9 +849,9 @@ mod tests {
         assert!(grown > 350.0, "{grown} once 20 tools are added to the open panel's three, {few} before");
     }
 
-    /// CAMCarve/routing#44: a refusal is whole with more tools than fit. It is a separator and a
-    /// label under the scrolling rows, and the room kept for it is the text's real height however
-    /// many lines it wraps to at the panel's width.
+    /// A refusal is whole with more tools than fit. It is a separator and a label under the
+    /// scrolling rows, and the room kept for it is the text's real height however many lines it
+    /// wraps to at the panel's width.
     #[test]
     fn the_error_line_is_whole_with_more_tools_than_fit() {
         let mut h = tooled();
@@ -906,8 +903,8 @@ mod tests {
     }
 
     /// Open is a file picker that starts in the tool library folder, never a form to type a
-    /// library's name in (CAMCarve/routing#23). A library picked from anywhere is copied into the
-    /// folder and the design takes its tools; a cancel changes nothing.
+    /// library's name in. A library picked from anywhere is copied into the folder and the design
+    /// takes its tools; a cancel changes nothing.
     #[test]
     fn open_picks_a_library_file_starting_in_the_tool_library_folder() {
         use std::sync::{Arc, Mutex};
@@ -1117,8 +1114,8 @@ mod tests {
     }
 
     /// The arrows walk the rows as they are drawn — in the kinds' grouped order, and never a
-    /// collapsed group's — not the filtered list's storage order (the review's bug): a design whose
-    /// tools were added in a different order than the groups draw them, then a collapsed group.
+    /// collapsed group's — not the filtered list's storage order: a design whose tools were added
+    /// in a different order than the groups draw them, then a collapsed group.
     #[test]
     fn the_arrows_walk_the_drawn_rows_not_the_stored_ones() {
         let mut h = Harness::new();
@@ -1157,8 +1154,7 @@ mod tests {
     }
 
     /// The second line shows the cutting data in the tool's own units: an inch tool's pass depth
-    /// comes through its scale like its feed does (the review's bug: the millimetres showed under
-    /// an "in" label).
+    /// comes through its scale like its feed does (the millimetres showed under an "in" label).
     #[test]
     fn an_inch_tools_cutting_line_is_in_inches() {
         let mut h = Harness::new();

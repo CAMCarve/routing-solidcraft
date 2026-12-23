@@ -685,9 +685,9 @@ pub struct ListResult {
     /// The job's machine against the user's list, as `routing.machine_setup` gives it, or `null`
     /// when the design has no machine.
     pub machine_link: Option<MachineLinkState>,
-    /// The design's copy of its machine as the job picked it (#95): its kind (`spindle`,
-    /// `laser`) and its declared settings and limits, as `routing.machine.list` gives a machine;
-    /// `null` when the job picked none from the library.
+    /// The design's copy of its machine as the job picked it: its kind (`spindle`, `laser`) and its
+    /// declared settings and limits, as `routing.machine.list` gives a machine; `null` when the job
+    /// picked none from the library.
     pub machine: Option<MachineState>,
 }
 
@@ -1329,7 +1329,7 @@ pub struct MaterialResult {
     /// The database's materials after the call.
     pub materials: Vec<MaterialState>,
     /// What the call could not do for you: tool libraries left holding data under a name the
-    /// material no longer goes by, named (#96). Empty for most calls.
+    /// material no longer goes by, named. Empty for most calls.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
 }
@@ -1391,9 +1391,8 @@ pub struct MachineListParams {}
 pub struct MachineAddParams {
     /// Its name (1 to 64 characters; no other machine's, in any case).
     pub name: String,
-    /// The id to keep (#93): a machine a design holds, put back in the library under the id the
-    /// design links to it by. Refused when another machine has it. Left out, the machine gets a
-    /// new one.
+    /// The id to keep: a machine a design holds, put back in the library under the id the design
+    /// links to it by. Refused when another machine has it. Left out, the machine gets a new one.
     #[serde(default)]
     pub id: Option<String>,
     /// Notes kept with it.
@@ -1672,8 +1671,8 @@ pub struct MachineResult {
     pub machine: Option<String>,
     /// The library's machines after the call.
     pub machines: Vec<MachineState>,
-    /// What the call could not do for you: a renamed machine's data left under its old name in
-    /// tool libraries other than its own, named (#93). Empty for most calls.
+    /// What the call could not do for you: a renamed machine's data left under its old name in tool
+    /// libraries other than its own, named. Empty for most calls.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
 }
@@ -1687,7 +1686,7 @@ pub struct MachineSkipped {
     pub held_by: String,
 }
 
-/// Parameters for `routing.machine.import` (#95): add or update machines from a machines file.
+/// Parameters for `routing.machine.import`: add or update machines from a machines file.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct MachineImportParams {
@@ -1726,8 +1725,8 @@ pub struct MachineDiffers {
     pub held_name: String,
 }
 
-/// Parameters for `routing.machine.export` (#95): write machines to a file, to move them to
-/// another computer.
+/// Parameters for `routing.machine.export`: write machines to a file, to move them to another
+/// computer.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct MachineExportParams {
@@ -3568,7 +3567,7 @@ pub struct ComputedOp {
     pub passes: Vec<ComputedPass>,
     /// Pause at the bottom of each drilled hole, seconds (0 for the kinds computed so far).
     pub dwell_s: f64,
-    /// The same pause after every peck too, not only at the bottom (#72); left out when not.
+    /// The same pause after every peck too, not only at the bottom; left out when not.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dwell_each_peck: bool,
     /// What the operation could not do as asked, for the user and the G-code's comments.

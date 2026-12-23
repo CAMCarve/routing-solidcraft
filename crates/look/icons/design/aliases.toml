@@ -68,8 +68,7 @@ drawing_detail_rect = "rect"
 # Removing a look override returns the body to its material look.
 render_remove_override = "render_from_material"
 
-# Routing tab: the same shapes as the modelling operations they make or export; owner review
-# remains Open.
+# Routing tab: the same shapes as the modelling operations they make or export.
 routing_chamfer = "chamfer"
 routing_drill = "hole"
 routing_export_gcode = "export"
@@ -78,7 +77,7 @@ routing_regenerate = "update"
 routing_thread_mill = "thread"
 
 # Routing commands off the ribbon (palette, menus): the shapes of the general list, tool and
-# file operations they are. Owner review remains Open.
+# file operations they are.
 routing_import_carvepath = "import"
 routing_library_import = "import"
 routing_library_list = "library"
@@ -112,8 +111,8 @@ routing_toolpath_paths = "trace"
 routing_toolpath_rename = "rename"
 routing_toolpath_update_tools = "update"
 
-# Routing 3D toolpaths: the shapes of the surfaces they cut. Owner review remains Open.
+# Routing 3D toolpaths: the shapes of the surfaces they cut.
 routing_finishing_3d = "emboss"
 routing_roughing_3d = "dome"
-# Photo V-carve cuts a canvas's picture. Owner review remains Open.
+# Photo V-carve cuts a canvas's picture.
 routing_photo_vcarve = "canvas"

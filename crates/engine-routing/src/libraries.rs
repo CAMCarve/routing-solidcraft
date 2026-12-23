@@ -1,6 +1,6 @@
 //! `routing.library.*`: tool libraries, kept as JSON files in the tool library folder in
 //! SolidCraft's per-user data folder (`tool-libraries` beside `plugins` and `generators`), in the
-//! format P2.2 reads and writes (`solidcraft_feature_routing::Library`).
+//! format `solidcraft_feature_routing::Library` reads and writes.
 //!
 //! A library reaches a design by `open` (or `new` and `import`, which open what they make): its
 //! tools are copied into the design's own tools, so the design stays complete on its own and the
@@ -86,14 +86,14 @@ fn checked_name(name: &str, cmd: &str) -> Result<String> {
     Ok(named.to_string())
 }
 
-/// A new library's hidden id (#98): a GUID, never shown.
+/// A new library's hidden id: a GUID, never shown.
 fn new_id(cmd: &str) -> Result<String> {
     Ok(solidcraft_doc::ids::new_object_id().map_err(|e| EngineError::Internal(cmd.to_string(), e.to_string()))?.encode())
 }
 
-/// The library a design or a machine links to (#98): the one in `dir` with the id `id` whatever
-/// its file is called now, else the one named `name`, as the folder spells it. A library that
-/// can't be read is no library the id could find.
+/// The library a design or a machine links to: the one in `dir` with the id `id` whatever its file
+/// is called now, else the one named `name`, as the folder spells it. A library that can't be read
+/// is no library the id could find.
 pub(crate) fn locate(dir: &Path, id: Option<&str>, name: &str, cmd: &str) -> Result<String> {
     let named = spelled(dir, name, cmd)?;
     if let Some(id) = id.filter(|i| !i.is_empty()) {
@@ -110,7 +110,7 @@ pub(crate) fn locate(dir: &Path, id: Option<&str>, name: &str, cmd: &str) -> Res
     Ok(named)
 }
 
-/// The hidden id of the library `name` in `dir`, when the folder has it and it has one (#98).
+/// The hidden id of the library `name` in `dir`, when the folder has it and it has one.
 pub(crate) fn id_of(dir: &Path, name: &str, cmd: &str) -> Option<String> {
     let name = spelled(dir, name, cmd).ok()?;
     read_named(dir, &name, cmd).ok().flatten().map(|lib| lib.id).filter(|i| !i.is_empty())
@@ -137,8 +137,8 @@ fn read_named(dir: &Path, name: &str, cmd: &str) -> Result<Option<Library>> {
     parse(&bytes, name, cmd).map(Some)
 }
 
-/// A library file's bytes, read and checked as a library file is held to: the format P2.2 reads,
-/// every tool's checks, and no more tools than a design keeps.
+/// A library file's bytes, read and checked as a library file is held to: the format, every tool's
+/// checks, and no more tools than a design keeps.
 fn parse(bytes: &[u8], name: &str, cmd: &str) -> Result<Library> {
     let text = std::str::from_utf8(bytes).map_err(|_| bad(cmd, format!("{name} isn't UTF-8 text")))?;
     let lib = Library::parse(text).map_err(|e| bad(cmd, format!("{name}: {}", e.0)))?;
@@ -150,8 +150,8 @@ fn parse(bytes: &[u8], name: &str, cmd: &str) -> Result<Library> {
     Ok(lib)
 }
 
-/// Write `lib` as the library `name` in `dir`, giving it a hidden id first when it has none (#98):
-/// every library SolidCraft writes carries one, which designs and machines link to it by.
+/// Write `lib` as the library `name` in `dir`, giving it a hidden id first when it has none: every
+/// library SolidCraft writes carries one, which designs and machines link to it by.
 fn write_named(dir: &Path, name: &str, lib: &mut Library, cmd: &str) -> Result<String> {
     write_from(dir, name, lib, None, cmd)
 }
@@ -249,7 +249,7 @@ fn files_in(dir: &str) -> std::io::Result<Vec<String>> {
 }
 
 /// The browser has no tool library folder ([`folder`] is `None` there), so nothing is listed; the
-/// file layer has no folder listing to call (review P4.2, nit 3).
+/// file layer has no folder listing to call.
 #[cfg(target_arch = "wasm32")]
 fn files_in(_dir: &str) -> std::io::Result<Vec<String>> {
     Ok(Vec::new())
@@ -280,11 +280,11 @@ fn take_into_design(s: &mut Session, name: &str, file: String, lib: &Library, cm
 }
 
 /// The design's tools once it takes `lib`'s, and how many of its own stay beside them: a design
-/// tool with the same id is replaced where it stands, the library's others are added after.
-/// Refused when the two together pass what a design keeps, or when two of them would share a tool
-/// number on one machine: the machine would take them for one tool (review P4.2, finding 1). No
-/// tool is renumbered to make room, since a number names a tool in the machine's own table. Run
-/// before any file is written, so a refusal changes nothing anywhere.
+/// tool with the same id is replaced where it stands, the library's others are added after. Refused
+/// when the two together pass what a design keeps, or when two of them would share a tool number on
+/// one machine: the machine would take them for one tool. No tool is renumbered to make room, since
+/// a number names a tool in the machine's own table. Run before any file is written, so a refusal
+/// changes nothing anywhere.
 fn merged(s: &Session, lib: &Library, cmd: &str) -> Result<(Vec<LibTool>, usize)> {
     let mut tools: Vec<LibTool> = s.doc.routing.as_ref().map(|r| r.tools.tools.clone()).unwrap_or_default();
     let kept = tools.iter().filter(|t| !lib.tools().any(|(_, f)| f.id == t.id)).count();
@@ -309,10 +309,9 @@ fn clash_message(c: &NumberClash, then: &str) -> String {
     format!("T{}{on} would be both {} and {}: {then}", c.number, c.first, c.second)
 }
 
-/// The machine's default tool database for a job that picks it (#93): the library `name` in
-/// `dir`, spelled as the folder has it, and the design's tools once it takes the library's — the
-/// same merge Open makes. Refused, changing nothing, when the folder lacks it or the tools would
-/// clash.
+/// The machine's default tool database for a job that picks it: the library `name` in `dir`,
+/// spelled as the folder has it, and the design's tools once it takes the library's — the same
+/// merge Open makes. Refused, changing nothing, when the folder lacks it or the tools would clash.
 pub(crate) fn for_machine(
     s: &Session,
     machine: &str,
@@ -334,12 +333,12 @@ pub(crate) fn for_machine(
     Ok((name, Some(lib.id).filter(|i| !i.is_empty()), tools))
 }
 
-/// A machine renamed from `old` to `new` (#93): its default tool database `own` (when it has one
-/// the folder holds) has its data moved to the new name and is written; the names of the folder's
-/// other libraries that still hold data under the old name come back, for the rename to warn of —
-/// they are not changed. Nothing is written when nothing in `own` moves. `commit` writes the machine
-/// itself: when it is refused the library is put back as it was, so a refused rename changes nothing
-/// (CAMCarve/routing#119).
+/// A machine renamed from `old` to `new`: its default tool database `own` (when it has one the
+/// folder holds) has its data moved to the new name and is written; the names of the folder's other
+/// libraries that still hold data under the old name come back, for the rename to warn of — they
+/// are not changed. Nothing is written when nothing in `own` moves. `commit` writes the machine
+/// itself: when it is refused the library is put back as it was, so a refused rename changes
+/// nothing.
 pub(crate) fn rename_machine(
     dir: &Path,
     own: Option<(Option<&str>, &str)>,
@@ -381,8 +380,8 @@ pub(crate) fn rename_machine(
     Ok(others)
 }
 
-/// The names of the folder's tool libraries with cutting data that goes by one of `names` alone
-/// (#96), for a material edit to warn of; none is changed.
+/// The names of the folder's tool libraries with cutting data that goes by one of `names` alone,
+/// for a material edit to warn of; none is changed.
 pub(crate) fn names_material_in(dir: &Path, names: &[String], cmd: &str) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for name in names_in(dir, cmd)? {
@@ -397,7 +396,7 @@ fn design_library(s: &Session) -> Option<String> {
     s.doc.routing.as_ref().and_then(|r| r.setup.library.clone())
 }
 
-/// The hidden id of the design's library, when it links to one by id (#98).
+/// The hidden id of the design's library, when it links to one by id.
 fn design_library_id(s: &Session) -> Option<String> {
     s.doc.routing.as_ref().and_then(|r| r.setup.library_id.clone())
 }
@@ -424,9 +423,9 @@ pub fn open_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
             if names.is_empty() { "the folder has none yet (routing.library.new)".to_string() } else { format!("it has {}", names.join(", ")) };
         return Err(bad(OPEN, format!("the tool library folder has no {name}: {have}")));
     };
-    // An older library, or one another program wrote, gets its id now, so the design links to it
-    // by id from here on (#98). Its tools and the rest are written as they were read.
-    // Only once the design would take it: a refused open writes nothing.
+    // An older library, or one another program wrote, gets its id now, so the design links to it by
+    // id from here on. Its tools and the rest are written as they were read. Only once the design
+    // would take it: a refused open writes nothing.
     if lib.id.is_empty() {
         merged(s, &lib, OPEN)?;
         write_named(dir, &name, &mut lib, OPEN)?;
@@ -519,9 +518,8 @@ fn parts_that_differ(held: &LibTool, t: &LibTool) -> Vec<RoutingToolPart> {
     .collect()
 }
 
-/// `routing.library.save` into `dir`. The design is not changed. A tool the library has otherwise is
-/// left as the library has it and named in the reply, unless the call's `replace` lists it
-/// (CAMCarve/routing#119).
+/// `routing.library.save` into `dir`. The design is not changed. A tool the library has otherwise
+/// is left as the library has it and named in the reply, unless the call's `replace` lists it.
 pub fn save_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     reject_unknown_fields(p, SAVE, &["name", "replace"])?;
     let replace = crate::ids_to_replace(p, SAVE)?;
@@ -557,8 +555,8 @@ pub fn save_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     lib.merge_tools(&write, HOME_GROUP);
     // The design's tools passed these checks when they were made; a library file's tools passed
     // them when it was read. The merge is checked again before it is written: a design tool and a
-    // library tool of different ids can share a number on one machine, and a library holding
-    // that would hand the clash to every design that opens it (review P4.2, finding 1).
+    // library tool of different ids can share a number on one machine, and a library holding that
+    // would hand the clash to every design that opens it.
     lib.check().map_err(|e| bad(SAVE, format!("{name}: {}", e.0)))?;
     if let Some(c) = number_clash(lib.tools().map(|(_, t)| t)) {
         return Err(bad(SAVE, clash_message(&c, &format!("in {name}; give one of them another number, then save again"))));

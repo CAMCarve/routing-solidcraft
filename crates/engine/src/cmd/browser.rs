@@ -812,8 +812,8 @@ pub(crate) fn tree_folder_key(k: &str) -> bool {
     if crate::origins::folder_path(k).is_some() {
         return true;
     }
-    // The Toolpaths folder is the design's own, not a component's (Browser's Toolpaths folder,
-    // P6.2): its key stands alone, like the Canvases folder's `c0/canvases` stands in the root.
+    // The Toolpaths folder is the design's own, not a component's (Browser's Toolpaths folder): its
+    // key stands alone, like the Canvases folder's `c0/canvases` stands in the root.
     if k == "toolpaths" {
         return true;
     }
@@ -4778,10 +4778,9 @@ mod tests {
         assert!(s.visibility.hidden_folders.iter().any(|k| k == "c0/sketches"), "the folder hidden while isolating stays hidden");
     }
 
-    /// The Toolpaths folder's key stands alone — the design's own folder, not a component's (P6.2):
-    /// the Browser's folder eye sends it here, and the command hides and shows it as it does the
-    /// scoped keys'. Before this the eye was refused with the scoped-key message (the owner's
-    /// report: clicking the Toolpaths folder's eye errored).
+    /// The Toolpaths folder's key stands alone — the design's own folder, not a component's: the
+    /// Browser's folder eye sends it here, and the command hides and shows it as it does the scoped
+    /// keys'. Before this the eye was refused with the scoped-key message.
     #[test]
     fn visibility_toggles_the_toolpaths_folder() {
         let mut s = Session::default();

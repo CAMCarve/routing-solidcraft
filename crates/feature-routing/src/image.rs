@@ -1,23 +1,4 @@
 //! The photo V-carve's parameters and the image reliefs' placement.
-//!
-//! Ported from `CAMCarve/carvepath` `crates/engine/src/image.rs` at `78e6a0c` (`ImagePlace`,
-//! `ImageRelief`, `LineDir`, `PhotoParams`).
-//!
-//! | Rust              | Upstream           |
-//! |-------------------|--------------------|
-//! | [`ImagePlace`]    | `ImagePlace`       |
-//! | [`ImageRelief`]   | `ImageRelief`      |
-//! | [`LineDir`]       | `LineDir`          |
-//! | [`PhotoParams`]   | `PhotoParams`      |
-//!
-//! Deviations: upstream's `ImagePlace` named the image file in the plugin's "images" folder — a
-//! host workaround. Natively the image is a source reference (P3.2), so [`ImagePlace`] holds the
-//! placement only, as `solidcore-toolpath`'s does, dropping the name one. The width rule is not
-//! repeated here: `solidcore-toolpath`'s `ImagePlace::check` runs it, more strictly (with the
-//! image's proportions and finiteness), when P4.3 places the image — two validators of one value
-//! drift (the P2.1 review's finding 1). The relief's sampling (`heightmap`) and the grooves
-//! themselves are `solidcore-toolpath`'s, and the photo groove's black depth is computed there
-//! (`PhotoSpec::black_depth`).
 
 use serde::{Deserialize, Serialize};
 
@@ -31,8 +12,8 @@ pub struct ImagePlace {
     pub width: f64,
     /// Height on the stock, mm; `None`: the image's own proportions set it. Not a setting of the
     /// document's: the engine sets it from the canvas's shown proportions when a canvas is shown
-    /// stretched apart from its picture's shape (#45), on the toolpath it computes, so it never
-    /// loads or saves.
+    /// stretched apart from its picture's shape, on the toolpath it computes, so it never loads or
+    /// saves.
     #[serde(skip)]
     pub height: Option<f64>,
     /// Lower-left corner on the stock, mm.
@@ -71,9 +52,9 @@ pub enum LineDir {
     #[default]
     X,
     Y,
-    /// At the line angle from X (CAMCarve/routing#79).
+    /// At the line angle from X.
     Angle,
-    /// Alongside a picked drawn line, each groove a spacing further off (#79).
+    /// Alongside a picked drawn line, each groove a spacing further off.
     Follow,
 }
 
@@ -96,9 +77,9 @@ pub struct PhotoParams {
     pub lift_length: f64,
     /// How far below the material's top white is, mm; the grooves' depths are measured from there.
     pub start_depth: f64,
-    /// The grooves' angle from X, degrees, when they run at an angle (#79).
+    /// The grooves' angle from X, degrees, when they run at an angle.
     pub line_angle_deg: f64,
-    /// A second set of grooves at 90 degrees to the first (#79).
+    /// A second set of grooves at 90 degrees to the first.
     pub cross_hatch: bool,
 }
 
@@ -144,8 +125,8 @@ mod tests {
             PhotoParams { line_spacing: 0.5, place: ImagePlace { width: 80.0, invert: true, ..ImagePlace::default() }, ..PhotoParams::default() };
         p.place.height = Some(20.0); // the engine's height: it must not ride out with the document.
         let json = serde_json::to_string(&p).unwrap();
-        // The place's fields sit beside the operation's own, as upstream's flatten did. The
-        // engine's height is the engine's: it is neither saved nor loaded (#45).
+        // The place's fields sit beside the operation's own. The engine's height is the engine's:
+        // it is neither saved nor loaded.
         assert!(json.contains("\"width\":80.0") && json.contains("\"line_spacing\":0.5"), "{json}");
         assert!(!json.contains("\"height\""), "{json}");
         let back: PhotoParams = serde_json::from_str(&json).unwrap();

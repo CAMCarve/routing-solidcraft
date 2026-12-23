@@ -1,5 +1,5 @@
 [
- {"note": "P5.4: tabs on a profile cut. The guide names this flow after a pocket, but tabs are a row of the Profile kind (the guide's own table puts the Tabs section there, and Pocket has no tabs row): a rectangle drawn, Profile opened, two tabs of 5 mm set, OK, regenerate. The toolpath ends up to date holding the tabs the form sent."},
+ {"note": "Tabs on a profile cut. Tabs are a row of the Profile kind (Pocket has no tabs row): a rectangle drawn, Profile opened, two tabs of 5 mm set, OK, regenerate. The toolpath ends up to date holding the tabs the form sent."},
  {"call": "ui.set", "params": {"tab": "ROUTING"}},
  {"call": "engine.execute", "params": {"command": "routing.tool.add", "params": {"name": "Bit", "kind": "end_mill", "diameter": 6.35}}},
  {"start": "sketch.create"},

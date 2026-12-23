@@ -142,8 +142,8 @@ fn read_on_a_copy(session: &solidcraft_engine::Session, id: &str) -> bool {
 fn every_reading_runs_on_a_copy_or_says_why_it_stays_on_the_window() {
     let session = solidcraft_engine_app::session();
     // The readings by their ids, and Routing's by their specs' read-only marker as well: their ids
-    // match none of the id rules (`routing.toolpath.paths` went unseen, CAMCarve/routing#85), and
-    // the rules are upstream's to change.
+    // match none of the id rules (`routing.toolpath.paths` went unseen), and the rules are shared
+    // with the rest of the app.
     let mut readings: Vec<&str> = solidcraft_engine_app::command_specs()
         .iter()
         .filter(|c| {
@@ -174,8 +174,8 @@ fn every_reading_runs_on_a_copy_or_says_why_it_stays_on_the_window() {
     assert!(ON_THE_WINDOW.iter().all(|(_, why)| !why.trim().is_empty()), "each reading kept on the window says why");
 }
 
-/// CAMCarve/routing#85: an agent's `routing.toolpath.paths`, which computes a toolpath's moves, is
-/// read on a copy, off the window thread.
+/// An agent's `routing.toolpath.paths`, which computes a toolpath's moves, is read on a copy, off
+/// the window thread.
 #[test]
 fn routing_toolpath_paths_is_read_on_a_copy() {
     let session = solidcraft_engine_app::session();
@@ -247,8 +247,8 @@ fn long_readings_sent_alone_are_answered_from_a_copy_as_on_the_window() {
     assert!(copy_read_for(&h.app.session, &coloured).is_none(), "colouring the faces is a change of the design: it runs here");
 }
 
-/// CAMCarve/routing#82: picking shapes by a filter and saving a toolpath template only read the
-/// design, so an agent's call runs on a copy, off the window thread; loading one changes it.
+/// Picking shapes by a filter and saving a toolpath template only read the design, so an agent's
+/// call runs on a copy, off the window thread; loading one changes it.
 #[test]
 fn routing_shape_filter_and_template_save_are_read_on_a_copy() {
     let session = solidcraft_engine_app::session();

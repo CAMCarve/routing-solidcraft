@@ -1,5 +1,5 @@
 [
- {"note": "P6.2: the Browser's Toolpaths folder. A profile toolpath, a duplicate under the next free name, the folder's rows in cutting order — and the job's computation putting every row up to date. The folder lists the design's toolpaths as they cut; the rows' state words come from the fingerprints, never colour alone."},
+ {"note": "The Browser's Toolpaths folder. A profile toolpath, a duplicate under the next free name, the folder's rows in cutting order — and the job's computation putting every row up to date. The folder lists the design's toolpaths as they cut; the rows' state words come from the fingerprints, never colour alone."},
  {"call": "ui.set", "params": {"tab": "ROUTING"}},
  {"start": "routing.job_setup"},
  {"frames": 3},

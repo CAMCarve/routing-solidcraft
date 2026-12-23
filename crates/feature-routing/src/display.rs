@@ -1,5 +1,5 @@
-//! What the viewport draws for a toolpath (Routing plan §5.5): its operations as the design shows
-//! them, as segments classed cut, plunge or rapid, thinned for display only.
+//! What the viewport draws for a toolpath: its operations as the design shows them, as segments
+//! classed cut, plunge or rapid, thinned for display only.
 //!
 //! The choices are this crate's — how much thinning a drawing takes — and the maths is
 //! solidcore's ([`display_segments`], [`TurnOver`]).

@@ -1,30 +1,6 @@
 //! Peck drilling: the drill runs hole by hole, nearest neighbour from the origin, feeding each
 //! hole in pecks and retracting between them — clear of the hole, or 0.5 mm up to break the
 //! chip.
-//!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/ops.rs` (`DrillParams`, `drill`,
-//! `DRILL_CLEARANCE`).
-//!
-//! | Rust           | Upstream          |
-//! |----------------|-------------------|
-//! | [`DrillSpec`]  | `DrillParams`     |
-//! | [`drill`]      | `drill`           |
-//! | [`DrillError`] | the `Error`       |
-//!
-//! Deviations: the result is this crate's [`Toolpath`](crate::Toolpath) (passes, dwell,
-//! warnings); upstream's `Operation` also carries the name and the tool (the feature crate's,
-//! P2). The dwell time rides on the result, as upstream's rode on the operation: the writer's
-//! dwell line (P2.3) and the time estimate's dwell integration (P1.7) read it. Upstream's
-//! `[f64; 2]`/`[f64; 3]` points are [`Vec2`]/[`Vec3`]s and its `len2` is [`Vec2Geom::dist`]
-//! (the pinned `det::hypot`, the same bits). The holes are the (centre, radius) pairs
-//! [`crate::sketch_circles`] gives. Upstream's `drill` checked no tool (it never called
-//! `validate`), and neither does this: the checks are the depth/peck/dwell and plunge-feed ones,
-//! whose messages are upstream's (in [`DrillError`]'s `Display`); the depth, peck and dwell also
-//! carry `is_finite` (the review's finding: upstream's negated comparisons refuse NaN but `+∞`
-//! passed and fed to z = −∞, or with a peck drilled nothing). The peck depths come from
-//! [`pass_depths`], which gives nothing for a non-finite depth or a non-positive pass depth, so
-//! such a hole gets its single rapid and no feed — upstream's `pass_depths` had no such guard
-//! (it turned an infinite depth into `usize::MAX` passes and hung).
 
 use cad_geom::vec_geom::Vec2Geom;
 use cad_values::{Vec2, Vec3};
@@ -34,18 +10,16 @@ use super::offset::ToolSpec;
 use super::order::{cutting_order, CutOrder, Stop};
 use super::{Move, Pass, Toolpath};
 
-/// Above the stock before feeding into a hole, mm (upstream's `DRILL_CLEARANCE`; thread
-/// milling's approach moves use it too).
+/// Above the stock before feeding into a hole, mm.
 pub(crate) const DRILL_CLEARANCE: f64 = 1.0;
 
-/// The short retract's lift and the re-entry gap above the last peck, mm, unless set
-/// (upstream's fixed 0.5).
+/// The short retract's lift and the re-entry gap above the last peck, mm, unless set.
 pub const RETRACT_GAP: f64 = 0.5;
 
 /// The most the retract gap may be, mm: a lift that breaks the chip stays near the hole.
 pub const MAX_RETRACT_GAP: f64 = 10.0;
 
-/// The drilling operation's parameters: upstream's `DrillParams`. The defaults are upstream's.
+/// The drilling operation's parameters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DrillSpec {
     /// The drill.
@@ -56,8 +30,8 @@ pub struct DrillSpec {
     pub peck: f64,
     /// After each peck: true lifts clear of the hole, false lifts `retract_gap` to break the chip.
     pub full_retract: bool,
-    /// How far the short retract lifts to break the chip, and how far above the last peck's
-    /// end the tool comes back down quickly before feeding on, mm (upstream's fixed 0.5).
+    /// How far the short retract lifts to break the chip, and how far above the last peck's end the
+    /// tool comes back down quickly before feeding on, mm.
     pub retract_gap: f64,
     /// Pause at the bottom of each hole, seconds.
     pub dwell_s: f64,
@@ -93,16 +67,15 @@ impl Default for DrillSpec {
     }
 }
 
-/// Why [`drill`] refused its parameters or found nothing to drill. Each message is upstream's,
-/// verbatim.
+/// Why [`drill`] refused its parameters or found nothing to drill.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DrillError {
-    /// The depth is not positive, or the peck or the dwell is negative — and each is refused
-    /// when it is not finite either (the review's finding).
+    /// The depth is not positive, or the peck or the dwell is negative — and each is refused when
+    /// it is not finite either.
     DepthPeckDwellInvalid,
     /// The tool's plunge feed is not positive.
     PlungeFeedNotPositive,
-    /// The retract gap is not above 0 and at most [`MAX_RETRACT_GAP`] (CAMCarve/routing#72).
+    /// The retract gap is not above 0 and at most [`MAX_RETRACT_GAP`].
     RetractGapInvalid,
     /// No circle passed the diameter limits.
     NoCircles,
@@ -131,14 +104,13 @@ impl std::fmt::Display for DrillError {
 impl std::error::Error for DrillError {}
 
 impl DrillSpec {
-    /// The spec's checks, apart from the operation (P4.3): a command validates before it saves,
-    /// the operation validates again on every call. Upstream's checks, in upstream's order; the
-    /// negated comparisons are upstream's, because `!(x > tol)` refuses NaN too (`x <= tol` would
-    /// not), as in solidcore-kernel's sheet.rs.
+    /// The spec's checks, apart from the operation: a command validates before it saves, the
+    /// operation validates again on every call. The comparisons are negated, because `!(x > tol)`
+    /// refuses NaN too (`x <= tol` would not), as in solidcore-kernel's sheet.rs.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn validate(&self) -> Result<(), DrillError> {
-        // The finiteness checks are the crate's addition (the review's finding: `+∞` passed and
-        // fed to z = −∞, or drilled nothing at all).
+        // The finiteness checks are the crate's addition (`+∞` passed and fed to z = −∞, or drilled
+        // nothing at all).
         if !(self.depth > 0.0
             && self.depth.is_finite()
             && self.peck >= 0.0
@@ -255,10 +227,8 @@ mod tests {
     use crate::offset::ToolSpec;
     use crate::region::sketch_circles;
 
-    /// The circles a drilling sketch gives, through [`sketch_circles`]: three full-circle arcs
-    /// and a line, where upstream's `circles_sketch` fixture parsed a sketch whose circles were
-    /// the three arcs plus a construction circle (the feature crate leaves construction curves
-    /// out before they reach the maths, P2.1).
+    /// The circles a drilling sketch gives, through [`sketch_circles`]: three full-circle arcs and
+    /// a line (the feature crate leaves construction curves out before they reach the maths).
     fn circles_sketch() -> Vec<(Vec2, f64)> {
         let segs = [
             Seg2::Arc {
@@ -289,7 +259,6 @@ mod tests {
 
     #[test]
     fn drilling_pecks_every_circle_to_depth() {
-        // Ported from Carvepath's `drilling_pecks_every_circle_to_depth`.
         let circles = circles_sketch();
         assert_eq!(circles.len(), 3, "the line is not a circle");
         let p = DrillSpec {
@@ -331,9 +300,9 @@ mod tests {
         }
     }
 
-    /// CAMCarve/routing#72: the retract gap sets how far the short retract lifts and how far
-    /// above the last peck the tool comes back down quickly; a gap that is not above 0 or past
-    /// the most is refused; the dwell after every peck rides on the result.
+    /// The retract gap sets how far the short retract lifts and how far above the last peck the
+    /// tool comes back down quickly; a gap that is not above 0 or past the most is refused; the
+    /// dwell after every peck rides on the result.
     #[test]
     fn the_retract_gap_sets_the_chip_break_and_the_re_entry() {
         let p = DrillSpec {
@@ -399,14 +368,12 @@ mod tests {
                 "{gap}"
             );
         }
-        // Upstream's own: the default gap is 0.5, and nothing dwells after each peck.
         let d = DrillSpec::default();
         assert!(d.retract_gap == 0.5 && !d.dwell_each_peck);
     }
 
     #[test]
     fn drilling_filters_by_diameter_and_chip_breaks() {
-        // Ported from Carvepath's `drilling_filters_by_diameter_and_chip_breaks`.
         let p = DrillSpec {
             depth: 4.0,
             peck: 1.0,
@@ -429,9 +396,8 @@ mod tests {
 
     #[test]
     fn drilling_carries_its_dwell_time() {
-        // The maths side of Carvepath's `drilling_dwell_is_written`: the dwell rides on the
-        // result for the writer's G4 line (P2.3) and the time estimate (P1.7); the line itself
-        // is the writer's.
+        // The dwell rides on the result for the writer's G4 line and the time estimate; the line
+        // itself is the writer's.
         let p = DrillSpec {
             depth: 3.0,
             peck: 0.0,
@@ -445,9 +411,6 @@ mod tests {
 
     #[test]
     fn drilling_refuses_bad_parameters_with_upstreams_messages() {
-        // The refusals Carvepath never tested, its messages verbatim; the non-finite rows are
-        // the review's finding (`+∞` passed the comparisons and reached the moves, or drilled
-        // nothing).
         let circles = circles_sketch();
         for p in [
             DrillSpec {

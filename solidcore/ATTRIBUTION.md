@@ -50,13 +50,12 @@ No GPL/LGPL code is used anywhere in solidcore.
 ### cavalier_contours
 
 - Repository: <https://github.com/jbuckmccready/cavalier_contours>
-- Pinned version: 0.9.0 (`=0.9.0` in the workspace `Cargo.toml`), the version Carvepath and
-  SolidCraft's `crates/io` use, so the ported CAM offsets keep their numbers
+- Pinned version: 0.9.0 (`=0.9.0` in the workspace `Cargo.toml`), the version
+  SolidCraft's `crates/io` uses, so the CAM offsets keep their numbers
 - Licence: MIT OR Apache-2.0. The crate's package carries no licence files; the root
   `THIRD-PARTY-LICENSES.txt` lists it with its licence expression and repository
 - Use: the 2D offset of the CAM toolpaths — `solidcore-toolpath`'s `inset`, the one entry
-  point, so the offset can be replaced behind that signature if SolidCraft's maintainers
-  refuse the dependency (routing#4)
+  point, so the offset can be replaced behind that signature
 
 ## Per-file provenance
 

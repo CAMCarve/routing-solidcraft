@@ -1,5 +1,5 @@
 [
- {"note": "P5.4: the Profile flow a router user takes — the ROUTING tab, the Job Setup's stock, a tool, a rectangle drawn as a sketch, the Profile dialog's pick taken in the view, OK, regenerate, then the G-code out. The toolpath ends up to date and the export writes the file."},
+ {"note": "The Profile flow a router user takes — the ROUTING tab, the Job Setup's stock, a tool, a rectangle drawn as a sketch, the Profile dialog's pick taken in the view, OK, regenerate, then the G-code out. The toolpath ends up to date and the export writes the file."},
  {"call": "ui.set", "params": {"tab": "ROUTING"}},
  {"start": "routing.job_setup"},
  {"frames": 3},

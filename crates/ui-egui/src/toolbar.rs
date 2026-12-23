@@ -3979,8 +3979,8 @@ fn shortcuts_focused(app: &mut SolveApp, ctx: &egui::Context) {
                     // nothing in front takes the press; the bodies it measured stay coloured.
                     app.last_escape = None;
                 } else if crate::routing_tick::cancel(app) {
-                    // A toolpath regeneration computing beside the window stops (P6.5), once
-                    // nothing in front takes the press; none of its results are adopted.
+                    // A toolpath regeneration computing beside the window stops, once nothing in
+                    // front takes the press; none of its results are adopted.
                     app.last_escape = None;
                 } else if crate::viewport_status::enabled(app) && crate::viewport_status::escape(app, repeat) {
                     app.last_escape = None;

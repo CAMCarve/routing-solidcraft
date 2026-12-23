@@ -1,22 +1,6 @@
 //! Turning the material over for its second side (double-sided jobs): the mirror across the
 //! material's middle that takes a point drawn as seen from above, side 1 up, to where the machine
 //! sees it once the material is turned over.
-//!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/setup.rs` (`JobSetup::flipped`).
-//!
-//! | Rust              | Upstream             |
-//! |-------------------|----------------------|
-//! | [`TurnOver::point`] | `JobSetup::flipped` |
-//!
-//! Deviations: upstream mirrored the finished operation's points, after reading a down-facing
-//! sketch in world coordinates, which had already mirrored it once, so the two mirrors left every
-//! cut's hand as drawn. Here the side-2 geometry is drawn as seen from above and mirrored once,
-//! before the operation runs (the Routing decision of 2026-12-13): the operation cuts what the
-//! machine sees, so climb stays climb, pocket clearing stays climb and a thread stays
-//! right-handed. The mirror is applied to each input the operations read — loops, regions, open
-//! paths, circles, a body's sample points, a picture — and, for showing side 2 on the design, to
-//! a finished toolpath. A mirrored ring keeps its winding (its order is reversed), so a loop
-//! turned over is wound as it was drawn.
 
 use cad_geom::ring::Ring;
 use cad_values::{Vec2, Vec3};
@@ -44,7 +28,7 @@ pub enum TurnOver {
 }
 
 impl TurnOver {
-    /// A point as the machine sees it once the material is turned over (upstream's `flipped`).
+    /// A point as the machine sees it once the material is turned over.
     pub fn point(self, p: Vec2) -> Vec2 {
         match self {
             TurnOver::EndOverEnd { mid } => Vec2::new(p.x, 2.0 * mid - p.y),
@@ -110,8 +94,8 @@ impl TurnOver {
         out
     }
 
-    /// A direction's angle from X, degrees, as turning over mirrors it (CAMCarve/routing#79):
-    /// side over side `180 - a`, end over end `-a`.
+    /// A direction's angle from X, degrees, as turning over mirrors it: side over side `180 - a`,
+    /// end over end `-a`.
     pub fn angle_deg(self, a: f64) -> f64 {
         match self {
             TurnOver::SideOverSide { .. } => 180.0 - a,

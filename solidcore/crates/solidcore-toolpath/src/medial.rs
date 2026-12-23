@@ -1,31 +1,10 @@
 //! The medial axis of a region: the skeleton a V-carve's depth follows, from a constrained
 //! Delaunay triangulation of the region's boundary.
 //!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/lib.rs` (`Axis`, `circumcenter`,
-//! `medial_axis`, `prune`, `chains`, `max_inscribed_radius`).
-//!
-//! | Rust                     | Upstream                     |
-//! |--------------------------|------------------------------|
-//! | [`Axis`]                 | `Axis`                       |
-//! | [`medial_axis`]          | `medial_axis`                |
-//! | [`prune`]                | `prune`                      |
-//! | [`chains`]               | `chains`                     |
-//! | [`max_inscribed_radius`] | `max_inscribed_radius`       |
-//! | [`TriangulationError`]   | the triangulation's own `Error` |
-//!
-//! Method (upstream's): sample each region's boundary densely (the caller has already done it —
-//! the loops arrive as polylines), build a constrained Delaunay triangulation (`spade`,
-//! routing#5, the version Carvepath uses), and join the circumcentres of adjacent interior
-//! triangles. A V-bit with included angle θ centred on a point at distance r from the nearest
-//! edge cuts exactly to that edge at depth r / tan(θ/2).
-//!
-//! Deviations: upstream's `[f64; 2]` points are [`Vec2`]s. Upstream's spade insertion errors
-//! went out as `format!("triangulation: {e:?}")`; they are [`TriangulationError`] here, the same
-//! three cases typed, with the same message. Upstream indexed its adjacency and liveness arrays
-//! directly; every such read goes through `.get(...)` with the default standing in for an
-//! out-of-range index (the indices are node numbers of the same axis, so none can be), and a
-//! triangle's three vertices come by destructuring spade's `[VertexHandle; 3]` instead of
-//! `v[0..2]`.
+//! Method: sample each region's boundary densely (the caller has already done it — the loops arrive
+//! as polylines), build a constrained Delaunay triangulation, and join the circumcentres of
+//! adjacent interior triangles. A V-bit with included angle θ centred on a point at distance r from
+//! the nearest edge cuts exactly to that edge at depth r / tan(θ/2).
 
 use std::collections::{HashMap, HashSet};
 
@@ -35,9 +14,9 @@ use spade::{ConstrainedDelaunayTriangulation, InsertionError, Point2, Triangulat
 
 use super::region::Region;
 
-/// Why a triangulation refused a point: spade's insertion errors, typed (upstream's
-/// `format!("triangulation: {e:?}")`). A coordinate must be zero, or at least 2⁻¹⁴² in absolute
-/// value and at most spade's `MAX_ALLOWED_VALUE`, and must not be NaN.
+/// Why a triangulation refused a point: spade's insertion errors, typed. A coordinate must be zero,
+/// or at least 2⁻¹⁴² in absolute value and at most spade's `MAX_ALLOWED_VALUE`, and must not be
+/// NaN.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TriangulationError {
     /// A coordinate's absolute value was neither zero nor at least the smallest allowed.
@@ -202,7 +181,7 @@ pub(crate) fn prune(axis: &mut Axis, spur_len: f64) {
                 prev = cur;
                 cur = next;
             }
-            // `branch` is built non-empty; its last node, as upstream's `end` of a run.
+            // `branch` is built non-empty; its last node.
             let branch_end = branch.last().copied().unwrap_or_default();
             if len <= spur_len && degree(branch_end, &alive, &axis.adj) <= 2 {
                 // Only prune when the branch really ends at a junction.
@@ -301,9 +280,8 @@ mod tests {
 
     #[test]
     fn the_largest_inscribed_circle_of_a_rectangle_is_its_half_width() {
-        // Hand-checked: the widest circle inside the 20 x 4 rectangle (0,0)-(20,4)
-        // has radius 2, touching both long edges. Upstream measured it only through
-        // the prism operation; this measures it directly.
+        // Hand-checked: the widest circle inside the 20 x 4 rectangle (0,0)-(20,4) has radius 2,
+        // touching both long edges.
         let region = Region {
             outer: Ring::new(vec![
                 Vec2::new(0.0, 0.0),
@@ -319,9 +297,8 @@ mod tests {
 
     #[test]
     fn a_boundary_point_the_triangulation_refuses_is_typed() {
-        // Not ported from upstream: Carvepath passed the triangulation's refusal
-        // through as text. A coordinate must be zero, or at least 2^-142 in absolute
-        // value; 1e-300 is below it, so the insertion is refused.
+        // A coordinate must be zero, or at least 2^-142 in absolute value; 1e-300 is below it, so
+        // the insertion is refused.
         let region = Region {
             outer: Ring::new(vec![
                 Vec2::new(1e-300, 0.0),

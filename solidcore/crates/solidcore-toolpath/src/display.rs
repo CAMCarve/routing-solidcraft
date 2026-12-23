@@ -1,8 +1,5 @@
 //! A toolpath as lines to draw: each move a segment classed as a cut, a plunge or a rapid, with
 //! runs of cuts thinned for display — never for cutting: the export writes every point.
-//!
-//! No upstream: Carvepath drew a toolpath as a 3D sketch, every point a sketch point, under a
-//! budget of host calls; SolidCraft draws it as a viewport overlay (Routing plan §5.5).
 
 use cad_values::Vec3;
 

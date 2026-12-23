@@ -1,5 +1,5 @@
 //! Start points and holding tabs placed by hand for a toolpath: kept in its form, clicked in the
-//! view, drawn on the curves they are on (CAMCarve/routing#56, #57).
+//! view, drawn on the curves they are on.
 //!
 //! A place is kept as the engine keeps it, a share of the length of the curve it is on, so it
 //! moves with the curve. While the form's button is down, a click beside an outline the toolpath

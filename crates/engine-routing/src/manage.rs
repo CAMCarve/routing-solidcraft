@@ -87,8 +87,8 @@ pub(crate) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
     job.remove(id);
     let left: Vec<_> = job.toolpaths.iter().map(|t| t.id).collect();
     s.routing_paths.retain_toolpaths(&left);
-    // A selection of the deleted toolpath goes with it: the selection is not saved and is no
-    // undo step, so it is simply dropped (Routing plan §8.2).
+    // A selection of the deleted toolpath goes with it: the selection is not saved and is no undo
+    // step, so it is simply dropped.
     s.selection.retain(|sel| !matches!(sel, Sel::Toolpath { id: gone } if *gone == id.0));
     listed(s, DELETE)
 }
@@ -110,8 +110,8 @@ pub(crate) fn run_enable(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// Gives the toolpath the design's tools as they are now, where one's shape has changed since the
-/// toolpath was made (CAMCarve/routing#113): the shape and its cutting data, as picking the tool
-/// again does. Refused when the toolpath can't be cut with the new shape, or nothing has changed.
+/// toolpath was made: the shape and its cutting data, as picking the tool again does. Refused when
+/// the toolpath can't be cut with the new shape, or nothing has changed.
 pub(crate) fn run_update_tools(s: &mut Session, p: &Value) -> Result<Value> {
     reject_unknown_fields(p, UPDATE_TOOLS, UPDATE_TOOLS_KEYS)?;
     let routing = job_of(s, UPDATE_TOOLS)?;
@@ -127,10 +127,10 @@ pub(crate) fn run_update_tools(s: &mut Session, p: &Value) -> Result<Value> {
     value_of(&ToolpathSaved { toolpath: entry }, UPDATE_TOOLS)
 }
 
-/// A copy of a toolpath (owner, 2026-12-13): its kind, parameters, sources and side, turned on,
-/// under the name given or the next free name of its kind, placed right after it in the cutting
-/// order, in one undo step. A result the original has kept for its inputs is kept for the copy
-/// too, so the copy is up to date and drawn at once; without one, the copy is never computed.
+/// A copy of a toolpath: its kind, parameters, sources and side, turned on, under the name given or
+/// the next free name of its kind, placed right after it in the cutting order, in one undo step. A
+/// result the original has kept for its inputs is kept for the copy too, so the copy is up to date
+/// and drawn at once; without one, the copy is never computed.
 pub(crate) fn run_duplicate(s: &mut Session, p: &Value) -> Result<Value> {
     reject_unknown_fields(p, DUPLICATE, DUPLICATE_KEYS)?;
     let routing = job_of(s, DUPLICATE)?;

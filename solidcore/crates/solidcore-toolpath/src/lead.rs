@@ -1,8 +1,8 @@
 //! Coming onto a cut and leaving it from the waste beside it, so the tool never marks the part
-//! where it goes in: the run in (and out) at the side of the cut that is thrown away. No
-//! upstream counterpart (Carvepath always entered on the cut itself).
+//! where it goes in: the run in (and out) at the side of the cut that is thrown away.
 
 use cad_geom::vec_geom::Vec2Geom;
+use cad_geom::Aabb2;
 use cad_geom::{det, ring::Ring};
 use cad_values::Vec2;
 
@@ -142,13 +142,8 @@ impl Keep<'_> {
             }
         }
         let near = |l: &Ring<Vec2>| {
-            let (mut lo, mut hi) = (Vec2::new(f64::MAX, f64::MAX), Vec2::new(f64::MIN, f64::MIN));
-            for p in l {
-                lo = Vec2::new(lo.x.min(p.x), lo.y.min(p.y));
-                hi = Vec2::new(hi.x.max(p.x), hi.y.max(p.y));
-            }
-            let reach = need.max(0.0);
-            q.x >= lo.x - reach && q.x <= hi.x + reach && q.y >= lo.y - reach && q.y <= hi.y + reach
+            let around: Aabb2 = l.iter().copied().collect();
+            around.inflated(need.max(0.0)).contains(q)
         };
         // A point counts as in a part when the ray reads it inside and it is not on the boundary
         // (or the boundary is allowed); a point near a boundary is also in, as far as `need`

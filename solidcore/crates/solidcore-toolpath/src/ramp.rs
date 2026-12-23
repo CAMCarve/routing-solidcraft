@@ -1,27 +1,5 @@
 //! Entering a cut at depth: ramping down along a closed ring or an open polyline at a ramp
 //! angle, the plunge a zero angle gives, and the depths a depth splits into.
-//!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/ops.rs` (`ramp_closed`, `ramp_open`,
-//! `layer_step`) and `crates/engine/src/lib.rs` (`ramp_loop`).
-//!
-//! | Rust            | Upstream        |
-//! |-----------------|-----------------|
-//! | [`layer_step`]  | `layer_step`    |
-//! | [`ramp_closed`] | `ramp_closed`   |
-//! | [`ramp_open`]   | `ramp_open`     |
-//! | [`ramp_loop`]   | `ramp_loop`     |
-//!
-//! Deviations: upstream's `Params` fields arrive as plain arguments (the parameters are the
-//! feature crate's, P2.1). Upstream's `[f64; 2]`/`[f64; 3]` points are [`Vec2`]/[`Vec3`]s, and
-//! its `len2` is `det::hypot` and its `tan` is `det::tan` (the pinned transcendentals). Where
-//! upstream indexed into its input and panicked, or looped for ever on a non-finite angle or a
-//! zero step, this returns the safe answer instead: an empty ring gives no moves, a non-finite
-//! angle, depth or segment takes the plunge branch. Angles of 90° or more take the plunge too —
-//! a vertical entry; upstream's entry check refused them, and its `tan` is negative above 90°,
-//! where its loops would climb for ever. A ramp that would need more than the point cap below
-//! to reach depth is refused (`None`) rather than laid down without bound; upstream never met
-//! this because its entry check kept angles within 0 to 45 degrees. The ramp formulas, branch
-//! structure and tolerances are upstream's otherwise.
 
 use cad_geom::det;
 use cad_geom::vec_geom::Vec2Geom;
@@ -33,9 +11,8 @@ use cad_values::{Vec2, Vec3};
 /// beats a silent plunge, which would cut differently from what was asked.
 const MAX_RAMP_POINTS: usize = 1 << 16;
 
-/// The depth change between clearing layers: `stepdown` when it is positive — the equal layers
-/// into which `max_depth` splits whole — else `max_depth` in one pass (upstream's `layer_step`,
-/// its `Params` fields as arguments).
+/// The depth change between clearing layers: `stepdown` when it is positive — the equal layers into
+/// which `max_depth` splits whole — else `max_depth` in one pass.
 pub fn layer_step(max_depth: f64, stepdown: f64) -> f64 {
     if stepdown > 0.0 {
         max_depth / (max_depth / stepdown).ceil().max(1.0)
@@ -124,10 +101,10 @@ pub fn ramp_closed(ring: &[Vec2], z: f64, start_z: f64, angle_deg: f64) -> Optio
 /// Cut along an open polyline at depth `z`, entering from `start_z` (`start_z >= z`) by ramping
 /// back and forth along its first segment, then returning to its start at depth. A first segment
 /// shorter than 0.5 mm is too short to ramp on, so the ramp runs on over the ones after it, as far
-/// as it needs (CAMCarve/routing#115: a round pocket's first raster line is one). Angle 0, or 90°
-/// or more (a vertical entry), or a whole path shorter than 0.5 mm, or a non-finite angle: start
-/// at depth. `None` when the ramp would need more than the point cap to reach
-/// depth — an angle so shallow the travel is unbounded.
+/// as it needs (a round pocket's first raster line is one). Angle 0, or 90° or more (a vertical
+/// entry), or a whole path shorter than 0.5 mm, or a non-finite angle: start at depth. `None` when
+/// the ramp would need more than the point cap to reach depth — an angle so shallow the travel is
+/// unbounded.
 pub fn ramp_open(poly: &[Vec2], z: f64, start_z: f64, angle_deg: f64) -> Option<Vec<Vec3>> {
     let at = |q: Vec2, zz: f64| Vec3::new(q.x, q.y, zz);
     let plain = || poly.iter().map(|&q| at(q, z)).collect::<Vec<Vec3>>();
@@ -243,11 +220,11 @@ fn ramp_along(poly: &[Vec2], z: f64, start_z: f64, slope: f64) -> Option<Vec<Vec
     Some(out)
 }
 
-/// The moves that cut one closed clearing pass: `pass` is the loop at depth `pass[0].z` (its
-/// first point may be repeated at the end), entering from `start_z` by ramping at `angle_deg`.
-/// Returns the start point and the moves after it — the same moves [`ramp_closed`] gives, split
-/// at its first point. An empty pass gives the zero point and no moves (upstream indexed into
-/// the pass and panicked); `None` when [`ramp_closed`] refuses the ramp.
+/// The moves that cut one closed clearing pass: `pass` is the loop at depth `pass[0].z` (its first
+/// point may be repeated at the end), entering from `start_z` by ramping at `angle_deg`. Returns
+/// the start point and the moves after it — the same moves [`ramp_closed`] gives, split at its
+/// first point. An empty pass gives the zero point and no moves; `None` when [`ramp_closed`]
+/// refuses the ramp.
 pub fn ramp_loop(pass: &[Vec3], start_z: f64, angle_deg: f64) -> Option<(Vec3, Vec<Vec3>)> {
     let Some(&first) = pass.first() else {
         return Some((Vec3::ZERO, Vec::new()));
@@ -433,8 +410,8 @@ mod tests {
 
     #[test]
     fn short_loops_lap_around_while_ramping() {
-        // Ported from Carvepath's `short_loops_lap_around_while_ramping`: a 2 mm square loop,
-        // 1 mm deep at 3°, so the ramp is 1/tan(3°) long and laps about 2.4 times.
+        // A 2 mm square loop, 1 mm deep at 3°, so the ramp is 1/tan(3°) long and laps about 2.4
+        // times.
         let pass = [
             p3(0.0, 0.0, -1.0),
             p3(2.0, 0.0, -1.0),
@@ -465,8 +442,7 @@ mod tests {
 
     #[test]
     fn zero_ramp_angle_plunges() {
-        // Ported from Carvepath's `zero_ramp_angle_plunges`: with no ramp angle the tool starts
-        // at depth and every move is at depth.
+        // With no ramp angle the tool starts at depth and every move is at depth.
         let pass = [
             p3(0.0, 0.0, -1.0),
             p3(4.0, 0.0, -1.0),
@@ -480,9 +456,8 @@ mod tests {
 
     #[test]
     fn the_ramp_never_outruns_its_angle_and_the_loop_is_cut_at_depth() {
-        // The P1.1 half of Carvepath's `end_mill_ramps_in_and_cuts_every_loop_fully_at_depth`,
-        // on a hand-built 10x5 rectangle: no move drops faster than the ramp angle allows, and
-        // the loop is cut over its full length at the final depth.
+        // A hand-built 10x5 rectangle: no move drops faster than the ramp angle allows, and the
+        // loop is cut over its full length at the final depth.
         let ring = [p2(0.0, 0.0), p2(10.0, 0.0), p2(10.0, 5.0), p2(0.0, 5.0)];
         let out = ramp_closed(&ring, -1.0, 0.0, 3.0).expect("a 3° ramp fits its cap");
         let slope = det::tan(3f64.to_radians());
@@ -515,8 +490,7 @@ mod tests {
 
     #[test]
     fn ramp_loop_is_ramp_closed_split_at_its_first_point() {
-        // New (Carvepath lacked it): the two entry points agree, moves and all, on the same
-        // ramped 2 mm square.
+        // New: the two entry points agree, moves and all, on the same ramped 2 mm square.
         let sq = [p2(0.0, 0.0), p2(2.0, 0.0), p2(2.0, 2.0), p2(0.0, 2.0)];
         let pass = [
             p3(0.0, 0.0, -1.0),
@@ -533,10 +507,9 @@ mod tests {
 
     #[test]
     fn an_open_path_ramps_back_and_forth_on_its_first_segment() {
-        // New (Carvepath's `ramp_open` had no test): a 10 mm first segment at 3° drops
-        // 10*tan(3°) ≈ 0.524 per trip, so reaching 1 mm deep takes one full trip and one
-        // part-way trip back; the ramp stays on the first segment, then the path follows at
-        // depth from its start.
+        // New: a 10 mm first segment at 3° drops 10*tan(3°) ≈ 0.524 per trip, so reaching 1 mm deep
+        // takes one full trip and one part-way trip back; the ramp stays on the first segment, then
+        // the path follows at depth from its start.
         let poly = [p2(0.0, 0.0), p2(10.0, 0.0), p2(10.0, 5.0)];
         let out = ramp_open(&poly, -1.0, 0.0, 3.0).expect("a 3° ramp fits its cap");
         assert_eq!(
@@ -587,9 +560,9 @@ mod tests {
         );
     }
 
-    /// CAMCarve/routing#115: a path whose first segment is too short to ramp on ramps over the
-    /// ones after it, never steeper than asked, and then cuts the whole path at depth. 1 mm at 3°
-    /// is 19.08 mm of ramp: three trips over a 5.2 mm path and part of a fourth.
+    /// A path whose first segment is too short to ramp on ramps over the ones after it, never
+    /// steeper than asked, and then cuts the whole path at depth. 1 mm at 3° is 19.08 mm of ramp:
+    /// three trips over a 5.2 mm path and part of a fourth.
     #[test]
     fn a_short_first_segment_ramps_on_over_the_next() {
         let poly = [p2(0.0, 0.0), p2(0.2, 0.0), p2(0.2, 5.0)];
@@ -612,8 +585,7 @@ mod tests {
 
     #[test]
     fn empty_and_degenerate_inputs_give_no_moves() {
-        // New (Carvepath indexed into these and panicked): empty rings and passes give no
-        // moves, and a one-point ring plunges in place.
+        // New: empty rings and passes give no moves, and a one-point ring plunges in place.
         assert!(ramp_closed(&[], -1.0, 0.0, 3.0)
             .expect("an empty ring is not a refusal")
             .is_empty());
@@ -638,10 +610,9 @@ mod tests {
 
     #[test]
     fn a_steep_angle_plunges_and_a_so_shallow_one_is_refused() {
-        // New (the review's hostile inputs; Carvepath's entry check refused these angles, so
-        // its loops never met them): 90° or more is a vertical entry — a plunge, every move at
-        // depth, the ring or path followed once. Above 90° tan is negative, so the old code's
-        // depth would climb on every step and never be reached.
+        // New: 90° or more is a vertical entry — a plunge, every move at depth, the ring or path
+        // followed once. Above 90° tan is negative, so the old code's depth would climb on every
+        // step and never be reached.
         let sq = [p2(0.0, 0.0), p2(2.0, 0.0), p2(2.0, 2.0), p2(0.0, 2.0)];
         let pass = [
             p3(0.0, 0.0, -1.0),

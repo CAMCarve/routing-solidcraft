@@ -1,19 +1,5 @@
 //! A sketch's own coordinates seen from above: where its points lie on the material's top, for a
 //! sketch drawn on any plane parallel to it — raised, moved, turned about Z, or facing down.
-//!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/job.rs` (`to_machine`).
-//!
-//! | Rust              | Upstream     |
-//! |-------------------|--------------|
-//! | [`OnTop::of`]     | `to_machine`'s plane check |
-//! | [`OnTop::point`]  | `to_machine` |
-//!
-//! Deviations: upstream moved the finished operation's points. Here the sketch's geometry is
-//! placed before the operation runs, as a side-2 toolpath's is turned over
-//! ([`crate::TurnOver`]): a sketch facing down (drawn on a bottom face) is a mirror image of its
-//! own coordinates, and moving the output would have cut it with the mirror's hand. A placed loop
-//! keeps its winding (a mirrored one is reversed), so climb stays climb. The plane's height is
-//! not used, as upstream's was not: depths are measured from the material's top.
 
 use cad_geom::profile::Seg2Geom;
 use cad_geom::ring::Ring;
@@ -24,9 +10,8 @@ use super::curve::Path;
 use super::region::Region;
 
 /// How far a sketch's axes may lean out of the horizontal and still count as parallel to the
-/// material's top: a unit vector's Z, so about 1 nm over a metre. Stricter than Carvepath's 1e-6
-/// (DECISIONS, 2026-12-13): a refusal is the safe failure, and a sketch on the top face or a
-/// plane parallel to it has an exact zero.
+/// material's top: a unit vector's Z, so about 1 nm over a metre. Strict, as a refusal is the safe
+/// failure, and a sketch on the top face or a plane parallel to it has an exact zero.
 const FLAT: f64 = 1e-9;
 
 /// The map from a sketch's own 2D coordinates to the machine's XY: its origin and its axes, seen

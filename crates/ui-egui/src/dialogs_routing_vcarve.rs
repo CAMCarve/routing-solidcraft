@@ -1,9 +1,9 @@
-//! The V-carve family's dialogs (Routing plan §5.4, P5.3b): V-Carve and Inlay. The form and its
-//! state are the 2D kinds' (`dialogs_routing_2d`); the family's own parts are its two pickers —
-//! the V-bit the carve follows, and the clearing tool ("none", or the flat end mill or bull nose
-//! that clears the floor where the carve is capped) — and the flat floor's explanation, a help
-//! line under the max-depth field. An inlay's plug, when the part is "both", is placed beside the
-//! pocket by the engine; the preview draws it with the pocket, as it draws every computed op.
+//! The V-carve family's dialogs: V-Carve and Inlay. The form and its state are the 2D kinds'
+//! (`dialogs_routing_2d`); the family's own parts are its two pickers — the V-bit the carve
+//! follows, and the clearing tool ("none", or the flat end mill or bull nose that clears the floor
+//! where the carve is capped) — and the flat floor's explanation, a help line under the max-depth
+//! field. An inlay's plug, when the part is "both", is placed beside the pocket by the engine; the
+//! preview draws it with the pocket, as it draws every computed op.
 //!
 //! The engine's held kinds nest their rows (`params`, an inlay's own under `inlay`); the shared
 //! form flattens them (`flatten_held`), so the rows read their keys wherever the design holds
@@ -36,7 +36,7 @@ const fn section(id: &'static str, label: &'static str, rows: &'static [Row]) ->
     crate::dialogs_routing_2d::section(id, label, rows)
 }
 
-/// Corner sharpening (#74): the carve carried on into each outside corner.
+/// Corner sharpening: the carve carried on into each outside corner.
 const SHARPEN_ROW: Row = row("sharpen_corners", "routing.vcarve.sharpen_corners", Input::Toggle);
 
 /// The clearing rows, the engine's own ranges: the step-over a fraction of the clearing tool's
@@ -313,7 +313,7 @@ mod tests {
         assert_eq!(tp["kind"]["clear_tool"]["library_name"].as_str(), Some("Bit"), "and the clearing tool");
     }
 
-    /// CAMCarve/routing#112: opening a form and pressing OK changes no value, however large.
+    /// Opening a form and pressing OK changes no value, however large.
     #[test]
     fn a_form_opened_and_closed_changes_no_large_value() {
         let (mut h, sketch) = routed();
@@ -330,9 +330,9 @@ mod tests {
         );
     }
 
-    /// Review fix (P5.3b): an edit of a V-carve whose clearing tool the design no longer holds
-    /// keeps it. The clearing picker offers "none", the kept tool (chosen), then the design's;
-    /// kept, OK sends no `clear_tool`, so the toolpath keeps clearing with it.
+    /// An edit of a V-carve whose clearing tool the design no longer holds keeps it. The clearing
+    /// picker offers "none", the kept tool (chosen), then the design's; kept, OK sends no
+    /// `clear_tool`, so the toolpath keeps clearing with it.
     #[test]
     fn an_edit_keeps_a_clearing_tool_the_design_no_longer_holds() {
         let (mut h, sketch) = routed();

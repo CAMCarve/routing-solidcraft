@@ -1,5 +1,5 @@
-//! `routing.toolpath.*`: the toolpath commands (P4.3) — a profile or a pocket toolpath created
-//! or updated, and a toolpath's passes computed now from its sources as the design holds them.
+//! `routing.toolpath.*`: the toolpath commands — a profile or a pocket toolpath created or updated,
+//! and a toolpath's passes computed now from its sources as the design holds them.
 //!
 //! The kind's parameters are the model's (`solidcraft-feature-routing`), the conversion to the
 //! operation's spec is the model's (`compute`), and the maths stays in solidcore
@@ -8,12 +8,11 @@
 //! before anything is saved. Every value is checked and the model's own checks run before the
 //! write, so a refusal leaves the design byte-identical; a write is one undo step, the session's.
 //!
-//! Computed passes are never saved (decision D2: a design saves references, not results):
+//! Computed passes are never saved (a design saves references, not results):
 //! `routing.toolpath.paths` computes on call and the design is unchanged after it. The background
-//! regeneration and the adoption of results are P4.4. The passes come back in the sketch's own
-//! coordinates, Z0 on the material's top face — the `compute` contract; placing them onto the
-//! machine's datum is the export's (a later P4.3 PR, as upstream's `rebuild` places after it
-//! computes).
+//! regeneration and the adoption of results are `regenerate.rs`'s. The passes come back in the
+//! sketch's own coordinates, Z0 on the material's top face — the `compute` contract; placing them
+//! onto the machine's datum is the export's.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -73,9 +72,7 @@ pub(crate) const PRISM: &str = "routing.toolpath.prism";
 pub(crate) const QUICK_ENGRAVE: &str = "routing.toolpath.quick_engrave";
 pub(crate) const FLUTING: &str = "routing.toolpath.fluting";
 
-/// The flattening step the sources are chained at, mm. Upstream's `compute` hardcoded the same
-/// step for every sketch geometry it chained (`job.rs`'s `let step = 0.15`); the params' `step`
-/// is the offset's own flattening step, as upstream's was.
+/// The flattening step the sources are chained at, mm.
 const SOURCE_STEP: f64 = 0.15;
 /// How far apart two segments of a picked profile may end and still join, mm, when the profiles a
 /// pocket picks are united: a solved sketch's profiles close to rounding.
@@ -86,11 +83,11 @@ const MAX_NAME: usize = 100;
 const MAX_TABS: u32 = 10_000;
 /// The most bridges one laser shape may ask for, as the tabs' bound above.
 const MAX_BRIDGES: u32 = 10_000;
-/// The most moves `paths` computes and reports in one call (review P4.3's finding 1, the last
-/// line of defence). Deliberately the same number as the work budget `compute` refuses a cut
-/// against before it computes the rest (review P4.3's re-review, finding 2): the budget's one-pass
-/// estimate moves a few moves either way (tabs, ramps, the links between depth passes), so this
-/// refuses the remainder rather than serialise it. Ordinary jobs stay far below it.
+/// The most moves `paths` computes and reports in one call (the last line of defence). Deliberately
+/// the same number as the work budget `compute` refuses a cut against before it computes the rest:
+/// the budget's one-pass estimate moves a few moves either way (tabs, ramps, the links between
+/// depth passes), so this refuses the remainder rather than serialise it. Ordinary jobs stay far
+/// below it.
 const MAX_REPORTED_MOVES: usize = solidcraft_feature_routing::compute::MAX_MOVES;
 
 /// Every key `routing.toolpath.profile` knows.
@@ -308,7 +305,7 @@ const RAY_START_MM: f64 = 1.0;
 const RAYS_AT_ONCE: usize = 1 << 14;
 /// The most radial passes one thread may ask for.
 const MAX_RADIAL_PASSES: u32 = 100;
-/// The most thread points a thread mill may have (solidcore's `MAX_TOOL_POINTS`, #78).
+/// The most thread points a thread mill may have (solidcore's `MAX_TOOL_POINTS`).
 const MAX_TOOL_POINTS: u32 = 100;
 
 pub(crate) fn run_profile(s: &mut Session, p: &Value) -> Result<Value> {
@@ -542,7 +539,7 @@ fn photo_vcarve_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     }
     set_num(p, "start_depth", cmd, &mut params.start_depth)?;
     set_num(p, "lift_length", cmd, &mut params.lift_length)?;
-    // At an angle, cross-hatched (#79).
+    // At an angle, cross-hatched.
     set_num(p, "line_angle_deg", cmd, &mut params.line_angle_deg)?;
     set_bool(p, "cross_hatch", cmd, &mut params.cross_hatch)
 }
@@ -639,11 +636,11 @@ fn source_fields(p: &Value, cmd: &str, source: &mut ReliefSource) -> Result<()> 
     set_num(p, "resolution", cmd, &mut source.resolution)
 }
 
-/// A 3D toolpath cuts one body or one canvas's picture, Photo V-carve one picture, and only
-/// they cut those: the sources a write gives are refused here when they are not what the kind
-/// cuts, before anything is saved. A 3D toolpath whose boundary is a shape names that shape's
-/// profiles beside the model; a 2D or V-carve toolpath may name one body beside its sketch
-/// sources, the surface it is laid onto (#81).
+/// A 3D toolpath cuts one body or one canvas's picture, Photo V-carve one picture, and only they
+/// cut those: the sources a write gives are refused here when they are not what the kind cuts,
+/// before anything is saved. A 3D toolpath whose boundary is a shape names that shape's profiles
+/// beside the model; a 2D or V-carve toolpath may name one body beside its sketch sources, the
+/// surface it is laid onto.
 fn sources_fit(kind: &Kind, sources: &[SourceRef], cmd: &str) -> Result<()> {
     let bodies = sources.iter().filter(|s| matches!(s, SourceRef::Body { .. })).count();
     let canvases = sources.iter().filter(|s| matches!(s, SourceRef::Canvas { .. })).count();
@@ -661,7 +658,7 @@ fn sources_fit(kind: &Kind, sources: &[SourceRef], cmd: &str) -> Result<()> {
         Needs::Model if bodies != 1 || sources.len() != 1 => {
             Err(bad(cmd, format!("a {} cuts one body: give one `body` source, by the body's name", kind.label())))
         }
-        // Grooves that follow a drawn line (#79): the canvas, and the line's curves beside it.
+        // Grooves that follow a drawn line: the canvas, and the line's curves beside it.
         Needs::Image if follows_line(kind) => {
             let curves = sources.iter().filter(|s| matches!(s, SourceRef::Curves { .. })).count();
             if canvases != 1 || curves == 0 || canvases + curves != sources.len() {
@@ -680,7 +677,7 @@ fn sources_fit(kind: &Kind, sources: &[SourceRef], cmd: &str) -> Result<()> {
             Err(bad(cmd, format!("a {} made from a picture cuts one canvas: give one `canvas` source, by the canvas's id", kind.label())))
         }
         Needs::Model | Needs::Image => Ok(()),
-        // One body beside a 2D or V-carve toolpath's sketch: the surface it is laid onto (#81).
+        // One body beside a 2D or V-carve toolpath's sketch: the surface it is laid onto.
         _ if bodies == 1 && projects(kind) && sources.len() > 1 => Ok(()),
         _ if bodies > 0 && projects(kind) => {
             Err(bad(cmd, format!("a {} is laid onto one body, given beside the sketch sources it cuts", kind.label())))
@@ -720,7 +717,7 @@ fn thread_mill_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     set_enum(p, "order", cmd, &mut params.order, cut_order)?;
     set_num(p, "min_diameter", cmd, &mut params.min_diameter)?;
     set_num(p, "max_diameter", cmd, &mut params.max_diameter)?;
-    // The fit, the direction, a multi-point tool and clearing first (#78).
+    // The fit, the direction, a multi-point tool and clearing first.
     set_num(p, "fit_allowance", cmd, &mut params.fit_allowance)?;
     if let Some(v) = opt_enum::<RoutingDirection>(p, "direction", cmd)? {
         params.direction = direction(v);
@@ -736,7 +733,7 @@ fn chamfer_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     set_num(p, "start_depth", cmd, &mut params.start_depth)?;
     set_enum(p, "order", cmd, &mut params.order, cut_order)?;
     set_num(p, "width", cmd, &mut params.width)?;
-    // The chamfer's later settings (#73).
+    // The chamfer's later settings.
     set_enum(p, "size_by", cmd, &mut params.size_by, |v: RoutingChamferSize| match v {
         RoutingChamferSize::Width => ChamferSize::Width,
         RoutingChamferSize::Depth => ChamferSize::Depth,
@@ -833,13 +830,13 @@ fn quick_engrave_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     }
     set_num(p, "fill_stepover", cmd, &mut params.fill_stepover)?;
     set_num(p, "raster_angle_deg", cmd, &mut params.raster_angle_deg)?;
-    // Over the pattern more than once, and the nose cone (#76).
+    // Over the pattern more than once, and the nose cone.
     if let Some(n) = p.get("pass_count").filter(|v| !v.is_null()) {
         params.pass_count =
             n.as_u64().and_then(|n| u32::try_from(n).ok()).ok_or_else(|| bad(cmd, "`pass_count` must be a whole number from 1 to 50"))?;
     }
     set_bool(p, "nose_cone", cmd, &mut params.nose_cone)?;
-    // A spring-loaded diamond scratching with the spindle off (#76).
+    // A spring-loaded diamond scratching with the spindle off.
     set_bool(p, "diamond_drag", cmd, &mut params.diamond_drag)?;
     set_num(p, "drag_pressure", cmd, &mut params.drag_pressure)?;
     set_num(p, "step", cmd, &mut params.step)
@@ -854,7 +851,7 @@ fn fluting_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
         params.ramp = flute_ramp(v);
     }
     set_num(p, "ramp_length", cmd, &mut params.ramp_length)?;
-    // A ramp as a share of its line (#77).
+    // A ramp as a share of its line.
     set_enum(p, "ramp_by", cmd, &mut params.ramp_by, |v: RoutingRampBy| match v {
         RoutingRampBy::Length => RampBy::Length,
         RoutingRampBy::Percent => RampBy::Percent,
@@ -979,7 +976,7 @@ fn laser_profile_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     set_num(p, "overcut", cmd, &mut params.overcut)?;
     set_num(p, "power_pct", cmd, &mut params.power_pct)?;
     set_num(p, "feed", cmd, &mut params.feed)?;
-    // A hatch or cross-hatch fill, its overscan, and the repeats (#80).
+    // A hatch or cross-hatch fill, its overscan, and the repeats.
     set_enum(p, "fill", cmd, &mut params.fill, |v: RoutingLaserFill| match v {
         RoutingLaserFill::None => LaserFill::None,
         RoutingLaserFill::Hatch => LaserFill::Hatch,
@@ -989,7 +986,7 @@ fn laser_profile_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     set_num(p, "fill_angle_deg", cmd, &mut params.fill_angle_deg)?;
     set_bool(p, "fill_only", cmd, &mut params.fill_only)?;
     set_num(p, "overscan", cmd, &mut params.overscan)?;
-    // Where each closed cut starts (#87); nearest the tool and places picked are refused by the
+    // Where each closed cut starts; nearest the tool and places picked are refused by the
     // operation's own check.
     set_enum(p, "start_at", cmd, &mut params.start_at, start_at)?;
     if let Some(v) = opt_count(p, "repeats", cmd, 1, MAX_LASER_REPEATS)? {
@@ -998,7 +995,7 @@ fn laser_profile_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     Ok(())
 }
 
-/// The most times a laser toolpath may be gone over (solidcore's `MAX_REPEATS`, #80).
+/// The most times a laser toolpath may be gone over (solidcore's `MAX_REPEATS`).
 const MAX_LASER_REPEATS: u32 = 100;
 
 /// The pocket parameters a call gives, written over the kind's.
@@ -1147,9 +1144,8 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
         None => Some(routing.job.fresh_name(kind.label())),
     };
 
-    // The sources' statuses: every one found, the way the list's rule is (P3.2) — a lost or
-    // ambiguous source is refused here, never computed from a guess — and of the kind the
-    // toolpath cuts.
+    // The sources' statuses: every one found, the way the list's rule is — a lost or ambiguous
+    // source is refused here, never computed from a guess — and of the kind the toolpath cuts.
     if let Some(sources) = &sources {
         sources_fit(&kind, sources, cmd)?;
         check_found(s, sources, cmd)?;
@@ -1158,9 +1154,9 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
         sources_fit(&kind, held_sources, cmd)?;
     }
 
-    // The job's room for a new toolpath and the counter's next value, both read and checked
-    // before the write begins (review P4.3's nit 4): a refusal leaves the design untouched, not
-    // leaning on the engine's rollback of a half-made change.
+    // The job's room for a new toolpath and the counter's next value, both read and checked before
+    // the write begins: a refusal leaves the design untouched, not leaning on the engine's rollback
+    // of a half-made change.
     let (new_id, next_id) = match id {
         Some(id) => (ToolpathId(id), s.doc.next_id),
         None => {
@@ -1199,17 +1195,15 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
     value_of(&ToolpathSaved { toolpath: entry }, cmd)
 }
 
-/// The toolpath `paths` computes, as its `toolpath` parameter gave it: a whole number is its id;
-/// a string is its id first, then its name, so a toolpath named "7" never shadows toolpath 7
-/// (review P4.3's nit 2).
+/// The toolpath `paths` computes, as its `toolpath` parameter gave it: a whole number is its id; a
+/// string is its id first, then its name, so a toolpath named "7" never shadows toolpath 7.
 enum ToolpathKey {
     Id(u64),
     Text(String),
 }
 
-/// The toolpath `key` names among `all`: a whole number is its id; a string is its id first,
-/// then its name in any case (review P4.3's nit 2). A key naming none is refused with the job's
-/// names, capped.
+/// The toolpath `key` names among `all`: a whole number is its id; a string is its id first, then
+/// its name in any case. A key naming none is refused with the job's names, capped.
 pub(crate) fn find_toolpath<'a>(all: &'a [ToolpathDef], key: &Value, cmd: &str) -> Result<&'a ToolpathDef> {
     let key = match key {
         Value::Null => return Err(bad(cmd, "`toolpath` is required: its id or name")),
@@ -1231,8 +1225,8 @@ pub(crate) fn find_toolpath<'a>(all: &'a [ToolpathDef], key: &Value, cmd: &str) 
         if names.is_empty() {
             bad(cmd, format!("no toolpath `{shown_key}`: the job has no toolpaths yet"))
         } else {
-            // The list is capped as the tool commands' lists are (review P4.3's nit 3): a job
-            // at the most it keeps would otherwise join every name into the refusal.
+            // The list is capped as the tool commands' lists are: a job at the most it keeps would
+            // otherwise join every name into the refusal.
             let more = names.len().saturating_sub(NAMED_IN_ERRORS);
             let shown = names.iter().take(NAMED_IN_ERRORS).copied().collect::<Vec<_>>().join(", ");
             let tail = if more > 0 { format!(" and {more} more") } else { String::new() };
@@ -1241,11 +1235,11 @@ pub(crate) fn find_toolpath<'a>(all: &'a [ToolpathDef], key: &Value, cmd: &str) 
     })
 }
 
-/// `routing.toolpath.select`: shapes picked by a filter, not one by one (CAMCarve/routing#82).
+/// `routing.toolpath.select`: shapes picked by a filter, not one by one.
 pub(crate) const SELECT: &str = "routing.toolpath.select";
-/// `routing.template.save`: toolpaths as a template another design can load (#82).
+/// `routing.template.save`: toolpaths as a template another design can load.
 pub(crate) const TEMPLATE_SAVE: &str = "routing.template.save";
-/// `routing.template.load`: a template's toolpaths made in this design (#82).
+/// `routing.template.load`: a template's toolpaths made in this design.
 pub(crate) const TEMPLATE_LOAD: &str = "routing.template.load";
 const SELECT_KEYS: &[&str] = &["sketches", "shapes", "min_size", "max_size"];
 const TEMPLATE_SAVE_KEYS: &[&str] = &["toolpaths"];
@@ -1285,12 +1279,10 @@ pub(crate) fn run_select(s: &mut Session, p: &Value) -> Result<Value> {
             ids.iter().map(|id| model.sketch(*id).ok_or_else(|| bad(SELECT, format!("no sketch feature {id}")))).collect::<Result<Vec<_>>>()?
         }
     };
-    // The longer side of a run of points' box, seen from above.
+    // The longer side of the box round some segments, seen from above.
     let size_of = |top: &OnTop, segs: &[cad_values::Seg2]| {
-        let pts: Vec<cad_values::Vec2> = polyline(segs, SOURCE_STEP).into_iter().map(|q| top.point(q)).collect();
-        let (lo, hi) =
-            pts.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), q| ([lo[0].min(q.x), lo[1].min(q.y)], [hi[0].max(q.x), hi[1].max(q.y)]));
-        (hi[0] - lo[0]).max(hi[1] - lo[1])
+        let size = top.bounds(segs).size();
+        size.x.max(size.y)
     };
     let mut sources = Vec::new();
     let mut shapes = 0usize;
@@ -1399,10 +1391,10 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
             .map_err(|e| bad(cmd, format!("the template's toolpath `{name}`: {e}")))?;
         kind.drop_places();
         for tool in kind.tools_mut() {
-            // By the tool's id first (#97): in the design the template came from, a tool renamed
-            // since is still that tool, and another given its old name is not. Another design's
-            // tools have ids of their own, so there, and for a tool with no id, it goes by the
-            // library entry's name, else the tool's own.
+            // By the tool's id first: in the design the template came from, a tool renamed since is
+            // still that tool, and another given its old name is not. Another design's tools have
+            // ids of their own, so there, and for a tool with no id, it goes by the library entry's
+            // name, else the tool's own.
             let key = tool.library_name.clone().unwrap_or_else(|| tool.name());
             let by_id = tool.tool_id.as_deref().and_then(|id| tools.find(id, pair.machine()).filter(|t| t.id == id));
             match by_id.or_else(|| tools.find(&key, pair.machine())) {
@@ -1481,10 +1473,9 @@ pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
         }
     };
 
-    // The last line of defence (review P4.3's finding 1): the bounds in `compute::check` and the
-    // work budget in `compute` (the re-review's finding 2) keep ordinary jobs far below this, and
-    // a result past it would be tens of megabytes of JSON in one synchronous call, so it is
-    // refused rather than serialised.
+    // The last line of defence: the bounds in `compute::check` and the work budget in `compute`
+    // keep ordinary jobs far below this, and a result past it would be tens of megabytes of JSON in
+    // one synchronous call, so it is refused rather than serialised.
     let moves: usize = ops.iter().map(|o| o.toolpath.passes.iter().map(|pass| pass.moves.len()).sum::<usize>()).sum();
     if moves > MAX_REPORTED_MOVES {
         return Err(bad(
@@ -1541,14 +1532,14 @@ fn opt_id(p: &Value, key: &str, cmd: &str) -> Result<Option<u64>> {
 }
 
 /// The design's tool `key`, as the toolpath cuts with it: its geometry with the job's material's
-/// and machine's cutting data (`tool_for`), the same pick the tool commands read. A design file
-/// can hold a tool number clash (`check()` never looks at numbers, review P4.2's carry): a
-/// toolpath copying a number another tool holds would post an ambiguous `T` word, so the clash is
-/// refused here, the way `routing.tool.edit` refuses a clashing number.
+/// and machine's cutting data (`tool_for`), the same pick the tool commands read. A design file can
+/// hold a tool number clash (`check()` never looks at numbers): a toolpath copying a number another
+/// tool holds would post an ambiguous `T` word, so the clash is refused here, the way
+/// `routing.tool.edit` refuses a clashing number.
 fn picked_tool(tools: &ToolSnapshot, key: &str, pair: &JobPair, cmd: &str) -> Result<Tool> {
     let at = index_of(tools, key, pair, cmd)?;
-    // The index came from a lookup on this slice, so it holds; `.get` is the crash-safety
-    // rule's form (review P4.3's nit 5).
+    // The index came from a lookup on this slice, so it holds; `.get` is the crash-safety rule's
+    // form.
     let Some(found) = tools.tools.get(at) else {
         return Err(bad(cmd, format!("the design's tools changed under the call: no tool `{key}`")));
     };
@@ -1568,8 +1559,7 @@ fn picked_tool(tools: &ToolSnapshot, key: &str, pair: &JobPair, cmd: &str) -> Re
     Ok(found.tool_for(&pair.cut, pair.key()))
 }
 
-/// The tool kind as a person reads it (review P4.3's nit 1: the P2.2 carry asks for "end mill"
-/// and "V-bit" in messages, never the Rust names).
+/// The tool kind as a person reads it ("end mill" and "V-bit", never the Rust names).
 fn tool_kind_name(kind: ToolKind) -> &'static str {
     match kind {
         ToolKind::EndMill => "end mill",
@@ -1597,8 +1587,8 @@ pub(crate) fn checked_name(name: &str, job: &Job, except: Option<ToolpathId>, cm
     Ok(name.to_string())
 }
 
-/// Every source found, the list's rule (P3.2): a lost, ambiguous, suppressed or failed source is
-/// refused with the status's why, never computed from a guess.
+/// Every source found, the list's rule: a lost, ambiguous, suppressed or failed source is refused
+/// with the status's why, never computed from a guess.
 pub(crate) fn check_found(s: &Session, sources: &[SourceRef], cmd: &str) -> Result<()> {
     let model = s.model.state();
     for source in sources {
@@ -1623,11 +1613,10 @@ pub(crate) fn computed(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Vec<O
 /// [`computed`] from a snapshot of the model and the design's canvases (the regeneration's
 /// worker computes from one).
 ///
-/// A side-2 toolpath of a double-sided job is computed turned over (the decision of
-/// 2026-12-13): its sources, drawn as seen from above with side 1 up, are mirrored across the
-/// material first, so the operation cuts what the machine sees and climb stays climb, pockets
-/// clear climb and threads stay right-handed. Its operations are in that turned frame; [`shown`]
-/// turns them back for showing on the design.
+/// A side-2 toolpath of a double-sided job is computed turned over: its sources, drawn as seen from
+/// above with side 1 up, are mirrored across the material first, so the operation cuts what the
+/// machine sees and climb stays climb, pockets clear climb and threads stay right-handed. Its
+/// operations are in that turned frame; [`shown`] turns them back for showing on the design.
 pub(crate) fn computed_in(
     model: &ModelState,
     canvases: &[Canvas],
@@ -1637,7 +1626,7 @@ pub(crate) fn computed_in(
     stop: &dyn Fn() -> bool,
 ) -> Result<Vec<Op>> {
     // A 2D or V-carve toolpath with a body beside its sketch sources is laid onto the body's
-    // surface (#81): computed flat from the sketch, then each cut moved down onto it.
+    // surface: computed flat from the sketch, then each cut moved down onto it.
     let is_body = |s: &SourceRef| matches!(s, SourceRef::Body { .. });
     if projects(&tp.kind) && tp.sources.iter().any(is_body) {
         let flat = ToolpathDef { sources: tp.sources.iter().filter(|s| !is_body(s)).cloned().collect(), ..tp.clone() };
@@ -1675,8 +1664,8 @@ fn computed_flat(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &To
             if let Some(t) = turn {
                 regions = regions.iter().map(|r| t.region(r)).collect();
             }
-            // An inlay is given the material too: its plug's background may run out to its
-            // edges (#75). Side 2's turn is across the material, which it leaves where it is.
+            // An inlay is given the material too: its plug's background may run out to its edges.
+            // Side 2's turn is across the material, which it leaves where it is.
             let geometry = match tp.kind {
                 Kind::Inlay { .. } => Geometry::OnSheet { regions: &regions, sheet: setup.job.as_ref().and_then(|j| j.sheet()) },
                 _ => Geometry::Regions(&regions),
@@ -1729,9 +1718,9 @@ fn computed_flat(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &To
         }
         Needs::Image => {
             let (gray, stretch) = image_of(canvases, model, tp, cmd)?;
-            // The cut follows the proportions the canvas shows (#45): the place's height is the
-            // canvas's shown height over its width, at the toolpath's own width. The kind is a
-            // clone for the compute; the job's own definition keeps the sizes the user entered.
+            // The cut follows the proportions the canvas shows: the place's height is the canvas's
+            // shown height over its width, at the toolpath's own width. The kind is a clone for the
+            // compute; the job's own definition keeps the sizes the user entered.
             let mut kind = tp.kind.clone();
             if let Some(ratio) = stretch {
                 shown_height(&mut kind, ratio);
@@ -1751,13 +1740,13 @@ fn computed_flat(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &To
     }
 }
 
-/// Whether a Photo V-carve's grooves follow a drawn line (#79).
+/// Whether a Photo V-carve's grooves follow a drawn line.
 fn follows_line(kind: &Kind) -> bool {
     matches!(kind, Kind::PhotoVcarve(p) if p.direction == LineDir::Follow)
 }
 
-/// The drawn line a Photo V-carve's grooves follow (#79), on the material's top: the picked
-/// curves chained end to end into one line. None when the grooves follow no line.
+/// The drawn line a Photo V-carve's grooves follow, on the material's top: the picked curves
+/// chained end to end into one line. None when the grooves follow no line.
 fn guide_line(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<cad_values::Vec2>> {
     if !follows_line(&tp.kind) {
         return Ok(Vec::new());
@@ -1934,11 +1923,11 @@ pub(crate) fn run_places(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 /// An image toolpath's picture: its canvas's, in gray as the canvas shows it (the engine's
-/// `canvas_gray`), read where compute runs — on the regeneration's worker, never the window.
-/// With the proportions the canvas shows them at when they differ from the picture's own (#45):
-/// a canvas stretched apart from its picture's shape is cut as it shows, the picture's rows
-/// blending as [`Gray::at` does]. The canvas's own sizes are the user's and are never changed;
-/// only the cut's picture follows.
+/// `canvas_gray`), read where compute runs — on the regeneration's worker, never the window. With
+/// the proportions the canvas shows them at when they differ from the picture's own: a canvas
+/// stretched apart from its picture's shape is cut as it shows, the picture's rows blending as
+/// [`Gray::at` does]. The canvas's own sizes are the user's and are never changed; only the cut's
+/// picture follows.
 fn image_of(canvases: &[Canvas], model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Gray, Option<f64>)> {
     let Some(canvas) = tp.sources.iter().find_map(|s| if let SourceRef::Canvas { canvas } = s { Some(canvas) } else { None }) else {
         return Err(bad(cmd, format!("a {} made from a picture cuts one canvas: its source is the canvas, by id", tp.kind.label())));
@@ -1947,16 +1936,16 @@ fn image_of(canvases: &[Canvas], model: &ModelState, tp: &ToolpathDef, cmd: &str
     let c =
         canvases.iter().find(|c| c.id == object_id).ok_or_else(|| bad(cmd, format!("canvas {canvas} is gone (it was deleted): pick it again")))?;
     let (w, h, px) = solidcraft_engine::cmd::canvas_gray(c).map_err(|e| bad(cmd, format!("canvas `{}`: {e}", c.name)))?;
-    // The proportions the canvas shows its picture at (#45): an anchored canvas's frame when it
-    // resolves, its own width and height otherwise; `None` when the canvas shows the picture's
-    // own proportions — the cut follows the picture as it is.
+    // The proportions the canvas shows its picture at: an anchored canvas's frame when it resolves,
+    // its own width and height otherwise; `None` when the canvas shows the picture's own
+    // proportions — the cut follows the picture as it is.
     let stretch = c.shown_stretch(model);
     Ok((Gray { w, h, px }, stretch))
 }
 
-/// A picture toolpath's place, its height set to the canvas's shown proportions (#45): the cut
-/// stands as tall as the canvas shows, at the width the toolpath places. Only the picture
-/// toolpaths' places carry a picture ([`needs`]); any other kind is no image toolpath.
+/// A picture toolpath's place, its height set to the canvas's shown proportions: the cut stands as
+/// tall as the canvas shows, at the width the toolpath places. Only the picture toolpaths' places
+/// carry a picture ([`needs`]); any other kind is no image toolpath.
 fn shown_height(kind: &mut Kind, ratio: f64) {
     match kind {
         Kind::Roughing3d(RoughParams { image: Some(img), .. }) | Kind::Finishing3d(FinishParams { image: Some(img), .. }) => {
@@ -1968,9 +1957,9 @@ fn shown_height(kind: &mut Kind, ratio: f64) {
 }
 
 /// A 3D toolpath's body, read where [`model_grid`] says: a ray straight down at each grid point,
-/// from above the body, and the first face it meets is the body's top there (decision #2: the
-/// exact shape, no mesh). A ray that meets nothing leaves the point empty; one the kernel cannot
-/// answer refuses the whole, rather than cut where nothing is known.
+/// from above the body, and the first face it meets is the body's top there (the exact shape, no
+/// mesh). A ray that meets nothing leaves the point empty; one the kernel cannot answer refuses the
+/// whole, rather than cut where nothing is known.
 ///
 /// Turned over (side 2), the grid covers the turned-over box and each point reads the body at
 /// the point it turns back to, so the samples are the body as the machine sees it.
@@ -2017,9 +2006,9 @@ fn model_of(model: &ModelState, setup: &Setup, tp: &ToolpathDef, turn: Option<Tu
 }
 
 /// The curves a sketch source picks, by index into the sketch's curve list, construction curves
-/// left out (upstream cut only what was drawn to be cut): a `profiles` source with no loops is
-/// every curve of the sketch, with loops the curves bounding them; a `curves` source names its
-/// own. The source statuses were checked before this, so a named curve is there.
+/// left out: a `profiles` source with no loops is every curve of the sketch, with loops the curves
+/// bounding them; a `curves` source names its own. The source statuses were checked before this, so
+/// a named curve is there.
 fn picked_curves(ss: &solidcraft_doc::SolvedSketch, source: &SourceRef) -> Vec<usize> {
     let wanted: Option<Vec<&String>> = match source {
         SourceRef::Profiles { loops, .. } if loops.is_empty() => None,
@@ -2047,8 +2036,7 @@ fn sketch_of<'m>(model: &'m solidcraft_doc::ModelState, tp: &ToolpathDef, source
     model.sketch(sketch).ok_or_else(|| bad(cmd, format!("sketch feature {sketch} is gone (it was deleted): pick it again")))
 }
 
-/// The circles the toolpath's sources pick, as (centre, radius): upstream's `sketch_circles`
-/// over the picked curves.
+/// The circles the toolpath's sources pick, as (centre, radius).
 fn circles_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<(cad_values::Vec2, f64)>> {
     if tp.sources.is_empty() {
         return Err(bad(cmd, format!("{}: the toolpath has no sources: pick what it cuts", tp.name)));
@@ -2070,9 +2058,8 @@ fn circles_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<(ca
     Ok(out)
 }
 
-/// The lines the toolpath's sources pick, chained end to end (upstream's `sketch_paths`), with
-/// the closed regions among the sketch's profiles whose curves are all picked (what an
-/// engraving's fill fills).
+/// The lines the toolpath's sources pick, chained end to end, with the closed regions among the
+/// sketch's profiles whose curves are all picked (what an engraving's fill fills).
 fn lines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<Path>, Vec<Region>)> {
     if tp.sources.is_empty() {
         return Err(bad(cmd, format!("{}: the toolpath has no sources: pick what it cuts", tp.name)));
@@ -2104,14 +2091,13 @@ fn lines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<Path
 }
 
 /// The regions the toolpath's sources resolve to now: every source a `profiles` source (the kinds
-/// computed so far cut profiles), each found (checked before this), chained at [`SOURCE_STEP`].
-/// An empty pick is every closed profile of the sketch, nested ones left out as `inked_regions`
-/// leaves them (the counter of an "O"); a pick is the profiles its curves bound, as upstream's
-/// `picked_regions` took them. Upstream's messages: `job.rs`'s `compute`.
+/// computed so far cut profiles), each found (checked before this), chained at [`SOURCE_STEP`]. An
+/// empty pick is every closed profile of the sketch, nested ones left out as `inked_regions` leaves
+/// them (the counter of an "O"); a pick is the profiles its curves bound.
 ///
 /// The profiles of one sketch that touch are one region, their joined outline
 /// ([`joined_profiles`]): a pocket clears the area they make together, and a chamfer, a prism, an
-/// inlay or a laser follows its edge, never a line between two of them (CAMCarve/routing#48, #131).
+/// inlay or a laser follows its edge, never a line between two of them.
 /// A cut on the line follows each line as drawn ([`joins`]).
 fn regions_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Region>> {
     regions_from(model, tp, &tp.sources.iter().collect::<Vec<_>>(), joins(&tp.kind), cmd)
@@ -2279,7 +2265,7 @@ pub(crate) fn like_note(tool: &str, material: &str, like: &str) -> String {
 }
 
 /// The toolpath's entry as `routing.list` reports it, with the state the design's sources and
-/// setups leave it in (P3.3).
+/// setups leave it in.
 pub(crate) fn entry_of(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<ToolpathEntry> {
     let model = s.model.state();
     let Some(routing) = s.doc.routing.as_ref() else {

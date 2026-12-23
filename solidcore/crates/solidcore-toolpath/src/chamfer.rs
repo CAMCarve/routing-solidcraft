@@ -1,36 +1,7 @@
 //! Chamfering with a V-bit: the bevel a cone bit of `width` across the top cuts along a
 //! region's edges, pass by pass down.
 //!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/ops.rs` (`ChamferParams`, `chamfer_depth`,
-//! `chamfer`, and the V-bit's parts of `Tool`/`Tool::validate`).
-//!
-//! | Rust              | Upstream                                |
-//! |-------------------|-----------------------------------------|
-//! | [`VBitSpec`]      | the V-bit quantities the ops read off `Tool` |
-//! | [`VBitError`]     | `Tool::validate`'s refusal of a V-bit   |
-//! | [`ChamferSpec`]   | `ChamferParams`                         |
-//! | [`chamfer_depth`] | `chamfer_depth`                         |
-//! | [`chamfer`]       | `chamfer`                               |
-//! | [`ChamferError`]  | the operation's `Error`                 |
-//!
-//! Deviations: upstream's `[f64; 2]`/`[f64; 3]` points are [`Vec2`]s/`Vec3`s and its loops are
-//! [`Ring`]s. The result is this crate's [`Toolpath`](crate::Toolpath) (passes and warnings);
-//! upstream's `Operation` also carries the name, the tool and the dwell (the feature crate's,
-//! P2). [`VBitSpec`] carries no tool kind — it is the V-bit — and no feeds or step-over: the
-//! chamfer reads none of them (the feature crate's tool validates those, P2.1).
-//! [`VBitSpec::validate`] runs upstream's `Tool::validate` for the quantities the spec carries,
-//! with refusals Carvepath had none of: a tip diameter that is negative or non-finite (its
-//! message is the crate's; upstream passed a negative one to the offset, moving the tool centre
-//! into the part, and an infinity on to the pass depths, which hung or overflowed, and to the
-//! offset, which panicked on a debug assertion). A non-positive or non-finite `step` is refused
-//! too (P1.2's form, as in `profile` and `pocket`): it turns each offset arc into a single
-//! chord, so the tool centre runs inside the round it should follow and gouges the part at
-//! every convex corner. A non-finite `width` is refused too: an infinity passed the width
-//! check, and `pass_depths` gives nothing for an infinite depth, so the chamfer returned `Ok`
-//! with no passes, saying nothing.
-//!
-//! The checks are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
-//! would not).
+//! The checks are negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol` would not).
 
 use cad_geom::det;
 
@@ -42,9 +13,7 @@ use super::ramp::ramp_closed;
 use super::region::Region;
 use super::{Pass, Toolpath};
 
-/// The V-bit quantities the chamfer, prism and engrave read. Upstream's `Tool` is the feature
-/// crate's parameter type (P2.1), with cutting data per material and machine; the operations
-/// read only these three, and the feature crate's tool computes them.
+/// The V-bit quantities the chamfer, prism and engrave read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VBitSpec {
     /// Included angle of the V-bit, degrees (60, 90, …).
@@ -56,8 +25,8 @@ pub struct VBitSpec {
 }
 
 impl Default for VBitSpec {
-    /// Upstream's `ChamferParams::default()` tool and `PrismParams::default()` tool, which agree
-    /// on these three (their differing diameters are not quantities the maths reads).
+    /// The defaults tool and `PrismParams::default()` tool, which agree on these three (their
+    /// differing diameters are not quantities the maths reads).
     fn default() -> Self {
         VBitSpec {
             angle_deg: 90.0,
@@ -68,17 +37,14 @@ impl Default for VBitSpec {
 }
 
 impl VBitSpec {
-    /// The tangent of half the included angle (upstream's `Tool::tan_half`).
+    /// The tangent of half the included angle.
     pub fn tan_half(&self) -> f64 {
         det::tan(self.angle_deg.to_radians() / 2.0)
     }
 
-    /// Upstream's `Tool::validate`, for the quantities a V-bit's spec carries: the angle range
-    /// and the positive pass depth, in upstream's order, plus the tip diameter's non-negativity
-    /// and finiteness (a refusal Carvepath had none of — see the module header). `what` names
-    /// the operation, for the message's prefix, as upstream's does (`format!("{what}: {m}")`).
-    // The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
-    // would not), as in solidcore-kernel's sheet.rs.
+    /// `what` names the operation, for the message's prefix.
+    // The checks below are negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol` would
+    // not), as in solidcore-kernel's sheet.rs.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn validate(&self, what: &'static str) -> Result<(), VBitError> {
         let bad = |check| VBitError { what, check };
@@ -88,9 +54,8 @@ impl VBitSpec {
         if !(self.pass_depth > 0.0 && self.pass_depth.is_finite()) {
             return Err(bad(VBitCheck::PassDepthNotPositive));
         }
-        // One check for the tip diameter: `>= 0.0` refuses a negative one and NaN, `is_finite`
-        // the infinities (the review's finding: a negative tip put the tool centre inside the
-        // part, and upstream's checks let it through).
+        // One check for the tip diameter: `>= 0.0` refuses a negative one and NaN, `is_finite` the
+        // infinities.
         if !(self.tip_diameter >= 0.0 && self.tip_diameter.is_finite()) {
             return Err(bad(VBitCheck::TipDiameterNegative));
         }
@@ -98,8 +63,7 @@ impl VBitSpec {
     }
 }
 
-/// Why a [`VBitSpec`] failed [`VBitSpec::validate`]: upstream's `Tool::validate` messages,
-/// prefixed with the operation's name, as upstream's did.
+/// Why a [`VBitSpec`] failed [`VBitSpec::validate`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VBitError {
     /// The operation's name, the message's prefix.
@@ -129,12 +93,9 @@ impl std::fmt::Display for VBitError {
 impl std::error::Error for VBitError {}
 
 impl ToolSpec {
-    /// The deepest cut the tool can make: its flute length, and for a V-bit with a known
-    /// diameter the depth at which it is full width. `None` when neither is known (upstream's
-    /// `Tool::max_cut_depth`). The flute length and the V-bit's quantities are not on
-    /// [`ToolSpec`] — upstream's `Tool` carries them, and here the feature crate's tool (P2.1)
-    /// will — so they come in as arguments: `flute_length` when the tool has one, the
-    /// [`VBitSpec`] when the tool is a V-bit.
+    /// The deepest cut the tool can make: its flute length, and for a V-bit with a known diameter
+    /// the depth at which it is full width. `None` when neither is known. The flute length and the
+    /// V-bit's quantities are not on [`ToolSpec`].
     pub fn max_cut_depth(&self, flute_length: Option<f64>, v: Option<&VBitSpec>) -> Option<f64> {
         let mut m = flute_length.filter(|&fl| fl > 0.0);
         if let Some(v) = v {
@@ -147,8 +108,7 @@ impl ToolSpec {
     }
 }
 
-/// The chamfer operation's parameters: upstream's `ChamferParams` with the V-bit spec for the
-/// tool. The defaults are upstream's.
+/// The chamfer operation's parameters.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChamferSpec {
     /// The V-bit.
@@ -162,18 +122,17 @@ pub struct ChamferSpec {
     pub direction: Direction,
     /// The offset's flattening step, mm.
     pub step: f64,
-    /// How much deeper than the chamfer the cut goes along the same face, so the bit's tip
-    /// ends off the edge, mm (CAMCarve/routing#73; 0: the tip ends on it). Only with the line at
-    /// the chamfer's bottom.
+    /// How much deeper than the chamfer the cut goes along the same face, so the bit's tip ends off
+    /// the edge, mm (0: the tip ends on it). Only with the line at the chamfer's bottom.
     pub overcut: f64,
-    /// Which end of the bevel the drawn line is at (CAMCarve/routing#73).
+    /// Which end of the bevel the drawn line is at.
     pub line_at: LineAt,
 }
 
-/// Which end of the bevel the drawn line is at (CAMCarve/routing#73).
+/// Which end of the bevel the drawn line is at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LineAt {
-    /// The bevel runs down to the line: the edge of a part or hole, broken (upstream's chamfer).
+    /// The bevel runs down to the line: the edge of a part or hole, broken.
     #[default]
     Bottom,
     /// The bevel starts at the line on the top face and runs down away from it, on the chamfer's
@@ -182,7 +141,7 @@ pub enum LineAt {
 }
 
 impl Default for ChamferSpec {
-    /// Upstream's `ChamferParams::default()`.
+    /// The defaults.
     fn default() -> Self {
         ChamferSpec {
             tool: VBitSpec::default(),
@@ -204,12 +163,7 @@ pub fn chamfer_depth(p: &ChamferSpec) -> f64 {
     (p.width - p.tool.tip_diameter / 2.0).max(0.0) / p.tool.tan_half()
 }
 
-/// Why [`chamfer`] refused its parameters or its work. Each variant's message is upstream's,
-/// verbatim, except the three the crate adds: `WidthNotFinite` and `StepNotPositive` (the
-/// review's findings — a non-finite width silently cut nothing, a bad step gouged the part's
-/// corners), and the ramp's refusal, which Carvepath's ramps could not give (at the plunge angle
-/// the chamfer cuts with, `0`, a vertical entry, the cap cannot be reached either; the variant is
-/// here for uniformity, as in [`ProfileError`](super::ProfileError)).
+/// Why [`chamfer`] refused its parameters or its work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChamferError {
     /// The side was `On`: a chamfer is cut with the air on one side of the edge.
@@ -217,12 +171,12 @@ pub enum ChamferError {
     /// The width is not more than the V-bit's flat tip radius: the bit could not reach across
     /// the chamfer.
     WidthNotAboveTip,
-    /// The width is not a finite number (the review's finding: an infinite width passed the
-    /// check above, and `pass_depths` gives nothing for an infinite depth, so the chamfer
-    /// returned `Ok` with no passes, saying nothing).
+    /// The width is not a finite number (an infinite width passed the check above, and
+    /// `pass_depths` gives nothing for an infinite depth, so the chamfer returned `Ok` with no
+    /// passes, saying nothing).
     WidthNotFinite,
-    /// The offset's flattening step is not positive and finite (the review's finding: a bad
-    /// step turns each offset arc into a single chord, gouging the part's corners).
+    /// The offset's flattening step is not positive and finite (a bad step turns each offset arc
+    /// into a single chord, gouging the part's corners).
     StepNotPositive,
     /// The ramp is too shallow for the point cap: it would lap without end (unreachable at the
     /// plunge angle; see the enum's docs).
@@ -230,12 +184,12 @@ pub enum ChamferError {
     /// The tool failed [`VBitSpec::validate`]; the message is the tool's own, already prefixed
     /// with the operation's name.
     Tool(VBitError),
-    /// The overcut is negative, not finite or past [`MAX_OVERCUT`] (CAMCarve/routing#73).
+    /// The overcut is negative, not finite or past [`MAX_OVERCUT`].
     OvercutInvalid,
-    /// An overcut was asked with the line at the bevel's top, where there is no edge for the tip
-    /// to stay off (CAMCarve/routing#73).
+    /// An overcut was asked with the line at the bevel's top, where there is no edge for the tip to
+    /// stay off.
     OvercutAtTop,
-    /// A ball-nose chamfer's radius, angle or stepover is out of range (CAMCarve/routing#73).
+    /// A ball-nose chamfer's radius, angle or stepover is out of range.
     BallInvalid,
 }
 
@@ -271,10 +225,9 @@ impl std::fmt::Display for ChamferError {
 impl std::error::Error for ChamferError {}
 
 impl ChamferSpec {
-    /// The spec's checks, apart from the operation (P4.3): a command validates before it saves,
-    /// the operation validates again on every call. Upstream's checks, in upstream's order; the
-    /// negated comparisons are upstream's, because `!(x > tol)` refuses NaN too (`x <= tol` would
-    /// not), as in solidcore-kernel's sheet.rs.
+    /// The spec's checks, apart from the operation: a command validates before it saves, the
+    /// operation validates again on every call. The comparisons are negated, because `!(x > tol)`
+    /// refuses NaN too (`x <= tol` would not), as in solidcore-kernel's sheet.rs.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn validate(&self) -> Result<(), ChamferError> {
         self.tool.validate("chamfer").map_err(ChamferError::Tool)?;
@@ -287,9 +240,9 @@ impl ChamferSpec {
         if !(self.width > self.tool.tip_diameter / 2.0) {
             return Err(ChamferError::WidthNotAboveTip);
         }
-        // The review's probe: a 10 x 10 square, 90° bit, 1 mm tip, 2 mm wide — with step 0, -1, NaN
-        // or infinity the final pass's centre came 0.3536 mm from each corner instead of the 0.5 mm
-        // tip radius, cutting 0.146 mm into the wall at full depth (each offset arc a single chord).
+        // A 10 x 10 square, 90° bit, 1 mm tip, 2 mm wide — with step 0, -1, NaN or infinity the
+        // final pass's centre came 0.3536 mm from each corner instead of the 0.5 mm tip radius,
+        // cutting 0.146 mm into the wall at full depth (each offset arc a single chord).
         if !(self.step > 0.0 && self.step.is_finite()) {
             return Err(ChamferError::StepNotPositive);
         }
@@ -297,7 +250,7 @@ impl ChamferSpec {
     }
 }
 
-/// The overcut's checks, the V-bit's and the ball's (CAMCarve/routing#73).
+/// The overcut's checks, the V-bit's and the ball's.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 fn overcut_ok(overcut: f64, line_at: LineAt) -> Result<(), ChamferError> {
     if !(0.0..=MAX_OVERCUT).contains(&overcut) {
@@ -317,18 +270,18 @@ pub fn chamfer(regions: &[Region], p: &ChamferSpec) -> Result<Toolpath, ChamferE
     let t = p.tool.tan_half();
     let depth = chamfer_depth(p);
     let tip_r = p.tool.tip_diameter / 2.0;
-    // The overcut carries the cut on down the same face (#73): the last pass's tip is `overcut`
-    // deeper and `overcut·tan` further out, off the edge.
+    // The overcut carries the cut on down the same face: the last pass's tip is `overcut` deeper
+    // and `overcut·tan` further out, off the edge.
     let o = p.overcut;
     let deepest = depth + o;
     let mut passes = Vec::new();
     for region in regions {
         for d in pass_depths(deepest, p.tool.pass_depth) {
             // The cone's flank lies on the chamfer face at the last pass, and behind it, in the
-            // air, before: the tool centre sits out from the edge on the air side by
-            // (deepest - d)·tan(θ/2) + overcut·tan(θ/2) + tip radius with the line at the
-            // bevel's bottom (upstream's, with no overcut), and by (2·depth - d)·tan(θ/2) + tip
-            // radius with the line at its top, where the flank meets the line on the top face.
+            // air, before: the tool centre sits out from the edge on the air side by (deepest -
+            // d)·tan(θ/2) + overcut·tan(θ/2) + tip radius with the line at the bevel's bottom, and
+            // by (2·depth - d)·tan(θ/2) + tip radius with the line at its top, where the flank
+            // meets the line on the top face.
             let off = match p.line_at {
                 LineAt::Bottom => (deepest - d) * t + o * t + tip_r,
                 LineAt::Top => (2.0 * depth - d) * t + tip_r,
@@ -353,9 +306,8 @@ pub fn chamfer(regions: &[Region], p: &ChamferSpec) -> Result<Toolpath, ChamferE
     })
 }
 
-/// A chamfer cut with a ball-nose tool (CAMCarve/routing#73): the face at `angle_deg` from
-/// vertical, which no cone sets, cut in passes the ball's `stepover` apart along the face, each
-/// with the ball tangent to it.
+/// A chamfer cut with a ball-nose tool: the face at `angle_deg` from vertical, which no cone sets,
+/// cut in passes the ball's `stepover` apart along the face, each with the ball tangent to it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BallChamferSpec {
     /// The ball's radius, mm.
@@ -495,7 +447,7 @@ mod tests {
     };
     use crate::region::{distance_to_loops, Region};
 
-    /// A rectangle's loop, anticlockwise (upstream's `rect`).
+    /// A rectangle's loop, anticlockwise.
     fn rect(x0: f64, y0: f64, x1: f64, y1: f64) -> Ring<Vec2> {
         Ring::new(vec![
             Vec2::new(x0, y0),
@@ -513,7 +465,6 @@ mod tests {
 
     #[test]
     fn chamfer_depth_and_offsets() {
-        // Ported from Carvepath's `chamfer_depth_and_offsets`.
         // 90° bit, 1 mm chamfer: 1 mm deep, tool tip on the edge.
         let p = ChamferSpec {
             width: 1.0,
@@ -552,7 +503,6 @@ mod tests {
 
     #[test]
     fn chamfer_inside_a_hole_goes_into_the_hole() {
-        // Ported from Carvepath's `chamfer_inside_a_hole_goes_into_the_hole`.
         let p = ChamferSpec {
             width: 1.0,
             side: Side::Inside,
@@ -586,12 +536,8 @@ mod tests {
 
     #[test]
     fn vbit_and_chamfer_refusals_carry_their_messages() {
-        // Not ported from upstream: Carvepath had no tests for these refusals. Pins
-        // the tool's messages with the operation's prefix, the operation's own two,
-        // and the tip diameter's refusal the crate adds (upstream passed a negative
-        // tip to the offset, moving the tool centre inside the part, and an infinity
-        // on to the pass depths, which hung, and to the offset, which panicked on a
-        // debug assertion).
+        // Pins the tool's messages with the operation's prefix, the operation's own two, and the
+        // tip diameter's refusal the crate adds.
         let e = VBitSpec {
             angle_deg: 180.0,
             ..VBitSpec::default()
@@ -609,11 +555,10 @@ mod tests {
         .validate("prism")
         .expect_err("refused");
         assert_eq!(e.to_string(), "prism: pass depth must be positive");
-        // One check covers the negative, the NaN and the infinite tip diameters (the
-        // review's finding: a negative tip made the final pass's offset negative, so
-        // `side_loops` moved the tool centre into the part — the review's probe, a
-        // 10 mm square with a 1 mm tip and 1 mm width, left the final pass with a
-        // clearance of -0.5 mm: the centre 0.5 mm inside the edge).
+        // One check covers the negative, the NaN and the infinite tip diameters (a negative tip
+        // made the final pass's offset negative, so `side_loops` moved the tool centre into the
+        // part, a 10 mm square with a 1 mm tip and 1 mm width, left the final pass with a clearance
+        // of -0.5 mm: the centre 0.5 mm inside the edge).
         for tip in [-1.0, -4.0, f64::NAN, f64::INFINITY] {
             let e = VBitSpec {
                 tip_diameter: tip,
@@ -655,13 +600,12 @@ mod tests {
 
     #[test]
     fn a_bad_step_or_a_non_finite_width_is_refused() {
-        // Not ported from upstream: Carvepath checked neither. A step of 0, less, NaN or
-        // infinity turns each offset arc into a single chord, so the tool centre runs inside
-        // the round it should follow at a convex corner (the review's probe: a 10 x 10 square,
-        // 90° bit, 1 mm tip, 2 mm width — the final pass's centre came 0.3536 mm from each
-        // corner instead of the 0.5 mm tip radius, cutting 0.146 mm into the wall at full
-        // depth). An infinite width passed `width > tip/2` with the depth infinite, and
-        // `pass_depths` gave nothing for it: `Ok` with no passes, saying nothing.
+        // A step of 0, less, NaN or infinity turns each offset arc into a single chord, so the tool
+        // centre runs inside the round it should follow at a convex corner (a 10 x 10 square, 90°
+        // bit, 1 mm tip, 2 mm width — the final pass's centre came 0.3536 mm from each corner
+        // instead of the 0.5 mm tip radius, cutting 0.146 mm into the wall at full depth). An
+        // infinite width passed `width > tip/2` with the depth infinite, and `pass_depths` gave
+        // nothing for it: `Ok` with no passes, saying nothing.
         let square = vec![Region {
             outer: rect(0.0, 0.0, 10.0, 10.0),
             holes: vec![],
@@ -704,7 +648,6 @@ mod tests {
 
     #[test]
     fn a_v_bit_is_full_width_at_its_depth_and_the_flute_length_caps_it() {
-        // Ported from Carvepath's `exact_profiles` (the `max_cut_depth` assertions).
         let v = ToolSpec {
             diameter: 12.0,
             ..ToolSpec::default()
@@ -736,9 +679,9 @@ mod tests {
         }
     }
 
-    /// CAMCarve/routing#73: an overcut carries a V-bit's chamfer on down the same face, so the
-    /// last pass's tip is off the edge; with the line at the bevel's top the flank meets the line
-    /// on the top face and the bevel runs out from it; an overcut there is refused.
+    /// An overcut carries a V-bit's chamfer on down the same face, so the last pass's tip is off
+    /// the edge; with the line at the bevel's top the flank meets the line on the top face and the
+    /// bevel runs out from it; an overcut there is refused.
     #[test]
     fn an_overcut_and_the_line_at_the_top() {
         let base = ChamferSpec {
@@ -800,8 +743,8 @@ mod tests {
         }
     }
 
-    /// CAMCarve/routing#73: a ball-nose chamfer's passes keep the ball tangent to the face, from
-    /// its top down to the line (and on by the overcut), a stepover apart along it.
+    /// A ball-nose chamfer's passes keep the ball tangent to the face, from its top down to the
+    /// line (and on by the overcut), a stepover apart along it.
     #[test]
     fn a_ball_nose_chamfer_keeps_the_ball_on_the_face() {
         let (r, a) = (3.0_f64, 45.0_f64.to_radians());

@@ -1,5 +1,5 @@
-//! The Routing overlay: every toolpath's computed moves drawn in the 3D view (Routing plan §5.5,
-//! P6.1) — cuts in the accent colour, plunges in the cut-preview colour, rapids dashed.
+//! The Routing overlay: every toolpath's computed moves drawn in the 3D view — cuts in the accent
+//! colour, plunges in the cut-preview colour, rapids dashed.
 //!
 //! It reads only what the session has already computed ([`RoutingPaths`]): the result kept for
 //! each toolpath's saved fingerprint. Nothing is computed here, on the window thread; a toolpath
@@ -55,15 +55,15 @@ struct Thinned {
 /// `dialogs_frame`'s tube has.
 const TUBE_PX: f32 = 8.0;
 
-/// The spacing between direction ticks on screen, pixels, and the arrowhead's size: fixed in
-/// screen space, so the ticks read the same at any zoom (Routing plan §8.2).
+/// The spacing between direction ticks on screen, pixels, and the arrowhead's size: fixed in screen
+/// space, so the ticks read the same at any zoom.
 const TICK_SPACING_PX: f32 = 28.0;
 const TICK_SIZE_PX: f32 = 4.5;
 
-/// The drawn toolpath line nearest `pos`, within [`TUBE_PX`]: what a click on the overlay picks
-/// (Routing plan §8.2). The distance is screen-space over the decimated lines, as
-/// `dialogs_frame::tube_near` does for a centreline; a toolpath the eye hides or that is off is
-/// not drawn, so it is not picked either. Ties go to the earlier toolpath in the cutting order.
+/// The drawn toolpath line nearest `pos`, within [`TUBE_PX`]: what a click on the overlay picks.
+/// The distance is screen-space over the decimated lines, as `dialogs_frame::tube_near` does for a
+/// centreline; a toolpath the eye hides or that is off is not drawn, so it is not picked either.
+/// Ties go to the earlier toolpath in the cutting order.
 pub(crate) fn toolpath_near(app: &SolveApp, proj: &Proj, pos: Pos2) -> Vec<Hit> {
     let mut best: Option<(f32, u64)> = None;
     for d in drawn(app).iter() {
@@ -82,7 +82,7 @@ pub(crate) fn toolpath_near(app: &SolveApp, proj: &Proj, pos: Pos2) -> Vec<Hit> 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RowStatus {
     /// A regeneration under way holds the toolpath and has not reached it yet. Once the job
-    /// finishes the fingerprint's truth takes over again, kept or not yet adopted (P6.5).
+    /// finishes the fingerprint's truth takes over again, kept or not yet adopted.
     Computing,
     UpToDate,
     Stale,
@@ -112,7 +112,7 @@ pub(crate) struct Cache {
     computations: usize,
     running: Option<(usize, usize, usize, bool)>,
     hidden: std::collections::HashSet<u64>,
-    /// The bodies hidden in the browser: they leave the job's size, and so X0 Y0 (#70).
+    /// The bodies hidden in the browser: they leave the job's size, and so X0 Y0.
     bodies: std::collections::BTreeSet<String>,
     drawn: Arc<Vec<Drawn>>,
     statuses: Arc<Vec<ToolpathStatus>>,
@@ -293,8 +293,8 @@ pub(crate) fn draw(app: &SolveApp, painter: &Painter, proj: &Proj) {
         return;
     }
     let t = solidcraft_theme::Tokens::get();
-    // The selected toolpaths draw highlighted — thicker, in the selection colour (Routing plan
-    // §8.2): a row picked in the panel, a line clicked in the view, a Browser row.
+    // The selected toolpaths draw highlighted — thicker, in the selection colour: a row picked in
+    // the panel, a line clicked in the view, a Browser row.
     let selected: std::collections::HashSet<u64> = app
         .session
         .selection
@@ -434,12 +434,11 @@ mod tests {
 
     /// Nothing is drawn until the toolpath is computed; then its plunge from the top and its cut
     /// round the rectangle, the tool's radius outside it, 3 mm down — and the same lines again
-    /// while nothing changes.
-    /// Review fix (P6.1): an edit elsewhere in the design does not thin a toolpath's lines again
-    /// on the window thread — the build after it draws the very lines of the build before (the
-    /// same `Arc`) while the toolpath's kept result and turn-over are the same — and the states
-    /// are worked out again only for a new design or model, not for an eye. A new result for the
-    /// toolpath is thinned anew.
+    /// while nothing changes. An edit elsewhere in the design does not thin a toolpath's lines
+    /// again on the window thread — the build after it draws the very lines of the build before
+    /// (the same `Arc`) while the toolpath's kept result and turn-over are the same — and the
+    /// states are worked out again only for a new design or model, not for an eye. A new result for
+    /// the toolpath is thinned anew.
     #[test]
     fn an_unrelated_edit_reuses_the_thinned_lines() {
         let (mut h, id) = routed(1);
@@ -465,8 +464,7 @@ mod tests {
     /// The Toolpaths folder's eye is the folder's: it hides every toolpath's lines while it holds,
     /// the rows keep their own eyes untouched, and showing the folder again brings back what no
     /// row's eye hides. The Browser sends the design's own `toolpaths` key to browser.visibility,
-    /// which refuses it without the engine's acceptance of the standalone key (the owner's report:
-    /// the folder's eye errored).
+    /// which refuses it without the engine's acceptance of the standalone key.
     #[test]
     fn the_toolpaths_folder_eye_hides_every_lines_and_back() {
         let (mut h, id) = routed(1);
@@ -544,8 +542,8 @@ mod tests {
         crate::viewport::projection(&h.app, h.app.viewport.rect.unwrap())
     }
 
-    /// A click on a drawn line picks its toolpath, a click far from every line picks nothing,
-    /// and a hidden toolpath is not drawn and so not picked either (Routing plan §8.2).
+    /// A click on a drawn line picks its toolpath, a click far from every line picks nothing, and a
+    /// hidden toolpath is not drawn and so not picked either.
     #[test]
     fn clicks_near_drawn_lines_pick_their_toolpath() {
         let (mut h, id) = routed(1);

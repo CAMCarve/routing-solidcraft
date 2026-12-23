@@ -571,7 +571,7 @@ pub fn command_group(id: &str) -> Option<&'static str> {
         // Its material database is one of the user's files too; a plugin may list it freely, to
         // offer its materials, and needs the grant to change it.
         _ if id.starts_with("routing.material.") && id != "routing.material.list" => Some("file"),
-        // So is its machine library (#95): listing it is free, to offer the user's machines; every
+        // So is its machine library: listing it is free, to offer the user's machines; every
         // command that changes it, or reads or writes a file it is told, needs the grant.
         _ if id.starts_with("routing.machine.") && id != "routing.machine.list" => Some("file"),
         "settings" | "ui" | "diagnostics" => Some("app"),

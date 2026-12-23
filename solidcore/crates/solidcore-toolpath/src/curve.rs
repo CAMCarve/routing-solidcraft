@@ -1,44 +1,5 @@
 //! Flattening [`Seg2`] segments to polylines and chaining them into paths: the shape every
 //! toolpath operation works on, whether it came from a sketch profile or a picked curve.
-//!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/lib.rs` (`flatten`, `Path`, `sketch_paths`,
-//! `build_loop`, `simplify`) and `crates/engine/src/ops.rs` (`simplify_indices`,
-//! `dist_to_segment`).
-//!
-//! | Rust                 | Upstream             |
-//! |----------------------|----------------------|
-//! | [`flatten`]          | `flatten`            |
-//! | [`Path`]             | `Path`               |
-//! | [`chain_paths`]      | `sketch_paths`       |
-//! | [`chain_loop`]       | `build_loop`         |
-//! | [`simplify`]         | `simplify`           |
-//! | [`simplify_indices`] | `simplify_indices`   |
-//! | [`dist_to_segment`]  | `dist_to_segment`    |
-//!
-//! Deviations: upstream's plugin `Curve` JSON is gone — the segments are `cad-values`' `Seg2`,
-//! which carries a circle as a full-turn arc and a conic by its weight (upstream by the shape
-//! ratio `rho`, clamped to keep the weight finite; here the weight is clamped to the range
-//! upstream's clamp gave, and a non-finite weight falls back to an ordinary quadratic).
-//! Upstream's arcs always ran anticlockwise from start to end; a `Seg2` arc's sweep carries the
-//! direction, negative runs clockwise. Upstream's splines and ellipses were "not yet": a
-//! `Seg2` cubic or Bézier flattens through the kernel's one segment evaluator, at its control
-//! polygon's length over the step. Upstream's `Sketch` filtered construction curves and looked
-//! curves up by id: here the caller leaves out the curves it does not want, and [`chain_loop`]
-//! reports a curve by its index. Upstream's `flatten` and `build_loop` returned string errors
-//! and `sketch_paths` could not fail at all: here [`chain_loop`] returns a [`ChainError`] and
-//! [`chain_paths`] is infallible (a `Seg2` always flattens). Upstream's `build_loop` took a lone
-//! open curve for a loop, returning its points without the last one — a ring would cut a closing
-//! chord that is not in the design; here a lone piece whose ends do not meet is refused. A
-//! non-positive or non-finite step samples at the fewest points instead of dividing by it and
-//! hanging, and the chord count is capped (`MAX_CHORDS`), so a step too small or a length that
-//! overflows to infinity gives a bounded answer instead of an allocation without bound (upstream
-//! turned an infinite length into `usize::MAX` chords and a capacity panic). Upstream's
-//! `simplify` indexed its points and its keep flags directly (`pts[a]`, `keep[0]`); here the
-//! indices go through `.get()` — the walk never reaches outside the points, and one out of range
-//! would skip its split rather than panic — and its squared distances are products rather than
-//! `powi(2)`, the same bits. Upstream's `simplify_indices` indexes the same way (`pts[a]`,
-//! `keep[0]`, `keep[i]` in its filter); here it goes through `.get()` and a zip as well. The
-//! chain tolerance, the sampling formulas and the chaining algorithm are upstream's otherwise.
 
 use std::collections::HashMap;
 
@@ -47,20 +8,18 @@ use cad_geom::sketch::seg_point_at;
 use cad_geom::vec_geom::Vec2Geom;
 use cad_values::{Seg2, Vec2, Vec3};
 
-/// The chain tolerance: segment ends within it join, as upstream's `TOL`.
+/// The chain tolerance: segment ends within it join.
 const TOL: f64 = 1e-3;
 
-/// The most chords one segment may flatten into: a step too small for the length, or a length
-/// that overflows, samples at the cap rather than allocating without bound. Upstream's
-/// `(len / step).ceil() as usize` turned an infinite length into `usize::MAX` chords and a
-/// capacity panic; a 1e-12 step asked for 1e13 chords on an ordinary segment.
+/// The most chords one segment may flatten into: a step too small for the length, or a length that
+/// overflows, samples at the cap rather than allocating without bound.
 const MAX_CHORDS: usize = 1 << 16;
 
-/// Flatten one segment to a polyline (`start`..=`end`, the end included), each chord at most
-/// `step` long. A whole turn takes at least 8 chords (upstream's circle), a partial arc at
-/// least 2, a line at least 1. The chord count never passes `MAX_CHORDS`: a step too small,
-/// or a length that is not finite, samples at the cap or at the per-kind floor. A segment whose
-/// length overflows is not a real one: its floor samples are whatever its arithmetic gives.
+/// Flatten one segment to a polyline (`start`..=`end`, the end included), each chord at most `step`
+/// long. A whole turn takes at least 8 chords, a partial arc at least 2, a line at least 1. The
+/// chord count never passes `MAX_CHORDS`: a step too small, or a length that is not finite, samples
+/// at the cap or at the per-kind floor. A segment whose length overflows is not a real one: its
+/// floor samples are whatever its arithmetic gives.
 pub fn flatten(seg: &Seg2, step: f64) -> Vec<Vec2> {
     // The number of chords a length needs at this step; 0 for a step or a length that cannot be
     // used (a non-positive or non-finite step, or a length that overflows to infinity or is
@@ -126,8 +85,8 @@ pub fn flatten(seg: &Seg2, step: f64) -> Vec<Vec2> {
                 })
                 .collect()
         }
-        // Not in upstream's plugin format: sampled through the kernel's one segment
-        // evaluator, spaced by the control polygon's length over the step.
+        // Sampled through the kernel's one segment evaluator, spaced by the control polygon's
+        // length over the step.
         Seg2::Cubic { p0, p1, p2, p3 } => {
             let n = span(p0.dist(p1) + p1.dist(p2) + p2.dist(p3))
                 .ceil()
@@ -189,15 +148,13 @@ impl std::fmt::Display for ChainError {
 impl std::error::Error for ChainError {}
 
 /// All the curves, chained into paths where their ends meet (only where exactly two curve ends
-/// meet; at a junction of three or more, paths stop). A piece that closes on itself (a circle)
-/// is a closed path of its own. The caller leaves out the curves it does not want in the cut
-/// (construction lines, upstream's `construction` flag).
+/// meet; at a junction of three or more, paths stop). A piece that closes on itself (a circle) is a
+/// closed path of its own. The caller leaves out the curves it does not want in the cut.
 pub fn chain_paths(curves: &[Seg2], step: f64) -> Vec<Path> {
     let mut pieces: Vec<Vec<Vec2>> = Vec::new();
     for c in curves {
         let piece = flatten(c, step);
-        // A piece too short to follow (flatten always gives at least two points, so this is
-        // upstream's guard kept for a change in `flatten`).
+        // A piece too short to follow.
         if piece.len() >= 2 {
             pieces.push(piece);
         }
@@ -329,8 +286,8 @@ pub fn chain_loop(curves: &[Seg2], step: f64) -> Result<Vec<Vec2>, ChainError> {
     Ok(out)
 }
 
-/// The first point of a run. Runs are built non-empty; an empty one gives the default rather
-/// than a panic, as upstream's `end` did.
+/// The first point of a run. Runs are built non-empty; an empty one gives the default rather than a
+/// panic.
 fn start(p: &[Vec2]) -> Vec2 {
     p.first().copied().unwrap_or_default()
 }
@@ -341,10 +298,9 @@ fn end(p: &[Vec2]) -> Vec2 {
 }
 
 /// Drop the points a chord covers: the first and last points are kept, and a stretch between two
-/// kept points splits further wherever a point between them is more than `tol` from the chord
-/// (upstream's `simplify`, its recursive Douglas-Peucker test on an explicit stack). A point
-/// exactly `tol` off stays dropped, and of equal worst deviations the first wins (upstream's
-/// strict `>`). Fewer than three points come back as they are.
+/// kept points splits further wherever a point between them is more than `tol` from the chord. A
+/// point exactly `tol` off stays dropped, and of equal worst deviations the first wins. Fewer than
+/// three points come back as they are.
 pub fn simplify(pts: &[Vec3], tol: f64) -> Vec<Vec3> {
     let n = pts.len();
     if n < 3 {
@@ -395,11 +351,9 @@ pub fn simplify(pts: &[Vec3], tol: f64) -> Vec<Vec3> {
         .collect()
 }
 
-/// The indices of `pts` a line needs to stay within `tol` of every point (upstream's
-/// `simplify_indices`, Douglas–Peucker in 3D on an explicit stack, as [`simplify`] is): the
-/// first and last always, in order. A point exactly `tol` off stays dropped, and of equal worst
-/// deviations the first wins (upstream's strict `>`), as here. Fewer than three points come back
-/// as they are.
+/// The indices of `pts` a line needs to stay within `tol` of every point: the first and last
+/// always, in order. A point exactly `tol` off stays dropped, and of equal worst deviations the
+/// first wins, as here. Fewer than three points come back as they are.
 pub fn simplify_indices(pts: &[Vec3], tol: f64) -> Vec<usize> {
     let n = pts.len();
     if n <= 2 {
@@ -443,8 +397,8 @@ pub fn simplify_indices(pts: &[Vec3], tol: f64) -> Vec<usize> {
         .collect()
 }
 
-/// The distance from `p` to the segment `a`–`b`, in 3D (upstream's `dist_to_segment`): the
-/// perpendicular's foot when it falls between the ends, and the nearer end's otherwise.
+/// The distance from `p` to the segment `a`–`b`, in 3D: the perpendicular's foot when it falls
+/// between the ends, and the nearer end's otherwise.
 pub fn dist_to_segment(p: Vec3, a: Vec3, b: Vec3) -> f64 {
     let (dx, dy, dz) = (b.x - a.x, b.y - a.y, b.z - a.z);
     let (ax, ay, az) = (p.x - a.x, p.y - a.y, p.z - a.z);
@@ -494,8 +448,6 @@ mod tests {
 
     #[test]
     fn curves_chain_into_open_and_closed_paths() {
-        // Ported from Carvepath's `curves_chain_into_open_and_closed_paths` (its sketch JSON
-        // becomes a plain segment list; the construction line is left out, as the caller does).
         // An open L of two lines plus an arc continuing it; a closed triangle; a circle; and a
         // junction of three lines that stops chains.
         let curves = [
@@ -585,8 +537,8 @@ mod tests {
 
     #[test]
     fn flatten_runs_an_arc_the_way_its_sweep_points() {
-        // Hand-checked: the half turn anticlockwise from (1, 0) passes through (0, 1); the
-        // same turn clockwise passes through (0, -1). Upstream's arcs only ran anticlockwise.
+        // Hand-checked: the half turn anticlockwise from (1, 0) passes through (0, 1); the same
+        // turn clockwise passes through (0, -1).
         let ccw = flatten(&arc((0.0, 0.0), 1.0, 0.0, std::f64::consts::PI), 1.0);
         assert!(ccw
             .iter()
@@ -640,9 +592,8 @@ mod tests {
 
     #[test]
     fn flatten_bounds_its_chord_count() {
-        // New (the review's hostile inputs; upstream turned these into an allocation without
-        // bound, or into usize::MAX chords and a capacity panic): a step too small caps at
-        // MAX_CHORDS chords, and a length that overflows to infinity samples at the floor.
+        // New: a step too small caps at MAX_CHORDS chords, and a length that overflows to infinity
+        // samples at the floor.
         let pts = flatten(&line((0.0, 0.0), (10.0, 0.0)), 1e-12);
         assert_eq!(
             pts.len(),
@@ -716,8 +667,8 @@ mod tests {
         )
         .expect_err("an open chain does not close");
         assert_eq!(open, ChainError::NotClosed);
-        // A lone open curve is not a loop: taken as a ring it would cut a closing chord that
-        // is not in the design (upstream's `build_loop` returned its points without the last).
+        // A lone open curve is not a loop: taken as a ring it would cut a closing chord that is not
+        // in the design.
         let lone_line = chain_loop(&[line((0.0, 0.0), (10.0, 0.0))], 20.0)
             .expect_err("a lone open line is not a loop");
         assert_eq!(lone_line, ChainError::NotClosed);
@@ -773,9 +724,7 @@ mod tests {
 
     #[test]
     fn simplify_drops_a_point_exactly_at_the_tolerance() {
-        // Upstream's test is strict (`worst > tol`), so a point exactly tol off its chord is
-        // dropped and one a hair further off is kept. 0.25 and its square are exact in binary,
-        // so the deviation is exactly 0.25.
+        // 0.25 and its square are exact in binary, so the deviation is exactly 0.25.
         let at = [v3(0.0, 0.0, 0.0), v3(1.0, 0.25, 0.0), v3(2.0, 0.0, 0.0)];
         assert_eq!(
             simplify(&at, 0.25),
@@ -791,14 +740,10 @@ mod tests {
 
     #[test]
     fn simplify_keeps_every_point_within_the_tolerance() {
-        // Upstream's `simplifying_keeps_every_point_within_the_tolerance` (crates/engine/tests/
-        // ops.rs, on its simplify_indices): after simplifying, the first and last points stay,
-        // the run thins, and every original point lies within tol of the chord between the kept
-        // points that bracket it. Hand-checked on a 90-degree arc of radius 25 sampled every
-        // degree (91 points, 0.44 mm apart): halving until each chord's sagitta reaches the
-        // 0.02 mm tolerance leaves chords near 2.8 degrees (sagitta 0.0075 mm), so the arc
-        // thins to about a third of its points; the exact count depends on ties, the invariant
-        // does not.
+        // Hand-checked on a 90-degree arc of radius 25 sampled every degree (91 points, 0.44 mm
+        // apart): halving until each chord's sagitta reaches the 0.02 mm tolerance leaves chords
+        // near 2.8 degrees (sagitta 0.0075 mm), so the arc thins to about a third of its points;
+        // the exact count depends on ties, the invariant does not.
         let arc: Vec<Vec3> = (0..=90)
             .map(|k| {
                 let a = (f64::from(k)).to_radians();
@@ -834,12 +779,8 @@ mod tests {
 
     #[test]
     fn simplifying_keeps_every_point_within_the_tolerance() {
-        // Ported from Carvepath's `simplifying_keeps_every_point_within_the_tolerance`
-        // (crates/engine/tests/ops.rs). Upstream's case was a relief job's passes — arcs
-        // sampled at 0.15 mm; the relief is P1.6's — so the runs here are arcs sampled at
-        // 0.15 mm the same way, plus a straight run. The same assertions: the ends kept, the
-        // middles thinned well, and every point within the tolerance of the kept line through
-        // the points between two kept ones.
+        // The same assertions: the ends kept, the middles thinned well, and every point within the
+        // tolerance of the kept line through the points between two kept ones.
         let tol = 0.02;
         let arc = |c: (f64, f64), r: f64, from_deg: f64, to_deg: f64, steps: usize, z: f64| {
             (0..=steps)

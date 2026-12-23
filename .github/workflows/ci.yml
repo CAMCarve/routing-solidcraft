@@ -793,7 +793,7 @@ jobs:
           cargo test -p xtask ui_modules --locked
       - name: Sorted lists
         run: cargo xtask lists
-      # The model cache's key names every crate the model is computed from (#43): a dependency
+      # The model cache's key names every crate the model is computed from: a dependency
       # edge added anywhere must be listed, or a design could open with the model the code before
       # it computed. Fast: it reads manifests only, no features to compile.
       - name: Model cache key

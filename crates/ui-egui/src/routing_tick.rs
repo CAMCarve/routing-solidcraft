@@ -1,10 +1,9 @@
-//! A toolpath regeneration computing beside the window (P6.5): `routing.toolpath.regenerate`
-//! without `wait` starts a worker (the P4.4 gap's job), and until a call adopts the results the
-//! design still says stale — two Regenerate clicks were the only way to land them. [`tick`]
-//! follows the job from its first frame: it is a row of the operations panel (toolpaths done of
-//! how many) whose X stops it, and the frame the job finishes, `routing.toolpath.adopt` lands its
-//! results into the design — one click's work, and the Browser's rows flip to their truth by
-//! themselves (the overlay cache keys on the job).
+//! A toolpath regeneration computing beside the window: `routing.toolpath.regenerate` without
+//! `wait` starts a worker, and until a call adopts the results the design still says stale — two
+//! Regenerate clicks were the only way to land them. [`tick`] follows the job from its first frame:
+//! it is a row of the operations panel (toolpaths done of how many) whose X stops it, and the frame
+//! the job finishes, `routing.toolpath.adopt` lands its results into the design — one click's work,
+//! and the Browser's rows flip to their truth by themselves (the overlay cache keys on the job).
 //!
 //! The job belongs to the engine session that started it. A tab switch stops this app tracking
 //! it — without cancelling: the other design's session adopts its own results when it is shown
@@ -170,9 +169,9 @@ mod tests {
         }
     }
 
-    /// P6.5: the regeneration computes beside the window — a row counts its toolpaths, and its X
-    /// stops it — and the frame it finishes, its results are adopted into the design: no second
-    /// Regenerate click, and the Browser's row flips to up to date by itself.
+    /// The regeneration computes beside the window — a row counts its toolpaths, and its X stops it
+    /// — and the frame it finishes, its results are adopted into the design: no second Regenerate
+    /// click, and the Browser's row flips to up to date by itself.
     #[test]
     fn a_background_regeneration_is_adopted_by_the_tick() {
         let mut h = Harness::new();

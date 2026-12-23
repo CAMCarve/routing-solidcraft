@@ -2,20 +2,13 @@
 //!
 //! The setups (material, datum, machine, controller), the tools with their cutting data, the tool
 //! library and the design's snapshot of it, every operation's parameters with their defaults and
-//! limits, and the toolpath list in cutting order.
-//! This crate keeps the choices; the toolpath maths is `solidcore-toolpath`'s, the commands that
-//! run them are `engine-routing`'s, and the document that stores them is `doc`'s (layer rule:
-//! `solidcore/docs/layers.md`).
+//! limits, and the toolpath list in cutting order. This crate keeps the choices; the toolpath maths
+//! is `solidcore-toolpath`'s, the commands that run them are `engine-routing`'s, and the document
+//! that stores them is `doc`'s (layer rule: `solidcore/docs/layers.md`).
 //!
-//! Ported from `CAMCarve/carvepath` `crates/engine` at `78e6a0c` (v0.4.1): `setup.rs`, `ops.rs`
-//! (the parameter types and `Tool`), `job.rs`, `relief.rs` (the parameter types), `image.rs` (the
-//! parameter types), `library.rs` (the tool library format and starter set) and `lib.rs` (the
-//! V-carve `Params`). The field names, defaults, serde shapes and validation messages are
-//! upstream's; the deviations are listed per module and in the PR.
-//!
-//! As upstream, the crate holds two `Side` types: [`setup::Side`], which face of the material a
-//! toolpath cuts, and [`ops::Side`], which side of a region a cut runs on. Both are used
-//! qualified, as upstream's callers do; their modules are public for that, the rest re-export flat.
+//! The crate holds two `Side` types: [`setup::Side`], which face of the material a toolpath cuts,
+//! and [`ops::Side`], which side of a region a cut runs on. Both are used qualified; their modules
+//! are public for that, the rest re-export flat.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
@@ -77,7 +70,7 @@ pub use solidcore_toolpath::{
     polyline, ticks_along,
 };
 
-/// Why the model refused a value: upstream's message, verbatim.
+/// Why the model refused a value.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoutingError(pub String);
 

@@ -1,30 +1,6 @@
-//! A cutter's shape: how high its surface stands above its tip at each distance from its axis.
-//! The 3D operations (P1.6) compensate a height map with it, so the tip goes where the cutter
-//! touches the surface and no lower.
-//!
-//! Upstream: `CAMCarve/carvepath` `crates/engine/src/ops.rs` (`Tool::radius`,
-//! `Tool::stepover_base`, `Tool::profile_height`, and the kind checks of `Tool::validate`).
-//!
-//! | Rust                       | Upstream                       |
-//! |----------------------------|--------------------------------|
-//! | [`Cutter`]                 | `Tool` (its kind and shape)    |
-//! | [`CutterShape`]            | `ToolKind` (the cutting ones)  |
-//! | [`Cutter::profile_height`] | `Tool::profile_height`         |
-//! | [`Cutter::stepover_base`]  | `Tool::stepover_base`          |
-//! | [`Cutter::validate`]       | `Tool::validate` (shape checks)|
-//!
-//! Deviations: upstream's `Tool` is the feature crate's parameter type (P2.1), carrying every
-//! kind (laser, drill, thread mill) and its cutting data; a [`Cutter`] carries only the diameter
-//! and the shape the 3D maths reads. Upstream's end mill, drill and thread mill all fall to the
-//! flat branch of `profile_height`; here they are [`CutterShape::Flat`]. The shape checks are
-//! `Tool::validate`'s, with its messages; the diameter's message is the 3D operations' own
-//! ("tool diameter must be above 0", upstream `relief.rs`'s `finishing` and `roughing`), as a
-//! [`Cutter`] is only theirs. The crate adds what the checks lacked: an infinite diameter or
-//! tapered tip radius is refused (upstream's `> 0` let infinity through; the corner radius needs
-//! nothing more, its `<= radius` refuses infinity already); a V-bit's diameter must be above 0
-//! too (upstream's `validate` exempted V-bits, whose profile then fell back to a 1e-9 mm radius);
-//! and a V-bit's tip diameter must not be negative, as
-//! [`VBitSpec::validate`](crate::VBitSpec::validate) requires since P1.3.
+//! A cutter's shape: how high its surface stands above its tip at each distance from its axis. The
+//! 3D operations compensate a height map with it, so the tip goes where the cutter touches the
+//! surface and no lower.
 
 use cad_geom::det;
 
@@ -65,8 +41,7 @@ pub struct Cutter {
     pub shape: CutterShape,
 }
 
-/// Why a [`Cutter`] failed [`Cutter::validate`]: upstream's `Tool::validate` messages, prefixed
-/// with the operation's name, as upstream's did.
+/// Why a [`Cutter`] failed [`Cutter::validate`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CutterError {
     /// The operation's name, the message's prefix.
@@ -162,11 +137,9 @@ impl Cutter {
         }
     }
 
-    /// Upstream's `Tool::validate` for the quantities a cutter carries: a positive diameter, then
-    /// the shape's own checks, each also refusing a value that is not finite. `what` names the
-    /// operation, for the message's prefix.
-    // The checks below are upstream's negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol`
-    // would not), as in solidcore-kernel's sheet.rs.
+    /// `what` names the operation, for the message's prefix.
+    // The checks below are negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol` would
+    // not), as in solidcore-kernel's sheet.rs.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
     pub fn validate(&self, what: &'static str) -> Result<(), CutterError> {
         let bad = |check| Err(CutterError { what, check });
@@ -213,8 +186,6 @@ mod tests {
 
     #[test]
     fn exact_profiles() {
-        // Ported from Carvepath's `exact_profiles` (tests/library.rs; the `max_cut_depth`
-        // assertions went with P1.4).
         let ball = Cutter {
             diameter: 6.0,
             shape: CutterShape::Ball,
@@ -254,8 +225,6 @@ mod tests {
 
     #[test]
     fn a_tapered_ball_noses_step_over_is_off_its_tip() {
-        // Upstream's `stepover_base` (tests/library.rs's `stepover_width` row): a tapered ball
-        // nose steps over by a fraction of its ball tip, anything else of its diameter.
         let t = Cutter {
             diameter: 6.35,
             shape: CutterShape::TaperedBall {
@@ -273,9 +242,6 @@ mod tests {
 
     #[test]
     fn bad_cutters_are_refused_with_upstreams_messages() {
-        // Not ported: Carvepath never tested `Tool::validate`'s shape checks. Each message is
-        // upstream's, prefixed with the operation; the finiteness, and the V-bit's diameter, are
-        // the crate's.
         let check = |diameter: f64, shape: CutterShape| {
             Cutter { diameter, shape }
                 .validate("3D roughing")

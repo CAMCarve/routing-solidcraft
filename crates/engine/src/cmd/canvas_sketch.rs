@@ -193,11 +193,10 @@ pub(crate) fn shown_picture(bytes: &[u8], orientation: u8, limits: image::Limits
 }
 
 /// A canvas's picture in gray, as the canvas shows it ([`shown_picture`]), for the routing image
-/// toolpaths: width, height, and the pixels row by row from the top, each its luminance (0.299
-/// red, 0.587 green, 0.114 blue) times its opacity on 0 to 65535, so a transparent pixel is black,
-/// the background (Carvepath's `Gray::decode`, `crates/engine/src/image.rs` at `78e6a0c`). A
-/// 16-bit picture keeps its depth. At most [`MAX_PIXELS`] are read, as tracing reads; the error
-/// says why a picture could not be.
+/// toolpaths: width, height, and the pixels row by row from the top, each its luminance (0.299 red,
+/// 0.587 green, 0.114 blue) times its opacity on 0 to 65535, so a transparent pixel is black, the
+/// background. A 16-bit picture keeps its depth. At most [`MAX_PIXELS`] are read, as tracing reads;
+/// the error says why a picture could not be.
 pub fn canvas_gray(canvas: &Canvas) -> std::result::Result<(usize, usize, Vec<u16>), String> {
     let bytes = canvas.bytes();
     let (_, [iw, ih]) = image_info(bytes).ok_or("only a PNG or JPEG canvas can be cut")?;

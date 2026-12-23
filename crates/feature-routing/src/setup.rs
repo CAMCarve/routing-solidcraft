@@ -1,44 +1,11 @@
 //! The Job Setup (the material and where the machine's zero is on it) and the Machine Setup
 //! (how the program moves over the material and how it is written), as the design keeps them.
 //!
-//! Ported from `CAMCarve/carvepath` `crates/engine/src/setup.rs` at `78e6a0c`.
-//!
-//! | Rust                  | Upstream                    |
-//! |-----------------------|-----------------------------|
-//! | [`Datum`]             | `Datum`                     |
-//! | [`ZZero`]             | `ZZero`                     |
-//! | [`JobType`]           | `JobType`                   |
-//! | [`Flip`]              | `Flip`                      |
-//! | [`JobUnits`]          | `JobUnits`                  |
-//! | [`Resolution`]        | `Resolution`                |
-//! | [`Side`]              | `Side` (double-sided)       |
-//! | [`JobSetup`]          | `JobSetup`                  |
-//! | [`Units`]             | `Units`                     |
-//! | [`ToolChange`]        | `ToolChange`                |
-//! | [`SpindleStart`]      | `SpindleStart`              |
-//! | [`ModelPosition`]     | `ModelPosition`             |
-//! | [`Dialect`]           | `Dialect`                   |
-//! | [`Comment`]           | `Comment`                   |
-//! | [`Pause`]             | `Pause`                     |
-//! | [`Syntax`]            | `Syntax`                    |
-//! | [`MachineSetup`]      | `MachineSetup`              |
-//! | [`Setup`]             | `Setup`                     |
-//! | [`Post`]              | `Post`                      |
-//!
-//! Deviations: upstream's `[f64; 2]` points are [`Vec2`]s and its `[f64; 3]` points are
-//! [`Vec3`]s. The dwell
-//! spelling is solidcore's `DwellWord`, one enum shared with the time estimate (upstream keeps a
-//! second `Dwell` here); [`Dialect::syntax`] takes its `m6` from [`Dialect::has_m6`], the one
-//! source, so the check and the spelling can't disagree. The legacy `spindle_delay` migration
-//! lives on as [`MachineSetup::spindle_start`]'s rule, not as a key: a setup without the choice
-//! waits when a wait was set, else pauses.
-//!
-//! Upstream's `JobSetup::flipped` (the side-2 point mirror) is solidcore's `TurnOver`: mirroring
-//! a point is coordinate maths, which app crates hold none of (`cargo xtask app-geometry`).
 //! [`JobSetup::turn_for`] is the setup's own reading of it — which line the material turns over
 //! about — as `origin` and `z_shift_for` are of where the zero is and which face Z0 is on.
 
 use crate::{RoutingError, err};
+use cad_geom::Aabb2;
 use cad_values::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use solidcore_toolpath::DwellWord;
@@ -84,8 +51,8 @@ pub enum Flip {
     SideOverSide,
 }
 
-/// The units the job's lengths are read in. The document stores millimetres; inches are a
-/// display choice of the Job Setup (plan §5.1).
+/// The units the job's lengths are read in. The document stores millimetres; inches are a display
+/// choice of the Job Setup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobUnits {
@@ -155,8 +122,8 @@ pub struct JobSetup {
     pub x: f64,
     pub y: f64,
     /// Whether no size is set: the material is then the box that just holds the part, and `width`,
-    /// `height`, `x` and `y` are not read. `None` (designs from before this,
-    /// CAMCarve/routing#49): [`JobSetup::fitted`] says.
+    /// `height`, `x` and `y` are not read. `None` (designs from before this): [`JobSetup::fitted`]
+    /// says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fit_to_part: Option<bool>,
     pub datum: Datum,
@@ -218,7 +185,11 @@ impl JobSetup {
     /// The material's lower-left and upper-right corners in the design, when it has a size of its
     /// own (not [`JobSetup::fitted`]).
     pub fn sheet(&self) -> Option<(Vec2, Vec2)> {
-        (!self.fitted()).then(|| (Vec2::new(self.x, self.y), Vec2::new(self.x + self.width, self.y + self.height)))
+        (!self.fitted()).then(|| self.rectangle()).map(|b| (b.min, b.max))
+    }
+    /// The rectangle the material fills in the design, seen from above.
+    pub fn rectangle(&self) -> Aabb2 {
+        Aabb2 { min: Vec2::new(self.x, self.y), max: Vec2::new(self.x + self.width, self.y + self.height) }
     }
     /// X0 Y0 in design coordinates.
     pub fn origin(&self) -> Vec2 {
@@ -253,11 +224,10 @@ impl JobSetup {
         self.job_type == JobType::DoubleSided
     }
 
-    /// How a toolpath on `side` is turned over before it is computed: side 2 of a double-sided
-    /// job turns about the material's middle by the job's flip (end over end: about its middle
-    /// in Y; side over side: in X), so its sources, drawn as seen from above with side 1 up, are
-    /// cut where the machine sees them (decision of 2026-12-13). Side 1, or any toolpath of a
-    /// single-sided job: not turned.
+    /// How a toolpath on `side` is turned over before it is computed: side 2 of a double-sided job
+    /// turns about the material's middle by the job's flip (end over end: about its middle in Y;
+    /// side over side: in X), so its sources, drawn as seen from above with side 1 up, are cut
+    /// where the machine sees them. Side 1, or any toolpath of a single-sided job: not turned.
     pub fn turn_for(&self, side: Side) -> Option<TurnOver> {
         if side == Side::One || !self.double_sided() {
             return None;
@@ -393,7 +363,7 @@ impl Dialect {
     }
 }
 
-/// How a comment is written (upstream's `Comment`).
+/// How a comment is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Comment {
     /// `( text )`
@@ -402,7 +372,7 @@ pub enum Comment {
     Semicolon,
 }
 
-/// How the program stops for the operator (upstream's `Pause`).
+/// How the program stops for the operator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pause {
     /// `(MSG, text)` then `M0`: controllers that show MSG comments show the text.
@@ -412,8 +382,7 @@ pub enum Pause {
     M117M0,
 }
 
-/// The parts of a G-code program that differ between controllers. The writer reads only this
-/// (upstream's `Syntax`).
+/// The parts of a G-code program that differ between controllers. The writer reads only this.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Syntax {
     pub comment: Comment,
@@ -440,8 +409,7 @@ pub struct Syntax {
 }
 
 impl Syntax {
-    /// The line that waits `s` seconds, with `places` decimals where it is written in seconds
-    /// (upstream's `Syntax::dwell_code`).
+    /// The line that waits `s` seconds, with `places` decimals where it is written in seconds.
     pub fn dwell_code(&self, s: f64, places: usize) -> String {
         match self.dwell {
             DwellWord::PSeconds => format!("G4 P{s:.places$}"),
@@ -450,7 +418,7 @@ impl Syntax {
         }
     }
 
-    /// GRBL, as Carvepath has always written it. Buildbotics and LinuxCNC read it too.
+    /// GRBL. Buildbotics and LinuxCNC read it too.
     pub const GRBL: Syntax = Syntax {
         comment: Comment::Paren,
         pause: Pause::MsgM0,
@@ -586,8 +554,8 @@ pub struct Setup {
     /// without `.json`. None until one is loaded for the design.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library: Option<String>,
-    /// That library's hidden id (#98), which the job links to it by; `library` is the name it is
-    /// shown by and found by when the folder holds no library with the id.
+    /// That library's hidden id, which the job links to it by; `library` is the name it is shown by
+    /// and found by when the folder holds no library with the id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library_id: Option<String>,
     /// The laser's output settings (Machine Setup › Laser); None until saved.
@@ -599,8 +567,8 @@ pub struct Setup {
 }
 
 impl Setup {
-    /// The job's machine as its cutting data and tool numbers are looked up (#93): the hidden id
-    /// of the machine picked from the library (its copy's), and the name the job holds.
+    /// The job's machine as its cutting data and tool numbers are looked up: the hidden id of the
+    /// machine picked from the library (its copy's), and the name the job holds.
     pub fn machine_key(&self) -> crate::MachineKey<'_> {
         crate::MachineKey {
             id: self.machine_entry.as_ref().map(|m| m.id.as_str()).filter(|i| !i.is_empty()),
@@ -664,8 +632,8 @@ impl Setup {
     }
 }
 
-/// How the program is written, in machine coordinates (upstream's `Post`). The writer
-/// (`crate::gcode`) reads only this; [`Post::from_setup`] builds it from the design's setups.
+/// How the program is written, in machine coordinates. The writer (`crate::gcode`) reads only this;
+/// [`Post::from_setup`] builds it from the design's setups.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Post {
     /// Rapid height, machine Z, mm.
@@ -707,7 +675,7 @@ impl Post {
         post
     }
 
-    /// The program as Carvepath has always written it: mm, Z0 on the material top, no home moves.
+    /// The plain program: mm, Z0 on the material top, no home moves.
     pub fn plain(safe_z: f64) -> Post {
         Post {
             safe_z,
@@ -733,12 +701,11 @@ impl Post {
         match setup.machine {
             None => {
                 // A design with a Job Setup but no Machine Setup still cuts from the default
-                // machine's home (owner, 2026-12-16: every file ends with a return to the
-                // origin) — and the panel's estimate, built from this same post, counts those
-                // moves too, so the two agree. No Job Setup: Carvepath's old plain post, no home
-                // moves (the no-setup golden pins it). `for_side` shifts the home's Z like every
-                // other height, so a side's file lands on the same machine Z the saved-machine
-                // path does.
+                // machine's home (owner, 2026-12-16: every file ends with a return to the origin) —
+                // and the panel's estimate, built from this same post, counts those moves too, so
+                // the two agree. No Job Setup: The plain post, no home moves (the no-setup golden
+                // pins it). `for_side` shifts the home's Z like every other height, so a side's
+                // file lands on the same machine Z the saved-machine path does.
                 let m = setup.machine_or_default();
                 Post {
                     safe_z: fallback_safe_z + dz,

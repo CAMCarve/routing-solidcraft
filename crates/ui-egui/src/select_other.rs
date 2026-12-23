@@ -499,8 +499,8 @@ pub fn rows(app: &SolveApp, proj: &Proj, pos: Pos2) -> Vec<Row> {
 fn rows_capped(app: &SolveApp, proj: &Proj, pos: Pos2, through: bool) -> (Vec<Row>, usize) {
     let hits = if through { crate::viewport::pick_through(app, proj, pos) } else { crate::viewport::pick_all(app, proj, pos) };
     let mut found = crate::viewport::candidates(app, &hits);
-    // A drawn toolpath line is picked directly, not cycled (Routing plan §8.2): Select Other
-    // cycles the model's own geometry, and the eye hides a toolpath's lines from picks too.
+    // A drawn toolpath line is picked directly, not cycled: Select Other cycles the model's own
+    // geometry, and the eye hides a toolpath's lines from picks too.
     found.retain(|(_, s)| !matches!(s, Sel::Toolpath { .. }));
     let dialog = app.dialog.as_ref().is_some_and(|d| d.wants_picks());
     // A body behind each face (a whole-object selection mode already turns faces into objects).

@@ -211,12 +211,12 @@ impl Canvas {
     /// 1 µm on a metre, far below any stretch a cut could tell apart.
     const SAME_SHAPE: f64 = 1e-6;
 
-    /// The proportions `c` shows its picture at, when they differ from the picture's own: the
-    /// shown height over the shown width (#45). An anchored canvas is shown across its anchor's
-    /// frame's corners in the sketch's frame ([`canvas_anchor_frame`]); while that gives none —
-    /// the sketch or a point gone — and a canvas without an anchor, its own width and
-    /// [`Canvas::height`] place it. `None` when the canvas shows the picture's own proportions:
-    /// the cut follows the picture as it is, and the fingerprint says nothing of proportions.
+    /// The proportions `c` shows its picture at, when they differ from the picture's own: the shown
+    /// height over the shown width. An anchored canvas is shown across its anchor's frame's corners
+    /// in the sketch's frame ([`canvas_anchor_frame`]); while that gives none — the sketch or a
+    /// point gone — and a canvas without an anchor, its own width and [`Canvas::height`] place it.
+    /// `None` when the canvas shows the picture's own proportions: the cut follows the picture as
+    /// it is, and the fingerprint says nothing of proportions.
     pub fn shown_stretch(&self, state: &crate::ModelState) -> Option<f64> {
         let (sw, sh) = match self.anchor.as_ref().and_then(|a| canvas_anchor_frame(self, a, state).ok()) {
             // The frame's bottom edge is the shown width, the side to its top-left corner the
@@ -233,8 +233,8 @@ impl Canvas {
         // written or solved: a canvas at its picture's own proportions lands a hair above or below
         // the fourth decimal's midpoint depending on its width — 800 x 531 pixels is a ratio of
         // exactly 0.66375, which rounds to 0.6637 or 0.6638 — and a solved anchored frame lands a
-        // hair off within the solver's acceptance, so an exact comparison would read a plain
-        // resize or a re-solve as a stretch (#45's review).
+        // hair off within the solver's acceptance, so an exact comparison would read a plain resize
+        // or a re-solve as a stretch.
         if (shown - shape).abs() <= Self::SAME_SHAPE * shown.max(shape) { None } else { Some(shown) }
     }
 
