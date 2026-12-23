@@ -135,6 +135,7 @@ impl std::fmt::Display for ReliefError {
 impl std::error::Error for ReliefError {}
 
 impl ReliefSource {
+    /// Whether a relief can be made with these settings: each in its range, and every number finite.
     // The checks below are negated comparisons: `!(x > tol)` refuses NaN too (`x <= tol` would
     // not), as in solidcore-kernel's sheet.rs.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
