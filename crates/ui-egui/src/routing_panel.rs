@@ -1351,6 +1351,20 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_panel_says_what_to_do_next() {
+        let mut h = Harness::new();
+        open_panel(&mut h);
+        let drawn = |target: &str| crate::scenario::handle_at(target).is_some();
+        assert!(drawn("routing-panel:empty") && drawn("routing-panel:job_setup"), "the job comes first");
+        h.step(&json!({"click": {"handle": "routing-panel:job_setup"}})).unwrap();
+        h.frames(3);
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::RoutingSetup(_))));
+        let (mut h, _) = routed();
+        open_panel(&mut h);
+        assert!(drawn("routing-panel:empty") && !drawn("routing-panel:job_setup"), "then a toolpath, from New");
+    }
+
+    #[test]
     fn the_greyed_buttons_say_why() {
         // A design with no Job Setup and no toolpaths: nothing regenerates, and there is nothing
         // to export.

@@ -2517,6 +2517,69 @@ mod tests {
         assert!(err.to_string().contains("tool"), "the engine says why: {err}");
     }
 
+    /// The words a form shows for what it still needs name no command and no parameter.
+    #[test]
+    fn a_form_says_what_to_pick_in_plain_words() {
+        let mut h = Harness::new();
+        h.app.start(PROFILE);
+        h.frames(3);
+        for (sent, want) in [(json!({}), "Pick a tool"), (json!({"tool": "Bit"}), "Pick what to cut")] {
+            h.app.session.execute("routing.tool.add", &json!({"name": "Bit", "kind": "end_mill", "diameter": 6.0})).ok();
+            let refused = h.app.session.execute(PROFILE, &sent).unwrap_err().to_string();
+            assert_eq!(crate::dialogs::shown_error(&refused), want, "{refused}");
+        }
+    }
+
+    /// With no suitable tool the form offers one: New Tool opens on a kind the toolpath cuts with,
+    /// and the form is back with what was typed once it closes, made or cancelled
+    /// (CAMCarve/routing#116).
+    #[test]
+    fn a_form_waits_with_what_was_typed_while_its_tool_is_made() {
+        let (mut h, sketch) = routed();
+        h.app.session.execute("routing.tool.delete", &json!({"tool": "TM"})).unwrap();
+        h.app.start(THREAD_MILL);
+        h.frames(3);
+        if let Some(DialogKind::RoutingToolpath(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            s.name = "M8".into();
+            s.set_slot("pitch", Slot::Number(1.75));
+        }
+        h.app.dialog.as_mut().unwrap().inputs[0].items = vec![Sel::Profile { sketch, index: 0 }];
+        for (key, made) in [("Escape", 0), ("Enter", 1)] {
+            h.step(&json!({"click": {"handle": "dialog:routing_2d:new_tool"}})).unwrap();
+            h.frames(3);
+            let Some(DialogKind::RoutingToolEdit(t)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("New Tool is open") };
+            assert!(t.creating && t.kind == ToolKind::ThreadMill, "{:?}", t.kind);
+            h.step(&json!({"key": key})).unwrap();
+            h.settle();
+            h.frames(3);
+            let s = form(&h);
+            assert_eq!((s.name.as_str(), s.value_of("pitch")), ("M8", Some(json!(1.75))), "{key}");
+            assert_eq!(h.app.dialog.as_ref().unwrap().inputs[0].items, [Sel::Profile { sketch, index: 0 }], "{key}: what was picked");
+            assert_eq!(tool_options(&h.app, s.def).len(), made, "{key}");
+        }
+        assert_eq!(form(&h).params(&h.app).unwrap()["tool"], json!("New tool"), "the tool made is the one picked");
+    }
+
+    /// The starter tools open beside the form, into a design with no tool library.
+    #[test]
+    fn a_form_opens_the_starter_tools_and_keeps_what_was_typed() {
+        if solidcraft_engine::recovery::data_dir().is_none() {
+            return;
+        }
+        let mut h = Harness::new();
+        h.app.start(PROFILE);
+        h.frames(3);
+        if let Some(DialogKind::RoutingToolpath(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            s.name = "Outline".into();
+        }
+        h.step(&json!({"click": {"handle": "dialog:routing_2d:starters"}})).unwrap();
+        h.frames(3);
+        let s = form(&h);
+        assert_eq!(s.name, "Outline");
+        assert!(!tool_options(&h.app, s.def).is_empty(), "{:?}", h.app.status);
+        assert!(!crate::routing_form_tools::offers_starters(&h.app), "the design has its library now");
+    }
+
     /// A form taller than the window opens at its top: the check's missing-sources refusal is
     /// guidance under the fields — the design has not failed, so nothing is to report — and it
     /// does not scroll the form away from its first rows. The scroll of a refusal into view

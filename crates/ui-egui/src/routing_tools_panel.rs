@@ -1232,6 +1232,25 @@ mod tests {
     }
 
     #[test]
+    fn a_new_design_offers_its_first_tool() {
+        let mut h = Harness::new();
+        open_panel(&mut h);
+        assert!(crate::scenario::handle_at("routing-tools:empty").is_some());
+        let starters = crate::scenario::handle_at("routing-tools:starters").is_some();
+        assert_eq!(starters, solidcraft_engine::recovery::data_dir().is_some());
+        let mut d = h.app.routing_tools_panel.take().unwrap();
+        super::act(&mut h.app, &mut d, super::Action::New);
+        h.app.routing_tools_panel = Some(d);
+        h.frames(3);
+        assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::RoutingToolEdit(t)) if t.creating && t.number == 1));
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        h.frames(2);
+        assert_eq!(tools(&mut h).len(), 1);
+        assert!(crate::scenario::handle_at("routing-tools:empty").is_none());
+    }
+
+    #[test]
     fn the_greyed_menu_items_say_why() {
         // A design with no tools: Save has nothing to write, and with no library the design uses,
         // it has nowhere to write to.
