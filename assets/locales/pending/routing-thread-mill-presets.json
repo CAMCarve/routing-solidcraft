@@ -1,0 +1,32 @@
+{
+  "en": {
+    "routing.2d.thread_series": "Thread series",
+    "routing.2d.thread_size": "Size",
+    "routing.2d.thread_custom": "Custom"
+  },
+  "ar": {
+    "routing.2d.thread_series": "سلسلة السن",
+    "routing.2d.thread_size": "المقاس",
+    "routing.2d.thread_custom": "مخصص"
+  },
+  "he": {
+    "routing.2d.thread_series": "סדרת הברגה",
+    "routing.2d.thread_size": "מידה",
+    "routing.2d.thread_custom": "מותאם אישית"
+  },
+  "ja": {
+    "routing.2d.thread_series": "ねじの規格",
+    "routing.2d.thread_size": "サイズ",
+    "routing.2d.thread_custom": "カスタム"
+  },
+  "vi": {
+    "routing.2d.thread_series": "Loại ren",
+    "routing.2d.thread_size": "Cỡ",
+    "routing.2d.thread_custom": "Tùy chỉnh"
+  },
+  "zh": {
+    "routing.2d.thread_series": "螺纹系列",
+    "routing.2d.thread_size": "规格",
+    "routing.2d.thread_custom": "自定义"
+  }
+}
