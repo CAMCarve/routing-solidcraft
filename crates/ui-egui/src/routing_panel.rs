@@ -132,14 +132,9 @@ struct Gate {
 }
 
 impl Gate {
-<<<<<<< dd48963766cf949fd83e9833f021dac9654f5229
-    fn new(app: &SolveApp) -> Self {
+    fn new(app: &SolveApp, worked: &HashMap<u64, Estimated>) -> Self {
         let shapes = crate::dialogs_routing_2d::view_sources(app, &app.session.selection);
         let Some(routing) = app.session.doc.routing.as_ref() else { return Self { shapes, ..Self::default() } };
-=======
-    fn new(app: &SolveApp, worked: &HashMap<u64, Estimated>) -> Self {
-        let Some(routing) = app.session.doc.routing.as_ref() else { return Self::default() };
->>>>>>> 2a2d67d9ddb0a86d386d8395da81d87372ae8f06
         let statuses = crate::routing_overlay::statuses(app);
         let ids: Vec<u64> = routing.job.toolpaths.iter().map(|tp| tp.id.0).collect();
         let stale = routing
@@ -1477,7 +1472,7 @@ mod tests {
         let (mut h, sketch) = routed();
         make_profile(&mut h, sketch, "Edge", 4.0);
         open_panel(&mut h);
-        let gate = super::Gate::new(&h.app);
+        let gate = super::Gate::new(&h.app, &Default::default());
         let (enabled, why) = super::can(&super::Action::LoadTemplate, &gate);
         assert!(!enabled, "nothing picked to load onto");
         assert_eq!(why.as_deref(), Some(solidcraft_ui_text::tr_by_id("routing_panel.template_pick_shapes")));
