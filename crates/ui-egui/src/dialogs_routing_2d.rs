@@ -1427,7 +1427,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
             (Input::Toggle, Slot::Toggle(b)) => Field::toggle(r.key, label, b),
             (Input::Lengths, Slot::Lengths(mm, text)) => {
                 let text = text.get_or_insert_with(|| lengths_text(mm, units));
-                Field::text(r.key, label, text, tr("routing.2d.pass_depths_hint"))
+                Field::text(r.key, label, text, tr!("routing.2d.pass_depths_hint"))
             }
             (Input::Choice(_), Slot::Choice(c)) => Field::choice(r.key, label, c, choices),
             (Input::Side, Slot::Choice(c)) => Field::choice(r.key, label, c, choices),
@@ -2006,7 +2006,7 @@ mod tests {
         assert_eq!(params["passes"], json!("each"));
         set(&mut h, "pass_depths", Slot::Lengths(Vec::new(), Some("2; deep".into())));
         let e = form(&h).params(&h.app).unwrap_err();
-        assert!(e.contains(tr("routing.2d.pass_depths")), "{e}");
+        assert!(e.contains(tr!("routing.2d.pass_depths")), "{e}");
         // Held depths show in the job's units when the form opens on them.
         set(&mut h, "pass_depths", Slot::Lengths(vec![2.54, 6.35], None));
         h.frames(2);

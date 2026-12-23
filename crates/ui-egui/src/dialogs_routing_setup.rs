@@ -483,7 +483,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
     let targets: Vec<String> = rows.iter().map(|r| format!("{prefix}{}", r.key)).collect();
     let reset_ids: Vec<String> = rows.iter().map(|r| format!("reset_{}", r.key)).collect();
     let reset_targets: Vec<String> = rows.iter().map(|r| format!("{prefix}reset:{}", r.key)).collect();
-    let reset_label = tr("routing_machine_setup.reset_row");
+    let reset_label = tr!("routing_machine_setup.reset_row");
     let name_label = tr(if s.machine { "routing.setup.machine_name" } else { "routing.setup.material_name" });
     let name_key = s.name_key();
     let name_target = format!("{prefix}{name_key}");
@@ -554,34 +554,35 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
             head.push(Field::hint("machine_ask", ask));
         }
         if orphan {
-            head.push(Field::hint("machine_not_in_list", tr("routing_machine_setup.not_in_list")));
-            head.push(Field::action("machine_add", tr("routing_machine_setup.add_it"), true, add).target("dialog:routing_machine:add"));
+            head.push(Field::hint("machine_not_in_list", tr!("routing_machine_setup.not_in_list")));
+            head.push(Field::action("machine_add", tr!("routing_machine_setup.add_it"), true, add).target("dialog:routing_machine:add"));
         }
         if changed {
-            head.push(Field::hint("machine_changed", tr("routing_machine_setup.changed")));
-            head.push(Field::action("machine_update", tr("routing_machine_setup.update"), true, update).target("dialog:routing_machine:update"));
+            head.push(Field::hint("machine_changed", tr!("routing_machine_setup.changed")));
+            head.push(Field::action("machine_update", tr!("routing_machine_setup.update"), true, update).target("dialog:routing_machine:update"));
         }
         fields.splice(0..0, head);
         if !laser.is_empty() {
-            fields.push(Field::section("laser", tr("routing.setup.laser"), true, laser));
+            fields.push(Field::section("laser", tr!("routing.setup.laser"), true, laser));
         }
         if any_marked {
             fields.push(
-                Field::action("machine_reset_all", tr("routing_machine_setup.reset_all"), true, reset_all).target("dialog:routing_machine:reset_all"),
+                Field::action("machine_reset_all", tr!("routing_machine_setup.reset_all"), true, reset_all)
+                    .target("dialog:routing_machine:reset_all"),
             );
         }
         let in_list = known.is_some();
-        fields.push(Field::action("machine_new", tr("routing_machine_setup.new"), true, new).target("dialog:routing_machine:new"));
+        fields.push(Field::action("machine_new", tr!("routing_machine_setup.new"), true, new).target("dialog:routing_machine:new"));
         if *naming {
             let can_make = !new_name.trim().is_empty();
             fields
-                .push(Field::text("machine_new_name", tr("routing_machine_setup.new_name"), new_name, "").target("dialog:routing_machine:new_name"));
+                .push(Field::text("machine_new_name", tr!("routing_machine_setup.new_name"), new_name, "").target("dialog:routing_machine:new_name"));
             fields
-                .push(Field::action("machine_create", tr("routing_machine_setup.create"), can_make, create).target("dialog:routing_machine:create"));
+                .push(Field::action("machine_create", tr!("routing_machine_setup.create"), can_make, create).target("dialog:routing_machine:create"));
         }
-        fields.push(Field::action("machine_save", tr("routing_machine_setup.save"), in_list, save).target("dialog:routing_machine:save"));
-        fields.push(Field::action("machine_delete", tr("routing_machine_setup.delete"), in_list, delete).target("dialog:routing_machine:delete"));
-        fields.push(Field::action("machine_manage", tr("routing_machine_setup.manage"), true, manage).target("dialog:routing_machine:manage"));
+        fields.push(Field::action("machine_save", tr!("routing_machine_setup.save"), in_list, save).target("dialog:routing_machine:save"));
+        fields.push(Field::action("machine_delete", tr!("routing_machine_setup.delete"), in_list, delete).target("dialog:routing_machine:delete"));
+        fields.push(Field::action("machine_manage", tr!("routing_machine_setup.manage"), true, manage).target("dialog:routing_machine:manage"));
         host.show(fields);
         if machine_picked != machine_opened {
             // An ask was about the machine shown when it was asked: another pick (No machine too)
@@ -983,7 +984,7 @@ mod tests {
         assert!(handle_at("dialog:routing_machine:reset:safe_z").is_some() && handle_at("dialog:routing_machine:reset:home_z").is_some());
         assert!(handle_at("dialog:routing_machine:reset:home_x").is_none(), "a row on the machine's value has nothing to reset");
         assert!(
-            !h.widgets(&tr!("routing_machine_setup.overridden", label = tr("routing.setup.safe_z"))).is_empty(),
+            !h.widgets(&tr!("routing_machine_setup.overridden", label = tr!("routing.setup.safe_z"))).is_empty(),
             "the row reads as the job's own"
         );
         click(&mut h, "dialog:routing_machine:reset:safe_z");
