@@ -1243,7 +1243,8 @@ mod tests {
         h.app.routing_tools_panel = Some(d);
         h.frames(3);
         assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::RoutingToolEdit(t)) if t.creating && t.number == 1));
-        h.step(&json!({"key": "Enter"})).unwrap();
+        // OK, not Enter: the panel holds the keyboard.
+        h.step(&json!({"widget": "OK"})).unwrap();
         h.settle();
         h.frames(2);
         assert_eq!(tools(&mut h).len(), 1);
