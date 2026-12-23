@@ -818,16 +818,27 @@ fn regions_from(loops: Vec<Ring<Vec2>>, tol: f64) -> Vec<Region> {
 /// Can the tool feed straight from a to b at `level` without cutting below the compensated
 /// surface?
 fn link_clear(zc: &Heightmap, a: Vec2, b: Vec2, level: f64) -> bool {
+    all_along(zc, a, b, |x, y| zc.sample_max(x, y) <= level + 1e-6)
+}
+
+/// Does the straight way from a to b stay where the tool may go? Half a sample is allowed: a cut
+/// along the edge itself is that near it.
+fn link_within(mask: &Heightmap, a: Vec2, b: Vec2) -> bool {
+    all_along(mask, a, b, |x, y| mask.sample(x, y) <= 0.5 * mask.d)
+}
+
+/// Whether `ok` holds all the way from a to b, twice a sample, on the map.
+fn all_along(map: &Heightmap, a: Vec2, b: Vec2, ok: impl Fn(f64, f64) -> bool) -> bool {
     let len = det::hypot(b.x - a.x, b.y - a.y);
-    let n = (len / (zc.d * 0.5)).ceil().max(1.0) as usize;
+    let n = (len / (map.d * 0.5)).ceil().max(1.0) as usize;
     (0..=n).all(|k| {
         let t = k as f64 / n as f64;
         let (x, y) = (a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
-        x >= zc.x0 - 1e-9
-            && y >= zc.y0 - 1e-9
-            && x <= zc.x_max() + 1e-9
-            && y <= zc.y_max() + 1e-9
-            && zc.sample_max(x, y) <= level + 1e-6
+        x >= map.x0 - 1e-9
+            && y >= map.y0 - 1e-9
+            && x <= map.x_max() + 1e-9
+            && y <= map.y_max() + 1e-9
+            && ok(x, y)
     })
 }
 
@@ -1014,7 +1025,7 @@ fn level_area(
         );
     }
     let may = |q: Vec2, r0: Vec2| {
-        link_clear(zc, q, r0, level.z) && mask.is_none_or(|m| link_clear(m, q, r0, 2.0 * m.d))
+        link_clear(zc, q, r0, level.z) && mask.is_none_or(|m| link_within(m, q, r0))
     };
     let mut passes = Vec::new();
     let mut current: Option<Pass> = None;
@@ -1894,6 +1905,67 @@ mod tests {
                         // One level's step, the allowance, and a flat end beside a slope.
                         assert!(d > 0.2 && d < 2.6, "{what}: ({x}, {y}) is left {d} high");
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_roughing_pattern_cuts_across_the_gap_of_a_u_shaped_boundary() {
+        // A flat floor 2 mm down, and a U: two legs 8 mm wide with a gap from x 12 to 18 that is
+        // open above y 12.
+        let hm = Heightmap::from_fn(301, 301, 0.0, 0.0, 0.1, |_, _| -2.0);
+        let v = cad_values::Vec2::new;
+        let outer = [
+            v(4.0, 4.0),
+            v(26.0, 4.0),
+            v(26.0, 26.0),
+            v(18.0, 26.0),
+            v(18.0, 12.0),
+            v(12.0, 12.0),
+            v(12.0, 26.0),
+            v(4.0, 26.0),
+        ];
+        let u = Region {
+            outer: outer.into_iter().collect(),
+            holes: vec![],
+        };
+        for (pattern, edge_pass) in [
+            (RoughPattern::Offset, EdgePass::Last),
+            (RoughPattern::Raster, EdgePass::First),
+            (RoughPattern::Raster, EdgePass::Last),
+            (RoughPattern::Raster, EdgePass::None),
+            (RoughPattern::Surface, EdgePass::Last),
+        ] {
+            for raster_angle_deg in [0.0, 35.0, 90.0] {
+                let p = RoughSpec {
+                    tool: flat(3.0),
+                    stepdown: 1.0,
+                    allowance: 0.0,
+                    pattern,
+                    edge_pass,
+                    raster_angle_deg,
+                    bounds: Some(Bounds {
+                        regions: vec![u.clone()],
+                        offset: 0.0,
+                    }),
+                    ..RoughSpec::default()
+                };
+                let what = format!("{pattern:?} {edge_pass:?} at {raster_angle_deg}");
+                let points = walked(&roughing(&hm, &p).unwrap());
+                // One sample of the map, 0.1 mm, is as near the edge as it can be told.
+                for q in &points {
+                    let at = v(q.x, q.y);
+                    assert!(u.contains(at) || u.edge_distance(at) < 0.1, "{what}: {q:?}");
+                }
+                // Both legs are still cleared.
+                for x in [8.0, 22.0] {
+                    assert!(
+                        points
+                            .iter()
+                            .any(|q| det::hypot(q.x - x, q.y - 20.0) < 1.5 && q.z < -1.9),
+                        "{what}: the leg at x {x}"
+                    );
                 }
             }
         }
