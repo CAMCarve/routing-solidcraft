@@ -2473,7 +2473,8 @@ pub struct ToolpathLaserProfileParams {
     #[serde(default)]
     pub tool: Option<String>,
     /// What it cuts, by persistent reference. Required on create (at least one); absent on
-    /// update: the toolpath keeps its sources. A laser profile cuts `profiles` sources.
+    /// update: the toolpath keeps its sources. A laser profile cuts `profiles` sources, and `curves`
+    /// sources whose lines close.
     #[serde(default)]
     pub sources: Option<Vec<RoutingSourceRef>>,
     /// The face of the material it cuts on a double-sided job: 1 or 2 (side 2 is drawn as seen
