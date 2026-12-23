@@ -1377,8 +1377,13 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
             .map_err(|e| bad(cmd, format!("the template's toolpath `{name}`: {e}")))?;
         kind.drop_places();
         for tool in kind.tools_mut() {
+            // By the tool's id first (#97): in the design the template came from, a tool renamed
+            // since is still that tool, and another given its old name is not. Another design's
+            // tools have ids of their own, so there, and for a tool with no id, it goes by the
+            // library entry's name, else the tool's own.
             let key = tool.library_name.clone().unwrap_or_else(|| tool.name());
-            match tools.find(&key, pair.machine()) {
+            let by_id = tool.tool_id.as_deref().and_then(|id| tools.find(id, pair.machine()).filter(|t| t.id == id));
+            match by_id.or_else(|| tools.find(&key, pair.machine())) {
                 Some(found) => *tool = found.tool_for(&pair.cut, pair.machine()),
                 None => missing.push(key),
             }

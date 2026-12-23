@@ -3454,6 +3454,16 @@ fn shapes_by_filter_and_toolpath_templates() {
     let Kind::Drill(d) = saved else { panic!("a drilling") };
     assert_eq!((d.depth, d.peck), (6.0, 2.0));
 
+    // By the tool's id (#97): in the design it came from, the drill renamed is still the
+    // template's tool, and another tool given its old name is not. Another design's tools have
+    // ids of their own, so there a template goes by the name.
+    run(&mut s, "routing.tool.edit", json!({"tool": "Drill3", "name": "Small drill"}));
+    run(&mut s, "routing.tool.add", json!({"name": "Drill3", "kind": "drill", "diameter": 5.0}));
+    run(&mut s, "routing.template.load", json!({"template": template, "sources": all_profiles(holes)}));
+    let job = &s.doc.routing.as_ref().unwrap().job;
+    let tool = job.toolpaths.last().unwrap().kind.tools().first().copied().cloned().unwrap();
+    assert_eq!((tool.name(), tool.diameter), ("Small drill".to_string(), 3.0), "{tool:?}");
+
     // Another design without the drill: refused, naming it; with it, made.
     let mut other = crate::session();
     let sk = run(&mut other, "sketch.create", json!({"plane": "XY", "name": "Holes"}))["sketch"].as_u64().unwrap();
