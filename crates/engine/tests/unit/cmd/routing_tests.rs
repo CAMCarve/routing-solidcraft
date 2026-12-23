@@ -1010,7 +1010,7 @@ fn a_tools_data_is_written_for_the_material_the_call_names() {
     assert_eq!((&cutting[0]["feed"], &cutting[1]["feed"]), (&json!(1500.0), &json!(400.0)), "the job's data stays");
     assert_eq!((&cutting[1]["material"], &cutting[1]["machine"]), (&json!("Aluminum"), &json!("Shop")));
     // Another of its names finds the same entry.
-    let r = run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "material": starter_material::ALUMINIUM, "feed": 450.0}));
+    let r = run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "material": "aluminium", "feed": 450.0}));
     assert_eq!((r["tools"][0]["cutting"].as_array().unwrap().len(), &r["tools"][0]["cutting"][1]["feed"]), (2, &json!(450.0)));
     assert_eq!(s.doc.routing.as_ref().unwrap().setup.material_name.as_deref(), Some("MDF"), "the job's material stays");
 

@@ -147,7 +147,7 @@ fn delete_asks_first_and_names_the_tools_with_data() {
 fn the_arrows_walk_the_rows_and_enter_edits() {
     let Some((mut h, _turn, _held)) = opened() else { return };
     let picked = |h: &Harness| h.app.routing_machines_panel.as_ref().unwrap().picked.clone().unwrap_or_default();
-    h.step(&json!({"click": {"handle": "machine:generic-grbl-router"}})).unwrap();
+    h.step(&json!({"click": {"handle": format!("machine:{}", starter_machine::GENERIC_GRBL_ROUTER)}})).unwrap();
     h.frames(2);
     assert_eq!(picked(&h), starter_machine::GENERIC_GRBL_ROUTER);
     h.step(&json!({"key": "ArrowDown"})).unwrap();

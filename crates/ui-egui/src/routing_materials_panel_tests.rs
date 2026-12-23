@@ -136,7 +136,7 @@ fn the_arrows_walk_the_rows_and_enter_edits() {
     let Some((mut h, _turn)) = opened() else { return };
     let picked = |h: &Harness| h.app.routing_materials_panel.as_ref().unwrap().picked.clone().unwrap_or_default();
     find(&mut h, "acrylic");
-    h.step(&json!({"click": {"handle": "material:cast-acrylic"}})).unwrap();
+    h.step(&json!({"click": {"handle": format!("material:{}", starter_material::CAST_ACRYLIC)}})).unwrap();
     h.frames(2);
     assert_eq!(picked(&h), starter_material::CAST_ACRYLIC);
     h.step(&json!({"key": "ArrowDown"})).unwrap();

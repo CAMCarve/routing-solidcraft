@@ -364,6 +364,7 @@ pub fn starter_materials() -> Materials {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use crate::starter_ids::material::{ALUMINIUM, BRASS, CAST_ACRYLIC, MDF, SOFTWOOD};
 
     #[test]
     fn the_starter_set_passes_its_own_checks_and_reads_back() {
@@ -385,7 +386,7 @@ mod tests {
     #[test]
     fn a_material_is_found_by_any_of_its_names_in_any_case() {
         let db = starter_materials();
-        for (key, id) in [("acrylic", "cast-acrylic"), (" PLEXIGLASS ", "cast-acrylic"), ("Aluminum", "aluminium"), ("mdf", "mdf")] {
+        for (key, id) in [("acrylic", CAST_ACRYLIC), (" PLEXIGLASS ", CAST_ACRYLIC), ("Aluminum", ALUMINIUM), ("mdf", MDF)] {
             assert_eq!(db.find(key).map(|m| m.id.as_str()), Some(id), "{key}");
         }
         assert!(db.find("Unobtainium").is_none());
@@ -401,8 +402,8 @@ mod tests {
             Materials::parse(&db.to_text()).unwrap_err().to_string()
         };
         assert!(refused(&|d| d.materials[0].name = "plexiglass".into()).contains("used twice"));
-        assert!(refused(&|d| d.materials[1].id = "softwood".into()).contains("share the id"));
-        assert!(refused(&|d| d.materials[0].cuts_like = Some(crate::starter_ids::material::SOFTWOOD.into())).contains("like itself"));
+        assert!(refused(&|d| d.materials[1].id = SOFTWOOD.into()).contains("share the id"));
+        assert!(refused(&|d| d.materials[0].cuts_like = Some(SOFTWOOD.into())).contains("like itself"));
         assert!(refused(&|d| d.materials[0].cuts_like = Some("gone".into())).contains("doesn't have"));
         assert!(refused(&|d| d.materials[0].thicknesses = vec![0.0]).contains("thickness"));
         assert!(refused(&|d| d.materials[0].name = " ".into()).contains("needs a name"));
@@ -413,15 +414,15 @@ mod tests {
     #[test]
     fn removing_a_material_unlinks_the_ones_that_cut_like_it() {
         let mut db = starter_materials();
-        assert_eq!(db.remove("cast-acrylic"), ["Extruded acrylic", "HDPE", "Polycarbonate", "PVC foam board", "Solid surface"]);
+        assert_eq!(db.remove(CAST_ACRYLIC), ["Extruded acrylic", "HDPE", "Polycarbonate", "PVC foam board", "Solid surface"]);
         db.check().unwrap();
     }
 
     #[test]
     fn restoring_adds_only_what_is_missing_and_changes_nothing_else() {
         let mut db = starter_materials();
-        db.remove("brass");
-        db.remove("mdf");
+        db.remove(BRASS);
+        db.remove(MDF);
         db.materials[0].notes = "mine".into();
         db.materials.push(Material { id: "shop-mdf".into(), name: "mdf".into(), ..Material::default() });
         let (added, skipped) = db.restore_starters();

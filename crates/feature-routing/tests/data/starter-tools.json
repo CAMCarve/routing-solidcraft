@@ -18,7 +18,7 @@
       "name": "End Mills",
       "tools": [
         {
-          "id": "1-8-in-end-mill",
+          "id": "02mfze8pp78r9vtv6t60z6140c",
           "name": "1/8 in end mill",
           "notes": "2-flute upcut",
           "geometry": {
@@ -34,9 +34,9 @@
           "cutting": [
             {
               "material": "Softwood",
-              "material_id": "softwood",
+              "material_id": "2anxve8vy19mdabdsn165kgjme",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.6,
               "stepover": 0.4,
               "rpm": 18000.0,
@@ -45,9 +45,9 @@
             },
             {
               "material": "Hardwood",
-              "material_id": "hardwood",
+              "material_id": "7wte2gn5jm8mnrw3jps0ctjs7t",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.2,
               "stepover": 0.4,
               "rpm": 18000.0,
@@ -56,9 +56,9 @@
             },
             {
               "material": "MDF",
-              "material_id": "mdf",
+              "material_id": "7sgd2sw88q9herhx1wytm9knmr",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.6,
               "stepover": 0.4,
               "rpm": 18000.0,
@@ -67,9 +67,9 @@
             },
             {
               "material": "Acrylic",
-              "material_id": "cast-acrylic",
+              "material_id": "6txm7hzb5x8k4stysxm5z3re2q",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.0,
               "stepover": 0.4,
               "rpm": 16000.0,
@@ -78,9 +78,9 @@
             },
             {
               "material": "Aluminium",
-              "material_id": "aluminium",
+              "material_id": "2vhgjqpcp28my98ahzrsfw3pxe",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.5,
               "stepover": 0.3,
               "rpm": 12000.0,
@@ -89,9 +89,9 @@
             },
             {
               "material": "XPS foam",
-              "material_id": "xps-foam",
+              "material_id": "0ggakg2n4c9svbspfht9b34jh6",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.6,
               "stepover": 0.4,
               "rpm": 18000.0,
@@ -100,9 +100,9 @@
             },
             {
               "material": "G10 / FR4",
-              "material_id": "g10-fr4",
+              "material_id": "3081qpm7c099wvph1namyzwe2h",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.8,
               "stepover": 0.4,
               "rpm": 18000.0,
@@ -113,13 +113,13 @@
           "numbers": [
             {
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "number": 1
             }
           ]
         },
         {
-          "id": "1-4-in-end-mill",
+          "id": "4dn94vg155828tkfvwe2zaf6m7",
           "name": "1/4 in end mill",
           "notes": "2-flute upcut",
           "geometry": {
@@ -135,9 +135,9 @@
           "cutting": [
             {
               "material": "Softwood",
-              "material_id": "softwood",
+              "material_id": "2anxve8vy19mdabdsn165kgjme",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 3.2,
               "stepover": 0.4,
               "rpm": 16000.0,
@@ -146,9 +146,9 @@
             },
             {
               "material": "Hardwood",
-              "material_id": "hardwood",
+              "material_id": "7wte2gn5jm8mnrw3jps0ctjs7t",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 2.5,
               "stepover": 0.4,
               "rpm": 16000.0,
@@ -157,9 +157,9 @@
             },
             {
               "material": "MDF",
-              "material_id": "mdf",
+              "material_id": "7sgd2sw88q9herhx1wytm9knmr",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 3.2,
               "stepover": 0.4,
               "rpm": 16000.0,
@@ -168,9 +168,9 @@
             },
             {
               "material": "Acrylic",
-              "material_id": "cast-acrylic",
+              "material_id": "6txm7hzb5x8k4stysxm5z3re2q",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 2.0,
               "stepover": 0.4,
               "rpm": 14000.0,
@@ -179,9 +179,9 @@
             },
             {
               "material": "Aluminium",
-              "material_id": "aluminium",
+              "material_id": "2vhgjqpcp28my98ahzrsfw3pxe",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.5,
               "stepover": 0.25,
               "rpm": 12000.0,
@@ -190,9 +190,9 @@
             },
             {
               "material": "XPS foam",
-              "material_id": "xps-foam",
+              "material_id": "0ggakg2n4c9svbspfht9b34jh6",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 3.2,
               "stepover": 0.4,
               "rpm": 18000.0,
@@ -201,9 +201,9 @@
             },
             {
               "material": "G10 / FR4",
-              "material_id": "g10-fr4",
+              "material_id": "3081qpm7c099wvph1namyzwe2h",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.5,
               "stepover": 0.4,
               "rpm": 18000.0,
@@ -214,13 +214,13 @@
           "numbers": [
             {
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "number": 2
             }
           ]
         },
         {
-          "id": "6-mm-end-mill",
+          "id": "14dryhdhx98rarbg7tnwys9emj",
           "name": "6 mm end mill",
           "notes": "2-flute upcut",
           "geometry": {
@@ -236,9 +236,9 @@
           "cutting": [
             {
               "material": "Softwood",
-              "material_id": "softwood",
+              "material_id": "2anxve8vy19mdabdsn165kgjme",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 3.0,
               "stepover": 0.4,
               "rpm": 16000.0,
@@ -247,9 +247,9 @@
             },
             {
               "material": "Hardwood",
-              "material_id": "hardwood",
+              "material_id": "7wte2gn5jm8mnrw3jps0ctjs7t",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 2.4,
               "stepover": 0.4,
               "rpm": 16000.0,
@@ -258,9 +258,9 @@
             },
             {
               "material": "MDF",
-              "material_id": "mdf",
+              "material_id": "7sgd2sw88q9herhx1wytm9knmr",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 3.0,
               "stepover": 0.4,
               "rpm": 16000.0,
@@ -269,9 +269,9 @@
             },
             {
               "material": "Acrylic",
-              "material_id": "cast-acrylic",
+              "material_id": "6txm7hzb5x8k4stysxm5z3re2q",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.9,
               "stepover": 0.4,
               "rpm": 14000.0,
@@ -280,9 +280,9 @@
             },
             {
               "material": "Aluminium",
-              "material_id": "aluminium",
+              "material_id": "2vhgjqpcp28my98ahzrsfw3pxe",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.5,
               "stepover": 0.25,
               "rpm": 12000.0,
@@ -291,9 +291,9 @@
             },
             {
               "material": "XPS foam",
-              "material_id": "xps-foam",
+              "material_id": "0ggakg2n4c9svbspfht9b34jh6",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 3.0,
               "stepover": 0.4,
               "rpm": 18000.0,
@@ -302,9 +302,9 @@
             },
             {
               "material": "G10 / FR4",
-              "material_id": "g10-fr4",
+              "material_id": "3081qpm7c099wvph1namyzwe2h",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.5,
               "stepover": 0.4,
               "rpm": 18000.0,
@@ -315,7 +315,7 @@
           "numbers": [
             {
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "number": 3
             }
           ]
@@ -326,7 +326,7 @@
       "name": "Ball Nose",
       "tools": [
         {
-          "id": "1-8-in-ball-nose",
+          "id": "2n6knc0p848xzae22wdabsfkz0",
           "name": "1/8 in ball nose",
           "notes": "",
           "geometry": {
@@ -342,9 +342,9 @@
           "cutting": [
             {
               "material": "Softwood",
-              "material_id": "softwood",
+              "material_id": "2anxve8vy19mdabdsn165kgjme",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.6,
               "stepover": 0.1,
               "rpm": 18000.0,
@@ -353,9 +353,9 @@
             },
             {
               "material": "Hardwood",
-              "material_id": "hardwood",
+              "material_id": "7wte2gn5jm8mnrw3jps0ctjs7t",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.2,
               "stepover": 0.1,
               "rpm": 18000.0,
@@ -364,9 +364,9 @@
             },
             {
               "material": "MDF",
-              "material_id": "mdf",
+              "material_id": "7sgd2sw88q9herhx1wytm9knmr",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.6,
               "stepover": 0.1,
               "rpm": 18000.0,
@@ -375,9 +375,9 @@
             },
             {
               "material": "Acrylic",
-              "material_id": "cast-acrylic",
+              "material_id": "6txm7hzb5x8k4stysxm5z3re2q",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.8,
               "stepover": 0.1,
               "rpm": 16000.0,
@@ -386,9 +386,9 @@
             },
             {
               "material": "Aluminium",
-              "material_id": "aluminium",
+              "material_id": "2vhgjqpcp28my98ahzrsfw3pxe",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.3,
               "stepover": 0.1,
               "rpm": 14000.0,
@@ -397,9 +397,9 @@
             },
             {
               "material": "XPS foam",
-              "material_id": "xps-foam",
+              "material_id": "0ggakg2n4c9svbspfht9b34jh6",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.6,
               "stepover": 0.1,
               "rpm": 18000.0,
@@ -410,13 +410,13 @@
           "numbers": [
             {
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "number": 4
             }
           ]
         },
         {
-          "id": "1-4-in-ball-nose",
+          "id": "4b31px98139k9ry7jfp4ayaa2q",
           "name": "1/4 in ball nose",
           "notes": "",
           "geometry": {
@@ -432,9 +432,9 @@
           "cutting": [
             {
               "material": "Softwood",
-              "material_id": "softwood",
+              "material_id": "2anxve8vy19mdabdsn165kgjme",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 3.2,
               "stepover": 0.1,
               "rpm": 16000.0,
@@ -443,9 +443,9 @@
             },
             {
               "material": "Hardwood",
-              "material_id": "hardwood",
+              "material_id": "7wte2gn5jm8mnrw3jps0ctjs7t",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 2.5,
               "stepover": 0.1,
               "rpm": 16000.0,
@@ -454,9 +454,9 @@
             },
             {
               "material": "MDF",
-              "material_id": "mdf",
+              "material_id": "7sgd2sw88q9herhx1wytm9knmr",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 3.2,
               "stepover": 0.1,
               "rpm": 16000.0,
@@ -465,9 +465,9 @@
             },
             {
               "material": "Acrylic",
-              "material_id": "cast-acrylic",
+              "material_id": "6txm7hzb5x8k4stysxm5z3re2q",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.6,
               "stepover": 0.1,
               "rpm": 14000.0,
@@ -476,9 +476,9 @@
             },
             {
               "material": "Aluminium",
-              "material_id": "aluminium",
+              "material_id": "2vhgjqpcp28my98ahzrsfw3pxe",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.4,
               "stepover": 0.1,
               "rpm": 12000.0,
@@ -487,9 +487,9 @@
             },
             {
               "material": "XPS foam",
-              "material_id": "xps-foam",
+              "material_id": "0ggakg2n4c9svbspfht9b34jh6",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 3.2,
               "stepover": 0.1,
               "rpm": 18000.0,
@@ -500,13 +500,13 @@
           "numbers": [
             {
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "number": 5
             }
           ]
         },
         {
-          "id": "1-4-in-bull-nose-r1",
+          "id": "1w7vpjyanp86cbkchg7bewb53h",
           "name": "1/4 in bull nose r1",
           "notes": "corner radius 1 mm",
           "geometry": {
@@ -522,9 +522,9 @@
           "cutting": [
             {
               "material": "Softwood",
-              "material_id": "softwood",
+              "material_id": "2anxve8vy19mdabdsn165kgjme",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 3.2,
               "stepover": 0.2,
               "rpm": 16000.0,
@@ -533,9 +533,9 @@
             },
             {
               "material": "Hardwood",
-              "material_id": "hardwood",
+              "material_id": "7wte2gn5jm8mnrw3jps0ctjs7t",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 2.5,
               "stepover": 0.2,
               "rpm": 16000.0,
@@ -544,9 +544,9 @@
             },
             {
               "material": "MDF",
-              "material_id": "mdf",
+              "material_id": "7sgd2sw88q9herhx1wytm9knmr",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 3.2,
               "stepover": 0.2,
               "rpm": 16000.0,
@@ -555,9 +555,9 @@
             },
             {
               "material": "Acrylic",
-              "material_id": "cast-acrylic",
+              "material_id": "6txm7hzb5x8k4stysxm5z3re2q",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 2.0,
               "stepover": 0.2,
               "rpm": 14000.0,
@@ -566,9 +566,9 @@
             },
             {
               "material": "Aluminium",
-              "material_id": "aluminium",
+              "material_id": "2vhgjqpcp28my98ahzrsfw3pxe",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.5,
               "stepover": 0.2,
               "rpm": 12000.0,
@@ -579,7 +579,7 @@
           "numbers": [
             {
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "number": 6
             }
           ]
@@ -590,7 +590,7 @@
       "name": "Tapered Ball Nose",
       "tools": [
         {
-          "id": "1-16-in-tapered-ball-nose",
+          "id": "2a4fehr0sb835t2pj7z1khnr8s",
           "name": "1/16 in tapered ball nose",
           "notes": "1/32 in tip radius, 3.6 degrees per side, 1/4 in shank",
           "geometry": {
@@ -606,9 +606,9 @@
           "cutting": [
             {
               "material": "Softwood",
-              "material_id": "softwood",
+              "material_id": "2anxve8vy19mdabdsn165kgjme",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.5,
               "stepover": 0.12,
               "rpm": 18000.0,
@@ -617,9 +617,9 @@
             },
             {
               "material": "Hardwood",
-              "material_id": "hardwood",
+              "material_id": "7wte2gn5jm8mnrw3jps0ctjs7t",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.0,
               "stepover": 0.12,
               "rpm": 18000.0,
@@ -628,9 +628,9 @@
             },
             {
               "material": "MDF",
-              "material_id": "mdf",
+              "material_id": "7sgd2sw88q9herhx1wytm9knmr",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.5,
               "stepover": 0.12,
               "rpm": 18000.0,
@@ -639,9 +639,9 @@
             },
             {
               "material": "Acrylic",
-              "material_id": "cast-acrylic",
+              "material_id": "6txm7hzb5x8k4stysxm5z3re2q",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.5,
               "stepover": 0.12,
               "rpm": 18000.0,
@@ -650,9 +650,9 @@
             },
             {
               "material": "Aluminium",
-              "material_id": "aluminium",
+              "material_id": "2vhgjqpcp28my98ahzrsfw3pxe",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.2,
               "stepover": 0.12,
               "rpm": 18000.0,
@@ -663,7 +663,7 @@
           "numbers": [
             {
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "number": 7
             }
           ]
@@ -674,7 +674,7 @@
       "name": "V-Bits",
       "tools": [
         {
-          "id": "60-deg-v-bit",
+          "id": "5zyvqrjwph9n9aaphtyk7zq0r8",
           "name": "60 deg V-bit",
           "notes": "1/2 in",
           "geometry": {
@@ -690,9 +690,9 @@
           "cutting": [
             {
               "material": "Softwood",
-              "material_id": "softwood",
+              "material_id": "2anxve8vy19mdabdsn165kgjme",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 3.0,
               "stepover": 0.2,
               "rpm": 18000.0,
@@ -701,9 +701,9 @@
             },
             {
               "material": "Hardwood",
-              "material_id": "hardwood",
+              "material_id": "7wte2gn5jm8mnrw3jps0ctjs7t",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 2.0,
               "stepover": 0.2,
               "rpm": 18000.0,
@@ -712,9 +712,9 @@
             },
             {
               "material": "MDF",
-              "material_id": "mdf",
+              "material_id": "7sgd2sw88q9herhx1wytm9knmr",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 3.0,
               "stepover": 0.2,
               "rpm": 18000.0,
@@ -723,9 +723,9 @@
             },
             {
               "material": "Acrylic",
-              "material_id": "cast-acrylic",
+              "material_id": "6txm7hzb5x8k4stysxm5z3re2q",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.0,
               "stepover": 0.2,
               "rpm": 16000.0,
@@ -734,9 +734,9 @@
             },
             {
               "material": "Aluminium",
-              "material_id": "aluminium",
+              "material_id": "2vhgjqpcp28my98ahzrsfw3pxe",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.2,
               "stepover": 0.2,
               "rpm": 12000.0,
@@ -747,13 +747,13 @@
           "numbers": [
             {
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "number": 8
             }
           ]
         },
         {
-          "id": "90-deg-v-bit",
+          "id": "2p8exrsvd891db7d4bh6h4hqr4",
           "name": "90 deg V-bit",
           "notes": "1/2 in",
           "geometry": {
@@ -769,9 +769,9 @@
           "cutting": [
             {
               "material": "Softwood",
-              "material_id": "softwood",
+              "material_id": "2anxve8vy19mdabdsn165kgjme",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 3.0,
               "stepover": 0.2,
               "rpm": 18000.0,
@@ -780,9 +780,9 @@
             },
             {
               "material": "Hardwood",
-              "material_id": "hardwood",
+              "material_id": "7wte2gn5jm8mnrw3jps0ctjs7t",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 2.0,
               "stepover": 0.2,
               "rpm": 18000.0,
@@ -791,9 +791,9 @@
             },
             {
               "material": "MDF",
-              "material_id": "mdf",
+              "material_id": "7sgd2sw88q9herhx1wytm9knmr",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 3.0,
               "stepover": 0.2,
               "rpm": 18000.0,
@@ -802,9 +802,9 @@
             },
             {
               "material": "Acrylic",
-              "material_id": "cast-acrylic",
+              "material_id": "6txm7hzb5x8k4stysxm5z3re2q",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.0,
               "stepover": 0.2,
               "rpm": 16000.0,
@@ -813,9 +813,9 @@
             },
             {
               "material": "Aluminium",
-              "material_id": "aluminium",
+              "material_id": "2vhgjqpcp28my98ahzrsfw3pxe",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.2,
               "stepover": 0.2,
               "rpm": 12000.0,
@@ -826,7 +826,7 @@
           "numbers": [
             {
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "number": 9
             }
           ]
@@ -837,7 +837,7 @@
       "name": "Engraving",
       "tools": [
         {
-          "id": "30-deg-engraver-0-2-mm-tip",
+          "id": "6mqr7pj0q39rqr17jkc2bxxct8",
           "name": "30 deg engraver 0.2 mm tip",
           "notes": "",
           "geometry": {
@@ -853,9 +853,9 @@
           "cutting": [
             {
               "material": "Softwood",
-              "material_id": "softwood",
+              "material_id": "2anxve8vy19mdabdsn165kgjme",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.5,
               "stepover": 0.2,
               "rpm": 18000.0,
@@ -864,9 +864,9 @@
             },
             {
               "material": "Hardwood",
-              "material_id": "hardwood",
+              "material_id": "7wte2gn5jm8mnrw3jps0ctjs7t",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.4,
               "stepover": 0.2,
               "rpm": 18000.0,
@@ -875,9 +875,9 @@
             },
             {
               "material": "MDF",
-              "material_id": "mdf",
+              "material_id": "7sgd2sw88q9herhx1wytm9knmr",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.5,
               "stepover": 0.2,
               "rpm": 18000.0,
@@ -886,9 +886,9 @@
             },
             {
               "material": "Acrylic",
-              "material_id": "cast-acrylic",
+              "material_id": "6txm7hzb5x8k4stysxm5z3re2q",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.3,
               "stepover": 0.2,
               "rpm": 16000.0,
@@ -897,9 +897,9 @@
             },
             {
               "material": "Aluminium",
-              "material_id": "aluminium",
+              "material_id": "2vhgjqpcp28my98ahzrsfw3pxe",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.1,
               "stepover": 0.2,
               "rpm": 12000.0,
@@ -910,7 +910,7 @@
           "numbers": [
             {
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "number": 10
             }
           ]
@@ -921,7 +921,7 @@
       "name": "Drills",
       "tools": [
         {
-          "id": "3-mm-drill",
+          "id": "71gzx7fzhv9278ngaz2f34szmk",
           "name": "3 mm drill",
           "notes": "",
           "geometry": {
@@ -937,9 +937,9 @@
           "cutting": [
             {
               "material": "Softwood",
-              "material_id": "softwood",
+              "material_id": "2anxve8vy19mdabdsn165kgjme",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 6.0,
               "stepover": 0.4,
               "rpm": 8000.0,
@@ -948,9 +948,9 @@
             },
             {
               "material": "Hardwood",
-              "material_id": "hardwood",
+              "material_id": "7wte2gn5jm8mnrw3jps0ctjs7t",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 6.0,
               "stepover": 0.4,
               "rpm": 8000.0,
@@ -959,9 +959,9 @@
             },
             {
               "material": "MDF",
-              "material_id": "mdf",
+              "material_id": "7sgd2sw88q9herhx1wytm9knmr",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 6.0,
               "stepover": 0.4,
               "rpm": 8000.0,
@@ -970,9 +970,9 @@
             },
             {
               "material": "Acrylic",
-              "material_id": "cast-acrylic",
+              "material_id": "6txm7hzb5x8k4stysxm5z3re2q",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 3.0,
               "stepover": 0.4,
               "rpm": 8000.0,
@@ -981,9 +981,9 @@
             },
             {
               "material": "Aluminium",
-              "material_id": "aluminium",
+              "material_id": "2vhgjqpcp28my98ahzrsfw3pxe",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 3.0,
               "stepover": 0.4,
               "rpm": 8000.0,
@@ -994,13 +994,13 @@
           "numbers": [
             {
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "number": 11
             }
           ]
         },
         {
-          "id": "6-mm-drill",
+          "id": "1f4c4chc3583brt45hm1krcf1q",
           "name": "6 mm drill",
           "notes": "",
           "geometry": {
@@ -1016,9 +1016,9 @@
           "cutting": [
             {
               "material": "Softwood",
-              "material_id": "softwood",
+              "material_id": "2anxve8vy19mdabdsn165kgjme",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 12.0,
               "stepover": 0.4,
               "rpm": 8000.0,
@@ -1027,9 +1027,9 @@
             },
             {
               "material": "Hardwood",
-              "material_id": "hardwood",
+              "material_id": "7wte2gn5jm8mnrw3jps0ctjs7t",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 12.0,
               "stepover": 0.4,
               "rpm": 8000.0,
@@ -1038,9 +1038,9 @@
             },
             {
               "material": "MDF",
-              "material_id": "mdf",
+              "material_id": "7sgd2sw88q9herhx1wytm9knmr",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 12.0,
               "stepover": 0.4,
               "rpm": 8000.0,
@@ -1049,9 +1049,9 @@
             },
             {
               "material": "Acrylic",
-              "material_id": "cast-acrylic",
+              "material_id": "6txm7hzb5x8k4stysxm5z3re2q",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 6.0,
               "stepover": 0.4,
               "rpm": 8000.0,
@@ -1060,9 +1060,9 @@
             },
             {
               "material": "Aluminium",
-              "material_id": "aluminium",
+              "material_id": "2vhgjqpcp28my98ahzrsfw3pxe",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 6.0,
               "stepover": 0.4,
               "rpm": 8000.0,
@@ -1073,7 +1073,7 @@
           "numbers": [
             {
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "number": 12
             }
           ]
@@ -1084,7 +1084,7 @@
       "name": "Thread Mills",
       "tools": [
         {
-          "id": "4-mm-thread-mill",
+          "id": "1nkp3hgb788hnstmmtxgv34gme",
           "name": "4 mm thread mill",
           "notes": "60 degree single-form, 6 mm shank: internal threads from M6 and 1/4-20 up",
           "geometry": {
@@ -1100,9 +1100,9 @@
           "cutting": [
             {
               "material": "Softwood",
-              "material_id": "softwood",
+              "material_id": "2anxve8vy19mdabdsn165kgjme",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.0,
               "stepover": 0.4,
               "rpm": 16000.0,
@@ -1111,9 +1111,9 @@
             },
             {
               "material": "Hardwood",
-              "material_id": "hardwood",
+              "material_id": "7wte2gn5jm8mnrw3jps0ctjs7t",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.8,
               "stepover": 0.4,
               "rpm": 16000.0,
@@ -1122,9 +1122,9 @@
             },
             {
               "material": "MDF",
-              "material_id": "mdf",
+              "material_id": "7sgd2sw88q9herhx1wytm9knmr",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 1.0,
               "stepover": 0.4,
               "rpm": 16000.0,
@@ -1133,9 +1133,9 @@
             },
             {
               "material": "Acrylic",
-              "material_id": "cast-acrylic",
+              "material_id": "6txm7hzb5x8k4stysxm5z3re2q",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.6,
               "stepover": 0.4,
               "rpm": 14000.0,
@@ -1144,9 +1144,9 @@
             },
             {
               "material": "Aluminium",
-              "material_id": "aluminium",
+              "material_id": "2vhgjqpcp28my98ahzrsfw3pxe",
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "pass_depth": 0.3,
               "stepover": 0.4,
               "rpm": 10000.0,
@@ -1157,7 +1157,7 @@
           "numbers": [
             {
               "machine": "Generic GRBL router",
-              "machine_id": "generic-grbl-router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
               "number": 13
             }
           ]
@@ -1168,7 +1168,7 @@
       "name": "Lasers",
       "tools": [
         {
-          "id": "xtool-d1-pro-10-w-laser",
+          "id": "1jka0a5raw84gtc11x0qbfmnb9",
           "name": "xTool D1 Pro 10 W laser",
           "notes": "Kerf about 0.1 mm. Speeds for 3 mm sheet at full power: check on scrap. Diode lasers don't cut clear acrylic or metal",
           "geometry": {
@@ -1184,9 +1184,9 @@
           "cutting": [
             {
               "material": "Softwood",
-              "material_id": "softwood",
+              "material_id": "2anxve8vy19mdabdsn165kgjme",
               "machine": "xTool D1 Pro",
-              "machine_id": "xtool-d1-pro",
+              "machine_id": "6yp09s4t5s8ecsswh3y8s2cfm6",
               "pass_depth": 1.5,
               "stepover": 0.4,
               "rpm": 18000.0,
@@ -1198,9 +1198,9 @@
             },
             {
               "material": "Hardwood",
-              "material_id": "hardwood",
+              "material_id": "7wte2gn5jm8mnrw3jps0ctjs7t",
               "machine": "xTool D1 Pro",
-              "machine_id": "xtool-d1-pro",
+              "machine_id": "6yp09s4t5s8ecsswh3y8s2cfm6",
               "pass_depth": 1.5,
               "stepover": 0.4,
               "rpm": 18000.0,
@@ -1212,9 +1212,9 @@
             },
             {
               "material": "MDF",
-              "material_id": "mdf",
+              "material_id": "7sgd2sw88q9herhx1wytm9knmr",
               "machine": "xTool D1 Pro",
-              "machine_id": "xtool-d1-pro",
+              "machine_id": "6yp09s4t5s8ecsswh3y8s2cfm6",
               "pass_depth": 1.5,
               "stepover": 0.4,
               "rpm": 18000.0,
@@ -1228,7 +1228,7 @@
           "numbers": [
             {
               "machine": "xTool D1 Pro",
-              "machine_id": "xtool-d1-pro",
+              "machine_id": "6yp09s4t5s8ecsswh3y8s2cfm6",
               "number": 90
             }
           ],

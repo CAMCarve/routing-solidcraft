@@ -1546,7 +1546,7 @@ mod tests {
         let mut lib = starter();
         assert_eq!(lib.find_mut(crate::starter_ids::tool::END_MILL_6_MM).unwrap().name, "6 mm end mill");
         assert_eq!(lib.find_mut(crate::starter_ids::tool::XTOOL_D1_PRO_10_W_LASER).unwrap().name, "xTool D1 Pro 10 W laser");
-        assert!(lib.find_mut(crate::starter_ids::tool::END_MILL_6_MM).is_none(), "no id is made from a name");
+        assert!(lib.find_mut("6-mm-end-mill").is_none(), "no id is made from a name");
     }
 
     /// `check` refuses what a machine cannot run, with upstream's messages.
