@@ -1898,6 +1898,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     // Which rows show, and each row's choice labels and target, worked out before the loop:
     // `shown` reads the slots the loop borrows, and a field's labels and target must outlive it.
     let shown: Vec<bool> = flat_rows(def).map(|r| s.shown(app, r)).collect();
+    let previews = s.previews();
     // The further tools' pickers, each on the kept ones and the design's; the last, on "none",
     // is where another is added.
     let more_opts = more_options(app, def);
@@ -2094,7 +2095,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
         fields.push(Field::section("source_filter", tr!("routing.2d.filter"), false, children));
     }
     // Last, as a refusal is, so nothing above moves while a number is typed.
-    if let Some(warning) = app.preview.warning.as_deref().filter(|_| s.previews()) {
+    if let Some(warning) = app.preview.warning.as_deref().filter(|_| previews) {
         fields.push(Field::warning("routing_2d_warning", warning).target("dialog:routing_2d:warning"));
     }
     host.show(fields);
