@@ -58,6 +58,8 @@ pub struct ToolpathsPanel {
     /// The last refusal and the revision it ran on: it stays while the design is as it was.
     pub error: Option<String>,
     refused_at: Option<u64>,
+    /// The line below is a warning about what was done, not a refusal.
+    warned: bool,
     /// The row a drag is moving: its id and its place in the cutting order when the drag began.
     drag: Option<(u64, usize)>,
 }
@@ -251,11 +253,25 @@ fn load_template(app: &mut SolveApp, d: &mut ToolpathsPanel) {
                 .map_err(|e| e.to_string())
                 .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).map_err(|e| e.to_string()));
             match template {
-                Ok(template) => run(app, d, "routing.template.load", json!({"template": template, "sources": sources})),
+                Ok(template) => load(app, d, json!({"template": template, "sources": sources})),
                 Err(why) => refuse(d, app, tr!("routing_panel.template_not_read", why = &why)),
             }
         });
     });
+}
+
+/// Loads a template: made, the engine's warnings stay below the rows (the design's tools of another
+/// shape than the template's, which it cuts with all the same) until the design changes.
+fn load(app: &mut SolveApp, d: &mut ToolpathsPanel, params: Value) {
+    match app.run("routing.template.load", params) {
+        Ok(reply) => {
+            let said: Vec<&str> = reply["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            d.error = (!said.is_empty()).then(|| tr!("routing_panel.template_loaded_with", what = &said.join("\n")));
+            d.refused_at = d.error.is_some().then_some(app.session.revision);
+            d.warned = d.error.is_some();
+        }
+        Err(e) => refuse(d, app, e),
+    }
 }
 
 fn run(app: &mut SolveApp, d: &mut ToolpathsPanel, command: &str, params: Value) {
@@ -270,6 +286,7 @@ fn run(app: &mut SolveApp, d: &mut ToolpathsPanel, command: &str, params: Value)
 
 fn refuse(d: &mut ToolpathsPanel, app: &SolveApp, e: impl std::fmt::Display) {
     d.error = Some(e.to_string());
+    d.warned = false;
     d.refused_at = Some(app.session.revision);
 }
 
@@ -337,7 +354,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
     if let Some(e) = &d.error {
         ui.separator();
         egui::ScrollArea::vertical().id_salt("routing-toolpaths-says").min_scrolled_height(0.0).show(ui, |ui| {
-            let r = ui.label(egui::RichText::new(e).color(t.error));
+            let r = ui.label(egui::RichText::new(e).color(if d.warned { t.warning } else { t.error }));
             solidcraft_ui_registry::publish_target("routing-panel:error", r.rect);
         });
         natural += refused;
@@ -1613,6 +1630,16 @@ mod tests {
         assert_eq!(toolpaths.len(), 2, "{:?}", h.app.routing_panel.as_ref().and_then(|d| d.error.clone()));
         let held = serde_json::to_value(&toolpaths[1].sources).unwrap();
         assert_eq!(held[0]["sketch"], json!(other), "made over the shape picked: {held}");
+        assert!(h.app.routing_panel.as_ref().unwrap().error.is_none(), "the design's tool is the template's: nothing to say");
+        // The design's Bit made wider since: loaded all the same, and said.
+        h.app.session.execute("routing.tool.edit", &json!({"tool": "Bit", "diameter": 8.0})).unwrap();
+        h.frames(2);
+        menu(&mut h, "routing-panel:templates:load");
+        let d = h.app.routing_panel.as_ref().unwrap();
+        assert_eq!(h.app.session.doc.routing.as_ref().unwrap().job.toolpaths.len(), 3);
+        let said = d.error.clone().unwrap_or_default();
+        assert!(d.warned && said.contains("Bit"), "{said}");
+        assert!(crate::scenario::handle_at("routing-panel:error").is_some(), "shown below the rows");
         // In a design without the template's tool: the engine's refusal, as it words it.
         let mut bare = Harness::new();
         bare.app.session.execute("routing.job_setup", &json!({"width": 100.0, "height": 50.0, "thickness": 18.0})).unwrap();
