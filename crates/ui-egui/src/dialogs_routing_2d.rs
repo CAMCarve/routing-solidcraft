@@ -2610,17 +2610,19 @@ mod tests {
         assert!(h.app.routing_confirm.is_none(), "nothing changed, nothing asked");
         h.frames(3);
         assert_eq!(form(&h).id, Some(second));
-        for (button, open, depth) in [("dialog:cancel", second, 7.0), ("dialog:ok", first, 4.0)] {
+        // By key and label: the form under the question has an OK and a Cancel too.
+        let (stay, leave) = (json!({"key": "Escape"}), json!({"click": {"handle": "dialog:Discard changes"}}));
+        for (answer, open, depth) in [(stay, second, 7.0), (leave, first, 4.0)] {
             if let Some(DialogKind::RoutingToolpath(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
                 s.set_slot("depth", Slot::Number(7.0));
             }
             assert!(open_edit(&mut h.app, first));
             h.frames(3);
             assert!(h.app.routing_confirm.is_some() && form(&h).id == Some(second), "it asks first");
-            h.step(&json!({"click": {"handle": button}})).unwrap();
+            h.step(&answer).unwrap();
             h.frames(3);
             assert!(h.app.routing_confirm.is_none());
-            assert_eq!((form(&h).id, form(&h).value_of("depth")), (Some(open), Some(json!(depth))), "{button}");
+            assert_eq!((form(&h).id, form(&h).value_of("depth")), (Some(open), Some(json!(depth))), "{answer}");
         }
     }
 
