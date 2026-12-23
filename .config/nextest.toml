@@ -198,6 +198,25 @@ filter = """
 """
 priority = 99
 
+# The routing tests that write the user's tool, material and machine files in the data folder
+# (CAMCarve/routing's machine phase): each nextest test has its own process, and they share one
+# home folder, so the in-process lock they take (`DATABASE`) cannot keep two of them apart. One at
+# a time, in every profile; the rest keep their parallelism.
+[test-groups.routing-data]
+max-threads = 1
+
+[[profile.default.overrides]]
+filter = """
+package(=solidcraft-ui-egui) & (
+    test(/^dialogs_routing_setup::tests::/)
+    | test(/^routing_machines_panel/)
+    | test(/^routing_materials_panel/)
+    | test(/^routing_material_pick/)
+    | (binary(integration) & test(/^machines_panel_render::/))
+)
+"""
+test-group = "routing-data"
+
 # Each nextest test has its own process/device. Concurrent cold lavapipe path
 # compiles contend for CPU and can exhaust the 600 s pipeline setup budget.
 # Serialize these tests per CI shard; other tests retain their normal parallelism.
