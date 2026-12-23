@@ -1107,9 +1107,11 @@ pub struct SolveApp {
     /// A G-code export waiting on that regeneration to compute what it writes
     /// ([`dialogs_routing_export::resume`]).
     pub(crate) routing_export_pending: Option<dialogs_routing_export::Pending>,
-    /// An export whose serious warnings are being asked about (`dialogs_routing_export`).
+    /// The Routing question being asked (`routing_confirm`).
     pub(crate) routing_confirm: Option<routing_confirm::Confirm>,
+    /// The toolpath form put aside while a tool is made for it (`routing_form_tools`).
     pub(crate) routing_form_aside: Option<routing_form_tools::Aside>,
+    /// An export whose serious warnings are being asked about (`dialogs_routing_export`).
     pub(crate) routing_export_ask: Option<dialogs_routing_export::Ask>,
     /// A drawing view being drawn on a worker (see [`drawing_jobs`]).
     drawing_job: Option<drawing_jobs::Drawing>,
