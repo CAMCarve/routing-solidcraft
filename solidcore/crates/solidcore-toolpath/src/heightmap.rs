@@ -508,6 +508,20 @@ impl Heightmap {
     /// (grown by `allowance`) doesn't cut into the surface.
     #[must_use]
     pub fn compensate(&self, tool: &Cutter, allowance: f64) -> Heightmap {
+        // Never told to stop, so there always is one.
+        self.compensate_until(tool, allowance, &|| false)
+            .unwrap_or_else(|| self.clone())
+    }
+
+    /// [`Heightmap::compensate`], asking `stop` before each row whether to go on: `None` once it
+    /// says so. A fine map under a wide tool takes seconds.
+    #[must_use]
+    pub fn compensate_until(
+        &self,
+        tool: &Cutter,
+        allowance: f64,
+        stop: &dyn Fn() -> bool,
+    ) -> Option<Heightmap> {
         const T: usize = 8;
         let r = tool.radius();
         let a = allowance.max(0.0);
@@ -568,6 +582,9 @@ impl Heightmap {
         let mut out = vec![0.0; self.z.len()];
         for (n, slot) in out.iter_mut().enumerate() {
             let (i, j) = (n % self.nx.max(1), n / self.nx.max(1));
+            if i == 0 && stop() {
+                return None;
+            }
             let (ti, tj) = (i / T, j / T);
             let mut near = self.floor;
             for b in tj.saturating_sub(kt)..(tj + kt + 1).min(ty) {
@@ -586,11 +603,11 @@ impl Heightmap {
             }
             *slot = best;
         }
-        Heightmap {
+        Some(Heightmap {
             z: out,
             floor: self.floor + a,
             ..self.clone()
-        }
+        })
     }
 
     /// Each point raised to the highest of its 3x3 neighbourhood. Paths built on this stay clear

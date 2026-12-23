@@ -41,7 +41,7 @@ use solidcraft_engine::schema::routing::{
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{
-    Geometry, MAX_MORE_TOOLS, ModelSamples, Needs, check, compute, model_grid, needs, projected, projects, renamed, turned_picture,
+    Geometry, MAX_MORE_TOOLS, ModelSamples, Needs, check, compute, compute_until, model_grid, needs, projected, projects, renamed, turned_picture,
 };
 use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
@@ -303,6 +303,9 @@ const PHOTO_VCARVE_KEYS: &[&str] = &[
 ];
 /// Above the body's top, each sampling ray starts this far up, mm: clear of the body.
 const RAY_START_MM: f64 = 1.0;
+
+/// How many rays a body is read with at once: some 20 lots for a map of 600 points a side.
+const RAYS_AT_ONCE: usize = 1 << 14;
 /// The most radial passes one thread may ask for.
 const MAX_RADIAL_PASSES: u32 = 100;
 /// The most thread points a thread mill may have (solidcore's `MAX_TOOL_POINTS`, #78).
@@ -1604,7 +1607,7 @@ pub(crate) fn check_found(s: &Session, sources: &[SourceRef], cmd: &str) -> Resu
 pub(crate) fn computed(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
     let model = s.model.state();
     let setup = s.doc.routing.as_ref().map(|r| shown_setup(&model, &s.doc.canvases, &r.setup, &r.job, &s.hidden_body_names())).unwrap_or_default();
-    computed_in(&model, &s.doc.canvases, &setup, tp, cmd)
+    computed_in(&model, &s.doc.canvases, &setup, tp, cmd, &|| false)
 }
 
 /// [`computed`] from a snapshot of the model and the design's canvases (the regeneration's
@@ -1615,27 +1618,34 @@ pub(crate) fn computed(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Vec<O
 /// material first, so the operation cuts what the machine sees and climb stays climb, pockets
 /// clear climb and threads stay right-handed. Its operations are in that turned frame; [`shown`]
 /// turns them back for showing on the design.
-pub(crate) fn computed_in(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
+pub(crate) fn computed_in(
+    model: &ModelState,
+    canvases: &[Canvas],
+    setup: &Setup,
+    tp: &ToolpathDef,
+    cmd: &str,
+    stop: &dyn Fn() -> bool,
+) -> Result<Vec<Op>> {
     // A 2D or V-carve toolpath with a body beside its sketch sources is laid onto the body's
     // surface (#81): computed flat from the sketch, then each cut moved down onto it.
     let is_body = |s: &SourceRef| matches!(s, SourceRef::Body { .. });
     if projects(&tp.kind) && tp.sources.iter().any(is_body) {
         let flat = ToolpathDef { sources: tp.sources.iter().filter(|s| !is_body(s)).cloned().collect(), ..tp.clone() };
-        let ops = computed_flat(model, canvases, setup, &flat, cmd)?;
+        let ops = computed_flat(model, canvases, setup, &flat, cmd, stop)?;
         // The body read as a finishing toolpath reads it, at its own resolution.
         let stand_in = ToolpathDef {
             kind: Kind::Finishing3d(FinishParams::default()),
             sources: tp.sources.iter().filter(|s| is_body(s)).cloned().collect(),
             ..tp.clone()
         };
-        let samples = model_of(model, setup, &stand_in, turn_of(setup, tp), cmd)?;
+        let samples = model_of(model, setup, &stand_in, turn_of(setup, tp), cmd, stop)?;
         return projected(ops, &samples).map_err(|e| bad(cmd, e.0));
     }
-    computed_flat(model, canvases, setup, tp, cmd)
+    computed_flat(model, canvases, setup, tp, cmd, stop)
 }
 
 /// [`computed_in`] for a toolpath cut as drawn, from its own sources.
-fn computed_flat(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Op>> {
+fn computed_flat(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &ToolpathDef, cmd: &str, stop: &dyn Fn() -> bool) -> Result<Vec<Op>> {
     let turn = turn_of(setup, tp);
     match needs(&tp.kind) {
         Needs::Regions => {
@@ -1704,8 +1714,8 @@ fn computed_flat(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &To
             compute(&tp.kind, &tp.name, &Geometry::Lines { paths: &paths, regions: &regions }).map_err(|e| bad(cmd, e.0))
         }
         Needs::Model => {
-            let samples = model_of(model, setup, tp, turn, cmd)?;
-            compute(&tp.kind, &tp.name, &Geometry::Model(&samples)).map_err(|e| bad(cmd, e.0))
+            let samples = model_of(model, setup, tp, turn, cmd, stop)?;
+            compute_until(&tp.kind, &tp.name, &Geometry::Model(&samples), stop).map_err(|e| bad(cmd, e.0))
         }
         Needs::Image => {
             let (gray, stretch) = image_of(canvases, model, tp, cmd)?;
@@ -1719,11 +1729,11 @@ fn computed_flat(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &To
             let shape = boundary_shape(model, tp, turn, cmd)?;
             let guide = guide_line(model, tp, cmd)?;
             match turn {
-                None => compute(&kind, &tp.name, &Geometry::Image { gray: &gray, setup, shape: &shape, guide: &guide }),
+                None => compute_until(&kind, &tp.name, &Geometry::Image { gray: &gray, setup, shape: &shape, guide: &guide }, stop),
                 Some(t) => {
                     let (kind, gray) = turned_picture(&kind, &gray, t);
                     let guide: Vec<cad_values::Vec2> = guide.iter().map(|&q| t.point(q)).collect();
-                    compute(&kind, &tp.name, &Geometry::Image { gray: &gray, setup, shape: &shape, guide: &guide })
+                    compute_until(&kind, &tp.name, &Geometry::Image { gray: &gray, setup, shape: &shape, guide: &guide }, stop)
                 }
             }
             .map_err(|e| bad(cmd, e.0))
@@ -1954,7 +1964,7 @@ fn shown_height(kind: &mut Kind, ratio: f64) {
 ///
 /// Turned over (side 2), the grid covers the turned-over box and each point reads the body at
 /// the point it turns back to, so the samples are the body as the machine sees it.
-fn model_of(model: &ModelState, setup: &Setup, tp: &ToolpathDef, turn: Option<TurnOver>, cmd: &str) -> Result<ModelSamples> {
+fn model_of(model: &ModelState, setup: &Setup, tp: &ToolpathDef, turn: Option<TurnOver>, cmd: &str, stop: &dyn Fn() -> bool) -> Result<ModelSamples> {
     let Some(name) = tp.sources.iter().find_map(|s| if let SourceRef::Body { name, .. } = s { Some(name) } else { None }) else {
         return Err(bad(cmd, format!("a {} cuts one body: its source is the body, by name", tp.kind.label())));
     };
@@ -1974,17 +1984,23 @@ fn model_of(model: &ModelState, setup: &Setup, tp: &ToolpathDef, turn: Option<Tu
         })
         .collect();
     let mut samples = Vec::with_capacity(rays.len());
-    for (hit, &(from, down)) in body.body.fire_rays(&rays).into_iter().zip(&rays) {
-        // A point where the face has no normal (a sphere's top, a cone's tip) still has a height,
-        // which is all that is read here.
-        let height = match hit {
-            Ok(hit) => hit.map(|h| h.point.z),
-            Err(_) => {
-                let met = body.body.ray_meeting(from, down).map_err(|e| bad(cmd, format!("body `{name}` could not be read: {e}")))?;
-                met.map(|(point, _)| point.z)
-            }
-        };
-        samples.push(height);
+    // In lots, so a stopped toolpath stops between them.
+    for lot in rays.chunks(RAYS_AT_ONCE) {
+        if stop() {
+            return Err(EngineError::Cancelled(cmd.to_string()));
+        }
+        for (hit, &(from, down)) in body.body.fire_rays(lot).into_iter().zip(lot) {
+            // A point where the face has no normal (a sphere's top, a cone's tip) still has a height,
+            // which is all that is read here.
+            let height = match hit {
+                Ok(hit) => hit.map(|h| h.point.z),
+                Err(_) => {
+                    let met = body.body.ray_meeting(from, down).map_err(|e| bad(cmd, format!("body `{name}` could not be read: {e}")))?;
+                    met.map(|(point, _)| point.z)
+                }
+            };
+            samples.push(height);
+        }
     }
     let shape = boundary_shape(model, tp, turn, cmd)?;
     Ok(ModelSamples { grid, min, max, samples, setup: setup.clone(), shape })

@@ -78,8 +78,7 @@ pub fn tick(app: &mut SolveApp, ctx: &egui::Context) {
             let Some(m) = app.routing_regenerating.take() else { return };
             if theirs {
                 let outcome = if m.job.is_cancelled() { Outcome::Cancelled } else { Outcome::Done };
-                // The adoption writes the fingerprints: one undo step, labelled as the
-                // regeneration it completes. A refusal here is a bug worth seeing — the results
+                // The adoption writes the fingerprints, which is no undo step. A refusal here is a bug worth seeing — the results
                 // stay for the next regenerate to adopt, and the row says why it failed.
                 let (outcome, reply) = match app.run("routing.toolpath.adopt", json!({})) {
                     Ok(reply) => (outcome, Some(reply)),
@@ -112,8 +111,8 @@ pub fn tick(app: &mut SolveApp, ctx: &egui::Context) {
     }
 }
 
-/// Stop the regeneration under way (Esc, or its row's X): it stops at its next toolpath, and
-/// nothing of it is adopted. `false` when none is running.
+/// Stop the regeneration under way (Esc, or its row's X): it stops at its next toolpath, or
+/// inside a 3D one, and nothing of it is adopted. `false` when none is running.
 pub fn cancel(app: &mut SolveApp) -> bool {
     match &app.routing_regenerating {
         Some(m) if !m.job.is_cancelled() => {
