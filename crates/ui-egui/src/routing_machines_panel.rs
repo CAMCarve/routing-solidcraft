@@ -388,12 +388,23 @@ fn pick_import(app: &mut SolveApp, d: &MachinesPanel) {
         if app.session.document_id != document {
             return;
         }
-        with_panel(app, |app, d| {
-            if let Some(reply) = run(app, d, "routing.machine.import", json!({ "path": path })) {
-                d.note = Some(imported(&reply));
-            }
-        });
+        import(app, &path, &[]);
     });
+}
+
+/// Imports the machines file `path`, writing over the library's machines `replace` names; one it has
+/// otherwise and that is not named stays, and is asked about.
+pub(crate) fn import(app: &mut SolveApp, path: &str, replace: &[String]) {
+    let mut asks = None;
+    with_panel(app, |app, d| {
+        if let Some(reply) = run(app, d, "routing.machine.import", json!({ "path": path, "replace": replace })) {
+            d.note = Some(imported(&reply));
+            asks = Some(reply).filter(|_| replace.is_empty());
+        }
+    });
+    if let Some(reply) = asks {
+        crate::routing_confirm::replace_machines(app, path, &reply);
+    }
 }
 
 /// Pick where to write every machine, to move them to another computer (#95).
@@ -423,6 +434,10 @@ fn imported(reply: &Value) -> String {
     }
     if !updated.is_empty() {
         says.push(tr!("routing_machines_panel.import_updated", names = &updated.join(", ")));
+    }
+    let kept: Vec<&str> = reply["differ"].as_array().into_iter().flatten().filter_map(|m| m["held_name"].as_str()).collect();
+    if !kept.is_empty() {
+        says.push(tr!("routing_machines_panel.import_kept", names = &kept.join(", ")));
     }
     if says.is_empty() {
         says.push(tr!("routing_machines_panel.nothing_to_import").to_string());

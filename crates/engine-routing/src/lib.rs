@@ -24,6 +24,7 @@ pub mod materials;
 mod regenerate;
 mod toolpaths;
 mod tools;
+mod unknown;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -574,9 +575,10 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&LIBRARY_SAVE_CONTRACT)
         .output(output_schema_for::<LibrarySaved>)
         .params(
-            "name? (default: the design's library; made when the folder has none) -> library, file, added, updated, tools; writes \
-             the design's tools to the library (same id: replaced where it stands; new ones in its \"My tools\" group) and leaves \
-             the design unchanged",
+            "name? (default: the design's library; made when the folder has none), replace? ([tool id]: the library's tools to \
+             write over) -> library, file, added, updated, differ: [{id, name, held_name, parts}] (the library's own, kept: name \
+             them in `replace` to write over them), tools; writes the design's new tools to the library's \"My tools\" group and \
+             leaves the design unchanged",
         )
         .noundo(),
     CommandSpec::new(libraries::NEW, "New Tool Library", solidcraft_engine::checked!("routing.library.new", libraries::run_new))
@@ -682,7 +684,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("routing_machine_import")
         .contract(&MACHINE_IMPORT_CONTRACT)
         .output(output_schema_for::<MachinesImported>)
-        .params("path (a .json machines file, as routing.machine.export writes) -> added, updated (the library had them by id: now as the file has them), skipped: [{name, held_by}] (another machine has its name), machines; a newer or broken file is refused and nothing is written; designs keep the settings they picked")
+        .params("path (a .json machines file, as routing.machine.export writes), replace? ([machine id]: the library's machines to write over) -> added, updated (replaced), differ: [{id, name, held_name}] (the library's own, kept: name them in `replace` to write over them), skipped: [{name, held_by}] (another machine has its name), machines; a newer or broken file is refused and nothing is written; designs keep the settings they picked")
         .noundo(),
     CommandSpec::new(machines::EXPORT, "Export Machines", solidcraft_engine::checked!("routing.machine.export", machines::run_export))
         .icon("routing_machine_export")
@@ -853,6 +855,16 @@ fn opt_count(p: &Value, key: &str, cmd: &str, min: u32, max: u32) -> Result<Opti
     }
     // In range and whole, so the conversion is exact.
     Ok(Some(v as u32))
+}
+
+/// The call's `replace`: the ids of what may be written over in the user's library.
+fn ids_to_replace(p: &Value, cmd: &str) -> Result<Vec<String>> {
+    let refuse = || bad(cmd, "`replace` lists ids: strings");
+    match p.get("replace") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(ids)) => ids.iter().map(|id| id.as_str().map(str::to_string).ok_or_else(refuse)).collect(),
+        Some(_) => Err(refuse()),
+    }
 }
 
 /// A string parameter, read like [`opt_num`].

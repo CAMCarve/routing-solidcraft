@@ -1042,6 +1042,10 @@ pub struct LibrarySaveParams {
     /// library the design uses.
     #[serde(default)]
     pub name: Option<String>,
+    /// The ids of the design's tools to write over the library's own of the same id. One the library
+    /// has otherwise and that is not listed stays as the library has it, and comes back in `differ`.
+    #[serde(default)]
+    pub replace: Vec<String>,
 }
 
 /// Parameters for `routing.library.list`. Any other key is refused.
@@ -1080,10 +1084,42 @@ pub struct LibrarySaved {
     pub file: String,
     /// How many of the design's tools were new to the library (added to its "My tools" group).
     pub added: usize,
-    /// How many replaced a library tool with the same id.
+    /// How many replaced a library tool with the same id, as `replace` asked.
     pub updated: usize,
+    /// The library's tools the design has otherwise, left as the library has them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub differ: Vec<ToolDiffers>,
     /// How many tools the library holds now.
     pub tools: usize,
+}
+
+/// A part of a tool the design and the library have otherwise.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingToolPart {
+    /// Its name.
+    Name,
+    /// Its sizes, or the units they are shown in.
+    Shape,
+    /// Its feeds, speeds and pass depths.
+    Cutting,
+    /// Its numbers on the machines.
+    Numbers,
+    /// Its notes.
+    Notes,
+}
+
+/// A library tool the design has otherwise.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ToolDiffers {
+    /// Its id, the same in both: what `replace` takes.
+    pub id: String,
+    /// Its name in the design.
+    pub name: String,
+    /// Its name in the library.
+    pub held_name: String,
+    /// What is different.
+    pub parts: Vec<RoutingToolPart>,
 }
 
 /// One tool library in the tool library folder.
@@ -1645,6 +1681,10 @@ pub struct MachineSkipped {
 pub struct MachineImportParams {
     /// The JSON machines file to read, as `routing.machine.export` writes one. It is not changed.
     pub path: String,
+    /// The ids of the file's machines to write over the library's own of the same id. One the library
+    /// has otherwise and that is not listed stays as the library has it, and comes back in `differ`.
+    #[serde(default)]
+    pub replace: Vec<String>,
 }
 
 /// The result of `routing.machine.import`.
@@ -1652,12 +1692,26 @@ pub struct MachineImportParams {
 pub struct MachinesImported {
     /// The names of the machines added.
     pub added: Vec<String>,
-    /// The names of the machines the library had by id, now as the file has them.
+    /// The names of the machines the library had by id, now as the file has them, as `replace` asked.
     pub updated: Vec<String>,
+    /// The library's machines the file has otherwise, left as the library has them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub differ: Vec<MachineDiffers>,
     /// The ones left out: another machine has their name.
     pub skipped: Vec<MachineSkipped>,
     /// The library's machines after the call.
     pub machines: Vec<MachineState>,
+}
+
+/// A machine of the library that the file has otherwise.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MachineDiffers {
+    /// Its id, the same in both: what `replace` takes.
+    pub id: String,
+    /// Its name in the file.
+    pub name: String,
+    /// Its name in the library.
+    pub held_name: String,
 }
 
 /// Parameters for `routing.machine.export` (#95): write machines to a file, to move them to
