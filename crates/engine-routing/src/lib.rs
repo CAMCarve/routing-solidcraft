@@ -21,6 +21,7 @@ pub mod machines;
 mod manage;
 pub mod materials;
 mod regenerate;
+mod store;
 mod toolpaths;
 mod tools;
 mod unknown;
@@ -1247,7 +1248,7 @@ fn run_machine_setup(s: &mut Session, p: &Value) -> Result<Value> {
     // SolidCraft's own library, read the way `routing.machine.list` reads it: a plugin's or an
     // agent's file scope must not tell these reports the user's list is empty.
     match machines::folder() {
-        Some(dir) => machines::app_files(&dir, MACHINE_SETUP, || machine_setup_in(s, p, Some(dir.as_path()))),
+        Some(dir) => store::app_files(&dir, MACHINE_SETUP, || machine_setup_in(s, p, Some(dir.as_path()))),
         None => machine_setup_in(s, p, None),
     }
 }
@@ -1534,7 +1535,7 @@ fn run_list(s: &mut Session, p: &Value) -> Result<Value> {
     // SolidCraft's own library, read the way `routing.machine.list` reads it: a plugin's or an
     // agent's file scope must not tell this report the user's list is empty.
     match machines::folder() {
-        Some(dir) => machines::app_files(&dir, LIST, || list_in(s, p, Some(dir.as_path()))),
+        Some(dir) => store::app_files(&dir, LIST, || list_in(s, p, Some(dir.as_path()))),
         None => list_in(s, p, None),
     }
 }

@@ -23,7 +23,9 @@ use solidcraft_engine::schema::routing::{
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::{Dialect, LaserSetup, MACHINES_FILE, Machine, Machines, SpindleStart, ToolChange, Units, starter_machines};
 
-use crate::unknown::{Held, kept};
+use crate::store;
+pub use crate::store::app_files;
+use crate::unknown::Held;
 use crate::{clearable_enum, clearable_num, opt_bool, opt_enum, opt_num, opt_str, reject_unknown_fields, value_of};
 
 pub(crate) const LIST: &str = "routing.machine.list";
@@ -35,10 +37,6 @@ pub(crate) const RESTORE: &str = "routing.machine.restore_starters";
 pub(crate) const IMPORT: &str = "routing.machine.import";
 pub(crate) const EXPORT: &str = "routing.machine.export";
 
-/// The largest library file read: the starter set is a couple of KB.
-const MAX_BYTES: usize = 8 << 20;
-
-/// Every key `routing.machine.add` and `.edit` knows besides the machine itself.
 const FIELD_KEYS: &[&str] = &[
     "name",
     "notes",
@@ -70,7 +68,7 @@ pub(crate) fn folder() -> Option<PathBuf> {
 }
 
 fn folder_or_refuse(cmd: &str) -> Result<PathBuf> {
-    folder().ok_or_else(|| bad(cmd, "this system has no per-user data folder to keep machines in"))
+    store::folder("machines", cmd)
 }
 
 fn file_in(dir: &Path) -> String {
@@ -83,14 +81,12 @@ pub(crate) fn read(dir: &Path, cmd: &str) -> Result<Machines> {
     if !vfs::exists(&file) {
         return Ok(starter_machines());
     }
-    let bytes = vfs::read(&file, MAX_BYTES).map_err(|e| bad(cmd, format!("{file} can't be read: {e}")))?;
-    parse(&bytes, &file, cmd)
+    parse(&store::read(&file, &file, cmd)?, &file, cmd)
 }
 
 /// The library in the file `file`, whose content is `bytes`.
 fn parse(bytes: &[u8], file: &str, cmd: &str) -> Result<Machines> {
-    let text = std::str::from_utf8(bytes).map_err(|_| bad(cmd, format!("{file} isn't UTF-8 text")))?;
-    Machines::parse(text).map_err(|e| bad(cmd, format!("{file}: {}", e.0)))
+    Machines::parse(store::text(bytes, file, cmd)?).map_err(|e| bad(cmd, format!("{file}: {}", e.0)))
 }
 
 /// Check `db` and write it whole or not at all, as the material database is.
@@ -102,44 +98,15 @@ fn write(dir: &Path, db: &Machines, cmd: &str) -> Result<()> {
 /// with the machines it was on.
 fn write_from(dir: &Path, db: &Machines, from: Option<Held>, cmd: &str) -> Result<()> {
     db.check().map_err(|e| bad(cmd, e.0))?;
-    vfs::create_dir_all(&dir.to_string_lossy()).map_err(|e| bad(cmd, format!("the machine library's folder can't be made: {e}")))?;
-    let held: Vec<Held> = from.into_iter().chain(held_in(&file_in(dir), cmd)).collect();
-    solidcraft_engine::io::safe_write::write_atomic(Path::new(&file_in(dir)), kept(db.to_text(), &held).as_bytes(), false)
-        .map_err(|e| bad(cmd, format!("the machine library can't be written: {e}")))
+    store::make_folder(dir, "the machine library's folder", cmd)?;
+    let file = file_in(dir);
+    let held: Vec<Held> = from.into_iter().chain(held_in(&file, cmd)).collect();
+    store::write(&file, db.to_text(), &held, "the machine library", cmd)
 }
 
-/// The machines file `file` as it stands, for what in it SolidCraft does not know; `None` when there
-/// is none, or it can't be read.
+/// What SolidCraft does not know in the file `file` ([`store::held`]).
 fn held_in(file: &str, cmd: &str) -> Option<Held> {
-    let bytes = vfs::exists(file).then(|| vfs::read(file, MAX_BYTES).ok()).flatten()?;
-    Held::of(&bytes, &parse(&bytes, file, cmd).ok()?)
-}
-
-/// Run `f`, which lists what the app keeps in its own folder `dir`, for a caller kept to some
-/// folders too (a plugin, or an agent): `f` takes no path from the caller. Such a caller is not
-/// told where the folder is, and is told why when `f` refuses.
-pub fn app_files(dir: &Path, cmd: &str, f: impl FnOnce() -> Result<Value>) -> Result<Value> {
-    if vfs::current_scope().is_none() {
-        return f();
-    }
-    let mut reply = vfs::scoped(None, f).map_err(|e| {
-        let why = match e {
-            EngineError::BadParams { msg, .. } => msg,
-            other => other.to_string(),
-        };
-        bad(cmd, why.replace(&*dir.to_string_lossy(), "SolidCraft"))
-    })?;
-    hide_folder(&mut reply, &dir.to_string_lossy());
-    Ok(reply)
-}
-
-fn hide_folder(v: &mut Value, dir: &str) {
-    match v {
-        Value::String(s) if s.contains(dir) => *s = s.replace(dir, "SolidCraft"),
-        Value::Array(items) => items.iter_mut().for_each(|i| hide_folder(i, dir)),
-        Value::Object(fields) => fields.values_mut().for_each(|i| hide_folder(i, dir)),
-        _ => {}
-    }
+    store::held(file, |bytes| parse(bytes, file, cmd))
 }
 
 /// The machine `machine` names, read from the call: its place in `db`.
@@ -424,13 +391,7 @@ pub fn copy_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
 /// machine is renamed freely. (The starter machines keep the fixed ids they ship with.) Drawn again
 /// in the unlikely case that the library holds it already.
 fn new_id(db: &Machines, cmd: &str) -> Result<String> {
-    for _ in 0..4 {
-        let id = solidcraft_doc::ids::new_object_id().map_err(|e| EngineError::Internal(cmd.to_string(), e.to_string()))?.encode();
-        if !db.machines.iter().any(|m| m.id == id) {
-            return Ok(id);
-        }
-    }
-    Err(EngineError::Internal(cmd.to_string(), "no machine id free".into()))
+    store::new_id("machine", cmd, |id| db.machines.iter().any(|m| m.id == id))
 }
 
 pub(crate) fn run_import(s: &mut Session, p: &Value) -> Result<Value> {
@@ -438,14 +399,9 @@ pub(crate) fn run_import(s: &mut Session, p: &Value) -> Result<Value> {
     import_in(s, p, &dir)
 }
 
-/// The `.json` file `key` names in the call, required.
+/// The call's `path`: the machines file.
 fn json_path(p: &Value, cmd: &str, what: &str) -> Result<String> {
-    let path = opt_str(p, "path", cmd)?.filter(|x| !x.trim().is_empty()).ok_or_else(|| bad(cmd, format!("`path` is required: {what}")))?;
-    let ext = Path::new(&path).extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
-    if ext != "json" {
-        return Err(bad(cmd, format!("{path} isn't a machines file: give a .json file")));
-    }
-    Ok(path)
+    store::json_path(p, what, "isn't a machines file: give a .json file", cmd)
 }
 
 /// `routing.machine.import` into the library in `dir`: the file's machines are added. One the
@@ -457,7 +413,7 @@ pub fn import_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     reject_unknown_fields(p, IMPORT, &["path", "replace"])?;
     let replace = crate::ids_to_replace(p, IMPORT)?;
     let path = json_path(p, IMPORT, "the machines file to import")?;
-    let bytes = vfs::read(&path, MAX_BYTES).map_err(|e| bad(IMPORT, format!("{path} can't be read: {e}")))?;
+    let bytes = store::read(&path, &path, IMPORT)?;
     let from = parse(&bytes, &path, IMPORT)?;
     if from.machines.is_empty() {
         return Err(bad(IMPORT, format!("{path} holds no machines")));
@@ -534,8 +490,7 @@ pub fn export_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     let out = Machines { machines: chosen, ..db };
     out.check().map_err(|e| bad(EXPORT, e.0))?;
     let held: Vec<Held> = held_in(&file_in(dir), EXPORT).into_iter().collect();
-    solidcraft_engine::io::safe_write::write_atomic(Path::new(&path), kept(out.to_text(), &held).as_bytes(), false)
-        .map_err(|e| bad(EXPORT, format!("{path} can't be written: {e}")))?;
+    store::write(&path, out.to_text(), &held, &path, EXPORT)?;
     value_of(&MachinesExported { path, machines: out.machines.iter().map(|m| m.name.clone()).collect() }, EXPORT)
 }
 

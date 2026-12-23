@@ -26,8 +26,9 @@ use solidcraft_engine::schema::routing::{LibraryListed, LibraryOpened, LibrarySa
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::{LibTool, Library, NumberClash, number_clash, starter};
 
+use crate::store;
 use crate::tools::MAX_TOOLS;
-use crate::unknown::{Held, kept};
+use crate::unknown::Held;
 use crate::{opt_bool, opt_str, reject_unknown_fields, value_of};
 
 pub(crate) const OPEN: &str = "routing.library.open";
@@ -36,8 +37,8 @@ pub(crate) const NEW: &str = "routing.library.new";
 pub(crate) const IMPORT: &str = "routing.library.import";
 pub(crate) const LIST: &str = "routing.library.list";
 
-/// The largest library file read: the starter set is about 20 KB.
-const MAX_BYTES: usize = 8 << 20;
+/// The tool library folder's name, in SolidCraft's per-user data folder.
+const FOLDER: &str = "tool-libraries";
 /// The most libraries listed from the folder.
 const MAX_LISTED: usize = 256;
 /// The most files of any kind the folder is read for: well past [`MAX_LISTED`], so a few stray
@@ -58,11 +59,11 @@ const STARTER_DATA_ADDED: &str = ".starter-data-1";
 /// The tool library folder: `tool-libraries` in SolidCraft's per-user data folder, or `None`
 /// where the system has none.
 pub fn folder() -> Option<PathBuf> {
-    solidcraft_engine::recovery::data_dir().map(|d| d.join("tool-libraries"))
+    solidcraft_engine::recovery::data_dir().map(|d| d.join(FOLDER))
 }
 
 fn folder_or_refuse(cmd: &str) -> Result<PathBuf> {
-    folder().ok_or_else(|| bad(cmd, "this system has no per-user data folder to keep tool libraries in"))
+    Ok(store::folder("tool libraries", cmd)?.join(FOLDER))
 }
 
 /// A library name as given: trimmed, 1 to 64 letters, digits, spaces, `-`, `_` or `.`, not
@@ -88,7 +89,7 @@ fn checked_name(name: &str, cmd: &str) -> Result<String> {
 
 /// A new library's hidden id: a GUID, never shown.
 fn new_id(cmd: &str) -> Result<String> {
-    Ok(solidcraft_doc::ids::new_object_id().map_err(|e| EngineError::Internal(cmd.to_string(), e.to_string()))?.encode())
+    store::new_id("library", cmd, |_| false)
 }
 
 /// The library a design or a machine links to: the one in `dir` with the id `id` whatever its file
@@ -133,15 +134,13 @@ fn read_named(dir: &Path, name: &str, cmd: &str) -> Result<Option<Library>> {
     if !vfs::exists(&file) {
         return Ok(None);
     }
-    let bytes = vfs::read(&file, MAX_BYTES).map_err(|e| bad(cmd, format!("the tool library {name} can't be read: {e}")))?;
-    parse(&bytes, name, cmd).map(Some)
+    parse(&store::read(&file, &format!("the tool library {name}"), cmd)?, name, cmd).map(Some)
 }
 
 /// A library file's bytes, read and checked as a library file is held to: the format, every tool's
 /// checks, and no more tools than a design keeps.
 fn parse(bytes: &[u8], name: &str, cmd: &str) -> Result<Library> {
-    let text = std::str::from_utf8(bytes).map_err(|_| bad(cmd, format!("{name} isn't UTF-8 text")))?;
-    let lib = Library::parse(text).map_err(|e| bad(cmd, format!("{name}: {}", e.0)))?;
+    let lib = Library::parse(store::text(bytes, name, cmd)?).map_err(|e| bad(cmd, format!("{name}: {}", e.0)))?;
     lib.check().map_err(|e| bad(cmd, format!("{name}: {}", e.0)))?;
     let count = lib.tools().count();
     if count > MAX_TOOLS {
@@ -163,15 +162,9 @@ fn write_from(dir: &Path, name: &str, lib: &mut Library, from: Option<Held>, cmd
     }
     let file = file_in(dir, name);
     // What another program keeps in the file stays in it, whichever file the tools came from.
-    let before = vfs::exists(&file).then(|| vfs::read(&file, MAX_BYTES).ok()).flatten();
-    let before = before.and_then(|bytes| Held::of(&bytes, &parse(&bytes, name, cmd).ok()?));
-    let held: Vec<Held> = from.into_iter().chain(before).collect();
-    let text = kept(lib.to_text(), &held);
-    vfs::create_dir_all(&dir.to_string_lossy()).map_err(|e| bad(cmd, format!("the tool library folder can't be made: {e}")))?;
-    // Written whole or not at all, as the app writes its other files (designs, autosave): a crash
-    // mid-write leaves the library as it was, never torn.
-    solidcraft_engine::io::safe_write::write_atomic(Path::new(&file), text.as_bytes(), false)
-        .map_err(|e| bad(cmd, format!("the tool library {name} can't be written: {e}")))?;
+    let held: Vec<Held> = from.into_iter().chain(store::held(&file, |bytes| parse(bytes, name, cmd))).collect();
+    store::make_folder(dir, "the tool library folder", cmd)?;
+    store::write(&file, lib.to_text(), &held, &format!("the tool library {name}"), cmd)?;
     Ok(file)
 }
 
@@ -214,7 +207,7 @@ fn mark_starter_data(dir: &Path, cmd: &str) -> Result<()> {
 fn back_up(dir: &Path, name: &str, cmd: &str) -> Result<()> {
     let file = file_in(dir, name);
     let failed = |e: std::io::Error| bad(cmd, format!("the tool library {name} can't be backed up, so it was not updated: {e}"));
-    let bytes = vfs::read(&file, MAX_BYTES).map_err(failed)?;
+    let bytes = vfs::read(&file, store::MAX_BYTES).map_err(failed)?;
     let copy = std::iter::once(format!("{file}.bak")).chain((2..).map(|k| format!("{file}.bak{k}"))).find(|f| !vfs::exists(f)).unwrap_or_default();
     solidcraft_engine::io::safe_write::write_atomic(Path::new(&copy), &bytes, false).map_err(failed)
 }
@@ -356,7 +349,7 @@ pub(crate) fn rename_machine(
         && lib.rename_machine(id, old, new)
     {
         let file = file_in(dir, name);
-        let bytes = vfs::read(&file, MAX_BYTES).map_err(|e| bad(cmd, format!("the tool library {name} can't be read: {e}")))?;
+        let bytes = store::read(&file, &format!("the tool library {name}"), cmd)?;
         write_named(dir, name, &mut lib, cmd)?;
         before = Some((file, bytes));
     }
@@ -462,20 +455,14 @@ pub(crate) fn run_import(s: &mut Session, p: &Value) -> Result<Value> {
 pub fn import_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     reject_unknown_fields(p, IMPORT, &["path", "name"])?;
     seed_quietly(dir, IMPORT);
-    let path = opt_str(p, "path", IMPORT)?
-        .filter(|x| !x.trim().is_empty())
-        .ok_or_else(|| bad(IMPORT, "`path` is required: the tool library file to import"))?;
-    let ext = Path::new(&path).extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
-    if ext != "json" {
-        return Err(bad(IMPORT, format!("{path} isn't a tool library: import a .json tool library file")));
-    }
+    let path = store::json_path(p, "the tool library file to import", "isn't a tool library: import a .json tool library file", IMPORT)?;
     let name = match opt_str(p, "name", IMPORT)? {
         Some(n) => n,
         None => Path::new(&path).file_stem().and_then(|n| n.to_str()).unwrap_or_default().to_string(),
     };
     let name = checked_name(&name, IMPORT)?;
     let name = spelled(dir, &name, IMPORT)?;
-    let bytes = vfs::read(&path, MAX_BYTES).map_err(|e| bad(IMPORT, format!("{path} can't be read: {e}")))?;
+    let bytes = store::read(&path, &path, IMPORT)?;
     let mut lib = parse(&bytes, &path, IMPORT)?;
     merged(s, &lib, IMPORT)?;
     // A file already in the folder under that name is used when it holds the same library, and
@@ -567,7 +554,7 @@ pub fn save_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
 
 pub(crate) fn run_list(s: &mut Session, p: &Value) -> Result<Value> {
     let dir = folder_or_refuse(LIST)?;
-    crate::materials::app_files(&dir, LIST, || list_in(s, p, &dir))
+    store::app_files(&dir, LIST, || list_in(s, p, &dir))
 }
 
 /// `routing.library.list` of the libraries in `dir`: each with its tool count, or why it can't be
