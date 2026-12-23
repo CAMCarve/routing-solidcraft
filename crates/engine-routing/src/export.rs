@@ -64,6 +64,7 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
         let def = &routing.tools.for_job(def, &routing.setup);
         check_found(s, &def.sources, cmd)?;
         for mut op in kept_or_computed(s, &model, &routing, def, cmd)? {
+            routing.tools.name_and_number(&mut op.tool, &routing.setup);
             if let CuttingFit::Like(like) = routing.tools.feeds_for_job(&mut op.tool, &routing.setup) {
                 let material = routing.setup.material_name.as_deref().unwrap_or_default();
                 op.toolpath.warnings.push(like_note(&op.tool.name(), material, &like));

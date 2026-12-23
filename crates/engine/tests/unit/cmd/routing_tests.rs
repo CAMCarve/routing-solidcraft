@@ -6422,3 +6422,93 @@ fn a_renamed_tool_library_file_keeps_its_links() {
     assert!(stamped.id.len() == 26 && stamped.id != lib.id, "its own id");
     assert_eq!(stamped.tools().count(), old.tools().count());
 }
+
+/// CAMCarve/routing#108: a tool renamed, and its old name given to another cutter, are two tools
+/// in the program: one file stops to change between them, and a file per tool keeps them apart.
+#[test]
+fn a_reused_tool_name_still_changes_tools() {
+    let mut s = export_session();
+    run(&mut s, "routing.toolpath.delete", json!({"toolpath": "Hole"}));
+    let sources = serde_json::to_value(&s.doc.routing.as_ref().unwrap().job.toolpaths[0].sources).unwrap();
+    run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "name": "Spiral"}));
+    run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 6.0, "pass_depth": 3.0}));
+    run(&mut s, "routing.toolpath.pocket", json!({"name": "Floor", "tool": "Bit", "sources": sources, "depth": 3.0}));
+    let files = |s: &mut Session, split: &str| run(s, "routing.export_gcode", json!({"files": split}))["files"].as_array().unwrap().clone();
+    let job = files(&mut s, "job");
+    let g = job[0]["gcode"].as_str().unwrap();
+    assert!(g.contains(": Spiral ====") && g.contains(": Bit ===="), "both tools are named as they are now: {g}");
+    assert_eq!(g.matches("==== change to the Bit").count(), 1, "one stop, for the second tool: {g}");
+    assert_eq!(files(&mut s, "tool").len(), 2, "a file for each tool");
+}
+
+/// CAMCarve/routing#109: a program loads each tool by the number it has now, on the job's machine.
+/// A tool no longer in the design never loads another one under its old number, and two tools
+/// under one number are refused when the machine changes tools by number.
+#[test]
+fn an_exported_tool_number_follows_the_tool_and_the_machine() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = export_session();
+    run(&mut s, "routing.toolpath.delete", json!({"toolpath": "Hole"}));
+    machines::add_in(&mut s, &json!({"name": "Second router", "spindle": true}), dir.path()).unwrap();
+    setup_in(&mut s, json!({"tool_change": "m6"}), dir.path());
+    let program = |s: &mut Session| run(s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    let loads = |g: &str| g.lines().filter(|l| l.ends_with(" M6")).map(str::to_string).collect::<Vec<_>>();
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!(loads(&program(&mut s)), ["T1 M6"]);
+
+    // Renumbered, and its old number given to another tool.
+    run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "number": 5}));
+    run(&mut s, "routing.tool.add", json!({"name": "Other", "diameter": 3.0, "number": 1}));
+    assert_eq!(loads(&program(&mut s)), ["T5 M6"]);
+    let state = run(&mut s, "routing.list", json!({}))["toolpaths"][0]["state"].clone();
+    assert_eq!(state, "up_to_date", "a number changes nothing that is cut");
+
+    // On another machine it has that machine's number.
+    setup_in(&mut s, json!({"machine": "Second router", "tool_change": "m6"}), dir.path());
+    run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "number": 7}));
+    assert_eq!(loads(&program(&mut s)), ["T7 M6"]);
+
+    // Deleted from the design: its last number can be any tool's, so it is loaded by hand.
+    run(&mut s, "routing.tool.delete", json!({"tool": "Bit"}));
+    let g = program(&mut s);
+    assert!(loads(&g).is_empty() && g.contains("Load the Bit by hand"), "{g}");
+
+    // Its name given to a tool of another size: the program asks for the old one by its size.
+    run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 6.0, "number": 2}));
+    let by_size = |g: &str| loads(g).is_empty() && g.contains("Load the 3.175 mm end mill by hand") && !g.contains("Load the Bit");
+    let g = program(&mut s);
+    assert!(by_size(&g), "{g}");
+
+    // The same for a toolpath from before tools had ids, which goes by the name: the 6 mm tool is
+    // not its tool. Once the tool of that name has its size again, it is.
+    let mut doc = (*s.doc).clone();
+    for tool in doc.routing.as_mut().unwrap().job.toolpaths[0].kind.tools_mut() {
+        tool.tool_id = None;
+    }
+    s.doc = std::sync::Arc::new(doc);
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    let g = program(&mut s);
+    assert!(by_size(&g), "{g}");
+    run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "diameter": 3.175}));
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!(loads(&program(&mut s)), ["T2 M6"]);
+}
+
+/// CAMCarve/routing#109: two tools under one number cannot both be loaded by it, so a program
+/// with M6 tool changes is refused, naming them. With a pause to change by hand it is written.
+#[test]
+fn two_tools_under_one_number_are_refused_with_m6() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = export_session();
+    let set = |s: &mut Session| {
+        let mut doc = (*s.doc).clone();
+        let numbers = doc.routing.as_ref().unwrap().tools.tools[0].numbers.clone();
+        doc.routing.as_mut().unwrap().tools.tools[1].numbers = numbers;
+        s.doc = std::sync::Arc::new(doc);
+    };
+    set(&mut s);
+    run(&mut s, "routing.export_gcode", json!({"files": "job"}));
+    setup_in(&mut s, json!({"tool_change": "m6"}), dir.path());
+    let msg = refuse(&mut s, "routing.export_gcode", json!({"files": "job"}));
+    assert!(msg.contains("Bit") && msg.contains("Drill3") && msg.contains("tool 1"), "{msg}");
+}

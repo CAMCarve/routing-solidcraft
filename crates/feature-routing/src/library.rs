@@ -1029,6 +1029,38 @@ impl ToolSnapshot {
         let machine = setup.machine_key();
         feeds_from(tool, &setup.cut_material(), machine, |k| self.find(k, machine))
     }
+    /// Gives `tool`, a toolpath's own copy, the name and the number its design tool has now on the
+    /// job's machine, so a program names and loads the right one. They change nothing that is cut,
+    /// so they are read when a program is written, and never make a toolpath out of date. An older
+    /// toolpath's tool, with no hidden id, goes by its name and gains the id, when the tool of that
+    /// name still cuts the same shape: another shape is another tool that took the name since. A
+    /// tool the design no longer has loses its number, which can be another tool's by now or on
+    /// this machine: one without a number is loaded by hand. It keeps its name, unless a design
+    /// tool has that name now: then it is named by its size, so the wrong one is not loaded.
+    pub fn name_and_number(&self, tool: &mut Tool, setup: &crate::setup::Setup) {
+        let machine = setup.machine_key();
+        let found = match (&tool.tool_id, &tool.library_name) {
+            (Some(id), _) => self.tools.iter().find(|t| t.id == *id),
+            (None, Some(name)) => {
+                let same = |t: &&LibTool| t.name.eq_ignore_ascii_case(name) && t.tool_for(&setup.cut_material(), machine).same_shape(tool);
+                self.tools.iter().find(same)
+            }
+            // Neither says which tool it was: it stays as it is.
+            (None, None) => return,
+        };
+        match found {
+            Some(t) => {
+                tool.tool_id = Some(t.id.clone()).filter(|id| !id.is_empty());
+                tool.library_name = Some(t.name.clone());
+                tool.number = t.number_on(machine);
+            }
+            None => {
+                tool.number = None;
+                let taken = |name: &String| self.tools.iter().any(|t| t.name.eq_ignore_ascii_case(name));
+                tool.library_name = tool.library_name.take().filter(|name| !taken(name));
+            }
+        }
+    }
     /// The toolpath as the job cuts it: each of its tools with the job material's cutting data
     /// ([`ToolSnapshot::feeds_for_job`]). Its passes depend on them, so this, and not the toolpath
     /// as it was made, is what is computed and fingerprinted.
