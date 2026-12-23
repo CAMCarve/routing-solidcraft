@@ -2063,9 +2063,13 @@ fn lines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<Path
         }
         paths.extend(chain_paths(&segs, SOURCE_STEP).iter().map(|p| top.path(p)));
         let ids: Vec<&str> = picked.iter().filter_map(|ci| ss.sketch.curves.get(*ci)).map(|c| c.id.as_str()).collect();
-        // Touching shapes are filled as one, so no line between them is left standing.
-        let inside: Vec<&solidcraft_sketch::Profile> =
+        // The shapes the picked lines close, the nested ones left out (the counter of an "O" stays
+        // empty), then those that touch filled as one, so no line between them is left standing.
+        let closed: Vec<&solidcraft_sketch::Profile> =
             ss.profiles.iter().filter(|pr| pr.outer_curves.iter().all(|id| ids.contains(&id.as_str()))).collect();
+        let shapes: Vec<SketchProfile> = closed.iter().map(|pr| sketch_profile(pr)).collect();
+        let kept = inked_profiles(&shapes, SOURCE_STEP).map_err(|e| bad(cmd, format!("sketch `{}`: {e}", ss.name)))?;
+        let inside: Vec<&solidcraft_sketch::Profile> = kept.into_iter().filter_map(|i| closed.get(i).copied()).collect();
         let inside = joined_profiles(&inside).map_err(|e| bad(cmd, format!("sketch `{}`: the picked profiles could not be joined: {e}", ss.name)))?;
         let (found, _skipped) = inked_regions(&inside, SOURCE_STEP).map_err(|e| bad(cmd, format!("sketch `{}`: {e}", ss.name)))?;
         regions.extend(found.iter().map(|r| top.region(r)));

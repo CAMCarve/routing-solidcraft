@@ -2634,6 +2634,24 @@ fn a_ring_profiled_alone_keeps_its_hole() {
     assert!((nears[0] - (8.0 - R)).abs() < 0.05 && (nears[1] - (8.0 + R)).abs() < 0.05, "{nears:?}");
 }
 
+/// An engraved "O" is filled as a ring: the disk in its hole shares the hole's line with it, but
+/// is nested in it, so it is left out before touching shapes are joined, and its middle stays
+/// unfilled (CAMCarve/routing#131).
+#[test]
+fn an_engraved_rings_fill_leaves_its_hole_empty() {
+    let (mut s, sketch, _) = drawn_session(&[
+        ("sketch.circle.center", json!({"center": [0, 0], "radius": 20})),
+        ("sketch.circle.center", json!({"center": [0, 0], "radius": 8})),
+    ]);
+    run(&mut s, "routing.tool.add", json!({"name": "V90", "kind": "v_bit", "diameter": 12.7, "angle_deg": 90.0}));
+    let p = json!({"tool": "V90", "sources": all_profiles(sketch), "depth": 0.3, "fill": "raster"});
+    let pts = cut_points(&computed_op(&mut s, "routing.toolpath.quick_engrave", p));
+    let r = |q: &[f64; 3]| q[0].hypot(q[1]);
+    assert!(pts.iter().any(|q| r(q) > 9.0 && r(q) < 19.0), "the ring is filled");
+    let inside = pts.iter().map(r).fold(f64::INFINITY, f64::min);
+    assert!(inside > 8.0 - 1e-3, "nothing is cut inside the hole's line, the nearest {inside} from the middle");
+}
+
 /// A session with one rectangle from `p0` to `p1` and a pocket of it called P.
 fn pocketed(p0: [f64; 2], p1: [f64; 2]) -> Session {
     let (mut s, sketch, _) = drawn_session(&[("sketch.rectangle.two_point", json!({"p0": p0, "p1": p1}))]);
