@@ -58,7 +58,7 @@ pub struct ToolpathsPanel {
     /// The last refusal and the revision it ran on: it stays while the design is as it was.
     pub error: Option<String>,
     refused_at: Option<u64>,
-    /// The line below is a warning about what was done, not a refusal (CAMCarve/routing#121).
+    /// The line below is a warning about what was done, not a refusal.
     warned: bool,
     /// The row a drag is moving: its id and its place in the cutting order when the drag began.
     drag: Option<(u64, usize)>,
@@ -266,7 +266,7 @@ fn load(app: &mut SolveApp, d: &mut ToolpathsPanel, params: Value) {
     match app.run("routing.template.load", params) {
         Ok(reply) => {
             let said: Vec<&str> = reply["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-            d.error = (!said.is_empty()).then(|| tr!("routing_panel.template_loaded_with", what = &said.join("\n")).to_string());
+            d.error = (!said.is_empty()).then(|| tr!("routing_panel.template_loaded_with", what = &said.join("\n")));
             d.refused_at = d.error.is_some().then_some(app.session.revision);
             d.warned = d.error.is_some();
         }
@@ -1631,7 +1631,7 @@ mod tests {
         let held = serde_json::to_value(&toolpaths[1].sources).unwrap();
         assert_eq!(held[0]["sketch"], json!(other), "made over the shape picked: {held}");
         assert!(h.app.routing_panel.as_ref().unwrap().error.is_none(), "the design's tool is the template's: nothing to say");
-        // The design's Bit made wider since: loaded all the same, and said (CAMCarve/routing#121).
+        // The design's Bit made wider since: loaded all the same, and said.
         h.app.session.execute("routing.tool.edit", &json!({"tool": "Bit", "diameter": 8.0})).unwrap();
         h.frames(2);
         menu(&mut h, "routing-panel:templates:load");
