@@ -2,6 +2,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use serde_json::{Value, json};
 use solidcraft_engine::feature_routing::Material;
+use solidcraft_engine::feature_routing::starter_ids::material as starter_material;
 
 use crate::scenario::Harness;
 
@@ -137,10 +138,10 @@ fn the_arrows_walk_the_rows_and_enter_edits() {
     find(&mut h, "acrylic");
     h.step(&json!({"click": {"handle": "material:cast-acrylic"}})).unwrap();
     h.frames(2);
-    assert_eq!(picked(&h), "cast-acrylic");
+    assert_eq!(picked(&h), starter_material::CAST_ACRYLIC);
     h.step(&json!({"key": "ArrowDown"})).unwrap();
     h.frames(2);
-    assert_eq!(picked(&h), "extruded-acrylic", "Down moves the pick to the next row drawn");
+    assert_eq!(picked(&h), starter_material::EXTRUDED_ACRYLIC, "Down moves the pick to the next row drawn");
     h.step(&json!({"key": "Enter"})).unwrap();
     h.frames(2);
     assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::RoutingMaterial(_))), "Enter edits it");
