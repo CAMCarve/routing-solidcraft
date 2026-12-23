@@ -34,7 +34,7 @@
 use cad_values::{Vec2, Vec3};
 
 use crate::gcode::{Op, check_against, check_tools, job_gcode_notes, laser_gcode};
-use crate::setup::{JobSetup, MachineSetup, Post, Setup, Side};
+use crate::setup::{JobSetup, MachineSetup, Post, Setup, Side, ToolChange};
 use crate::{RoutingError, err};
 
 /// A laser program's file extension.
@@ -75,15 +75,15 @@ pub fn require_job(setup: &Setup) -> Result<(), RoutingError> {
 }
 
 /// One side's files: each file's name, what it holds (its toolpaths' names, or the job's) and the
-/// operations in it, by index. `ops` holds each operation's toolpath name, tool name and
-/// laser-ness, in cutting order. Names sort in running order when `numbered` (and a side has more
+/// operations in it, by index. `ops` holds each operation's toolpath name, a key equal for the
+/// operations one cutter does, and its laser-ness, in cutting order. Names sort in running order when `numbered` (and a side has more
 /// than one file), start "side 2 - " on a double-sided job's second side, and repeat only with
 /// " (2)" after them (a toolpath can use two tools). They end in `.extension`, the controller's,
 /// or [`LASER_EXTENSION`] for a laser's. Laser operations (the third of each op) never share a
 /// file with router ones, whatever the split: the whole job becomes a file for each run of one
 /// machine, the laser's named "<job> laser".
-pub fn file_plan(
-    ops: &[(&str, String, bool)],
+pub fn file_plan<T: PartialEq>(
+    ops: &[(&str, T, bool)],
     split: Split,
     job_name: &str,
     numbered: bool,
@@ -215,6 +215,9 @@ pub fn export_files(
     if let Some(m) = machine {
         machine_can_cut(ops.iter().map(|(n, o, _)| (o, n.as_str())), m, machine_name(setup, m))?;
     }
+    if setup.machine_or_default().tool_change == ToolChange::M6 {
+        one_tool_a_number(ops.iter().map(|(n, o, _)| (o, n.as_str())))?;
+    }
     let double = job.double_sided();
     if !double && let Some((name, ..)) = ops.iter().find(|(_, _, side)| *side == Side::Two) {
         return err(format!(
@@ -241,7 +244,9 @@ pub fn export_files(
         // default machine's home and return (`Post::from_setup`, owner 2026-12-16), the same post
         // the panel's estimate is built from, so the file's head estimate and the panel agree.
         let post = Post::for_side(setup, MachineSetup::default().safe_z, side);
-        let keyed: Vec<(&str, String, bool)> = mine.iter().zip(&names).map(|(o, n)| (n.as_str(), o.tool.name(), o.tool.is_laser())).collect();
+        // Each operation's cutter is the first operation with the same one: a name can be shared.
+        let cutter = |o: &Op| mine.iter().position(|first| first.tool.same_cutter(&o.tool));
+        let keyed: Vec<(&str, Option<usize>, bool)> = mine.iter().zip(&names).map(|(o, n)| (n.as_str(), cutter(o), o.tool.is_laser())).collect();
         let plan = file_plan(&keyed, split, job_name, numbered && split != Split::Job, double.then_some(side), extension);
         let count = plan.len();
         let notes: Vec<String> = these.iter().map(|w| format!("WARNING: {w}")).collect();
@@ -292,6 +297,27 @@ pub fn export_files(
         warnings.extend(these);
     }
     Ok((files, warnings))
+}
+
+/// With M6 tool changes a tool number picks the tool in the machine's changer, so two tools under
+/// one number are refused: the changer would load the first for both.
+fn one_tool_a_number<'a>(ops: impl IntoIterator<Item = (&'a Op, &'a str)>) -> Result<(), RoutingError> {
+    let mut seen: Vec<(u32, &Op, &str)> = Vec::new();
+    for (o, toolpath) in ops {
+        let Some(number) = o.tool.number.filter(|_| !o.tool.is_laser()) else { continue };
+        match seen.iter().find(|(n, ..)| *n == number) {
+            Some((_, first, before)) if !first.tool.same_cutter(&o.tool) => {
+                return err(format!(
+                    "{before} cuts with {} and {toolpath} with {}, but both are tool {number}, and the machine changes tools by number (M6): give one of them another number, or pick the tool again in the toolpath",
+                    first.tool.name(),
+                    o.tool.name()
+                ));
+            }
+            Some(_) => {}
+            None => seen.push((number, o, toolpath)),
+        }
+    }
+    Ok(())
 }
 
 /// The job's machine as the export names it: the name the job holds, else the machine's own.
