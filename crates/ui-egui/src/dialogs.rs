@@ -4308,13 +4308,13 @@ pub(crate) fn fillet_least_setback(ctx: &egui::Context, s: &Session, items: &[Se
     least
 }
 
-/// Profiles are indices within one sketch. Only lofts consume sections from several sketches.
 /// A box the selection from before the form never fills: a toolpath's Lay onto body
 /// (CAMCarve/routing#104) is picked on purpose, so a part selected before Profile cuts flat.
 fn never_preselected(i: &SelInput) -> bool {
     i.label == crate::dialogs_routing_2d::LAY_ONTO
 }
 
+/// Profiles are indices within one sketch. Only lofts consume sections from several sketches.
 /// Keep batch and preselection inputs consistent with successive clicks: the latest sketch wins.
 fn retain_profile_list_sketch(kind: &Kind, input: &mut SelInput, sel: &Sel) {
     if matches!(
