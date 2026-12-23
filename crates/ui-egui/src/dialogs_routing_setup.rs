@@ -225,7 +225,6 @@ impl RoutingSetup {
             .collect();
         Self {
             machine,
-            slots,
             name: state.get(name).and_then(Value::as_str).unwrap_or_default().to_string(),
             manage: false,
             laser: false,
@@ -234,7 +233,8 @@ impl RoutingSetup {
             link: None,
             picked: None,
             filled: None,
-            opened: Vec::new(),
+            opened: slots.clone(),
+            slots,
             back: vec![None; rows.len()],
             reset_keys: Vec::new(),
             updated: false,
@@ -370,7 +370,13 @@ impl RoutingSetup {
             if self.picked.is_some() && self.filled.as_ref().and_then(|f| f.get(i)) == Some(s) {
                 continue;
             }
-            if self.back.get(i).is_some_and(|b| b.as_ref() == Some(s)) {
+            let back = self.back.get(i).and_then(Option::as_ref);
+            if back == Some(s) {
+                continue;
+            }
+            // On a machine, a row left as it opened keeps following it: sending what the form shows
+            // for a setting the machine leaves open would make it the job's own.
+            if back.is_none() && self.linked().is_some() && self.opened.get(i) == Some(s) {
                 continue;
             }
             if let Slot::Number(v) = s
@@ -1119,10 +1125,12 @@ mod tests {
         click(&mut h, "dialog:routing_machine:delete");
         assert!(listed(&mut h).iter().any(|m| m.id == made.id), "the first press only asks");
         let settings = machine_read(&mut h)["machine"].clone();
-        click(&mut h, "dialog:cancel");
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.frames(3);
         assert!(h.app.dialog.is_some() && listed(&mut h).iter().any(|m| m.id == made.id), "Cancel keeps the machine and the form");
         click(&mut h, "dialog:routing_machine:delete");
-        click(&mut h, "dialog:ok");
+        // By its label: the form under it has an OK too.
+        click(&mut h, "dialog:Delete");
         assert!(listed(&mut h).iter().all(|m| m.id != made.id), "the confirmation deletes it");
         let read = machine_read(&mut h);
         assert_eq!((&read["machine"], &read["machine_link"]["in_list"]), (&settings, &json!(false)), "the job keeps its settings");
@@ -1143,7 +1151,7 @@ mod tests {
         let before = library();
         click(&mut h, "dialog:routing_machine:save");
         assert_eq!(library(), before, "the press only asks");
-        click(&mut h, "dialog:ok");
+        click(&mut h, "dialog:Save");
         let router = listed(&mut h).into_iter().find(|m| m.id == starter_machine::GENERIC_GRBL_ROUTER).unwrap();
         assert_eq!(router.home_z, 51.0, "the confirmation writes the machine");
     }

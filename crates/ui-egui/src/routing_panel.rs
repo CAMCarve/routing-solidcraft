@@ -1288,7 +1288,7 @@ mod tests {
     #[test]
     fn the_total_time_leaves_out_what_is_not_written() {
         let (mut h, sketch) = routed();
-        let a = make_profile(&mut h, sketch.clone(), "A", 4.0);
+        let a = make_profile(&mut h, sketch, "A", 4.0);
         let b = make_profile(&mut h, sketch, "B", 4.0);
         let estimates = [(a, Some(60.0)), (b, Some(30.0))];
         assert_eq!(super::total_time(&h.app, &estimates), (90.0, true));

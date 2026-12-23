@@ -572,6 +572,8 @@ mod tests {
             }
             let out = h.dir.join("zero");
             let s = form(&h);
+            // Closed, as its OK closes it: the question has an OK of its own.
+            h.app.dialog = None;
             start(&mut h.app, s, out.to_string_lossy().into_owned());
             settle_export(&mut h);
             h.frames(3);
