@@ -202,6 +202,22 @@ impl Tool {
             ToolKind::VBit => format!("{}deg V-bit", fmt_num(self.angle_deg)),
         }
     }
+    /// Whether this and `other` are one cutter in the spindle, so no tool change is needed between
+    /// them: the same tool (by its hidden id where both have one, else by name) with the same
+    /// cutting shape. A toolpath keeps its own copy of its tool, so a name can be another tool's by
+    /// now, and one tool's shape can have been changed between two toolpaths.
+    pub fn same_cutter(&self, other: &Tool) -> bool {
+        let same_tool = match (&self.tool_id, &other.tool_id) {
+            (Some(a), Some(b)) => a == b,
+            _ => self.name() == other.name(),
+        };
+        same_tool && self.same_shape(other)
+    }
+    /// Whether this and `other` cut the same shape: one kind of tool, of the same sizes.
+    pub fn same_shape(&self, other: &Tool) -> bool {
+        let shape = |t: &Tool| [t.diameter, t.angle_deg, t.tip_diameter, t.corner_radius, t.tip_radius].map(f64::to_bits);
+        self.kind == other.kind && shape(self) == shape(other)
+    }
     /// The limits every operation reads: upstream's checks, in upstream's order, under upstream's
     /// messages, with `what` the operation's name as the message's prefix. Infinity is refused
     /// where upstream's `> 0` let it through. Two checks are the crate's own, where upstream had
