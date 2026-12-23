@@ -13,7 +13,7 @@ use solidcraft_engine::feature_routing::{JobUnits, LaserUse, Material, MaterialC
 use solidcraft_theme::Tokens;
 
 use crate::SolveApp;
-use crate::routing_shared::{Row, RowEvents, group_header, number, two_line_row};
+use crate::routing_shared::{Row, RowEvents, first_names, group_header, list_over_says, number, two_line_row};
 use crate::ui_kit;
 
 /// The panel's title: the `routing.material.list` command's own name.
@@ -229,11 +229,7 @@ fn delete_ask(app: &SolveApp, m: &Material) -> String {
     if tools.is_empty() {
         return tr!("routing_confirm.material").to_string();
     }
-    let mut names = tools.iter().take(NAMED_TOOLS).cloned().collect::<Vec<_>>().join(", ");
-    if tools.len() > NAMED_TOOLS {
-        names.push_str(&format!(", … ({})", tools.len()));
-    }
-    tr!("routing_materials_panel.delete_used", tools = &names)
+    tr!("routing_materials_panel.delete_used", tools = &first_names(&tools, NAMED_TOOLS))
 }
 
 /// The units the panel and the form show thicknesses in: the job's.
@@ -284,34 +280,8 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel) -> Option
     }
     let row_focus = d.request_row_focus.take();
     toolbar(app, ui, d);
-    let rows_top = ui.cursor().top();
-
-    // The rows scroll; what there is to say keeps its own room below them.
-    let t = Tokens::get();
-    let gap = ui.spacing().item_spacing.y;
     let says = strip(d);
-    let available = ui.available_height().max(1.0);
-    let room: f32 = says
-        .iter()
-        .map(|(text, ink)| {
-            ui.painter().layout(text.clone(), egui::TextStyle::Body.resolve(ui.style()), *ink, ui.available_width()).size().y + 2.0 * gap
-        })
-        .sum();
-    let room = if says.is_empty() { 0.0 } else { (room + t.space_8 + gap).min(available * 0.5) };
-    let mut events = RowEvents::default();
-    let scroll = egui::ScrollArea::vertical()
-        .id_salt("routing-materials")
-        .min_scrolled_height(0.0)
-        .max_height((available - room).max(1.0))
-        .show(ui, |ui| rows(app, ui, d, &mut events, row_focus.as_deref()));
-    if !says.is_empty() {
-        ui.separator();
-        egui::ScrollArea::vertical().id_salt("routing-materials-says").min_scrolled_height(0.0).show(ui, |ui| {
-            for (text, ink) in says {
-                ui.label(egui::RichText::new(text).color(ink));
-            }
-        });
-    }
+    let mut events = list_over_says(ui, "routing-materials", says, |ui, events| rows(app, ui, d, events, row_focus.as_deref()));
 
     if let Some(id) = events.keys(ui, d.picked.as_deref()) {
         d.picked = Some(id.clone());
@@ -327,8 +297,6 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel) -> Option
     if let Some(id) = events.delete {
         delete_asked(app, d, &id);
     }
-    // All the rows, not the room they have now: capped at that, the panel would never grow to show them.
-    crate::panel_runtime::report_content_extent(ui, rows_top, scroll.content_size.y + gap + room, false);
     events.menu
 }
 
@@ -416,7 +384,7 @@ fn pick_import(app: &mut SolveApp, d: &MaterialsPanel) {
 fn imported(reply: &Value) -> String {
     let names = |key: &str| {
         let all: Vec<&str> = reply[key].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        (!all.is_empty()).then(|| named(&all))
+        (!all.is_empty()).then(|| first_names(&all, NAMED_MATERIALS))
     };
     let mut says = vec![match names("added") {
         Some(names) => tr!("routing_materials_panel.imported", names = &names),
@@ -428,30 +396,9 @@ fn imported(reply: &Value) -> String {
     says.join("\n")
 }
 
-/// The first few of `names`, and how many there are when that isn't all.
-fn named(names: &[&str]) -> String {
-    let mut says = names.iter().take(NAMED_MATERIALS).copied().collect::<Vec<_>>().join(", ");
-    if names.len() > NAMED_MATERIALS {
-        says.push_str(&format!(", … ({})", names.len()));
-    }
-    says
-}
-
-/// A line for each material a reply says another one's name kept out, the first few when many.
+/// A line for each material a reply says another one's name kept out.
 fn skipped_lines(reply: &Value) -> Vec<String> {
-    let skipped = reply["skipped"].as_array().map_or(&[][..], Vec::as_slice);
-    let mut says: Vec<String> = skipped
-        .iter()
-        .take(NAMED_MATERIALS)
-        .map(|s| {
-            let (name, held_by) = (s["name"].as_str().unwrap_or_default(), s["held_by"].as_str().unwrap_or_default());
-            tr!("routing_materials_panel.restore_skipped", name = name, held_by = held_by)
-        })
-        .collect();
-    if skipped.len() > NAMED_MATERIALS {
-        says.push(format!("… ({})", skipped.len()));
-    }
-    says
+    crate::routing_shared::skipped_lines(reply, |name, held_by| tr!("routing_materials_panel.restore_skipped", name = name, held_by = held_by))
 }
 
 /// What Restore Starters did: the materials added, and the ones another material's name kept out.
