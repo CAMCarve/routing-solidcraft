@@ -95,7 +95,7 @@ pub fn source_status(doc: &Document, state: &ModelState, source: &SourceRef) -> 
             }
             SourceStatus::Found
         }
-        SourceRef::Body { name, seen_pieces } => {
+        SourceRef::Body { name, seen_pieces, .. } => {
             if state.body(name).is_none() {
                 // Gone: a feature the design leaves out keeps the names it made, so the body may
                 // come back when the feature does (the welds' rule for their parts).

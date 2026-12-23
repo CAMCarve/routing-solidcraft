@@ -202,7 +202,7 @@ fn source_input(state: &ModelState, canvases: &[Canvas], source: &SourceRef, see
             "sketch": sketch_input(state, *sketch, seen)?,
             "curves": curves,
         })),
-        SourceRef::Body { name, seen_pieces } => {
+        SourceRef::Body { name, seen_pieces, picked_as } => {
             let body = state.body(name).ok_or_else(|| format!("body `{name}` is gone (it was renamed or deleted)"))?;
             let measure = solidcraft_kernel::measure_mass(&body.body).map_err(|e| format!("body `{name}` could not be measured: {e}"))?;
             // The body's shape face by face, not only its mass properties (review 2026-12-12): an
@@ -221,7 +221,8 @@ fn source_input(state: &ModelState, canvases: &[Canvas], source: &SourceRef, see
             faces.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
             Ok(json!({
                 "type": "body",
-                "name": name,
+                // The name it was picked by (#99): a body renamed since is the same input.
+                "name": picked_as.as_deref().unwrap_or(name),
                 "seen_pieces": seen_pieces,
                 "measure": {
                     "volume": measure.volume,

@@ -1,6 +1,7 @@
 //! The Machines panel's evidence: the list at 1280×720 and in a small window, and the New Machine
 //! form over it. Rendered from the egui meshes without a GPU, like [`crate::disclosure_render`].
 
+use solidcraft_engine::feature_routing::starter_ids::machine as starter_machine;
 use std::collections::HashMap;
 
 use egui::{ColorImage, TextureId};
@@ -92,7 +93,7 @@ fn the_machine_setup_renders_with_its_machine() {
         let mut h = Harness::new();
         h.app.home.open = false;
         h.call("ui.resize", json!({"width": width, "height": height}));
-        h.app.session.execute("routing.machine_setup", &json!({"machine": "generic-grbl-router"})).unwrap();
+        h.app.session.execute("routing.machine_setup", &json!({"machine": starter_machine::GENERIC_GRBL_ROUTER})).unwrap();
         h.app.session.execute("routing.machine_setup", &json!({"safe_z": 12.0})).unwrap();
         h.app.start("routing.machine_setup");
         h.frames(4);

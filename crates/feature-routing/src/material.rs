@@ -158,18 +158,6 @@ impl Materials {
         Some(JobMaterial { material, cuts_like })
     }
 
-    /// An id no material has, from a name: "baltic-birch-plywood", then "-2", ...
-    pub fn fresh_id(&self, name: &str) -> String {
-        let ids: BTreeSet<&str> = self.materials.iter().map(|m| m.id.as_str()).collect();
-        let base: String = name.to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-        let base = base.split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
-        let base = if base.is_empty() { "material".to_string() } else { base };
-        if !ids.contains(base.as_str()) {
-            return base;
-        }
-        (2..).map(|k| format!("{base}-{k}")).find(|id| !ids.contains(id.as_str())).unwrap_or(base)
-    }
-
     /// Take out the material `id`. The materials that cut like it no longer name one: their names.
     pub fn remove(&mut self, id: &str) -> Vec<String> {
         self.materials.retain(|m| m.id != id);
@@ -306,6 +294,7 @@ fn check_material(m: &Material) -> Result<(), RoutingError> {
 /// The laser's No is for what university laser shops prohibit, and for metals, which a diode laser
 /// doesn't cut. Thicknesses are ones suppliers list.
 pub fn starter_materials() -> Materials {
+    use crate::starter_ids::material;
     use LaserUse::{No, Unknown, Yes};
     use MaterialCategory::{Composite, Foam, Metal, Plastic, Wood};
     let m = |id: &str, name: &str, category, other: &[&str], laser, like: Option<&str>| Material {
@@ -323,44 +312,47 @@ pub fn starter_materials() -> Materials {
     const NO_LASER_FUMES: &str = "Never cut it with a laser: it gives off toxic fumes.";
     const FINE_DUST: &str = "Its dust is harmful to breathe: use extraction and a respirator, and never clear it with compressed air.";
     let materials = vec![
-        m("softwood", "Softwood", Wood, &["Pine", "Spruce", "Fir", "Cedar"], Yes, None),
-        m("hardwood", "Hardwood", Wood, &["Oak", "Maple", "Walnut", "Cherry", "Beech"], Yes, None),
-        sheet(m("softwood-plywood", "Softwood plywood", Wood, &["Plywood"], Yes, Some("softwood")), &[0.25, 0.75]),
+        m(material::SOFTWOOD, "Softwood", Wood, &["Pine", "Spruce", "Fir", "Cedar"], Yes, None),
+        m(material::HARDWOOD, "Hardwood", Wood, &["Oak", "Maple", "Walnut", "Cherry", "Beech"], Yes, None),
+        sheet(m(material::SOFTWOOD_PLYWOOD, "Softwood plywood", Wood, &["Plywood"], Yes, Some(material::SOFTWOOD)), &[0.25, 0.75]),
         note(
-            sheet(m("baltic-birch-plywood", "Baltic birch plywood", Wood, &["Birch plywood", "Baltic birch"], Yes, Some("hardwood")), &[0.25, 0.75]),
+            sheet(
+                m(material::BALTIC_BIRCH_PLYWOOD, "Baltic birch plywood", Wood, &["Birch plywood", "Baltic birch"], Yes, Some(material::HARDWOOD)),
+                &[0.25, 0.75],
+            ),
             "Harder than construction plywood.",
         ),
-        sheet(m("mdf", "MDF", Wood, &["Medium-density fibreboard", "Medium-density fiberboard"], Yes, None), &[0.25, 0.5, 0.625, 0.75]),
-        m("particleboard", "Particleboard", Wood, &["Chipboard", "Melamine"], Unknown, Some("mdf")),
-        sheet(m("cast-acrylic", "Cast acrylic", Plastic, &["Acrylic", "Plexiglass", "Perspex", "PMMA"], Yes, None), &[0.0625, 0.125]),
+        sheet(m(material::MDF, "MDF", Wood, &["Medium-density fibreboard", "Medium-density fiberboard"], Yes, None), &[0.25, 0.5, 0.625, 0.75]),
+        m(material::PARTICLEBOARD, "Particleboard", Wood, &["Chipboard", "Melamine"], Unknown, Some(material::MDF)),
+        sheet(m(material::CAST_ACRYLIC, "Cast acrylic", Plastic, &["Acrylic", "Plexiglass", "Perspex", "PMMA"], Yes, None), &[0.0625, 0.125]),
         note(
-            m("extruded-acrylic", "Extruded acrylic", Plastic, &[], Yes, Some("cast-acrylic")),
+            m(material::EXTRUDED_ACRYLIC, "Extruded acrylic", Plastic, &[], Yes, Some(material::CAST_ACRYLIC)),
             "Melts onto the bit more easily than cast acrylic: keep the feed up and the chips clear.",
         ),
         warn(
             note(
-                sheet(m("hdpe", "HDPE", Plastic, &["High-density polyethylene"], No, Some("cast-acrylic")), &[0.1875]),
+                sheet(m(material::HDPE, "HDPE", Plastic, &["High-density polyethylene"], No, Some(material::CAST_ACRYLIC)), &[0.1875]),
                 "Soft: too light a chip melts it.",
             ),
             "Never cut it with a laser: it melts and can catch fire.",
         ),
         warn(
-            sheet(m("polycarbonate", "Polycarbonate", Plastic, &["Lexan"], No, Some("cast-acrylic")), &[0.375]),
+            sheet(m(material::POLYCARBONATE, "Polycarbonate", Plastic, &["Lexan"], No, Some(material::CAST_ACRYLIC)), &[0.375]),
             "Never cut it with a laser: it melts and can catch fire.",
         ),
         warn(
-            m("pvc-foam-board", "PVC foam board", Plastic, &["Expanded PVC", "Sintra", "PVC"], No, Some("cast-acrylic")),
+            m(material::PVC_FOAM_BOARD, "PVC foam board", Plastic, &["Expanded PVC", "Sintra", "PVC"], No, Some(material::CAST_ACRYLIC)),
             "Never cut it with a laser: it gives off chlorine gas.",
         ),
-        warn(m("abs", "ABS", Plastic, &[], No, None), NO_LASER_FUMES),
-        m("aluminium", "Aluminium", Metal, &["Aluminum"], No, None),
-        m("brass", "Brass", Metal, &[], No, Some("aluminium")),
-        m("solid-surface", "Solid surface", Composite, &["Corian"], Unknown, Some("cast-acrylic")),
-        m("hdu-foam", "HDU sign foam", Foam, &["HDU", "High-density urethane", "Precision Board"], Unknown, Some("mdf")),
-        warn(m("xps-foam", "XPS foam", Foam, &["Extruded polystyrene"], No, None), "Never cut it with a laser: it catches fire."),
-        warn(m("g10-fr4", "G10 / FR4", Composite, &["G10", "FR4", "Garolite", "Fibreglass", "Fiberglass"], No, None), FINE_DUST),
+        warn(m(material::ABS, "ABS", Plastic, &[], No, None), NO_LASER_FUMES),
+        m(material::ALUMINIUM, "Aluminium", Metal, &["Aluminum"], No, None),
+        m(material::BRASS, "Brass", Metal, &[], No, Some(material::ALUMINIUM)),
+        m(material::SOLID_SURFACE, "Solid surface", Composite, &["Corian"], Unknown, Some(material::CAST_ACRYLIC)),
+        m(material::HDU_FOAM, "HDU sign foam", Foam, &["HDU", "High-density urethane", "Precision Board"], Unknown, Some(material::MDF)),
+        warn(m(material::XPS_FOAM, "XPS foam", Foam, &["Extruded polystyrene"], No, None), "Never cut it with a laser: it catches fire."),
+        warn(m(material::G10_FR4, "G10 / FR4", Composite, &["G10", "FR4", "Garolite", "Fibreglass", "Fiberglass"], No, None), FINE_DUST),
         warn(
-            m("carbon-fibre", "Carbon fibre", Composite, &["Carbon fiber", "CFRP"], No, None),
+            m(material::CARBON_FIBRE, "Carbon fibre", Composite, &["Carbon fiber", "CFRP"], No, None),
             "Its dust is harmful to breathe and conducts electricity: use extraction and a respirator, keep it out of the machine's electronics, and \
              never clear it with compressed air.",
         ),
@@ -372,6 +364,7 @@ pub fn starter_materials() -> Materials {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use crate::starter_ids::material::{ALUMINIUM, BRASS, CAST_ACRYLIC, MDF, SOFTWOOD};
 
     #[test]
     fn the_starter_set_passes_its_own_checks_and_reads_back() {
@@ -393,7 +386,7 @@ mod tests {
     #[test]
     fn a_material_is_found_by_any_of_its_names_in_any_case() {
         let db = starter_materials();
-        for (key, id) in [("acrylic", "cast-acrylic"), (" PLEXIGLASS ", "cast-acrylic"), ("Aluminum", "aluminium"), ("mdf", "mdf")] {
+        for (key, id) in [("acrylic", CAST_ACRYLIC), (" PLEXIGLASS ", CAST_ACRYLIC), ("Aluminum", ALUMINIUM), ("mdf", MDF)] {
             assert_eq!(db.find(key).map(|m| m.id.as_str()), Some(id), "{key}");
         }
         assert!(db.find("Unobtainium").is_none());
@@ -409,8 +402,8 @@ mod tests {
             Materials::parse(&db.to_text()).unwrap_err().to_string()
         };
         assert!(refused(&|d| d.materials[0].name = "plexiglass".into()).contains("used twice"));
-        assert!(refused(&|d| d.materials[1].id = "softwood".into()).contains("share the id"));
-        assert!(refused(&|d| d.materials[0].cuts_like = Some("softwood".into())).contains("like itself"));
+        assert!(refused(&|d| d.materials[1].id = SOFTWOOD.into()).contains("share the id"));
+        assert!(refused(&|d| d.materials[0].cuts_like = Some(SOFTWOOD.into())).contains("like itself"));
         assert!(refused(&|d| d.materials[0].cuts_like = Some("gone".into())).contains("doesn't have"));
         assert!(refused(&|d| d.materials[0].thicknesses = vec![0.0]).contains("thickness"));
         assert!(refused(&|d| d.materials[0].name = " ".into()).contains("needs a name"));
@@ -421,15 +414,15 @@ mod tests {
     #[test]
     fn removing_a_material_unlinks_the_ones_that_cut_like_it() {
         let mut db = starter_materials();
-        assert_eq!(db.remove("cast-acrylic"), ["Extruded acrylic", "HDPE", "Polycarbonate", "PVC foam board", "Solid surface"]);
+        assert_eq!(db.remove(CAST_ACRYLIC), ["Extruded acrylic", "HDPE", "Polycarbonate", "PVC foam board", "Solid surface"]);
         db.check().unwrap();
     }
 
     #[test]
     fn restoring_adds_only_what_is_missing_and_changes_nothing_else() {
         let mut db = starter_materials();
-        db.remove("brass");
-        db.remove("mdf");
+        db.remove(BRASS);
+        db.remove(MDF);
         db.materials[0].notes = "mine".into();
         db.materials.push(Material { id: "shop-mdf".into(), name: "mdf".into(), ..Material::default() });
         let (added, skipped) = db.restore_starters();

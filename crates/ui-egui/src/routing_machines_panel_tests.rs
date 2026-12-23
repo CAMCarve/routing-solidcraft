@@ -1,6 +1,7 @@
 use std::sync::{Mutex, MutexGuard};
 
 use serde_json::{Value, json};
+use solidcraft_engine::feature_routing::starter_ids::machine as starter_machine;
 use solidcraft_engine::schema::routing::MachineState;
 
 use crate::scenario::{Harness, HeldFile};
@@ -146,12 +147,12 @@ fn delete_asks_first_and_names_the_tools_with_data() {
 fn the_arrows_walk_the_rows_and_enter_edits() {
     let Some((mut h, _turn, _held)) = opened() else { return };
     let picked = |h: &Harness| h.app.routing_machines_panel.as_ref().unwrap().picked.clone().unwrap_or_default();
-    h.step(&json!({"click": {"handle": "machine:generic-grbl-router"}})).unwrap();
+    h.step(&json!({"click": {"handle": format!("machine:{}", starter_machine::GENERIC_GRBL_ROUTER)}})).unwrap();
     h.frames(2);
-    assert_eq!(picked(&h), "generic-grbl-router");
+    assert_eq!(picked(&h), starter_machine::GENERIC_GRBL_ROUTER);
     h.step(&json!({"key": "ArrowDown"})).unwrap();
     h.frames(2);
-    assert_eq!(picked(&h), "xtool-d1-pro", "Down moves the pick to the next row drawn");
+    assert_eq!(picked(&h), starter_machine::XTOOL_D1_PRO, "Down moves the pick to the next row drawn");
     h.step(&json!({"key": "Enter"})).unwrap();
     h.frames(2);
     assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::RoutingMachine(_))), "Enter edits it");
@@ -202,8 +203,8 @@ fn restore_starters_says_what_it_added_and_what_it_left() {
     let note = h.app.routing_machines_panel.as_ref().unwrap().note.clone().unwrap();
     assert!(note.starts_with("Restored: xTool D1 Pro"), "{note}");
     let machines = listed(&mut h);
-    assert!(machines.iter().any(|m| m.id == "xtool-d1-pro"), "the laser starter is back");
-    assert!(machines.iter().any(|m| m.id == "generic-grbl-router"), "the router starter is back");
+    assert!(machines.iter().any(|m| m.id == starter_machine::XTOOL_D1_PRO), "the laser starter is back");
+    assert!(machines.iter().any(|m| m.id == starter_machine::GENERIC_GRBL_ROUTER), "the router starter is back");
     assert!(!machines.iter().any(|m| m.id == "panel-test-laser"), "the machine of the test is gone");
 }
 
@@ -212,7 +213,7 @@ fn restore_starters_says_what_it_added_and_what_it_left() {
 #[test]
 fn the_form_shows_the_spindle_and_laser_rows_a_machine_has() {
     let Some((mut h, _turn, _held)) = opened() else { return };
-    pick(&mut h, "ui.machineEdit", "xtool-d1-pro");
+    pick(&mut h, "ui.machineEdit", starter_machine::XTOOL_D1_PRO);
     h.frames(2);
     assert!(h.widget("S at full power").is_some(), "the laser's rows show for a laser");
     assert!(h.widget("After spindle start").is_none(), "no spindle rows for a laser alone");
@@ -224,7 +225,7 @@ fn the_form_shows_the_spindle_and_laser_rows_a_machine_has() {
     assert!(h.widget("S at full power").is_none(), "turning the laser off hides its rows");
     let crate::dialogs::Kind::RoutingMachine(form) = &h.app.dialog.as_ref().unwrap().kind else { panic!("the form is open") };
     let sent = crate::dialogs_routing_machine::commands(form).unwrap();
-    assert_eq!(sent[0].1, json!({"machine": "xtool-d1-pro", "spindle": true, "laser": false}), "a hidden row keeps its value");
+    assert_eq!(sent[0].1, json!({"machine": starter_machine::XTOOL_D1_PRO, "spindle": true, "laser": false}), "a hidden row keeps its value");
 }
 
 /// The "this job" chip follows the job's machine as the job picks it, and back on undo.
@@ -232,7 +233,7 @@ fn the_form_shows_the_spindle_and_laser_rows_a_machine_has() {
 fn the_job_chip_follows_a_pick_and_its_undo() {
     let Some((mut h, _turn, _held)) = opened() else { return };
     let chip = |h: &Harness| h.app.routing_machines_panel.as_ref().unwrap().design_machine.clone();
-    h.app.run("routing.machine_setup", json!({"machine": "xtool-d1-pro"})).unwrap();
+    h.app.run("routing.machine_setup", json!({"machine": starter_machine::XTOOL_D1_PRO})).unwrap();
     h.frames(2);
     assert_eq!(chip(&h).as_deref(), Some("xTool D1 Pro"));
     assert!(h.app.routing_machines_panel.as_ref().unwrap().machines.iter().any(|m| super::names_machine("XTOOL D1 PRO", m)));

@@ -515,10 +515,6 @@ impl Library {
     pub fn find_mut(&mut self, id: &str) -> Option<&mut LibTool> {
         self.groups.iter_mut().flat_map(|g| g.tools.iter_mut()).find(|t| t.id == id)
     }
-    /// An id not yet used, from a name: "6-35-mm-end-mill", then "-2", ...
-    pub fn fresh_id(&self, name: &str) -> String {
-        fresh_id(self.tools().map(|(_, t)| t), name)
-    }
     /// Read a library file; an empty or missing file is an empty library.
     pub fn parse(text: &str) -> Result<Library, RoutingError> {
         if text.trim().is_empty() {
@@ -556,13 +552,12 @@ impl Library {
                 continue;
             }
             // On the machine the tool's other data is for, so a renamed one isn't split in two.
-            let machine = match tool.cutting.first() {
-                Some(c) if tool.cutting.iter().all(|c| c.machine != MACHINE) => c.machine.clone(),
-                _ => MACHINE.to_string(),
-            };
+            let on = tool.cutting.iter().find(|c| [ROUTER, FIRST_ROUTER].contains(&c.machine.as_str())).or(tool.cutting.first());
+            let (machine, machine_id) = on.map_or_else(|| (ROUTER.to_string(), None), |c| (c.machine.clone(), c.machine_id.clone()));
             tool.cutting.push(Cutting {
                 material: material.to_string(),
                 machine,
+                machine_id,
                 pass_depth,
                 stepover,
                 rpm,
@@ -593,20 +588,6 @@ impl Library {
             }
         }
     }
-}
-
-/// An id none of `tools` has, from a name: "6-35-mm-end-mill", then "-2", ... One implementation
-/// for [`Library::fresh_id`] and [`ToolSnapshot::fresh_id`], so the library and the design make
-/// ids alike.
-fn fresh_id<'a>(tools: impl Iterator<Item = &'a LibTool>, name: &str) -> String {
-    let ids: BTreeSet<&str> = tools.map(|t| t.id.as_str()).collect();
-    let base: String = name.to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-    let base = base.split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
-    let base = if base.is_empty() { "tool".to_string() } else { base };
-    if !ids.contains(base.as_str()) {
-        return base;
-    }
-    (2..).map(|k| format!("{base}-{k}")).find(|id| !ids.contains(id.as_str())).unwrap_or(base)
 }
 
 /// The checks every tool must pass, wherever it is kept: a name, a diameter above 0, and the
@@ -701,10 +682,33 @@ fn check_library_tools<'a>(tools: impl Iterator<Item = &'a LibTool>) -> Result<(
 pub fn starter() -> Library {
     let mut lib = first_starter();
     lib.add_starter_data();
+    link_to_starters(&mut lib);
     lib
 }
 
-const MACHINE: &str = "My router";
+/// The starter machine the bits' cutting data and tool numbers are for.
+const ROUTER: &str = "Generic GRBL router";
+/// The starter machine the laser's are for.
+const LASER: &str = "xTool D1 Pro";
+/// What the starter set called its one machine before SolidCraft had a machine library: the
+/// libraries made then still do.
+const FIRST_ROUTER: &str = "My router";
+
+/// Gives the starter set's rows and numbers the hidden ids of the starter materials and machines
+/// they name, so what a new user has belongs together from the start.
+fn link_to_starters(lib: &mut Library) {
+    let (materials, machines) = (crate::starter_materials(), crate::starter_machines());
+    let machine_id = |name: &str| machines.find(name).map(|m| m.id.clone());
+    for t in lib.groups.iter_mut().flat_map(|g| &mut g.tools) {
+        for c in &mut t.cutting {
+            c.material_id = materials.find(&c.material).map(|m| m.id.clone());
+            c.machine_id = machine_id(&c.machine);
+        }
+        for n in &mut t.numbers {
+            n.machine_id = machine_id(&n.machine);
+        }
+    }
+}
 
 /// Cutting data the starter tools gained with the material database: the tool's id, the material,
 /// then pass depth mm, stepover, rpm, feed and plunge feed mm/min.
@@ -716,17 +720,17 @@ type StarterRow = (&'static str, &'static str, (f64, f64, f64, f64, f64));
 const LATER_ROWS: &[StarterRow] = &[
     // Amana Tool, "2 Flute Solid Carbide Foam Cutting Spiral Router Bits" (Foam-Cutting-Speed-Chart-v7),
     // square and ball ends: 1/8 in 100-140 in/min, 1/4 in and 6 mm 140-210. The low end, half as deep.
-    ("1-8-in-end-mill", "XPS foam", (1.6, 0.4, 18000.0, 2540.0, 800.0)),
-    ("1-4-in-end-mill", "XPS foam", (3.2, 0.4, 18000.0, 3550.0, 1000.0)),
-    ("6-mm-end-mill", "XPS foam", (3.0, 0.4, 18000.0, 3550.0, 1000.0)),
-    ("1-8-in-ball-nose", "XPS foam", (1.6, 0.1, 18000.0, 2540.0, 800.0)),
-    ("1-4-in-ball-nose", "XPS foam", (3.2, 0.1, 18000.0, 3550.0, 1000.0)),
+    (crate::starter_ids::tool::END_MILL_1_8_IN, "XPS foam", (1.6, 0.4, 18000.0, 2540.0, 800.0)),
+    (crate::starter_ids::tool::END_MILL_1_4_IN, "XPS foam", (3.2, 0.4, 18000.0, 3550.0, 1000.0)),
+    (crate::starter_ids::tool::END_MILL_6_MM, "XPS foam", (3.0, 0.4, 18000.0, 3550.0, 1000.0)),
+    (crate::starter_ids::tool::BALL_NOSE_1_8_IN, "XPS foam", (1.6, 0.1, 18000.0, 2540.0, 800.0)),
+    (crate::starter_ids::tool::BALL_NOSE_1_4_IN, "XPS foam", (3.2, 0.1, 18000.0, 3550.0, 1000.0)),
     // Amana Tool, "2 & 3 Flute Composite, Fiberglass & Phenolic Cutting ZrN Coated Router Bits"
     // (Composite-Fiberglass-Phenolic-Cutting-Speed-Chart-v5), fiberglass, 2 flutes: 1/8 in and
     // 1/4 in 110-180 in/min. Half the low end, a quarter as deep; 6 mm takes the 1/4 in's.
-    ("1-8-in-end-mill", "G10 / FR4", (0.8, 0.4, 18000.0, 1400.0, 350.0)),
-    ("1-4-in-end-mill", "G10 / FR4", (1.5, 0.4, 18000.0, 1400.0, 350.0)),
-    ("6-mm-end-mill", "G10 / FR4", (1.5, 0.4, 18000.0, 1400.0, 350.0)),
+    (crate::starter_ids::tool::END_MILL_1_8_IN, "G10 / FR4", (0.8, 0.4, 18000.0, 1400.0, 350.0)),
+    (crate::starter_ids::tool::END_MILL_1_4_IN, "G10 / FR4", (1.5, 0.4, 18000.0, 1400.0, 350.0)),
+    (crate::starter_ids::tool::END_MILL_6_MM, "G10 / FR4", (1.5, 0.4, 18000.0, 1400.0, 350.0)),
 ];
 
 /// The starter set as it first shipped.
@@ -822,7 +826,7 @@ fn first_starter() -> Library {
             .zip(rows)
             .map(|(m, (pass_depth, stepover, rpm, feed, plunge_feed))| Cutting {
                 material: m.to_string(),
-                machine: MACHINE.to_string(),
+                machine: ROUTER.to_string(),
                 pass_depth,
                 stepover,
                 rpm,
@@ -836,19 +840,20 @@ fn first_starter() -> Library {
         id: String::new(),
         version: VERSION,
         materials: MATERIALS.iter().map(|m| m.to_string()).collect(),
-        machines: vec![MACHINE.to_string()],
+        machines: vec![ROUTER.to_string(), LASER.to_string()],
         groups: Vec::new(),
     };
+    use crate::starter_ids::tool as starter_tool;
     let mut number = 0;
-    let mut tool = |name: &str, g: Geometry, rows: Rows, notes: &str| {
+    let mut tool = |id: &str, name: &str, g: Geometry, rows: Rows, notes: &str| {
         number += 1;
         LibTool {
-            id: String::new(),
+            id: id.to_string(),
             name: name.to_string(),
             notes: notes.to_string(),
             cutting: cutting(rows),
             geometry: g,
-            numbers: vec![Number { machine: MACHINE.to_string(), number, ..Number::default() }],
+            numbers: vec![Number { machine: ROUTER.to_string(), number, ..Number::default() }],
             units: None,
         }
     };
@@ -857,27 +862,30 @@ fn first_starter() -> Library {
         (
             "End Mills",
             vec![
-                tool("1/8 in end mill", em(3.175, 12.7), end_mill_18, "2-flute upcut"),
-                tool("1/4 in end mill", em(6.35, 25.4), end_mill_14, "2-flute upcut"),
-                tool("6 mm end mill", em(6.0, 22.0), end_mill_6mm, "2-flute upcut"),
+                tool(starter_tool::END_MILL_1_8_IN, "1/8 in end mill", em(3.175, 12.7), end_mill_18, "2-flute upcut"),
+                tool(starter_tool::END_MILL_1_4_IN, "1/4 in end mill", em(6.35, 25.4), end_mill_14, "2-flute upcut"),
+                tool(starter_tool::END_MILL_6_MM, "6 mm end mill", em(6.0, 22.0), end_mill_6mm, "2-flute upcut"),
             ],
         ),
         (
             "Ball Nose",
             vec![
                 tool(
+                    starter_tool::BALL_NOSE_1_8_IN,
                     "1/8 in ball nose",
                     Geometry { kind: ToolKind::BallNose, diameter: 3.175, flutes: 2, flute_length: 12.7, ..Geometry::default() },
                     ball_18,
                     "",
                 ),
                 tool(
+                    starter_tool::BALL_NOSE_1_4_IN,
                     "1/4 in ball nose",
                     Geometry { kind: ToolKind::BallNose, diameter: 6.35, flutes: 2, flute_length: 25.4, ..Geometry::default() },
                     ball_14,
                     "",
                 ),
                 tool(
+                    starter_tool::BULL_NOSE_1_4_IN_R1,
                     "1/4 in bull nose r1",
                     Geometry { kind: ToolKind::BullNose, diameter: 6.35, corner_radius: 1.0, flutes: 2, flute_length: 19.0, ..Geometry::default() },
                     bull_14,
@@ -888,6 +896,7 @@ fn first_starter() -> Library {
         (
             "Tapered Ball Nose",
             vec![tool(
+                starter_tool::TAPERED_BALL_NOSE_1_16_IN,
                 "1/16 in tapered ball nose",
                 Geometry {
                     kind: ToolKind::TaperedBallNose,
@@ -906,12 +915,14 @@ fn first_starter() -> Library {
             "V-Bits",
             vec![
                 tool(
+                    starter_tool::V_BIT_60_DEG,
                     "60 deg V-bit",
                     Geometry { kind: ToolKind::VBit, diameter: 12.7, angle_deg: 60.0, flutes: 2, flute_length: 11.0, ..Geometry::default() },
                     v_bit,
                     "1/2 in",
                 ),
                 tool(
+                    starter_tool::V_BIT_90_DEG,
                     "90 deg V-bit",
                     Geometry { kind: ToolKind::VBit, diameter: 12.7, angle_deg: 90.0, flutes: 2, flute_length: 6.35, ..Geometry::default() },
                     v_bit,
@@ -922,6 +933,7 @@ fn first_starter() -> Library {
         (
             "Engraving",
             vec![tool(
+                starter_tool::ENGRAVER_30_DEG_0_2_MM,
                 "30 deg engraver 0.2 mm tip",
                 Geometry {
                     kind: ToolKind::VBit,
@@ -940,12 +952,14 @@ fn first_starter() -> Library {
             "Drills",
             vec![
                 tool(
+                    starter_tool::DRILL_3_MM,
                     "3 mm drill",
                     Geometry { kind: ToolKind::Drill, diameter: 3.0, angle_deg: 118.0, flutes: 2, flute_length: 30.0, ..Geometry::default() },
                     drill_3,
                     "",
                 ),
                 tool(
+                    starter_tool::DRILL_6_MM,
                     "6 mm drill",
                     Geometry { kind: ToolKind::Drill, diameter: 6.0, angle_deg: 118.0, flutes: 2, flute_length: 50.0, ..Geometry::default() },
                     drill_6,
@@ -956,6 +970,7 @@ fn first_starter() -> Library {
         (
             "Thread Mills",
             vec![tool(
+                starter_tool::THREAD_MILL_4_MM,
                 "4 mm thread mill",
                 Geometry { kind: ToolKind::ThreadMill, diameter: 4.0, flutes: 3, flute_length: 10.0, ..Geometry::default() },
                 thread_mill,
@@ -963,21 +978,12 @@ fn first_starter() -> Library {
             )],
         ),
     ];
-    for (name, tools) in groups {
-        let mut g = Group { name: name.to_string(), tools: Vec::new() };
-        for mut t in tools {
-            t.id = lib.fresh_id(&t.name);
-            g.tools.push(t);
-            // Ids must be unique as tools are added.
-            lib.groups.retain(|x| x.name != name);
-            lib.groups.push(g.clone());
-        }
-    }
+    lib.groups = groups.into_iter().map(|(name, tools)| Group { name: name.to_string(), tools }).collect();
     // A diode laser, for Laser Profile: an xTool D1 Pro's 10 W module cutting 3 mm sheet. Starting
     // points well short of the maker's figures; a diode doesn't cut clear acrylic or metal.
     let laser_rows = [("Softwood", 300.0, 2), ("Hardwood", 200.0, 3), ("MDF", 240.0, 3)];
     let laser = LibTool {
-        id: lib.fresh_id("xTool D1 Pro 10 W laser"),
+        id: starter_tool::XTOOL_D1_PRO_10_W_LASER.into(),
         name: "xTool D1 Pro 10 W laser".into(),
         notes: "Kerf about 0.1 mm. Speeds for 3 mm sheet at full power: check on scrap. Diode lasers don't cut clear acrylic or metal".into(),
         geometry: Geometry { kind: ToolKind::Laser, diameter: 0.1, flutes: 1, ..Geometry::default() },
@@ -985,7 +991,7 @@ fn first_starter() -> Library {
             .iter()
             .map(|&(m, feed, passes)| Cutting {
                 material: m.into(),
-                machine: MACHINE.into(),
+                machine: LASER.into(),
                 feed,
                 power_pct: 100.0,
                 passes,
@@ -993,7 +999,7 @@ fn first_starter() -> Library {
                 ..Cutting::default()
             })
             .collect(),
-        numbers: vec![Number { machine: MACHINE.to_string(), number: 90, ..Number::default() }],
+        numbers: vec![Number { machine: LASER.to_string(), number: 90, ..Number::default() }],
         units: Some(crate::setup::JobUnits::Mm),
     };
     lib.groups.push(Group { name: "Lasers".into(), tools: vec![laser] });
@@ -1037,10 +1043,6 @@ impl ToolSnapshot {
     /// [`Library::find`], so code that reads either finds a tool the same way.
     pub fn find<'m>(&self, key: &str, machine: impl Into<MachineKey<'m>>) -> Option<&LibTool> {
         find_tool(self.tools.iter(), key, machine.into())
-    }
-    /// An id none of the design's tools has, made from a name as [`Library::fresh_id`] makes one.
-    pub fn fresh_id(&self, name: &str) -> String {
-        fresh_id(self.tools.iter(), name)
     }
     /// The first name `base` gives that no design tool has: `base`, else `base 2`, `base 3`, ...
     /// The one naming rule for a new tool: the engine mints a name with it when a call gives none,
@@ -1198,17 +1200,17 @@ mod tests {
             assert!(lib.tools().any(|(_, t)| t.geometry.kind == kind), "the starter set has no {kind:?}");
         }
         for (name, diameter) in [("1/8 in end mill", 3.175), ("1/4 in end mill", 6.35)] {
-            let t = lib.find(name, "My router").unwrap_or_else(|| panic!("no {name}"));
+            let t = lib.find(name, ROUTER).unwrap_or_else(|| panic!("no {name}"));
             assert_eq!((t.geometry.kind, t.geometry.diameter), (ToolKind::EndMill, diameter), "{name}");
         }
         // The thread mill is fed at under a third of the 1/8 in end mill's feed in every material it
         // has data for.
-        let thread = lib.find("4 mm thread mill", "My router").unwrap();
-        let eighth = lib.find("1/8 in end mill", "My router").unwrap();
+        let thread = lib.find("4 mm thread mill", ROUTER).unwrap();
+        let eighth = lib.find("1/8 in end mill", ROUTER).unwrap();
         assert_eq!(thread.cutting.len(), 5);
         for c in &thread.cutting {
             let m = &c.material;
-            assert!(c.feed < eighth.cutting_for(&CutMaterial::named(m), "My router").0.feed / 3.0, "{m}");
+            assert!(c.feed < eighth.cutting_for(&CutMaterial::named(m), ROUTER).0.feed / 3.0, "{m}");
         }
     }
 
@@ -1219,9 +1221,9 @@ mod tests {
         let mut lib = first_starter();
         assert!(LATER_ROWS.iter().all(|(id, ..)| lib.tools().any(|(_, t)| t.id == *id)), "every row names a starter tool");
         let mine = Cutting { material: "Styrofoam".into(), feed: 1.0, ..Cutting::default() };
-        lib.find_mut("1-8-in-end-mill").unwrap().cutting.push(Cutting { material: "fr4".into(), ..mine.clone() });
-        lib.find_mut("6-mm-end-mill").unwrap().geometry.diameter = 5.0;
-        for c in &mut lib.find_mut("1-4-in-ball-nose").unwrap().cutting {
+        lib.find_mut(crate::starter_ids::tool::END_MILL_1_8_IN).unwrap().cutting.push(Cutting { material: "fr4".into(), ..mine.clone() });
+        lib.find_mut(crate::starter_ids::tool::END_MILL_6_MM).unwrap().geometry.diameter = 5.0;
+        for c in &mut lib.find_mut(crate::starter_ids::tool::BALL_NOSE_1_4_IN).unwrap().cutting {
             c.machine = "Shop".into();
         }
         let before = lib.clone();
@@ -1230,9 +1232,13 @@ mod tests {
             assert_eq!(now.cutting[..was.cutting.len()], was.cutting[..], "{}: nothing it held changed", was.name);
         }
         let tool = |id: &str| lib.tools().map(|(_, t)| t).find(|t| t.id == id).unwrap();
-        assert_eq!(tool("1-8-in-end-mill").cutting.iter().filter(|c| c.material == "G10 / FR4").count(), 0, "FR4 is the user's own data for it");
-        assert_eq!(tool("6-mm-end-mill").cutting.len(), 5, "another bit under the same id");
-        assert_eq!(tool("1-4-in-ball-nose").cutting.last().unwrap().machine, "Shop");
+        assert_eq!(
+            tool(crate::starter_ids::tool::END_MILL_1_8_IN).cutting.iter().filter(|c| c.material == "G10 / FR4").count(),
+            0,
+            "FR4 is the user's own data for it"
+        );
+        assert_eq!(tool(crate::starter_ids::tool::END_MILL_6_MM).cutting.len(), 5, "another bit under the same id");
+        assert_eq!(tool(crate::starter_ids::tool::BALL_NOSE_1_4_IN).cutting.last().unwrap().machine, "Shop");
         lib.check().unwrap();
         assert_eq!(lib.add_starter_data(), 0);
         assert_eq!(starter().clone().add_starter_data(), 0);
@@ -1247,9 +1253,10 @@ mod tests {
         let mut without = std::collections::BTreeSet::new();
         for m in &db.materials {
             let job = CutMaterial::of(&m.name, &db.for_job(&m.name).unwrap());
-            for id in ["1-8-in-end-mill", "1-4-in-end-mill", "6-mm-end-mill"] {
+            for id in [crate::starter_ids::tool::END_MILL_1_8_IN, crate::starter_ids::tool::END_MILL_1_4_IN, crate::starter_ids::tool::END_MILL_6_MM]
+            {
                 let t = lib.tools().map(|(_, t)| t).find(|t| t.id == id).unwrap();
-                if t.cutting_for(&job, MACHINE).1 == CuttingFit::Missing {
+                if t.cutting_for(&job, ROUTER).1 == CuttingFit::Missing {
                     without.insert(m.name.as_str());
                 }
             }
@@ -1286,13 +1293,13 @@ mod tests {
     #[test]
     fn tools_are_found_by_id_name_or_number() {
         let lib = starter();
-        let t = lib.find("1/4 in end mill", "My router").unwrap();
+        let t = lib.find("1/4 in end mill", ROUTER).unwrap();
         assert_eq!(lib.find(&t.id, "x").unwrap().name, t.name);
-        let n = t.number_on("My router").unwrap();
-        assert_eq!(lib.find(&format!("T{n}"), "My router").unwrap().id, t.id);
-        assert!(lib.find("T999", "My router").is_none());
+        let n = t.number_on(ROUTER).unwrap();
+        assert_eq!(lib.find(&format!("T{n}"), ROUTER).unwrap().id, t.id);
+        assert!(lib.find("T999", ROUTER).is_none());
         // Cutting data follows the material, falling back to the first.
-        let hard = t.tool_for(&CutMaterial::named("Hardwood"), "My router");
+        let hard = t.tool_for(&CutMaterial::named("Hardwood"), ROUTER);
         let soft = t.tool_for(&CutMaterial::named("softwood"), "Other machine");
         assert!(hard.feed < soft.feed, "{} {}", hard.feed, soft.feed);
         assert_eq!(hard.number, Some(n));
@@ -1347,14 +1354,11 @@ mod tests {
         assert!(number_clash(starter().tools().map(|(_, t)| t)).is_none(), "the starter set numbers each tool once");
     }
 
-    /// The design's tools make ids and pass checks the way the library's do: one implementation.
+    /// The design's tools pass checks the way the library's do: one implementation.
     #[test]
-    fn a_snapshot_makes_ids_and_checks_like_a_library() {
+    fn a_snapshot_checks_like_a_library() {
         let lib = starter();
         let snap = ToolSnapshot { library: None, tools: lib.tools().map(|(_, t)| t.clone()).collect() };
-        for name in ["1/4 in end mill", "New tool", "", "!!"] {
-            assert_eq!(snap.fresh_id(name), lib.fresh_id(name), "{name}");
-        }
         snap.check().unwrap();
         let mut twice = snap.clone();
         twice.tools.push(snap.tools[0].clone());
@@ -1381,7 +1385,7 @@ mod tests {
     #[test]
     fn the_starter_set_has_its_own_speeds_per_tool_and_material() {
         let lib = starter();
-        let row = |tool: &str, material: &str| lib.find(tool, "My router").unwrap().cutting_for(&CutMaterial::named(material), "My router").0;
+        let row = |tool: &str, material: &str| lib.find(tool, ROUTER).unwrap().cutting_for(&CutMaterial::named(material), ROUTER).0;
         // Drills run at a spindle's lowest speed, not a router's 18,000 rpm.
         assert_eq!(row("3 mm drill", "Hardwood").rpm, 8000.0);
         assert_eq!(row("6 mm drill", "MDF").plunge_feed, 1220.0);
@@ -1495,13 +1499,13 @@ mod tests {
     #[test]
     fn a_design_keeps_the_tools_its_toolpaths_use() {
         let lib = starter();
-        let lt = lib.find("1/4 in end mill", "My router").unwrap().clone();
+        let lt = lib.find("1/4 in end mill", ROUTER).unwrap().clone();
         let snap = ToolSnapshot { library: Some("shop".into()), tools: vec![lt.clone()] };
         // Found by id, by name in any case, or by its number on the machine.
-        assert_eq!(snap.find(&lt.id, "My router").unwrap(), &lt);
-        assert_eq!(snap.find("1/4 IN END MILL", "My router").unwrap().id, lt.id);
-        assert_eq!(snap.find(&format!("T{}", lt.number_on("My router").unwrap()), "My router").unwrap().id, lt.id);
-        assert!(snap.find("T999", "My router").is_none());
+        assert_eq!(snap.find(&lt.id, ROUTER).unwrap(), &lt);
+        assert_eq!(snap.find("1/4 IN END MILL", ROUTER).unwrap().id, lt.id);
+        assert_eq!(snap.find(&format!("T{}", lt.number_on(ROUTER).unwrap()), ROUTER).unwrap().id, lt.id);
+        assert!(snap.find("T999", ROUTER).is_none());
         // Through the document, and back.
         let text = serde_json::to_string(&snap).unwrap();
         assert_eq!(serde_json::from_str::<ToolSnapshot>(&text).unwrap(), snap);
@@ -1536,21 +1540,13 @@ mod tests {
         assert_eq!((tool.feed, tool.power_pct, tool.passes), (240.0, 100.0, 3));
     }
 
-    /// `fresh_id` slugs a name and keeps ids unique; `find_mut` reaches a tool by id.
+    /// `find_mut` reaches a tool by id; the starter tools' ids are the fixed GUIDs (#107).
     #[test]
-    fn ids_come_from_names_and_stay_unique() {
-        let mut lib = Library::default();
-        assert_eq!(lib.fresh_id("6 mm Upcut!"), "6-mm-upcut");
-        assert_eq!(lib.fresh_id("   "), "tool");
-        let add = |lib: &mut Library, name: &str| {
-            let id = lib.fresh_id(name);
-            lib.groups.push(Group { name: "G".into(), tools: vec![LibTool { id: id.clone(), name: name.into(), ..LibTool::default() }] });
-            id
-        };
-        assert_eq!(add(&mut lib, "6 mm Upcut!"), "6-mm-upcut");
-        assert_eq!(add(&mut lib, "6 mm Upcut!"), "6-mm-upcut-2");
-        assert_eq!(lib.find_mut("6-mm-upcut-2").unwrap().name, "6 mm Upcut!");
-        assert!(lib.find_mut("no-such-id").is_none());
+    fn find_mut_reaches_a_tool_by_id() {
+        let mut lib = starter();
+        assert_eq!(lib.find_mut(crate::starter_ids::tool::END_MILL_6_MM).unwrap().name, "6 mm end mill");
+        assert_eq!(lib.find_mut(crate::starter_ids::tool::XTOOL_D1_PRO_10_W_LASER).unwrap().name, "xTool D1 Pro 10 W laser");
+        assert!(lib.find_mut("6-mm-end-mill").is_none(), "no id is made from a name");
     }
 
     /// `check` refuses what a machine cannot run, with upstream's messages.

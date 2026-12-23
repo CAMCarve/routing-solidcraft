@@ -430,8 +430,8 @@ mod tests {
         let sources = vec![
             SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".to_string(), "c2".into()], vec![]] },
             SourceRef::Curves { sketch: 1, curves: vec!["l1".into()] },
-            SourceRef::Body { name: "Body1".into(), seen_pieces: vec![] },
-            SourceRef::Body { name: "Body2".into(), seen_pieces: vec!["Body2 (2)".into()] },
+            SourceRef::Body { name: "Body1".into(), seen_pieces: vec![], picked_as: None },
+            SourceRef::Body { name: "Body2".into(), seen_pieces: vec!["Body2 (2)".into()], picked_as: None },
             SourceRef::Canvas { canvas: CanvasId::Numbered(7) },
             SourceRef::Canvas { canvas: CanvasId::Text("4f7a2c9e01b3d5687901234567".into()) },
         ];
@@ -491,7 +491,7 @@ mod tests {
         doc.routing.as_mut().unwrap().job.toolpaths[0].sources = vec![
             SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into(); MAX_CURVES_PER_LOOP]; MAX_LOOPS] },
             SourceRef::Curves { sketch: 1, curves: vec!["l1".into(); MAX_CURVES_PER_LOOP] },
-            SourceRef::Body { name: "Body1".into(), seen_pieces: vec![] },
+            SourceRef::Body { name: "Body1".into(), seen_pieces: vec![], picked_as: None },
         ];
         assert!(Document::from_json(&doc.to_json()).is_ok());
     }

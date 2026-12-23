@@ -245,7 +245,7 @@ fn import_takes_a_3d_toolpaths_body_and_says_for_a_picture() {
     assert_eq!(attention[0]["name"], "Photo");
 
     let routing: &RoutingJob = s.doc.routing.as_ref().expect("routing");
-    assert_eq!(routing.job.toolpaths[0].sources, vec![SourceRef::Body { name: "Model".to_string(), seen_pieces: vec![] }]);
+    assert_eq!(routing.job.toolpaths[0].sources, vec![SourceRef::Body { name: "Model".to_string(), seen_pieces: vec![], picked_as: None }]);
     assert!(routing.job.toolpaths[1].sources.is_empty());
 }
 
