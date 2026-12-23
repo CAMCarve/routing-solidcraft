@@ -16,7 +16,8 @@ use solidcraft_engine::feature_routing::{CanvasId, Kind};
 
 use crate::SolveApp;
 use crate::dialogs_routing_2d::{
-    DIRECTIONS, EDGE_PASSES, Input, KindDef, MoreTools, Row, START_DEPTH_ROW, Section, Shown, Source, cut, row, section, side_section,
+    DIRECTIONS, EDGE_PASSES, Input, KindDef, MOST, MOST_ALLOWANCE, MoreTools, Row, START_DEPTH_ROW, Section, Shown, Source, cut, row, section,
+    side_section,
 };
 
 pub const ROUGHING_3D: &str = "routing.toolpath.roughing_3d";
@@ -54,7 +55,7 @@ const DEPTH_ORDERS: &[(&str, &str)] = &[("each_level", "routing.3d.each_level"),
 const BOUNDARY: &str = "routing_3d:boundary";
 const BOUNDARY_ROWS: &[Row] = &[
     row("boundary", "routing.3d.boundary_to", Input::Choice(BOUNDARIES)),
-    Row { shown: Shown::WhenIsNot("boundary", "around"), ..row("boundary_offset", "routing.3d.boundary_offset", Input::Signed(-500.0, 500.0)) },
+    Row { shown: Shown::WhenIsNot("boundary", "around"), ..row("boundary_offset", "routing.3d.boundary_offset", Input::Signed(-MOST, MOST)) },
 ];
 
 /// The Model section's id, shared by the two 3D kinds so a fold made on one is remembered for the
@@ -66,21 +67,21 @@ const PICTURE: &str = "routing_3d:picture";
 /// while the source is a body — the engine refuses a body cut's picture placement, and a canvas
 /// cut's scale would go unused.
 const MODEL_ROWS: &[Row] = &[
-    Row { shown: Shown::BodySource, ..row("scale", "ui.scale", Input::Ratio(0.05, 10.0)) },
-    Row { shown: Shown::BodySource, ..row("z_scale", "routing.3d.z_scale", Input::Ratio(0.05, 10.0)) },
-    Row { shown: Shown::BodySource, ..row("top_offset", "routing.3d.top_offset", Input::Signed(-500.0, 500.0)) },
-    Row { shown: Shown::BodySource, ..row("resolution", "routing.3d.resolution", Input::Length(0.0, 10.0)) },
+    Row { shown: Shown::BodySource, ..row("scale", "ui.scale", Input::Ratio(0.001, 1000.0)) },
+    Row { shown: Shown::BodySource, ..row("z_scale", "routing.3d.z_scale", Input::Ratio(0.001, 1000.0)) },
+    Row { shown: Shown::BodySource, ..row("top_offset", "routing.3d.top_offset", Input::Signed(-MOST, MOST)) },
+    Row { shown: Shown::BodySource, ..row("resolution", "routing.3d.resolution", Input::Length(0.0, MOST)) },
 ];
 
 /// The Picture rows: where the picture lies and how deep it carves (the engine's `ImageRelief`,
 /// held as the `image` object — the row keys' dots are the shared form's nesting). Shown only
 /// while the source is a canvas.
 const PICTURE_ROWS: &[Row] = &[
-    Row { shown: Shown::CanvasSource, ..row("image.width", "ui.width", Input::Length(0.0, 500.0)) },
-    Row { shown: Shown::CanvasSource, ..row("image.x", "routing.3d.x", Input::Signed(-500.0, 500.0)) },
-    Row { shown: Shown::CanvasSource, ..row("image.y", "routing.3d.y", Input::Signed(-500.0, 500.0)) },
+    Row { shown: Shown::CanvasSource, ..row("image.width", "ui.width", Input::Length(0.0, MOST)) },
+    Row { shown: Shown::CanvasSource, ..row("image.x", "routing.3d.x", Input::Signed(-MOST, MOST)) },
+    Row { shown: Shown::CanvasSource, ..row("image.y", "routing.3d.y", Input::Signed(-MOST, MOST)) },
     Row { shown: Shown::CanvasSource, ..row("image.invert", "routing.3d.invert", Input::Toggle) },
-    Row { shown: Shown::CanvasSource, ..row("image.depth", "ui.depth", Input::Length(0.0, 500.0)) },
+    Row { shown: Shown::CanvasSource, ..row("image.depth", "ui.depth", Input::Length(0.0, MOST)) },
 ];
 
 const ROUGHING_SECTIONS: &[Section] = &[
@@ -89,8 +90,8 @@ const ROUGHING_SECTIONS: &[Section] = &[
         Row { shown: Shown::WhenIsNot("pattern", "offset"), ..row("raster_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 360.0)) },
         Row { shown: Shown::WhenIs("pattern", "raster"), ..row("edge_pass", "routing.2d.edge_pass", Input::Choice(EDGE_PASSES)) },
         row("depth_order", "routing.3d.depth_order", Input::Choice(DEPTH_ORDERS)),
-        row("allowance", "routing.2d.allowance", Input::Length(0.0, 500.0)),
-        row("ramp_angle_deg", "routing.2d.ramp_angle", Input::Angle(0.0, 89.0)),
+        row("allowance", "routing.2d.allowance", Input::Length(0.0, MOST_ALLOWANCE)),
+        row("ramp_angle_deg", "routing.2d.ramp_angle", Input::Angle(0.0, 90.0)),
     ]),
     section(BOUNDARY, "routing.3d.boundary", BOUNDARY_ROWS),
     section(MODEL, "routing.3d.model", MODEL_ROWS),
@@ -105,10 +106,10 @@ const FINISHING_SECTIONS: &[Section] = &[
         Row { shown: Shown::WhenIs("direction", "angle"), ..row("raster_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 360.0)) },
         Row { shown: Shown::WhenIs("pattern", "offset"), ..row("cut_direction", "routing.3d.cut_direction", Input::Choice(DIRECTIONS)) },
         Row { shown: Shown::WhenIs("pattern", "offset"), ..row("retract", "routing.3d.retract", Input::Toggle) },
-        row("allowance", "routing.2d.allowance", Input::Length(0.0, 500.0)),
-        row("tolerance", "routing.3d.tolerance", Input::Length(0.0, 10.0)),
-        Row { shown: Shown::MoreTools, ..row("least_detail", "routing.3d.least_detail", Input::Length(0.0, 50.0)) },
-        Row { shown: Shown::MoreTools, ..row("rest_offset", "routing.3d.rest_offset", Input::Length(0.0, 50.0)) },
+        row("allowance", "routing.2d.allowance", Input::Length(0.0, MOST_ALLOWANCE)),
+        row("tolerance", "routing.3d.tolerance", Input::Length(0.0, MOST)),
+        Row { shown: Shown::MoreTools, ..row("least_detail", "routing.3d.least_detail", Input::Length(0.0, MOST)) },
+        Row { shown: Shown::MoreTools, ..row("rest_offset", "routing.3d.rest_offset", Input::Length(0.0, MOST)) },
     ]),
     section(BOUNDARY, "routing.3d.boundary", BOUNDARY_ROWS),
     section(MODEL, "routing.3d.model", MODEL_ROWS),
@@ -120,18 +121,18 @@ const FINISHING_SECTIONS: &[Section] = &[
 /// its depths, not under an `image`. A picture kind: its source is the drop-down alone.
 const PHOTO_SECTIONS: &[Section] = &[
     cut(&[
-        row("width", "ui.width", Input::Length(0.0, 500.0)),
-        row("x", "routing.3d.x", Input::Signed(-500.0, 500.0)),
-        row("y", "routing.3d.y", Input::Signed(-500.0, 500.0)),
+        row("width", "ui.width", Input::Length(0.0, MOST)),
+        row("x", "routing.3d.x", Input::Signed(-MOST, MOST)),
+        row("y", "routing.3d.y", Input::Signed(-MOST, MOST)),
         row("invert", "routing.3d.invert", Input::Toggle),
-        row("line_spacing", "routing.3d.line_spacing", Input::Length(0.0, 100.0)),
-        row("max_depth", "routing.vcarve.max_depth", Input::Length(0.0, 500.0)),
-        row("min_depth", "routing.3d.min_depth", Input::Length(0.0, 500.0)),
+        row("line_spacing", "routing.3d.line_spacing", Input::Length(0.0, MOST)),
+        row("max_depth", "routing.vcarve.max_depth", Input::Length(0.0, MOST)),
+        row("min_depth", "routing.3d.min_depth", Input::Length(0.0, MOST)),
         row("direction", "ui.direction", Input::Choice(LINE_DIRS)),
         Row { shown: Shown::WhenIs("direction", "angle"), ..row("line_angle_deg", "routing.3d.line_angle", Input::Angle(0.0, 180.0)) },
         row("cross_hatch", "routing.3d.cross_hatch", Input::Toggle),
         START_DEPTH_ROW,
-        row("lift_length", "routing.3d.lift_length", Input::Length(0.0, 500.0)),
+        row("lift_length", "routing.3d.lift_length", Input::Length(0.0, MOST)),
     ]),
     side_section(),
 ];
@@ -524,6 +525,23 @@ mod tests {
         let tp = &list["toolpaths"][0];
         assert_eq!((tp["id"].as_u64(), tp["kind"]["allowance"].as_f64(), tp["enabled"].as_bool()), (Some(id), Some(0.9), Some(false)));
         assert_eq!(tp["kind"]["image"]["depth"].as_f64(), Some(2.0), "the edit keeps the picture's depth");
+    }
+
+    /// CAMCarve/routing#112: opening a form and pressing OK changes no value: a picture 700 mm wide
+    /// stays that wide.
+    #[test]
+    fn a_form_opened_and_closed_changes_no_large_value() {
+        let (mut h, canvas) = routed();
+        let sources = json!([{"type": "canvas", "canvas": canvas}]);
+        let image = json!({"width": 700.0, "x": -600.0, "y": 600.0, "depth": 2.0});
+        let reopen = crate::dialogs_routing_2d::reopens_unchanged;
+        reopen(&mut h, ROUGHING_3D, &json!({"tool": "Bit", "sources": sources, "image": image, "resolution": 12.0}));
+        reopen(&mut h, FINISHING_3D, &json!({"tool": "Ball", "sources": sources, "image": image, "resolution": 12.0}));
+        reopen(
+            &mut h,
+            PHOTO_VCARVE,
+            &json!({"tool": "V", "sources": sources, "width": 700.0, "x": -600.0, "line_spacing": 120.0, "start_depth": 600.0}),
+        );
     }
 
     /// A value the form cannot hold is refused before the command runs; hostile values never
