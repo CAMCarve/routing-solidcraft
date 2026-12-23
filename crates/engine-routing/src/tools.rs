@@ -511,13 +511,19 @@ pub(crate) fn tool_state(t: &LibTool) -> ToolState {
         corner_radius: g.corner_radius,
         flutes: g.flutes,
         flute_length: g.flute_length,
-        numbers: t.numbers.iter().map(|n| ToolNumberState { machine: n.machine.clone(), number: n.number }).collect(),
+        numbers: t
+            .numbers
+            .iter()
+            .map(|n| ToolNumberState { machine: n.machine.clone(), machine_id: n.machine_id.clone(), number: n.number })
+            .collect(),
         cutting: t
             .cutting
             .iter()
             .map(|c| ToolCuttingState {
                 material: c.material.clone(),
+                material_id: c.material_id.clone(),
                 machine: c.machine.clone(),
+                machine_id: c.machine_id.clone(),
                 pass_depth: c.pass_depth,
                 stepover: c.stepover,
                 rpm: c.rpm,

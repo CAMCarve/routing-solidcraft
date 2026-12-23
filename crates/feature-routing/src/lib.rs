@@ -40,7 +40,7 @@ mod source;
 pub mod starter_ids;
 mod tool;
 
-pub use checks::{Check, toolpath_checks};
+pub use checks::{Check, toolpath_checks, what_changed};
 pub use export::{ExportFile, Split, export_files, file_plan, place, require_job};
 pub use fingerprint::{FINGERPRINT_HEX_LEN, Fingerprint, is_fingerprint};
 pub use gcode::{Op, check_against, check_tools, estimate_ops, job_gcode, job_gcode_notes, job_gcode_post, laser_gcode};

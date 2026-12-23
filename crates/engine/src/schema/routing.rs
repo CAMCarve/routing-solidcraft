@@ -925,8 +925,16 @@ pub struct ToolDeleteParams {
 pub struct ToolCuttingState {
     /// The material, as the library names it (empty: any).
     pub material: String,
+    /// The material's hidden id, which the row is linked by whatever the material is called now;
+    /// absent for a row that goes by the name alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub material_id: Option<String>,
     /// The machine, as the library names it (empty: any).
     pub machine: String,
+    /// The machine's hidden id, which the row is linked by whatever the machine is called now;
+    /// absent for a row that goes by the name alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine_id: Option<String>,
     /// Deepest cut per pass (mm).
     pub pass_depth: f64,
     /// Stepover, a fraction of the diameter.
@@ -950,6 +958,10 @@ pub struct ToolCuttingState {
 pub struct ToolNumberState {
     /// The machine, as the library names it (empty: any).
     pub machine: String,
+    /// The machine's hidden id, which the row is linked by whatever the machine is called now;
+    /// absent for a row that goes by the name alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub machine_id: Option<String>,
     /// The tool number on it.
     pub number: u32,
 }
@@ -2215,6 +2227,9 @@ pub struct TemplateLoadParams {
 pub struct TemplateLoaded {
     /// The toolpaths made, in the template's order.
     pub toolpaths: Vec<ToolpathEntry>,
+    /// The tools of the design's that are another shape than the template was made with.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// What `routing.toolpath.places` returns.

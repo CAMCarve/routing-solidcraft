@@ -27,7 +27,7 @@ use serde_json::{Map, Value, json};
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::routing_follow::profiles_of_loops;
 use solidcraft_engine::feature_routing::compute::MAX_MORE_TOOLS;
-use solidcraft_engine::feature_routing::{CanvasId, JobType, Kind, LaserParams, ProfileParams, SourceRef, ToolKind};
+use solidcraft_engine::feature_routing::{CanvasId, JobType, Kind, LaserParams, MAX_CURVES_PER_LOOP, MAX_LOOPS, ProfileParams, SourceRef, ToolKind};
 use solidcraft_ui_text::tr;
 
 use crate::SolveApp;
@@ -1690,10 +1690,21 @@ pub(crate) fn view_sources(app: &SolveApp, picks: &[Sel]) -> Vec<Value> {
             _ => {}
         }
     }
-    let loops = loops.into_iter().map(|(sketch, loops)| json!({"type": "profiles", "sketch": sketch, "loops": loops}));
-    let curves = curves.into_iter().map(|(sketch, curves)| json!({"type": "curves", "sketch": sketch, "curves": curves}));
     let bodies = bodies.into_iter().map(|name| json!({"type": "body", "name": name}));
-    loops.chain(curves).chain(bodies).collect()
+    shape_sources(loops, curves).into_iter().chain(bodies).collect()
+}
+
+/// The sources for the closed shapes and the curves picked in each sketch: as many as it takes,
+/// as one source picks at most [`MAX_LOOPS`] shapes or [`MAX_CURVES_PER_LOOP`] curves.
+fn shape_sources(loops: Vec<(u64, Vec<Vec<String>>)>, curves: Vec<(u64, Vec<String>)>) -> Vec<Value> {
+    let mut out = Vec::new();
+    for (sketch, loops) in &loops {
+        out.extend(loops.chunks(MAX_LOOPS).map(|lot| json!({"type": "profiles", "sketch": sketch, "loops": lot})));
+    }
+    for (sketch, curves) in &curves {
+        out.extend(curves.chunks(MAX_CURVES_PER_LOOP).map(|lot| json!({"type": "curves", "sketch": sketch, "curves": lot})));
+    }
+    out
 }
 
 /// Answers the form's Select by filter ([`SourceFilter`], #105): `routing.toolpath.select` with the
@@ -2241,12 +2252,7 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
             _ => {}
         }
     }
-    for (sketch, loops) in loops {
-        out.push(json!({"type": "profiles", "sketch": sketch, "loops": loops}));
-    }
-    for (sketch, curves) in curves {
-        out.push(json!({"type": "curves", "sketch": sketch, "curves": curves}));
-    }
+    out.extend(shape_sources(loops, curves));
     out.extend(onto);
     out
 }
@@ -2707,6 +2713,29 @@ mod tests {
         p.insert("sources".into(), json!([{"type": "profiles", "sketch": sketch, "loops": []}]));
         let made = h.app.session.execute(POCKET, &Value::Object(p)).unwrap();
         assert_eq!(made["toolpath"]["kind"]["direction"], "conventional");
+    }
+
+    /// CAMCarve/routing#121: more shapes than one source may pick (64) make a toolpath all the
+    /// same, and its form opens on every one of them.
+    #[test]
+    fn seventy_holes_are_drilled_by_one_toolpath() {
+        let (mut h, _) = routed();
+        let sketch = h.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Holes"})).unwrap()["sketch"].as_u64().unwrap();
+        for i in 0..70 {
+            h.app.session.execute("sketch.circle.center", &json!({"center": [10 * (i % 10), 100 + 10 * (i / 10)], "radius": 2})).unwrap();
+        }
+        h.app.session.execute("sketch.finish", &json!({})).unwrap();
+        h.app.start(DRILL);
+        h.frames(3);
+        let picks = (0..70).map(|index| Sel::Profile { sketch, index });
+        h.app.dialog.as_mut().unwrap().inputs[0].items.extend(picks);
+        h.frames(2);
+        h.step(&json!({"widget": "OK"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let id = h.app.session.doc.routing.as_ref().unwrap().job.toolpaths[0].id.0;
+        let Some((_, inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
+        assert_eq!(inputs[0].items.len(), 70);
     }
 
     /// CAMCarve/routing#112: opening a form and pressing OK changes no value, however large (or, for
