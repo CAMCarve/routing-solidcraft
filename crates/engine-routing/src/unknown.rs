@@ -5,6 +5,9 @@
 //! A field is unknown when the file has it and the file as this SolidCraft reads it does not. What
 //! has a hidden id (a tool, a machine, a material) is matched by it wherever it stands; a row
 //! without one (cutting data, tool numbers) by its content, else by what it is for.
+//!
+//! A file that keeps such fields is written with the keys of every object in alphabetical order; one
+//! with none keeps SolidCraft's own order. Neither changes what the file says.
 
 use std::collections::HashMap;
 
