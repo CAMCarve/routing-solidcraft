@@ -9,7 +9,7 @@
 //!
 //! Ported from `CAMCarve/carvepath` `crates/engine` at `78e6a0c` (v0.4.1): `setup.rs`, `ops.rs`
 //! (the parameter types and `Tool`), `job.rs`, `relief.rs` (the parameter types), `image.rs` (the
-//! parameter types), `library.rs` (the tool database format and starter set) and `lib.rs` (the
+//! parameter types), `library.rs` (the tool library format and starter set) and `lib.rs` (the
 //! V-carve `Params`). The field names, defaults, serde shapes and validation messages are
 //! upstream's; the deviations are listed per module and in the PR.
 //!

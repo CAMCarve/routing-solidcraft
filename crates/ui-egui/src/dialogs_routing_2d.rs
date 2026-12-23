@@ -427,17 +427,14 @@ const POCKET_SECTIONS: &[Section] = &[
         Row { shown: Shown::WhenIs("style", "raster"), ..row("raster_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 360.0)) },
         Row { shown: Shown::WhenIs("style", "raster"), ..row("edge_pass", "routing.2d.edge_pass", Input::Choice(EDGE_PASSES)) },
         row("allowance", "routing.2d.allowance", Input::Signed(-MOST_ALLOWANCE, MOST_ALLOWANCE)),
+        row("final_pass", "routing.2d.final_pass", Input::Length(0.0, MOST)),
         PASSES_ROW,
         PASS_COUNT_ROW,
         LAST_PASS_ROW,
         PASS_DEPTHS_ROW,
         ORDER_ROW,
     ]),
-    entry(&[
-        row("ramp_angle_deg", "routing.2d.ramp_angle", Input::Angle(0.0, 90.0)),
-        RAMP_DISTANCE_ROW,
-        row("final_pass", "routing.2d.final_pass", Input::Length(0.0, MOST)),
-    ]),
+    entry(&[row("ramp_angle_deg", "routing.2d.ramp_angle", Input::Angle(0.0, 90.0)), RAMP_DISTANCE_ROW]),
     side_section(),
 ];
 
@@ -490,7 +487,7 @@ const QUICK_ENGRAVE_SECTIONS: &[Section] = &[
         row("depth", "ui.depth", Input::Length(0.0, MOST)),
         START_DEPTH_ROW,
         row("fill", "routing.2d.fill", Input::Choice(FILLS)),
-        Row { shown: Shown::WhenIsNot("fill", "none"), ..row("fill_stepover", "routing.2d.fill_stepover", Input::Ratio(0.05, 1.0)) },
+        Row { shown: Shown::WhenIsNot("fill", "none"), ..row("fill_stepover", "routing.vcarve.stepover", Input::Ratio(0.05, 1.0)) },
         Row {
             shown: Shown::WhenIsOneOf("fill", &["raster", "cross_hatch"]),
             ..row("raster_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 360.0))
@@ -557,8 +554,7 @@ const PRISM_SECTIONS: &[Section] = &[
     side_section(),
 ];
 
-/// The Laser Profile's bridges: the tabs that hold a cut part in the sheet, as the laser calls
-/// them. Its `step` (the offset's flattening step) has no row, as upstream's form has none: it is
+/// The Laser Profile's tabs, which the command calls bridges. Its `step` (the offset's flattening step) has no row, as upstream's form has none: it is
 /// the maths' own, and the command still takes it.
 const BRIDGES: &str = "routing_laser:bridges";
 const POWER: &str = "routing_laser:power";
@@ -575,15 +571,12 @@ const LASER_SECTIONS: &[Section] = &[
     ]),
     section(
         BRIDGES,
-        "routing.laser.bridges",
+        "routing.2d.tabs",
         &[
             row("bridges", "routing.laser.bridge_count", Input::Count(0, 10_000)),
-            Row {
-                help: Some("routing.laser.bridge_spacing_help"),
-                ..row("bridge_spacing", "routing.laser.bridge_spacing", Input::Length(0.0, MOST))
-            },
-            row("bridge_length", "routing.laser.bridge_length", Input::Length(0.0, MOST)),
-            row("bridge_avoid_corners", "routing.laser.bridge_avoid_corners", Input::Toggle),
+            Row { help: Some("routing.laser.bridge_spacing_help"), ..row("bridge_spacing", "routing.2d.tab_spacing", Input::Length(0.0, MOST)) },
+            row("bridge_length", "routing.2d.tab_length", Input::Length(0.0, MOST)),
+            row("bridge_avoid_corners", "routing.2d.tab_avoid_corners", Input::Toggle),
         ],
     ),
     section(
@@ -797,7 +790,7 @@ pub struct RoutingToolpath {
     /// computes are slow). A 2D kind previews regardless, and holds this unused.
     pub preview: bool,
     /// When editing a toolpath whose own tool the design no longer holds (deleted or renamed in
-    /// the Tool Database; the toolpath keeps its copy): that tool's name. The picker then leads
+    /// the Tool Library; the toolpath keeps its copy): that tool's name. The picker then leads
     /// with it, chosen, and OK sends no `tool`, so the toolpath keeps cutting with its own tool
     /// rather than whichever of the design's tools happens to come first.
     pub kept_tool: Option<String>,
@@ -1507,7 +1500,7 @@ fn number(v: f64) -> String {
 }
 
 /// The tool kinds as a person reads them, for the no-suitable-tool line: each kind's name from
-/// the catalogs, the Tool Database's own words.
+/// the catalogs, the Tool Library's own words.
 fn tool_kind_names(kinds: &[ToolKind]) -> String {
     let names: Vec<&str> = kinds.iter().map(|k| solidcraft_ui_text::tr_by_id(crate::routing_tools_panel::kind_key(*k))).collect();
     names.join(", ")
@@ -1517,6 +1510,10 @@ fn tool_kind_names(kinds: &[ToolKind]) -> String {
 pub fn start(app: &SolveApp, id: &str) -> Option<(DialogKind, Vec<SelInput>)> {
     let def = def_of_command(id)?;
     let (mut s, inputs) = (RoutingToolpath::fresh(def, job_units(app)), inputs_for(def));
+    // An inlay's plug can't be cut without a clearing tool: it opens on the design's first.
+    if matches!((def.default)(), solidcraft_engine::feature_routing::Kind::Inlay { .. }) && !clear_tool_options(app).is_empty() {
+        s.clear = 1;
+    }
     s.opened = s.sends(app, &inputs);
     Some((DialogKind::RoutingToolpath(s), inputs))
 }
@@ -2555,7 +2552,7 @@ mod tests {
     }
 
     /// Review fix (P5.3a): an edit of a toolpath whose tool the design no longer holds (deleted in
-    /// the Tool Database; the toolpath keeps its copy) keeps that tool. The picker leads with it,
+    /// the Tool Library; the toolpath keeps its copy) keeps that tool. The picker leads with it,
     /// chosen, and OK sends no `tool`: the toolpath cuts on with its own Ø6.35 end mill, never
     /// the first of the design's tools (the Ø12 one). Picking a design tool swaps it, by choice.
     #[test]

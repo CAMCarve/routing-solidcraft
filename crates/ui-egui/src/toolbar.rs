@@ -89,7 +89,21 @@ fn running_command(app: &SolveApp) -> Option<String> {
         (Some(tool), _) => Some(tool.cmd.to_string()),
         // Create Sketch never lands in last_command (it is not repeatable).
         (None, Some(d)) if matches!(d.kind, crate::dialogs::Kind::Sketch) => Some("sketch.create".to_string()),
+        // A Routing form opens from its panels too, on a toolpath or a tool of its own.
+        (None, Some(d)) if let Some(id) = routing_form_command(&d.kind) => Some(id.to_string()),
         (None, Some(_)) => app.last_command.as_ref().map(|(id, _)| id.clone()),
+        _ => None,
+    }
+}
+
+/// The command whose ribbon button opens the Routing form `kind`, on something new or not.
+fn routing_form_command(kind: &crate::dialogs::Kind) -> Option<&'static str> {
+    use crate::dialogs::Kind;
+    match kind {
+        Kind::RoutingToolpath(s) => Some(crate::dialogs_routing_2d::command_id(s)),
+        Kind::RoutingSetup(s) => Some(crate::dialogs_routing_setup::command_id(s)),
+        Kind::RoutingExport(s) => Some(crate::dialogs_routing_export::command_id(s)),
+        Kind::RoutingToolEdit(s) => Some(crate::dialogs_routing_tool::command_id(s)),
         _ => None,
     }
 }

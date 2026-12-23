@@ -130,6 +130,22 @@ mod tests {
         }
     }
 
+    /// An inlay opens ready to cut: on the design's clearing tool, which its plug needs.
+    #[test]
+    fn an_inlay_opens_with_a_clearing_tool() {
+        let (mut h, sketch) = routed();
+        h.app.start(INLAY);
+        h.frames(3);
+        assert_eq!((form(&h).value_of("part"), form(&h).clear), (Some(json!("both")), 1));
+        h.app.dialog.as_mut().unwrap().inputs[0].items.push(Sel::Profile { sketch, index: 0 });
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let kind = h.app.session.execute("routing.list", &json!({})).unwrap()["toolpaths"][0]["kind"].clone();
+        assert!(kind["clear_tool"].is_object(), "{kind}");
+    }
+
     /// A job with a V-bit, an end mill, a bull nose and a drill, and a sketch holding one
     /// rectangle at (10, 10) to (50, 20), and the sketch's id.
     fn routed() -> (Harness, u64) {
@@ -358,6 +374,10 @@ mod tests {
         let (mut h, sketch) = routed();
         h.app.start(INLAY);
         h.frames(3);
+        // The form opens on the design's clearing tool: none is the user's choice.
+        if let Some(DialogKind::RoutingToolpath(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            s.clear = 0;
+        }
         h.app.dialog.as_mut().unwrap().inputs[0].items.push(Sel::Profile { sketch, index: 0 });
         h.frames(2);
         h.step(&json!({"key": "Enter"})).unwrap();

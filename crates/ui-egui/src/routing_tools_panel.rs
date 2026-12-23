@@ -1,4 +1,4 @@
-//! The Tool Database panel (Routing plan §8.4, P6.4, redesigned): the design's tools grouped by
+//! The Tool Library panel (Routing plan §8.4, P6.4, redesigned): the design's tools grouped by
 //! kind, with a toolbar on top — the find box and the kind filter, the one primary action (New
 //! Tool, which opens the Edit form in create mode), the job's material and machine as chips, and
 //! the Library menu — and real two-line rows: the cutter's silhouette, its name, its number on the

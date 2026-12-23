@@ -85,7 +85,7 @@ pub struct Machine {
     /// The fastest the machine feeds, mm/min.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_feed: Option<f64>,
-    /// The default tool database: a tool library's file name in the tool library folder, without
+    /// The default tool library: its file name in the tool library folder, without
     /// `.json`. Several machines may share one. `None`: the design's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library: Option<String>,

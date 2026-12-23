@@ -14,7 +14,7 @@ script can drive the same flow the tabs do.
   home and return-home, tool change (pause or M6), spindle start and delay, and the controller's
   dialect — `grbl`, `mach`, `masso`, `linux_cnc` or `marlin`. A job can pick one of your machines and take its
   settings: see [Machines](routing-machines.md).
-- **Tools**: the Tool Database panel lists the design's tools and edits them (`routing.tool.add`,
+- **Tools**: the Tool Library panel lists the design's tools and edits them (`routing.tool.add`,
   `.edit`, `.copy`, `.delete`); tool libraries keep sets of tools in your data folder
   (`routing.library.new`, `.open`, `.save`, `.import`) and copy them into the design.
 - **Materials**: see [the material database](#the-material-database) below.
@@ -57,7 +57,7 @@ A material has:
 
 A tool keeps its cutting data for each material, and a toolpath uses the job's material's: its own,
 else that of the material it cuts like. With neither, the G-code export refuses the toolpath until
-the Tool Database has some; another material's numbers are never put in their place. The *Starter
+the Tool Library has some; another material's numbers are never put in their place. The *Starter
 tools* library has data for most of the starter materials, but none for ABS or carbon fibre, and for
 XPS foam and G10 / FR4 on some tools only. Treat it as a starting point: try it on a piece of scrap
 first.

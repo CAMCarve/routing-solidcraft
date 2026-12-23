@@ -1107,9 +1107,11 @@ pub struct SolveApp {
     /// A G-code export waiting on that regeneration to compute what it writes
     /// ([`dialogs_routing_export::resume`]).
     pub(crate) routing_export_pending: Option<dialogs_routing_export::Pending>,
-    /// An export whose serious warnings are being asked about (`dialogs_routing_export`).
+    /// The Routing question being asked (`routing_confirm`).
     pub(crate) routing_confirm: Option<routing_confirm::Confirm>,
+    /// The toolpath form put aside while a tool is made for it (`routing_form_tools`).
     pub(crate) routing_form_aside: Option<routing_form_tools::Aside>,
+    /// An export whose serious warnings are being asked about (`dialogs_routing_export`).
     pub(crate) routing_export_ask: Option<dialogs_routing_export::Ask>,
     /// A drawing view being drawn on a worker (see [`drawing_jobs`]).
     drawing_job: Option<drawing_jobs::Drawing>,
@@ -1160,7 +1162,7 @@ pub struct SolveApp {
     pub bom: Option<bom_panel::BomPanel>,
     /// The Toolpaths panel (P6.3), when open.
     pub routing_panel: Option<routing_panel::ToolpathsPanel>,
-    /// The Tool Database panel (P6.4), when open.
+    /// The Tool Library panel (P6.4), when open.
     pub routing_tools_panel: Option<routing_tools_panel::ToolsPanel>,
     /// The user's material database as last read, for the material pickers.
     pub routing_materials: Vec<solidcraft_engine::feature_routing::Material>,
@@ -4305,7 +4307,7 @@ impl SolveApp {
             }
             return;
         }
-        // The ribbon's Tool Libraries button: the Tool Database panel (§8.4, P6.4). `routing.library.list`
+        // The ribbon's Tool Libraries button: the Tool Library panel (§8.4, P6.4). `routing.library.list`
         // is read-only; the panel's own library reads run it through `run`, which this intercept does
         // not see.
         if id == "routing.library.list" {

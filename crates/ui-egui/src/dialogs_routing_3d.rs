@@ -105,7 +105,7 @@ const FINISHING_SECTIONS: &[Section] = &[
         row("pattern", "routing.2d.style", Input::Choice(FINISH_PATTERNS)),
         Row { shown: Shown::WhenIs("pattern", "raster"), ..row("direction", "ui.direction", Input::Choice(RASTER_DIRS)) },
         Row { shown: Shown::WhenIs("direction", "angle"), ..row("raster_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 360.0)) },
-        Row { shown: Shown::WhenIs("pattern", "offset"), ..row("cut_direction", "routing.3d.cut_direction", Input::Choice(DIRECTIONS)) },
+        Row { shown: Shown::WhenIs("pattern", "offset"), ..row("cut_direction", "ui.direction", Input::Choice(DIRECTIONS)) },
         Row { shown: Shown::WhenIs("pattern", "offset"), ..row("retract", "routing.3d.retract", Input::Toggle) },
         row("allowance", "routing.2d.allowance", Input::Length(0.0, MOST_ALLOWANCE)),
         row("tolerance", "routing.3d.tolerance", Input::Length(0.0, MOST)),

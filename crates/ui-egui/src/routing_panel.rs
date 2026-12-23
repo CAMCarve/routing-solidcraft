@@ -297,8 +297,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
     }
     let estimates: &[(u64, Option<f64>)] = d.estimates.as_ref().map_or(&[], |(_, _, e)| e);
     let rows = rows_of(app, estimates, &d.estimated, &d.find, d.filter);
-    let (total_secs, any_estimate) =
-        d.estimates.as_ref().map_or((0.0, false), |(_, _, e)| (e.iter().filter_map(|(_, s)| *s).sum(), e.iter().any(|(_, s)| s.is_some())));
+    let (total_secs, any_estimate) = total_time(app, estimates);
     let t = Tokens::get();
     let gap = ui.spacing().item_spacing.y;
     let mut action = None;
@@ -343,7 +342,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
         });
         natural += refused;
     }
-    // The row's own events: the pick, the Edit form, the row menu, the eye and the drag.
+    // The row's own events: the pick, the Edit form, the row menu, the eye, the tick and the drag.
     if let Some(id) = events.click {
         d.picked = Some(id);
         // The pick is the selection's too: the overlay highlights the lines and the
@@ -356,7 +355,10 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
     if let Some((at, id)) = events.menu {
         crate::context_menu::open_for(app, at, crate::context_menu::Target::Toolpath { id });
     }
-    if let Some((id, on)) = events.eye {
+    if let Some(id) = events.eye {
+        crate::browser::toggle_toolpath_eye(app, id);
+    }
+    if let Some((id, on)) = events.tick {
         run(app, d, "routing.toolpath.enable", json!({"toolpath": id, "enabled": on}));
     }
     if let Some(id) = events.update {
@@ -525,14 +527,14 @@ fn new_menu(ui: &mut egui::Ui, action: &mut Option<Action>) {
     });
 }
 
-/// One row of the New menu: the kind's translated command label. The popup closes on the next
-/// click outside it, as the Tools panel's menus do.
+/// One row of the New menu: the kind's translated command label. A pick closes the menu.
 fn new_item(ui: &mut egui::Ui, cmd: &str, label: &str, action: &mut Option<Action>) {
     let response = ui_kit::text_button(ui, label, true);
     let handle = format!("routing-panel:new:{cmd}");
     solidcraft_ui_registry::publish_target(&handle, response.rect);
     if response.clicked() {
         *action = Some(Action::New(cmd.to_string()));
+        ui.close();
     }
 }
 
@@ -581,8 +583,8 @@ fn summary(app: &SolveApp, ui: &mut egui::Ui, gate: &Gate, total_secs: f64, any_
 }
 
 /// The visible rows, and the drag that moves them: each row is one widget — where a click lands
-/// decides what it does (the grip starts the drag, the eye turns the toolpath off and on, the row
-/// itself picks it).
+/// decides what it does (the grip starts the drag, the eye shows and hides its lines, the tick puts
+/// it in the G-code or leaves it out, the row itself picks it).
 #[derive(Default)]
 struct RowEvents {
     /// The row clicked (the pick follows it).
@@ -591,8 +593,10 @@ struct RowEvents {
     edit: Option<u64>,
     /// A right-click: the row menu opens there.
     menu: Option<(egui::Pos2, u64)>,
-    /// The eye was clicked: the toolpath takes this enabled state.
-    eye: Option<(u64, bool)>,
+    /// The eye was clicked: the toolpath's lines show or hide, as the Browser's eye does.
+    eye: Option<u64>,
+    /// The tick was clicked: the toolpath goes in the G-code or stays out of it.
+    tick: Option<(u64, bool)>,
     /// The update button of a row whose tool changed was clicked: it takes the tool as it is now.
     update: Option<u64>,
     /// A drag ended on a new place: the row moves there in the cutting order.
@@ -604,6 +608,7 @@ pub(crate) const SEPARATOR: f32 = 6.0;
 const GRIP: u8 = 1;
 const EYE: u8 = 2;
 const UPDATE: u8 = 3;
+const TICK: u8 = 4;
 
 /// A design with no toolpaths: what to do next. Before the job is set up, that is the job.
 fn empty(ui: &mut egui::Ui, app: &SolveApp, action: &mut Option<Action>) {
@@ -654,11 +659,13 @@ fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total:
             egui::vec2(t.space_16 + t.space_4, t.font_small + t.space_8),
         );
         // The grip and the eye are the row's own targets: a press on the grip starts the drag, a
-        // click on the eye turns the toolpath off and on.
+        // click on the eye shows or hides its lines, one on the tick puts it in the G-code or not.
         solidcraft_ui_registry::publish_target(&format!("routing-panel:grip:{}", row.id), grip_r);
         solidcraft_ui_registry::publish_target(&format!("routing-panel:eye:{}", row.id), eye_r);
-        // A changed tool's update button, just before the eye.
-        let update_r = eye_r.translate(egui::vec2(-eye_r.width(), 0.0));
+        let tick_r = eye_r.translate(egui::vec2(-eye_r.width(), 0.0));
+        solidcraft_ui_registry::publish_target(&format!("routing-panel:tick:{}", row.id), tick_r);
+        // A changed tool's update button, just before the tick.
+        let update_r = tick_r.translate(egui::vec2(-tick_r.width(), 0.0));
         let updates = row.tool_changed.is_some();
         if updates {
             solidcraft_ui_registry::publish_target(&format!("routing-panel:update:{}", row.id), update_r);
@@ -670,6 +677,8 @@ fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total:
                 if drag_ok { GRIP } else { 0 }
             } else if eye_r.contains(p) {
                 EYE
+            } else if tick_r.contains(p) {
+                TICK
             } else {
                 0
             }
@@ -764,19 +773,20 @@ fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total:
         };
         let text2_left = centre.x + size / 2.0 + t.space_8;
         let text2 =
-            fit(ui, &text2, if updates { update_r.left() } else { eye_r.left() } - t.space_8 - text2_left, egui::FontId::proportional(t.font_small));
+            fit(ui, &text2, if updates { update_r.left() } else { tick_r.left() } - t.space_8 - text2_left, egui::FontId::proportional(t.font_small));
         let g_text2 = ui.painter().layout_no_wrap(text2, egui::FontId::proportional(t.font_small), ink2);
         ui.painter().galley(egui::pos2(text2_left, line2_cy - g_text2.size().y / 2.0), g_text2, ink2);
-        // The eye: the toolpath's enabled state, the Browser tree's own glyphs. Its tip names what
-        // the click does.
+        // The eye: whether the view shows the toolpath's lines, the Browser tree's own glyphs. The
+        // tick: whether it goes in the G-code. Their tips name what the click does.
         let eye_size = t.space_12 + t.space_3;
         let eye_r2 = egui::Rect::from_center_size(eye_r.center(), egui::vec2(eye_size, eye_size));
         ui_kit::icons::paint_icon(
             ui.painter(),
             eye_r2,
-            if row.enabled { "eye" } else { "suppress" },
-            if row.enabled && !resp.hovered() { 0.55 } else { 0.85 },
+            if row.shown { "eye" } else { "suppress" },
+            if row.shown && !resp.hovered() { 0.55 } else { 0.85 },
         );
+        ui_kit::row_check(ui, tick_r.center(), row.enabled, hover_on == TICK);
         if updates {
             let at = egui::Rect::from_center_size(update_r.center(), egui::vec2(eye_size, eye_size));
             ui_kit::icons::paint_icon(ui.painter(), at, "update", if hover_on == UPDATE { 1.0 } else { 0.85 });
@@ -784,7 +794,9 @@ fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total:
         // The tip takes the response by value and gives it back. Over the row it is all that its
         // checks say: the line has room for the start of one.
         let resp = if hover_on == EYE {
-            resp.backing_on_hover_text(if row.enabled { tr!("routing_panel.turn_off") } else { tr!("routing_panel.turn_on") })
+            resp.backing_on_hover_text(if row.shown { tr!("routing_panel.hide") } else { tr!("routing_panel.show") })
+        } else if hover_on == TICK {
+            resp.backing_on_hover_text(if row.enabled { tr!("routing_panel.leave_out") } else { tr!("routing_panel.include") })
         } else if hover_on == UPDATE {
             resp.backing_on_hover_text(tr!("routing_panel.update_tool"))
         } else if hover_on == 0 && (updates || !row.checks.is_empty()) {
@@ -808,7 +820,10 @@ fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total:
             events.edit = Some(row.id);
         }
         if resp.clicked() && !resp.drag_stopped() && click_on == EYE {
-            events.eye = Some((row.id, !row.enabled));
+            events.eye = Some(row.id);
+        }
+        if resp.clicked() && !resp.drag_stopped() && click_on == TICK {
+            events.tick = Some((row.id, !row.enabled));
         }
         if resp.clicked() && !resp.drag_stopped() && click_on == UPDATE {
             events.update = Some(row.id);
@@ -921,6 +936,8 @@ struct RowData {
     /// What the export will say about the toolpath, from its result while that is up to date.
     checks: Vec<Check>,
     enabled: bool,
+    /// Its lines show in the view: the Browser's eye.
+    shown: bool,
 }
 
 /// Whether the toolpath's row asks for attention: its sources do, a tool has no cutting data or
@@ -986,9 +1003,18 @@ fn rows_of(app: &SolveApp, estimates: &[(u64, Option<f64>)], worked: &HashMap<u6
                 state: status.map_or(RowStatus::NeverComputed, |s| s.state),
                 why: status.and_then(|s| s.why.clone()),
                 enabled: tp.enabled,
+                shown: !app.toolpath_eye.contains(&tp.id.0),
             }
         })
         .collect()
+}
+
+/// The time of the toolpaths that go in the G-code, and whether any of them has one.
+fn total_time(app: &SolveApp, estimates: &[(u64, Option<f64>)]) -> (f64, bool) {
+    let written = |id: u64| app.session.doc.routing.as_ref().is_some_and(|r| r.job.toolpaths.iter().any(|t| t.id.0 == id && t.enabled));
+    let mut known = estimates.iter().filter(|(id, _)| written(*id)).filter_map(|(_, s)| *s).peekable();
+    let any = known.peek().is_some();
+    (known.sum(), any)
 }
 
 /// One toolpath's estimate, and what it was worked out from.
@@ -1104,7 +1130,7 @@ mod tests {
         h.frames(4);
     }
 
-    /// CAMCarve/routing#33: like the Tool Database, the panel kept to the room it opened with.
+    /// CAMCarve/routing#33: like the Tool Library, the panel kept to the room it opened with.
     #[test]
     fn with_many_toolpaths_the_panel_opens_tall() {
         let (mut h, sketch) = routed();
@@ -1317,23 +1343,66 @@ mod tests {
     }
 
     #[test]
-    fn the_eye_turns_a_toolpath_off_and_on() {
+    fn the_tick_leaves_a_toolpath_out_of_the_g_code_and_puts_it_back() {
         let (mut h, sketch) = routed();
         let id = make_profile(&mut h, sketch, "Outside", 4.0);
         open_panel(&mut h);
         h.frames(2);
         let enabled = |h: &mut Harness| h.app.session.execute("routing.list", &json!({})).unwrap()["toolpaths"][0]["enabled"].as_bool().unwrap();
         let undo = h.app.session.undo.len();
-        h.step(&json!({"click": {"handle": format!("routing-panel:eye:{id}")}})).unwrap();
+        h.step(&json!({"click": {"handle": format!("routing-panel:tick:{id}")}})).unwrap();
         h.frames(2);
-        assert!(!enabled(&mut h), "the eye turns the toolpath off");
+        assert!(!enabled(&mut h), "the tick leaves the toolpath out");
         assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
         let rows = super::rows_of(&h.app, &[], &Default::default(), "", 0);
         assert!(!rows[0].enabled, "the row carries the state");
-        h.step(&json!({"click": {"handle": format!("routing-panel:eye:{id}")}})).unwrap();
+        h.step(&json!({"click": {"handle": format!("routing-panel:tick:{id}")}})).unwrap();
         h.frames(2);
         assert!(enabled(&mut h), "and on again");
         assert_eq!(h.app.session.undo.len(), undo + 2, "one undo step each way");
+    }
+
+    /// The eye is the view's: the Browser's own, no undo step, and the G-code keeps the toolpath.
+    #[test]
+    fn the_eye_hides_the_lines_only() {
+        let (mut h, sketch) = routed();
+        let id = make_profile(&mut h, sketch, "Outside", 4.0);
+        open_panel(&mut h);
+        h.frames(2);
+        let undo = h.app.session.undo.len();
+        for hidden in [true, false] {
+            h.step(&json!({"click": {"handle": format!("routing-panel:eye:{id}")}})).unwrap();
+            h.frames(2);
+            assert_eq!(h.app.toolpath_eye.contains(&id), hidden);
+            let rows = super::rows_of(&h.app, &[], &Default::default(), "", 0);
+            assert_eq!((rows[0].shown, rows[0].enabled), (!hidden, true));
+        }
+        assert_eq!(h.app.session.undo.len(), undo, "a view choice is no undo step");
+    }
+
+    /// The ribbon lights the button of the kind whose form is open, whatever ran last.
+    #[test]
+    fn the_ribbon_lights_the_form_opened_from_a_row() {
+        let (mut h, sketch) = routed();
+        let id = make_profile(&mut h, sketch, "Outside", 4.0);
+        h.app.last_command = Some(("routing.toolpath.pocket".into(), "Pocket".into()));
+        assert!(crate::dialogs_routing_2d::open_edit(&mut h.app, id));
+        let lit = |id: &str| crate::toolbar::shows_pressed(&h.app, id);
+        assert!(lit("routing.toolpath.profile") && !lit("routing.toolpath.pocket"));
+    }
+
+    /// The total is the G-code's: a toolpath left out adds nothing to it.
+    #[test]
+    fn the_total_time_leaves_out_what_is_not_written() {
+        let (mut h, sketch) = routed();
+        let a = make_profile(&mut h, sketch, "A", 4.0);
+        let b = make_profile(&mut h, sketch, "B", 4.0);
+        let estimates = [(a, Some(60.0)), (b, Some(30.0))];
+        assert_eq!(super::total_time(&h.app, &estimates), (90.0, true));
+        h.app.session.execute("routing.toolpath.enable", &json!({"toolpath": b, "enabled": false})).unwrap();
+        assert_eq!(super::total_time(&h.app, &estimates), (60.0, true));
+        h.app.session.execute("routing.toolpath.enable", &json!({"toolpath": a, "enabled": false})).unwrap();
+        assert_eq!(super::total_time(&h.app, &estimates), (0.0, false));
     }
 
     #[test]
@@ -1349,6 +1418,8 @@ mod tests {
             matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::RoutingToolpath(_))),
             "the New menu's row opens the kind's dialog, as a ribbon button's does"
         );
+        assert!(crate::scenario::handle_at("routing-panel:new:routing.toolpath.pocket").is_none(), "the menu closed");
+        assert!(crate::toolbar::shows_pressed(&h.app, "routing.toolpath.profile"), "the ribbon lights the form's button");
     }
 
     #[test]

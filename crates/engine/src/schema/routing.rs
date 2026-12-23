@@ -1422,7 +1422,7 @@ pub struct MachineAddParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_feed_schema")]
     pub max_feed: Option<f64>,
-    /// The default tool database: a tool library's file name in the tool library folder, without
+    /// The default tool library: its file name in the tool library folder, without
     /// `.json`, which several machines may share; an empty string clears it.
     #[serde(default)]
     pub library: Option<String>,
@@ -1527,7 +1527,7 @@ pub struct MachineEditParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_feed_schema")]
     pub max_feed: Option<f64>,
-    /// The default tool database: a tool library's file name in the tool library folder, without
+    /// The default tool library: its file name in the tool library folder, without
     /// `.json`, which several machines may share; an empty string clears it.
     #[serde(default)]
     pub library: Option<String>,
@@ -1600,7 +1600,7 @@ pub struct MachineState {
     pub max_rpm: Option<f64>,
     /// The fastest the machine feeds (mm/min), or `null` when not known.
     pub max_feed: Option<f64>,
-    /// The default tool database: a tool library's file name, or `null` for the design's own.
+    /// The default tool library: its file name, or `null` for the design's own.
     pub library: Option<String>,
 }
 

@@ -3,7 +3,7 @@
 //! [`crate::dialogs_routing_setup`] style: the live 2-D profile of the tool on top, then its fields
 //! in three blocks — Tool, Geometry and Cutting data, the last labelled with the material and
 //! machine its numbers apply to — and OK sends the fields the engine takes. The same form opens in
-//! create mode from the Tool Database panel's New Tool: the fields start from the engine's own
+//! create mode from the Tool Library panel's New Tool: the fields start from the engine's own
 //! defaults and OK runs `routing.tool.add`. The New Library form names the library New makes
 //! (Open is the panel's file picker, [`crate::routing_tools_panel`]).
 //!
@@ -72,8 +72,8 @@ impl Numbers {
 }
 
 /// The Edit Tool form: one design tool's geometry and the cutting data for the job's material and
-/// machine, or — in create mode — the engine's defaults for a new one. Every row is shown; the
-/// engine refuses a shape it cannot cut and the form stays open. Lengths are held in mm and shown
+/// machine, or — in create mode — the engine's defaults for a new one. The rows are the ones its kind
+/// has; the engine refuses a shape it cannot cut and the form stays open. Lengths are held in mm and shown
 /// in the tool's own units (an inch tool in inches, fractions typed in); the feeds are held in the
 /// tool's units a minute, as shown, and sent in mm a minute.
 #[derive(Clone, Debug)]
@@ -133,7 +133,29 @@ pub struct EditTool {
     pub borrowed: Option<Numbers>,
 }
 
+/// Whether a tool of `kind` has the shape `key`: a field that does not apply is not shown, and what
+/// it held is neither sent nor changed.
+fn has_shape(kind: ToolKind, key: &str) -> bool {
+    match key {
+        "angle_deg" => matches!(kind, ToolKind::VBit | ToolKind::TaperedBallNose),
+        "tip_diameter" => kind == ToolKind::VBit,
+        "tip_radius" => kind == ToolKind::TaperedBallNose,
+        "corner_radius" => kind == ToolKind::BullNose,
+        "flutes" | "flute_length" => kind != ToolKind::Laser,
+        _ => true,
+    }
+}
+
 impl EditTool {
+    /// Show and type a new tool in `units`: the lengths are held in mm, and the feeds, held in the
+    /// tool's units a minute, stay the same speed.
+    fn show_in(&mut self, units: JobUnits) {
+        let scale = self.units.mm() / units.mm();
+        self.feed *= scale;
+        self.plunge_feed *= scale;
+        self.units = units;
+    }
+
     /// The form on a design tool: its geometry, its notes, and the cutting data for the job's
     /// material and machine (the tool's own entry for them, fed through its fallbacks). A tool with
     /// no number on the job's machine opens on the next free one.
@@ -231,14 +253,16 @@ impl EditTool {
         self.borrowed = (fit != CuttingFit::Own).then_some(held);
     }
 
-    /// The parameters OK sends: the tool and every field the form shows. The units are left out —
-    /// the engine keeps them — so the write is exactly the geometry and cutting data the form says.
+    /// The parameters OK sends: the tool and every field the form shows. A tool's units are left
+    /// out — the engine keeps them — so the write is exactly the geometry and cutting data the form
+    /// says; a new one's are named.
     /// In create mode there is no tool yet: the kind is named instead, and the engine gives the new
     /// tool its id, its number's place and the design's own defaults for anything left out.
     pub fn params(&self) -> Result<Value, String> {
         let mut p = Map::new();
         if self.creating {
             p.insert("kind".into(), json!(crate::routing_tools_panel::kind_id(self.kind)));
+            p.insert("units".into(), json!(unit_name(self.units)));
         } else {
             p.insert("tool".into(), json!(self.id));
         }
@@ -247,12 +271,18 @@ impl EditTool {
         // The lengths are the design's millimetres, as the fields hold them; the feeds are rates in
         // the tool's own units and go back through the scale.
         p.insert("diameter".into(), json!(self.diameter));
-        p.insert("angle_deg".into(), json!(self.angle_deg));
-        p.insert("tip_diameter".into(), json!(self.tip_diameter));
-        p.insert("flutes".into(), json!(self.flutes));
-        p.insert("flute_length".into(), json!(self.flute_length));
-        p.insert("corner_radius".into(), json!(self.corner_radius));
-        p.insert("tip_radius".into(), json!(self.tip_radius));
+        for (key, value) in [
+            ("angle_deg", json!(self.angle_deg)),
+            ("tip_diameter", json!(self.tip_diameter)),
+            ("flutes", json!(self.flutes)),
+            ("flute_length", json!(self.flute_length)),
+            ("corner_radius", json!(self.corner_radius)),
+            ("tip_radius", json!(self.tip_radius)),
+        ] {
+            if has_shape(self.kind, key) {
+                p.insert(key.into(), value);
+            }
+        }
         p.insert("number".into(), json!(self.number));
         if self.borrowed != Some(self.cutting_numbers()) {
             if !self.material.is_empty() {
@@ -333,7 +363,7 @@ pub fn open_create(app: &mut SolveApp, kind: Option<ToolKind>) {
     let routing = app.session.doc.routing.as_ref().unwrap_or(&unset);
     let material = routing.setup.material_name.clone().unwrap_or_default();
     let machine = routing.setup.machine_name.clone().unwrap_or_default();
-    let units = JobUnits::Mm;
+    let units = routing.setup.job.as_ref().map_or(JobUnits::Mm, |j| j.units);
     let usual = Geometry::default();
     let geometry = Geometry { kind: kind.unwrap_or(usual.kind), ..usual };
     // A new laser starts at the power the engine gives one.
@@ -429,6 +459,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
         "passes",
         "air_assist",
         "manage",
+        "units",
     ];
     let targets: Vec<String> = keys.iter().map(|k| format!("{prefix}{k}")).collect();
     // One vector of fields, each borrowing its own row of the form: a `Vec::new` followed by the
@@ -450,6 +481,16 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
         let kind_label = solidcraft_ui_text::tr_by_id(crate::routing_tools_panel::kind_key(s.kind));
         Field::value(keys[1], tr!("routing_tool.kind"), kind_label)
     };
+    // A new tool's units are a choice; a tool in the design keeps its own.
+    let kind = s.kind;
+    let unit_shown = UNITS.iter().position(|u| *u == s.units).unwrap_or(0);
+    let mut unit_pick = unit_shown;
+    let unit_names = UNITS.map(unit_name);
+    let unit_field = if s.creating {
+        Field::choice(keys[21], tr!("ui.units"), &mut unit_pick, &unit_names)
+    } else {
+        Field::value(keys[21], tr!("ui.units"), unit)
+    };
     // The materials the cutting data can be shown for: the database's, and any other the tool has
     // data for.
     let mut held = vec![s.material.as_str(), s.job_material.as_str()];
@@ -466,6 +507,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
         Field::content("heading_tool", Content::Heading(tr!("routing_tool.section_tool"))),
         Field::text(keys[0], tr!("routing_tool.name"), &mut s.name, "").target(&targets[0]),
         kind_field.target(&targets[1]),
+        unit_field.target(&targets[21]),
         Field::numeric(keys[9], Numeric::Unsigned(tr!("routing_tool.number"), &mut s.number, 1..=MAX_NUMBER, 1.0, "")).target(&targets[9]),
         Field::content("heading_geometry", Content::Heading(tr!("routing_tool.section_geometry"))),
         Field::numeric(keys[2], Numeric::BoundedLength(tr!("routing_tool.diameter"), &mut s.diameter, unit, decimals, 0.001..=1e6, 0.5))
@@ -507,7 +549,13 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
                 .target(&targets[15]),
         ]);
     }
+    // The shapes other kinds have are not this one's.
+    let hidden: Vec<&str> = SHAPES.into_iter().filter(|key| !has_shape(kind, key)).collect();
+    fields.retain(|f| !hidden.contains(&f.id));
     host.show(fields);
+    if unit_pick != unit_shown {
+        s.show_in(UNITS[unit_pick.min(1)]);
+    }
     if material != shown
         && let Some(name) = choices.names.get(material)
     {
@@ -519,6 +567,11 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
         s.kind = kinds[pick];
     }
 }
+
+const UNITS: [JobUnits; 2] = [JobUnits::Mm, JobUnits::In];
+
+/// The sizes only some kinds have.
+const SHAPES: [&str; 6] = ["angle_deg", "tip_diameter", "flutes", "flute_length", "corner_radius", "tip_radius"];
 
 /// A unit as the length field names it.
 fn unit_name(units: JobUnits) -> &'static str {
@@ -720,6 +773,49 @@ mod tests {
         open_create(&mut h.app, None);
         h.frames(2);
         assert_eq!(form(&h).name, "New tool 2", "the engine's free-name rule");
+    }
+
+    /// A new tool starts in the job's units. Another choice shows the same speed, and the tool
+    /// keeps the units chosen.
+    #[test]
+    fn a_new_tool_starts_in_the_jobs_units_with_a_choice() {
+        let mut h = tooled();
+        h.app.session.execute("routing.job_setup", &json!({"units": "in"})).unwrap();
+        open_create(&mut h.app, None);
+        h.frames(3);
+        let opened = form(&h);
+        assert_eq!(opened.units, JobUnits::In);
+        h.step(&json!({"click": {"handle": "dialog:routing_tool:units"}})).unwrap();
+        h.frames(2);
+        h.step(&json!({"click": {"handle": "dialog:Units:mm"}})).unwrap();
+        h.frames(2);
+        let mm = form(&h);
+        assert_eq!((mm.units, mm.diameter), (JobUnits::Mm, opened.diameter), "the size is the same tool");
+        assert!((mm.feed - opened.feed * 25.4).abs() < 1e-9, "{} in/min is {} mm/min", opened.feed, mm.feed);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert_eq!(tool_by_name(&mut h, "New tool")["units"], "mm");
+    }
+
+    /// Each kind shows its own sizes, and OK leaves the others out.
+    #[test]
+    fn the_form_shows_only_the_sizes_the_kind_has() {
+        let mut h = tooled();
+        for (kind, own) in [
+            (ToolKind::EndMill, &["flutes", "flute_length"][..]),
+            (ToolKind::BullNose, &["flutes", "flute_length", "corner_radius"]),
+            (ToolKind::VBit, &["angle_deg", "tip_diameter", "flutes", "flute_length"]),
+            (ToolKind::TaperedBallNose, &["angle_deg", "flutes", "flute_length", "tip_radius"]),
+            (ToolKind::Laser, &[]),
+        ] {
+            open_create(&mut h.app, Some(kind));
+            h.frames(3);
+            let sent = form(&h).params().unwrap();
+            for key in SHAPES {
+                let shown = crate::scenario::handle_at(&format!("dialog:routing_tool:{key}")).is_some();
+                assert_eq!((shown, sent.get(key).is_some()), (own.contains(&key), own.contains(&key)), "{kind:?}: {key}");
+            }
+        }
     }
 
     /// Create mode's Kind row is a picker over the engine's kinds (the review's bug: New Tool

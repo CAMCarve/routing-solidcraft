@@ -8128,7 +8128,19 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let panel = panel.height_bottom((!weld && !held_by_bar).then(|| crate::shell::bottom_readout_under(app, drag_bounds, column).bottom()));
     let reset_scroll = d.reset_scroll;
     let panel = panel.reset_scroll(
-        reset_scroll && matches!(d.kind, Kind::Appearance(_) | Kind::Motion(crate::dialogs_motion::Mo::Configurations { .. }) | Kind::ShaftSpline(_)),
+        reset_scroll
+            && matches!(
+                d.kind,
+                Kind::Appearance(_)
+                    | Kind::Motion(crate::dialogs_motion::Mo::Configurations { .. })
+                    | Kind::ShaftSpline(_)
+                    | Kind::RoutingToolpath(_)
+                    | Kind::RoutingSetup(_)
+                    | Kind::RoutingExport(_)
+                    | Kind::RoutingToolEdit(_)
+                    | Kind::RoutingMachine(_)
+                    | Kind::RoutingMaterial(_)
+            ),
     );
     // A Press Pull's extrude shows the Press Pull command, not Extrude (#11705).
     let spec = if press_pull_extrude(&d) {

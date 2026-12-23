@@ -135,7 +135,7 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
             }
         }
         "ui.toolEdit" => {
-            // The Tool Database panel's row menu: the Edit Tool form on the tool's own values.
+            // The Tool Library panel's row menu: the Edit Tool form on the tool's own values.
             if let Some(id) = p.get("tool").and_then(Value::as_str) {
                 crate::dialogs_routing_tool::open_edit(app, id);
             }
