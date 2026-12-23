@@ -1,8 +1,10 @@
 //! The small pieces the two routing panels share: the job's material and machine chips, the text
 //! ellipsised to a row, and the number formatting both panels show. One implementation each, so the
 //! Toolpaths panel and the Tool Library panel draw them alike. The Tool Library and the Materials
-//! panel also share their group headers, their two-line rows and the keyboard on them.
+//! panel also share their group headers, their two-line rows and the keyboard on them; the Materials and
+//! the Machines panel the list they draw, and what they say of a command that changed several.
 
+use serde_json::Value;
 use solidcraft_theme::Tokens;
 
 use crate::ui_kit::{self, BackingTooltipExt as _};
@@ -266,6 +268,65 @@ pub(crate) fn two_line_row(ui: &mut egui::Ui, row: &Row<'_>, events: &mut RowEve
 }
 
 /// How tall a right-hand panel opens with no size of its own asked for, in a 1280 × 720 window.
+/// A panel's list, scrolling, over what the panel has to say (`says`: each line and its ink), which
+/// keeps its own room below, at most half. `target` names the two scrolls.
+pub(crate) fn list_over_says(
+    ui: &mut egui::Ui,
+    target: &str,
+    says: Vec<(String, egui::Color32)>,
+    rows: impl FnOnce(&mut egui::Ui, &mut RowEvents),
+) -> RowEvents {
+    let rows_top = ui.cursor().top();
+    let gap = ui.spacing().item_spacing.y;
+    let available = ui.available_height().max(1.0);
+    let room: f32 = says
+        .iter()
+        .map(|(text, ink)| {
+            ui.painter().layout(text.clone(), egui::TextStyle::Body.resolve(ui.style()), *ink, ui.available_width()).size().y + 2.0 * gap
+        })
+        .sum();
+    let room = if says.is_empty() { 0.0 } else { (room + Tokens::get().space_8 + gap).min(available * 0.5) };
+    let mut events = RowEvents::default();
+    let scroll = egui::ScrollArea::vertical()
+        .id_salt(target)
+        .min_scrolled_height(0.0)
+        .max_height((available - room).max(1.0))
+        .show(ui, |ui| rows(ui, &mut events));
+    if !says.is_empty() {
+        ui.separator();
+        egui::ScrollArea::vertical().id_salt(format!("{target}-says")).min_scrolled_height(0.0).show(ui, |ui| {
+            for (text, ink) in says {
+                ui.label(egui::RichText::new(text).color(ink));
+            }
+        });
+    }
+    // All the rows, not the room they have now: capped at that, the panel would never grow to show them.
+    crate::panel_runtime::report_content_extent(ui, rows_top, scroll.content_size.y + gap + room, false);
+    events
+}
+
+/// The first `most` of `names`, and how many there are when that isn't all.
+pub(crate) fn first_names<T: AsRef<str>>(names: &[T], most: usize) -> String {
+    let mut says = names.iter().take(most).map(AsRef::as_ref).collect::<Vec<&str>>().join(", ");
+    if names.len() > most {
+        says.push_str(&format!(", … ({})", names.len()));
+    }
+    says
+}
+
+/// A line for each entry a command's reply says it left out, by its name and the name of the one that
+/// kept it out: the first few when many.
+pub(crate) fn skipped_lines(reply: &Value, line: impl Fn(&str, &str) -> String) -> Vec<String> {
+    const MOST: usize = 12;
+    let skipped = reply["skipped"].as_array().map_or(&[][..], Vec::as_slice);
+    let mut says: Vec<String> =
+        skipped.iter().take(MOST).map(|s| line(s["name"].as_str().unwrap_or_default(), s["held_by"].as_str().unwrap_or_default())).collect();
+    if skipped.len() > MOST {
+        says.push(format!("… ({})", skipped.len()));
+    }
+    says
+}
+
 #[cfg(test)]
 pub(crate) fn opened_height(h: &mut crate::scenario::Harness, start: &str, instance: &str) -> f32 {
     h.call("ui.resize", serde_json::json!({"width": 1280, "height": 720}));

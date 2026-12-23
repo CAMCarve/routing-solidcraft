@@ -15,7 +15,7 @@ use solidcraft_engine::schema::routing::{MachineState, RoutingDialect};
 use solidcraft_theme::Tokens;
 
 use crate::SolveApp;
-use crate::routing_shared::{Row, RowEvents, two_line_row};
+use crate::routing_shared::{Row, RowEvents, first_names, list_over_says, two_line_row};
 use crate::ui_kit;
 
 /// The panel's title: the `routing.machine.list` command's own name.
@@ -23,8 +23,6 @@ pub(crate) const TITLE_KEY: &str = "cmd.routing.machine.list";
 
 /// The most tools the delete ask names.
 const NAMED_TOOLS: usize = 4;
-/// The most machines a line of what Restore Starters did names.
-const NAMED_MACHINES: usize = 12;
 
 #[derive(Default)]
 pub struct MachinesPanel {
@@ -228,11 +226,7 @@ fn delete_ask(app: &SolveApp, m: &MachineState) -> String {
     if tools.is_empty() {
         return tr!("routing_confirm.machine").to_string();
     }
-    let mut names = tools.iter().take(NAMED_TOOLS).cloned().collect::<Vec<_>>().join(", ");
-    if tools.len() > NAMED_TOOLS {
-        names.push_str(&format!(", … ({})", tools.len()));
-    }
-    tr!("routing_machines_panel.delete_used", tools = &names)
+    tr!("routing_machines_panel.delete_used", tools = &first_names(&tools, NAMED_TOOLS))
 }
 
 fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MachinesPanel) -> Option<(egui::Pos2, String)> {
@@ -269,34 +263,8 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MachinesPanel) -> Option<
     d.design_machine = app.session.doc.routing.as_ref().and_then(|r| r.setup.machine_name.clone());
     let row_focus = d.request_row_focus.take();
     toolbar(app, ui, d);
-    let rows_top = ui.cursor().top();
-
-    // The rows scroll; what there is to say keeps its own room below them.
-    let t = Tokens::get();
-    let gap = ui.spacing().item_spacing.y;
     let says = strip(d);
-    let available = ui.available_height().max(1.0);
-    let room: f32 = says
-        .iter()
-        .map(|(text, ink)| {
-            ui.painter().layout(text.clone(), egui::TextStyle::Body.resolve(ui.style()), *ink, ui.available_width()).size().y + 2.0 * gap
-        })
-        .sum();
-    let room = if says.is_empty() { 0.0 } else { (room + t.space_8 + gap).min(available * 0.5) };
-    let mut events = RowEvents::default();
-    let scroll = egui::ScrollArea::vertical()
-        .id_salt("routing-machines")
-        .min_scrolled_height(0.0)
-        .max_height((available - room).max(1.0))
-        .show(ui, |ui| rows(ui, d, &mut events, row_focus.as_deref()));
-    if !says.is_empty() {
-        ui.separator();
-        egui::ScrollArea::vertical().id_salt("routing-machines-says").min_scrolled_height(0.0).show(ui, |ui| {
-            for (text, ink) in says {
-                ui.label(egui::RichText::new(text).color(ink));
-            }
-        });
-    }
+    let mut events = list_over_says(ui, "routing-machines", says, |ui, events| rows(ui, d, events, row_focus.as_deref()));
 
     if let Some(id) = events.keys(ui, d.picked.as_deref()) {
         d.picked = Some(id.clone());
@@ -312,8 +280,6 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MachinesPanel) -> Option<
     if let Some(id) = events.delete {
         delete_asked(app, d, &id);
     }
-    // All the rows, not the room they have now: capped at that, the panel would never grow to show them.
-    crate::panel_runtime::report_content_extent(ui, rows_top, scroll.content_size.y + gap + room, false);
     events.menu
 }
 
@@ -461,21 +427,9 @@ fn restored(reply: &Value) -> String {
     says
 }
 
-/// A line for each machine a reply says another one's name kept out, the first few when many.
+/// A line for each machine a reply says another one's name kept out.
 fn skipped_lines(reply: &Value) -> Vec<String> {
-    let skipped = reply["skipped"].as_array().map_or(&[][..], Vec::as_slice);
-    let mut says: Vec<String> = skipped
-        .iter()
-        .take(NAMED_MACHINES)
-        .map(|s| {
-            let (name, held_by) = (s["name"].as_str().unwrap_or_default(), s["held_by"].as_str().unwrap_or_default());
-            tr!("routing_machines_panel.restore_skipped", name = name, held_by = held_by)
-        })
-        .collect();
-    if skipped.len() > NAMED_MACHINES {
-        says.push(format!("… ({})", skipped.len()));
-    }
-    says
+    crate::routing_shared::skipped_lines(reply, |name, held_by| tr!("routing_machines_panel.restore_skipped", name = name, held_by = held_by))
 }
 
 /// The spindle/laser filter beside the find box, with how many machines each holds under the find

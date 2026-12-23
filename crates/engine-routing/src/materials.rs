@@ -21,8 +21,9 @@ use solidcraft_engine::schema::routing::{MaterialListed, MaterialResult, Materia
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::{JobMaterial, LaserUse, MATERIALS_FILE, Material, MaterialCategory, Materials, starter_materials};
 
-pub use crate::machines::app_files;
-use crate::unknown::{Held, kept};
+use crate::store;
+pub use crate::store::app_files;
+use crate::unknown::Held;
 use crate::{opt_enum, opt_str, reject_unknown_fields, value_of};
 
 pub(crate) const LIST: &str = "routing.material.list";
@@ -33,9 +34,6 @@ pub(crate) const DELETE: &str = "routing.material.delete";
 pub(crate) const IMPORT: &str = "routing.material.import";
 pub(crate) const RESTORE: &str = "routing.material.restore_starters";
 
-/// The largest database file read: the starter set is about 6 KB.
-const MAX_BYTES: usize = 8 << 20;
-
 const FIELD_KEYS: &[&str] = &["name", "category", "other_names", "thicknesses", "notes", "warning", "laser", "cuts_like"];
 
 /// The folder the database is kept in, or `None` where the system has no per-user data folder.
@@ -44,7 +42,7 @@ fn folder() -> Option<PathBuf> {
 }
 
 fn folder_or_refuse(cmd: &str) -> Result<PathBuf> {
-    folder().ok_or_else(|| bad(cmd, "this system has no per-user data folder to keep materials in"))
+    store::folder("materials", cmd)
 }
 
 fn file_in(dir: &Path) -> String {
@@ -57,14 +55,12 @@ fn read(dir: &Path, cmd: &str) -> Result<Materials> {
     if !vfs::exists(&file) {
         return Ok(starter_materials());
     }
-    let bytes = vfs::read(&file, MAX_BYTES).map_err(|e| bad(cmd, format!("{file} can't be read: {e}")))?;
-    parse(&bytes, &file, cmd)
+    parse(&store::read(&file, &file, cmd)?, &file, cmd)
 }
 
 /// The database in the file `file`, whose content is `bytes`.
 fn parse(bytes: &[u8], file: &str, cmd: &str) -> Result<Materials> {
-    let text = std::str::from_utf8(bytes).map_err(|_| bad(cmd, format!("{file} isn't UTF-8 text")))?;
-    Materials::parse(text).map_err(|e| bad(cmd, format!("{file}: {}", e.0)))
+    Materials::parse(store::text(bytes, file, cmd)?).map_err(|e| bad(cmd, format!("{file}: {}", e.0)))
 }
 
 /// Check `db` and write it whole or not at all, as the tool libraries are.
@@ -76,13 +72,15 @@ fn write(dir: &Path, db: &Materials, cmd: &str) -> Result<()> {
 /// with the materials it was on.
 fn write_from(dir: &Path, db: &Materials, from: Option<Held>, cmd: &str) -> Result<()> {
     db.check().map_err(|e| bad(cmd, e.0))?;
-    vfs::create_dir_all(&dir.to_string_lossy()).map_err(|e| bad(cmd, format!("the material database's folder can't be made: {e}")))?;
+    store::make_folder(dir, "the material database's folder", cmd)?;
     let file = file_in(dir);
-    let before = vfs::exists(&file).then(|| vfs::read(&file, MAX_BYTES).ok()).flatten();
-    let before = before.and_then(|bytes| Held::of(&bytes, &parse(&bytes, &file, cmd).ok()?));
-    let held: Vec<Held> = from.into_iter().chain(before).collect();
-    solidcraft_engine::io::safe_write::write_atomic(Path::new(&file), kept(db.to_text(), &held).as_bytes(), false)
-        .map_err(|e| bad(cmd, format!("the material database can't be written: {e}")))
+    let held: Vec<Held> = from.into_iter().chain(held_in(&file, cmd)).collect();
+    store::write(&file, db.to_text(), &held, "the material database", cmd)
+}
+
+/// What SolidCraft does not know in the file `file` ([`store::held`]).
+fn held_in(file: &str, cmd: &str) -> Option<Held> {
+    store::held(file, |bytes| parse(bytes, file, cmd))
 }
 
 /// The design's copy of the material a job names, or `None` when the database has none of that
@@ -250,13 +248,7 @@ fn link_in_design(s: &mut Session, id: &str, lost: &[String], label: &str) {
 /// A new material's hidden id: a GUID, never shown, which cutting data links to, so a material is
 /// renamed freely. (The starter materials keep the fixed ids they ship with.)
 fn new_id(db: &Materials, cmd: &str) -> Result<String> {
-    for _ in 0..4 {
-        let id = solidcraft_doc::ids::new_object_id().map_err(|e| EngineError::Internal(cmd.to_string(), e.to_string()))?.encode();
-        if !db.materials.iter().any(|m| m.id == id) {
-            return Ok(id);
-        }
-    }
-    Err(EngineError::Internal(cmd.to_string(), "no material id free".into()))
+    store::new_id("material", cmd, |id| db.materials.iter().any(|m| m.id == id))
 }
 
 pub(crate) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
@@ -331,14 +323,9 @@ pub(crate) fn run_import(s: &mut Session, p: &Value) -> Result<Value> {
 /// file's materials are merged into it, and the file is neither kept nor changed.
 pub fn import_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     reject_unknown_fields(p, IMPORT, &["path"])?;
-    let path = opt_str(p, "path", IMPORT)?
-        .filter(|x| !x.trim().is_empty())
-        .ok_or_else(|| bad(IMPORT, "`path` is required: the material database file to import"))?;
-    let ext = Path::new(&path).extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
-    if ext != "json" {
-        return Err(bad(IMPORT, format!("{path} isn't a material database: import a .json material database file")));
-    }
-    let bytes = vfs::read(&path, MAX_BYTES).map_err(|e| bad(IMPORT, format!("{path} can't be read: {e}")))?;
+    let path =
+        store::json_path(p, "the material database file to import", "isn't a material database: import a .json material database file", IMPORT)?;
+    let bytes = store::read(&path, &path, IMPORT)?;
     let from = parse(&bytes, &path, IMPORT)?;
     if from.materials.is_empty() {
         // Another program's JSON file reads as a database with nothing in it.

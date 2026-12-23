@@ -153,6 +153,7 @@ impl Default for LaserSetup {
 }
 
 impl LaserSetup {
+    /// Whether the settings can be written, or why not.
     pub fn check(&self) -> Result<(), String> {
         if !(self.s_max >= 1.0 && self.s_max <= 100_000.0) {
             return Err("the laser's full-power S must be 1 to 100000".into());
