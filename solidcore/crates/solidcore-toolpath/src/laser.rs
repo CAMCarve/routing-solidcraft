@@ -398,6 +398,64 @@ fn with_leads(
     )
 }
 
+/// The last piece of an overcut cut with its tail ended up to a few kerfs sooner, for a lead out a
+/// bridge kept out (#88), and what `lead` makes of it: `None` when no shorter tail fits one, or
+/// the tail would no longer reach a kerf past the seam `seam` (the ring's first point), or the
+/// piece does not run through the seam at all (it would then not be the tail's to shorten).
+fn tail_ended_sooner(
+    piece: &[Vec3],
+    seam: Option<Vec2>,
+    overcut: f64,
+    kerf: f64,
+    lead: impl Fn(&[Vec3]) -> (Vec<Vec3>, Option<Fitted>, Option<Fitted>),
+) -> Option<(Vec<Vec3>, Option<Fitted>, Fitted)> {
+    if overcut <= 0.0 || kerf <= 0.0 {
+        return None;
+    }
+    let seam = seam?;
+    let at_seam = piece
+        .iter()
+        .rposition(|q| (q.x - seam.x).abs() < 1e-9 && (q.y - seam.y).abs() < 1e-9)?;
+    let flat = |q: &Vec3| Vec2::new(q.x, q.y);
+    let after = piece.iter().skip(at_seam);
+    let tail: f64 = after
+        .clone()
+        .zip(after.skip(1))
+        .map(|(a, b)| flat(a).dist(flat(b)))
+        .sum();
+    [1.5, 3.0, 6.0].iter().find_map(|&k| {
+        let by = k * kerf;
+        if tail - by < kerf {
+            return None;
+        }
+        let shorter = trim_end(piece, by)?;
+        let (pts, way_in, way_out) = lead(&shorter);
+        way_out.map(|o| (pts, way_in, o))
+    })
+}
+
+/// `piece` with `by` mm taken off its end, the last point moved back along it. `None` when the
+/// piece is not that long.
+fn trim_end(piece: &[Vec3], by: f64) -> Option<Vec<Vec3>> {
+    let mut left = by;
+    let mut pts = piece.to_vec();
+    while let [.., a, b] = pts.as_slice() {
+        let (a, b) = (*a, *b);
+        let l = Vec2::new(a.x, a.y).dist(Vec2::new(b.x, b.y));
+        if l > left + 1e-9 {
+            let t = (l - left) / l;
+            let q = Vec3::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, b.z);
+            if let Some(end) = pts.last_mut() {
+                *end = q;
+            }
+            return Some(pts);
+        }
+        left -= l;
+        pts.pop();
+    }
+    None
+}
+
 /// Cut round the regions with a laser: on the line, or outside or inside offset by half the kerf.
 /// Inner loops (holes, and parts inside them) are cut before the loops round them, so a part never
 /// comes loose before its holes are cut.
@@ -449,6 +507,7 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
     let mut bare = 0;
     let mut shorter = 0;
     let mut no_lead = 0;
+    let mut bridge_blocked = 0;
     let mut shapes: Vec<Vec<Vec<Vec3>>> = Vec::new();
     for (_, ring, ri) in ranked {
         let perimeter = ring_length(&ring);
@@ -491,26 +550,63 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
             p.overcut,
             p.lead.shape == LeadShape::None,
         );
-        let last = pieces.len() - 1;
+        // `bridge_pieces` always gives one piece at least; a ring with none has nothing to cut
+        // and no lead to place (#88: never `len() - 1` on an empty list).
+        let Some(last) = pieces.len().checked_sub(1) else {
+            continue;
+        };
+        // The same room with no bridges in it: a lead it fits where the real room has none was
+        // kept out by a bridge, which the warning then names (#88).
+        let open = Keep {
+            bridges: &[],
+            ..keep
+        };
         // The leads count once per ring, as Profile's count once per line: a run left out
         // anywhere on the ring outweighs a run made shorter.
         let mut missing = false;
+        let mut by_bridge = false;
         let mut cut_short = false;
         let mut cut = Vec::new();
         for (pi, piece) in pieces.iter().enumerate() {
-            let (pts, way_in, way_out) = with_leads(piece, &p.lead, &keep, pi == 0, pi == last);
+            let (start, end) = (pi == 0, pi == last);
+            let (mut pts, mut way_in, mut way_out) = with_leads(piece, &p.lead, &keep, start, end);
+            // An overcut whose tail stops at a bridge leaves no room for the lead out right
+            // there: the tail ends a little sooner instead, still past the seam, and the lead
+            // goes on clear of the bridge (#88). The tail only cuts again what the ring's first
+            // lap cut, so nothing is left uncut.
+            if end && p.lead.out && way_out.is_none() && p.lead.shape != LeadShape::None {
+                if let Some((t_pts, t_in, t_out)) = tail_ended_sooner(
+                    piece,
+                    ring.first().copied(),
+                    p.overcut,
+                    p.tool.diameter,
+                    |q| with_leads(q, &p.lead, &keep, start, end),
+                ) {
+                    if t_in.is_some() || way_in.is_none() {
+                        (pts, way_in, way_out) = (t_pts, t_in, Some(t_out));
+                    }
+                }
+            }
             if p.lead.shape != LeadShape::None {
-                let want_in = pi == 0;
-                let want_out = pi == last && p.lead.out;
-                if (want_in && way_in.is_none()) || (want_out && way_out.is_none()) {
+                let want_in = start;
+                let want_out = end && p.lead.out;
+                let lost_in = want_in && way_in.is_none();
+                let lost_out = want_out && way_out.is_none();
+                if lost_in || lost_out {
                     missing = true;
-                } else if way_in.into_iter().chain(way_out).any(|l| !l.whole) {
+                    let pts2: Vec<Vec2> = piece.iter().map(|q| Vec2::new(q.x, q.y)).collect();
+                    let fits_open = (!lost_in || lead_run(&pts2, true, &p.lead, &open).is_some())
+                        && (!lost_out || lead_run(&pts2, false, &p.lead, &open).is_some());
+                    by_bridge |= bridges_on && fits_open;
+                } else if way_in.iter().chain(way_out.iter()).any(|l| !l.whole) {
                     cut_short = true;
                 }
             }
             cut.push(pts);
         }
-        if missing {
+        if missing && by_bridge {
+            bridge_blocked += 1;
+        } else if missing {
             no_lead += 1;
         } else if cut_short {
             shorter += 1;
@@ -563,6 +659,17 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
         };
         warnings.push(format!(
             "there is no room for a lead on {on}: the tool goes in on the cut there"
+        ));
+    }
+    if bridge_blocked > 0 {
+        let on = if bridge_blocked == 1 {
+            "1 shape".to_string()
+        } else {
+            format!("{bridge_blocked} shapes")
+        };
+        warnings.push(format!(
+            "a bridge is in the way of the lead on {on}: the tool goes in on the cut there; \
+             move the bridges or the cut's start to make room"
         ));
     }
     Ok(Toolpath {
@@ -947,6 +1054,117 @@ mod tests {
             o.warnings[0].contains("there is no room for a lead on 1 shape"),
             "{}",
             o.warnings[0]
+        );
+    }
+
+    /// #88, measured: a 40 mm square, four 2 mm bridges, a 20 mm overcut and a straight lead
+    /// out. The tail stops where the first bridge starts, so the lead out has no room right
+    /// there: the tail ends a little sooner, still past the seam, the lead goes on, and the
+    /// bridge keeps its whole length. No warning: the room was there.
+    #[test]
+    fn an_overcut_ending_at_a_bridge_ends_sooner_for_its_lead_out() {
+        let r = Region {
+            outer: square(0.0, 0.0, 40.0),
+            holes: vec![],
+        };
+        let p = LaserSpec {
+            tool: ToolSpec {
+                diameter: 0.1,
+                feed: 600.0,
+                stepover_width: 0.08,
+                ..ToolSpec::default()
+            },
+            side: Side::On,
+            bridges: 4,
+            bridge_length: 2.0,
+            overcut: 20.0,
+            lead: LeadSpec {
+                shape: LeadShape::Straight,
+                length: 5.0,
+                out: true,
+                ..LeadSpec::default()
+            },
+            ..params(1)
+        };
+        let o = laser_profile(&[r], &p).unwrap();
+        assert!(o.warnings.is_empty(), "{:?}", o.warnings);
+        // The last pass ends off the square: its lead out ran.
+        let end = o.passes.last().unwrap().moves.last().unwrap().to;
+        let on_square = |x: f64, y: f64| {
+            (x.abs() < 1e-6 || (x - 40.0).abs() < 1e-6 || y.abs() < 1e-6 || (y - 40.0).abs() < 1e-6)
+                && (-1e-6..=40.0 + 1e-6).contains(&x)
+                && (-1e-6..=40.0 + 1e-6).contains(&y)
+        };
+        assert!(
+            !on_square(end.x, end.y),
+            "the cut ends on the square: {end:?}"
+        );
+        // Every bridge keeps its 2 mm: no pass's kerf reaches its stretch.
+        let edges: Vec<(Vec2, Vec2)> = o
+            .passes
+            .iter()
+            .flat_map(|pass| {
+                let pts: Vec<Vec2> = pass
+                    .moves
+                    .iter()
+                    .map(|m| Vec2::new(m.to.x, m.to.y))
+                    .collect();
+                pts.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()
+            })
+            .collect();
+        for (c, dir) in [
+            (Vec2::new(20.0, 0.0), Vec2::new(1.0, 0.0)),
+            (Vec2::new(40.0, 20.0), Vec2::new(0.0, 1.0)),
+            (Vec2::new(20.0, 40.0), Vec2::new(-1.0, 0.0)),
+            (Vec2::new(0.0, 20.0), Vec2::new(0.0, -1.0)),
+        ] {
+            for k in 0..=19 {
+                let t = -0.95 + 0.1 * f64::from(k);
+                let q = Vec2::new(c.x + dir.x * t, c.y + dir.y * t);
+                let near = edges
+                    .iter()
+                    .map(|&(a, b)| seg_dist(q, a, b))
+                    .fold(f64::MAX, f64::min);
+                assert!(
+                    near >= 0.05 - 1e-9,
+                    "the bridge at {c:?} is cut at {q:?}: {near}"
+                );
+            }
+        }
+    }
+
+    /// #88: bridges shorter than the kerf put the first one within the kerf's width of the
+    /// seam, so no lead in fits there. The lead is left out, and the warning says a bridge is
+    /// in the way, not that there is no room.
+    #[test]
+    fn a_lead_a_bridge_keeps_out_says_so() {
+        let r = Region {
+            outer: square(0.0, 0.0, 40.0),
+            holes: vec![],
+        };
+        let p = LaserSpec {
+            side: Side::On,
+            bridges: 266,
+            bridge_length: 0.1,
+            lead: LeadSpec {
+                shape: LeadShape::Straight,
+                length: 5.0,
+                ..LeadSpec::default()
+            },
+            ..params(1)
+        };
+        let o = laser_profile(&[r], &p).unwrap();
+        assert!(
+            o.warnings
+                .iter()
+                .any(|w| w.contains("a bridge is in the way of the lead on 1 shape")),
+            "{:?}",
+            o.warnings
+        );
+        assert!(
+            !o.warnings.iter().any(|w| w.contains("no room for a lead")),
+            "{:?}",
+            o.warnings
         );
     }
 
