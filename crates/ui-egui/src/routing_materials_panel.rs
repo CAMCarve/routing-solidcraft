@@ -360,6 +360,11 @@ fn strip(app: &SolveApp, d: &MaterialsPanel) -> Vec<(String, egui::Color32)> {
     says
 }
 
+/// Whether the panel has a form to give back once New or Edit Material closes.
+pub(crate) fn holds_form(app: &SolveApp) -> bool {
+    app.routing_materials_panel.as_ref().is_some_and(|d| d.held.is_some())
+}
+
 /// The find box and the category filter on one row; New Material, Import and Restore Starters on the
 /// next.
 fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel) {
@@ -518,7 +523,7 @@ fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel, events: &mut 
     if visible.is_empty() {
         // An unreadable database says so below: it isn't an empty one.
         if d.materials.is_empty() && d.error.is_none() {
-            ui.label(tr!("manage.empty"));
+            ui.label(tr!("routing_materials_panel.empty"));
         } else if !d.materials.is_empty() {
             ui.label(tr!("routing_materials_panel.no_matches"));
         }

@@ -157,6 +157,7 @@ mod finish_field;
 mod font_literals_tests;
 pub mod fonts;
 pub mod forms_prototype;
+pub(crate) mod routing_form_tools;
 pub mod routing_machine_pick;
 pub mod routing_machines_panel;
 pub mod routing_material_pick;
@@ -1106,6 +1107,7 @@ pub struct SolveApp {
     /// ([`dialogs_routing_export::resume`]).
     pub(crate) routing_export_pending: Option<dialogs_routing_export::Pending>,
     /// An export whose serious warnings are being asked about (`dialogs_routing_export`).
+    pub(crate) routing_form_aside: Option<routing_form_tools::Aside>,
     pub(crate) routing_export_ask: Option<dialogs_routing_export::Ask>,
     /// A drawing view being drawn on a worker (see [`drawing_jobs`]).
     drawing_job: Option<drawing_jobs::Drawing>,
@@ -1722,6 +1724,7 @@ impl SolveApp {
             routing_regenerating: None,
             routing_tried: Default::default(),
             routing_export_pending: None,
+            routing_form_aside: None,
             routing_export_ask: None,
             drawing_job: None,
             insert_read: None,
@@ -3323,6 +3326,7 @@ impl SolveApp {
                     // applying cancellation hooks (such as restoring its timeline marker).
                     self.dialog = None;
                     self.inline_sketch = None;
+                    self.routing_form_aside = None;
                     self.applying = None;
                     self.editing_state = None;
                     self.pending_feature_edit = None;

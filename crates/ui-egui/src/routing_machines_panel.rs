@@ -531,7 +531,7 @@ fn rows(ui: &mut egui::Ui, d: &mut MachinesPanel, events: &mut RowEvents, row_fo
     if visible.is_empty() {
         // An unreadable library says so below: it isn't an empty one.
         if d.machines.is_empty() && d.error.is_none() {
-            ui.label(tr!("manage.empty"));
+            ui.label(tr!("routing_machines_panel.empty"));
         } else if !d.machines.is_empty() {
             ui.label(tr!("routing_machines_panel.no_matches"));
         }

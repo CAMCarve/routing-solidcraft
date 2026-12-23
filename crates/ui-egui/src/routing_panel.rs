@@ -247,7 +247,13 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolpathsPanel) {
         .id_salt("routing-toolpaths")
         .min_scrolled_height(0.0)
         .max_height((available - strip - refused).max(40.0))
-        .show(ui, |ui| draw_rows(ui, d, &rows, gate.ids.len(), &mut events));
+        .show(ui, |ui| {
+            if gate.ids.is_empty() {
+                empty(ui, app, &mut action);
+            } else {
+                draw_rows(ui, d, &rows, gate.ids.len(), &mut events);
+            }
+        });
     // All the rows, not the room they have now: capped at that, the panel would never grow to show them.
     let mut natural = scroll.content_size.y + strip;
     ui.separator();
@@ -492,11 +498,25 @@ const GRIP: u8 = 1;
 const EYE: u8 = 2;
 const UPDATE: u8 = 3;
 
+/// A design with no toolpaths: what to do next. Before the job is set up, that is the job.
+fn empty(ui: &mut egui::Ui, app: &SolveApp, action: &mut Option<Action>) {
+    let ready = app.session.doc.routing.as_ref().is_some_and(|r| r.setup.job.is_some());
+    let text = if ready { tr!("routing_panel.empty") } else { tr!("routing_panel.empty_no_job") };
+    let said = ui.label(egui::RichText::new(text).color(Tokens::get().form_dim));
+    solidcraft_ui_registry::publish_target("routing-panel:empty", said.rect);
+    if !ready {
+        let setup = ui_kit::button(ui, tr!("cmd.routing.job_setup"), ui_kit::Button::Ghost);
+        solidcraft_ui_registry::publish_target("routing-panel:job_setup", setup.rect);
+        if setup.clicked() {
+            *action = Some(Action::New("routing.job_setup".into()));
+        }
+    }
+}
+
 fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total: usize, events: &mut RowEvents) {
     let t = Tokens::get();
     if rows.is_empty() {
-        let text = if total == 0 { tr!("manage.empty") } else { tr!("routing_panel.no_matches") };
-        ui.label(egui::RichText::new(text).color(t.form_dim));
+        ui.label(egui::RichText::new(tr!("routing_panel.no_matches")).color(t.form_dim));
         return;
     }
     let height = t.font_body + t.font_small + t.space_12 + t.space_4;
