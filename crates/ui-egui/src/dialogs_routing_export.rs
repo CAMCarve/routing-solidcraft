@@ -570,7 +570,14 @@ mod tests {
             let s = form(&h);
             start(&mut h.app, s, out.to_string_lossy().into_owned());
             settle_export(&mut h);
+            h.frames(3);
             let fits = offered && before != click;
+            // A part outside its material is serious: the export asks before it writes.
+            assert_eq!(h.app.routing_export_ask.is_some(), !fits, "{case}");
+            if !fits {
+                h.step(&json!({"click": {"handle": "dialog:ok"}})).unwrap();
+                h.frames(3);
+            }
             let job = h.app.session.execute("routing.job_setup", &json!({})).unwrap()["job"].clone();
             assert_eq!(job["fit_to_part"], json!(fits), "{case}: {job}");
             if !fits {
