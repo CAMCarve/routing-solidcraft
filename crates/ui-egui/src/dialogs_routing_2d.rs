@@ -1672,7 +1672,7 @@ pub(crate) fn view_sources(app: &SolveApp, picks: &[Sel]) -> Vec<Value> {
 /// what they held. The form says how many it took, or the engine's refusal as it is.
 pub(crate) fn answer_filter(app: &mut SolveApp) {
     let Some(dialog) = app.dialog.as_ref() else { return };
-    let Kind::RoutingToolpath(form) = &dialog.kind else { return };
+    let crate::dialogs::Kind::RoutingToolpath(form) = &dialog.kind else { return };
     if !form.filter.ask {
         return;
     }
@@ -1716,7 +1716,7 @@ pub(crate) fn answer_filter(app: &mut SolveApp) {
         }
         Err(why) => why,
     };
-    if let Kind::RoutingToolpath(form) = &mut dialog.kind {
+    if let crate::dialogs::Kind::RoutingToolpath(form) = &mut dialog.kind {
         form.filter.ask = false;
         form.filter.said = Some(said);
     }
@@ -1999,7 +1999,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     }
     // Select by filter, folded: the kinds that cut a sketch's shapes (#105).
     let filtered = !matches!(def.source, Source::Body | Source::Canvas);
-    let shape_labels: Vec<&str> = FILTER_SHAPES.iter().map(|(_, key)| tr(key)).collect();
+    let shape_labels: Vec<&str> = FILTER_SHAPES.iter().map(|(_, key)| tr(*key)).collect();
     let mut select = false;
     if filtered {
         let f = &mut s.filter;
