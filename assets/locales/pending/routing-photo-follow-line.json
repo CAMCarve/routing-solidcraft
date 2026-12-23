@@ -1,0 +1,26 @@
+{
+  "en": {
+    "routing.3d.dir_follow": "Along a drawn line",
+    "routing.3d.follow_lines": "Line to follow"
+  },
+  "ar": {
+    "routing.3d.dir_follow": "على طول خط مرسوم",
+    "routing.3d.follow_lines": "الخط المتبع"
+  },
+  "he": {
+    "routing.3d.dir_follow": "לאורך קו משורטט",
+    "routing.3d.follow_lines": "קו למעקב"
+  },
+  "ja": {
+    "routing.3d.dir_follow": "描いた線に沿って",
+    "routing.3d.follow_lines": "沿わせる線"
+  },
+  "vi": {
+    "routing.3d.dir_follow": "Theo đường đã vẽ",
+    "routing.3d.follow_lines": "Đường để theo"
+  },
+  "zh": {
+    "routing.3d.dir_follow": "沿绘制的线",
+    "routing.3d.follow_lines": "沿循的线"
+  }
+}
