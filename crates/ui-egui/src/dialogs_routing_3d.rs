@@ -38,7 +38,10 @@ const RASTER_DIRS: &[(&str, &str)] =
 /// Which way Photo V-Carve's grooves run, the engine's `LineDir`.
 /// Grooves along X, along Y or at an angle (#79). Following a drawn line is the command's for
 /// now: the form's source is the canvas alone, and picking the line beside it waits on the form.
-const LINE_DIRS: &[(&str, &str)] = &[("x", "routing.3d.dir_x"), ("y", "routing.3d.dir_y"), ("angle", "routing.3d.dir_angle")];
+/// Which way the grooves run: along X or Y, at an angle, or alongside a drawn line picked in the
+/// view (CAMCarve/routing#103), whose pick box stands under this row.
+const LINE_DIRS: &[(&str, &str)] =
+    &[("x", "routing.3d.dir_x"), ("y", "routing.3d.dir_y"), ("angle", "routing.3d.dir_angle"), ("follow", "routing.3d.dir_follow")];
 
 /// Where the tool may go, the engine's `Boundary`.
 const BOUNDARIES: &[(&str, &str)] = &[
@@ -377,7 +380,13 @@ mod tests {
         let (mut h, canvas) = routed();
         h.app.start(PHOTO_VCARVE);
         h.frames(3);
-        assert!(h.app.dialog.as_ref().unwrap().inputs.is_empty(), "a canvas has no view pick");
+        // A canvas has no view pick: the one pick box is the line the grooves can follow (#103),
+        // shown under the direction row while they do.
+        let inputs = &h.app.dialog.as_ref().unwrap().inputs;
+        assert!(
+            matches!(&inputs[..], [one] if one.label == crate::dialogs_routing_2d::FOLLOW_LINES && one.follows_control),
+            "a canvas has no view pick"
+        );
         assert_eq!(form(&h).value_of("width"), Some(json!(100.0)), "the engine's default picture width");
         // Without a picture chosen, the engine refuses: the form stays open with its reason.
         h.frames(2);
@@ -410,6 +419,60 @@ mod tests {
     /// writes the source in the characters its id writes as; an edit of that toolpath opens on it
     /// again (#19: the list filtered to numbered ids, so a random-id picture vanished from it and
     /// could never be picked from the form).
+    /// CAMCarve/routing#103: grooves that follow a line. The form picks the line's curves under the
+    /// direction row; with none picked, or curves that don't join end to end, it shows the command's
+    /// refusal as it is. With one line it writes the toolpath, which opens again on that line.
+    #[test]
+    fn photo_grooves_follow_the_line_picked() {
+        let (mut h, _canvas) = routed();
+        let line = h.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Line"})).unwrap()["sketch"].as_u64().unwrap();
+        h.app.session.execute("sketch.line", &json!({"points": [[10, 10], [60, 10]]})).unwrap();
+        h.app.session.execute("sketch.line", &json!({"points": [[10, 30], [60, 30]]})).unwrap();
+        h.app.session.execute("sketch.finish", &json!({})).unwrap();
+        let inspected = h.app.session.execute("sketch.inspect", &json!({"sketch": line})).unwrap();
+        let curves: Vec<Sel> = inspected["curves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| Sel::SketchCurve { id: c["id"].as_str().unwrap().to_string(), sketch: Some(line) })
+            .collect();
+        assert_eq!(curves.len(), 2, "two lines apart");
+        h.app.start(PHOTO_VCARVE);
+        h.frames(3);
+        if let Some(DialogKind::RoutingToolpath(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            s.canvas = 1;
+        }
+        let follow = LINE_DIRS.iter().position(|(w, _)| *w == "follow").unwrap();
+        set(&mut h, "direction", Slot::Choice(follow));
+        let pick = |h: &mut Harness, items: &[Sel]| {
+            let box_ = h.app.dialog.as_mut().unwrap().inputs.iter_mut().find(|i| i.label == crate::dialogs_routing_2d::FOLLOW_LINES).unwrap();
+            box_.items = items.to_vec();
+            h.frames(2);
+        };
+        let ok = |h: &mut Harness| {
+            h.step(&json!({"key": "Enter"})).unwrap();
+            h.settle();
+            h.app.dialog.as_ref().map(|d| d.error.clone().unwrap_or_default())
+        };
+        pick(&mut h, &[]);
+        let refused = ok(&mut h).expect("no line: the form stays open");
+        assert!(refused.contains("none is picked"), "the command's refusal: {refused:?}");
+        pick(&mut h, &curves);
+        let refused = ok(&mut h).expect("two lines apart: the form stays open");
+        assert!(refused.contains("join end to end"), "the command's refusal: {refused:?}");
+        pick(&mut h, &curves[..1]);
+        assert_eq!(ok(&mut h), None, "one line: the toolpath is written");
+        let tp = &h.app.session.doc.routing.as_ref().unwrap().job.toolpaths[0];
+        let held = serde_json::to_value(&tp.sources).unwrap();
+        assert_eq!(held.as_array().map(Vec::len), Some(2), "the picture and the line: {held}");
+        assert_eq!(held[1]["type"], "curves", "{held}");
+        let id = tp.id.0;
+        let Some((DialogKind::RoutingToolpath(s), inputs)) = crate::dialogs_routing_2d::edit(&h.app, id) else { panic!("the toolpath opens") };
+        assert_eq!(inputs[0].items, curves[..1], "an edit opens on its line");
+        let sent = crate::dialogs_routing_2d::commands(&h.app, &s, &inputs).unwrap();
+        assert!(sent[0].1.get("sources").is_none(), "kept, so not sent again");
+    }
+
     #[test]
     fn a_random_id_picture_is_listed_picked_and_reopened() {
         let (mut h, _canvas) = routed();
