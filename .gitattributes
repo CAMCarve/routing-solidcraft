@@ -31,6 +31,9 @@ solidcore/crates/solidcore-kernel/src/kernel/fixes/*.md text eol=lf
 # The kernel is vendored with git subtree, keeping its own history and licence: it must not look
 # like SolidCraft source in GitHub's language statistics.
 solidcore/** linguist-vendored
+# The routing starters test compares these files with what the starter set writes (always LF), and
+# CAMCarve Vault ships copies of them, so a CRLF checkout must not change them.
+/crates/feature-routing/tests/data/starter-*.json text eol=lf
 # The thread tests check every file of their oracle data byte for byte (length and hash), and the
 # database writes them with CRLF line ends: git stores and checks them out unchanged, on every
 # platform.
