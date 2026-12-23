@@ -5968,7 +5968,8 @@ fn a_start_depth_takes_the_whole_cut_down() {
 fn clear_of(op: &Value, centres: &[[f64; 2]]) -> (f64, usize) {
     let passes = op["passes"].as_array().unwrap();
     let points = passes.iter().flat_map(|p| p["moves"].as_array().unwrap()).map(|m| [0, 1].map(|k| m["to"][k].as_f64().unwrap()));
-    let least = points.flat_map(|q| centres.iter().map(move |c| (q[0] - c[0]).hypot(q[1] - c[1]))).fold(f64::INFINITY, f64::min);
+    let far = |q: [f64; 2], c: &[f64; 2]| ((q[0] - c[0]) * (q[0] - c[0]) + (q[1] - c[1]) * (q[1] - c[1])).sqrt();
+    let least = points.flat_map(|q| centres.iter().map(move |c| far(q, c))).fold(f64::INFINITY, f64::min);
     (least, passes.len())
 }
 
