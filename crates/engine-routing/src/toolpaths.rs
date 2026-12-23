@@ -29,7 +29,7 @@ use solidcraft_doc::ModelState;
 use solidcraft_doc::canvas::{Canvas, canvas_object_id, object_canvas_id};
 use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
 use solidcraft_doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_state};
-use solidcraft_doc::routing_follow::{SourceStatus, source_status};
+use solidcraft_doc::routing_follow::{SourceStatus, profiles_of_loops, source_status};
 use solidcraft_doc::routing_place::shown_setup;
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{
@@ -52,7 +52,6 @@ use solidcraft_feature_routing::{
     SourceRef, StartAt, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId, what_changed,
 };
 use solidcraft_kernel::{BoolOp, planar_regions_boolean};
-use solidcraft_sketch::profile_by_curves;
 
 use crate::tools::{JobPair, NAMED_IN_ERRORS, index_of, on_machine, snapshot};
 use crate::{opt_bool, opt_count, opt_enum, opt_num, opt_str, reject_unknown_fields, tool_kind_out, value_of};
@@ -1660,7 +1659,19 @@ fn computed_flat(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &To
     let turn = turn_of(setup, tp);
     match needs(&tp.kind) {
         Needs::Regions => {
-            let mut regions = regions_of(model, tp, cmd)?;
+            // A laser cuts picked lines that close on themselves; the others cut closed regions.
+            let mut regions = match tp.kind {
+                Kind::LaserProfile(_) => match outlines_of(model, tp, cmd)? {
+                    (regions, lines) if lines.is_empty() => regions,
+                    _ => {
+                        return Err(bad(
+                            cmd,
+                            format!("{}: some of the picked lines don't join into a closed shape, and a laser profile cuts closed shapes", tp.name),
+                        ));
+                    }
+                },
+                _ => regions_of(model, tp, cmd)?,
+            };
             if let Some(t) = turn {
                 regions = regions.iter().map(|r| t.region(r)).collect();
             }
@@ -1802,11 +1813,11 @@ fn curve_on_top(model: &ModelState, sketch: u64, curve: &str) -> Option<Vec<cad_
     Some(polyline(&ss.sketch.segs(ci), SOURCE_STEP).into_iter().map(|q| top.point(q)).collect())
 }
 
-/// What a profile or a V-carve cuts: the closed shapes its sources pick, those of one sketch that
-/// touch joined into the outline they make together (CAMCarve/routing#131), and the open lines of
-/// those a profile picks as curves. Curves that close on themselves are shapes.
+/// What a profile, a V-carve or a laser profile cuts: the closed shapes its sources pick, those of
+/// one sketch that touch joined into the outline they make together ([`joins`]), and the open
+/// lines of those a profile picks as curves. Curves that close on themselves are shapes.
 fn outlines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<Region>, Vec<Path>)> {
-    let by_curve = |s: &&SourceRef| matches!(s, SourceRef::Curves { .. }) && matches!(tp.kind, Kind::Profile(_));
+    let by_curve = |s: &&SourceRef| matches!(s, SourceRef::Curves { .. }) && matches!(tp.kind, Kind::Profile(_) | Kind::LaserProfile(_));
     let (curves, shapes): (Vec<&SourceRef>, Vec<&SourceRef>) = tp.sources.iter().partition(by_curve);
     let mut regions = if shapes.is_empty() && !curves.is_empty() { Vec::new() } else { regions_from(model, tp, &shapes, joins(&tp.kind), cmd)? };
     let mut lines = Vec::new();
@@ -2153,11 +2164,8 @@ fn regions_from(model: &ModelState, tp: &ToolpathDef, sources: &[&SourceRef], jo
             }
             inked
         } else {
-            let found = loops.iter().map(|curves| {
-                profile_by_curves(&ss.profiles, curves)
-                    .map_err(|e| bad(cmd, format!("no profile of sketch `{}` is bounded by exactly the curves {curves:?} ({e:?})", ss.name)))
-            });
-            found.collect::<Result<Vec<usize>>>()?
+            profiles_of_loops(ss, loops)
+                .map_err(|(curves, e)| bad(cmd, format!("no profile of sketch `{}` is bounded by exactly the curves {curves:?} ({e:?})", ss.name)))?
         };
         // Two sources may pick from one sketch: what they pick is joined together.
         match picks.iter_mut().find(|(of, _)| joins && of.feature == ss.feature) {
