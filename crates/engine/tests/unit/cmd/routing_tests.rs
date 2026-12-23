@@ -2975,8 +2975,8 @@ fn a_pocket_of_profiles_that_meet_at_a_corner_keeps_both() {
     assert!(nearest(&cuts, [25.0, 15.0]) > 1.5875 && nearest(&cuts, [15.0, 25.0]) > 1.5875, "nor in the other two");
 }
 
-/// Joining is a pocket's: a profile toolpath still follows each picked outline, the line two
-/// rectangles share included.
+/// A profile on the line follows each picked outline as drawn, the line two rectangles share
+/// included: only a cut beside the line joins touching shapes (CAMCarve/routing#131).
 #[test]
 fn a_profile_toolpath_still_follows_each_touching_profile() {
     let (mut s, sketch, profiles) = drawn_session(&[
