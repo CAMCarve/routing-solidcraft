@@ -24,8 +24,8 @@
 //! whose slow computes wait on a Preview toggle the form opens off.
 
 use serde_json::{Map, Value, json};
-use solidcraft_engine::doc::routing_follow::profiles_of_loops;
 use solidcraft_engine::Sel;
+use solidcraft_engine::doc::routing_follow::profiles_of_loops;
 use solidcraft_engine::feature_routing::compute::MAX_MORE_TOOLS;
 use solidcraft_engine::feature_routing::{CanvasId, JobType, Kind, LaserParams, ProfileParams, SourceRef, ToolKind};
 use solidcraft_ui_text::tr;
@@ -2902,7 +2902,7 @@ mod tests {
         let (mut h, _) = routed();
         let sketch = h.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Circles"})).unwrap()["sketch"].as_u64().unwrap();
         for x in [200, 212] {
-            h.app.session.execute("sketch.circle.center_diameter", &json!({"center": [x, 0], "diameter": 20})).unwrap();
+            h.app.session.execute("sketch.circle.center", &json!({"center": [x, 0], "radius": 10})).unwrap();
         }
         h.app.session.execute("sketch.finish", &json!({})).unwrap();
         let edge = crate::viewport::Hit::SketchCurve { sketch, id: "c1".into(), straight: false, point: Default::default(), ink_frame: None };

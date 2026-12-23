@@ -5868,7 +5868,7 @@ fn clear_of(op: &Value, centres: &[[f64; 2]]) -> (f64, usize) {
 #[test]
 fn a_profile_cuts_round_the_outside_of_touching_shapes() {
     const R: f64 = 1.5875;
-    let circle = |x: i32| ("sketch.circle.center_diameter", json!({"center": [x, 0], "diameter": 20}));
+    let circle = |x: i32| ("sketch.circle.center", json!({"center": [x, 0], "radius": 10}));
     let (mut s, sketch, profiles) = drawn_session(&[circle(0), circle(12)]);
     assert_eq!(profiles.len(), 3, "{profiles:?}");
     let picked = json!([{"type": "profiles", "sketch": sketch, "loops": profiles}]);
@@ -5888,7 +5888,7 @@ fn a_profile_cuts_round_the_outside_of_touching_shapes() {
     }
     refuse(&mut s, "routing.toolpath.profile", given(&json!([{"type": "profiles", "sketch": sketch, "loops": [profiles[0]]}]), json!({})));
 
-    run(&mut s, "routing.tool.add", json!({"name": "Laser", "kind": "laser", "diameter": 0.2}));
+    run(&mut s, "routing.tool.add", json!({"name": "Laser", "kind": "laser", "diameter": 0.2, "power_pct": 80.0}));
     let laser = |sources: &Value| json!({"tool": "Laser", "sources": sources});
     let op = computed_op(&mut s, "routing.toolpath.laser_profile", laser(&picked));
     let (x0, x1, ..) = extents(&op);
@@ -5916,7 +5916,7 @@ fn a_profile_cuts_the_outside_by_the_edges_picked() {
         assert!((got - want).abs() < 1e-3, "{got} for {want}");
     }
     assert_eq!(op["passes"].as_array().unwrap().len(), 1);
-    run(&mut s, "routing.tool.add", json!({"name": "Laser", "kind": "laser", "diameter": 0.2}));
+    run(&mut s, "routing.tool.add", json!({"name": "Laser", "kind": "laser", "diameter": 0.2, "power_pct": 80.0}));
     let op = computed_op(&mut s, "routing.toolpath.laser_profile", json!({"tool": "Laser", "sources": edges(4)}));
     let (x0, x1, ..) = extents(&op);
     assert!((x0 + 0.1).abs() < 1e-3 && (x1 - 40.1).abs() < 1e-3, "{x0}..{x1}");
