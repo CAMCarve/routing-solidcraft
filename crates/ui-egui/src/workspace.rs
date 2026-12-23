@@ -1140,7 +1140,7 @@ pub const SECTIONS: &[Section] = &[
     },
     Section { tab: "WELDMENTS", panel: "MODIFY", promoted: 1, ids: &["frame.rotate_member", "frame.trim"] },
     Section { tab: "WELDMENTS", panel: "CONFIGURE", promoted: 2, ids: CONFIGURE },
-    // CNC routing: the job's material and machine, the machine library, the tool database, the
+    // CNC routing: the job's material and machine, the machine library, the tool library, the
     // toolpaths that cut it, and the G-code.
     Section {
         tab: "ROUTING",

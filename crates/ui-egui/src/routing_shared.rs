@@ -1,7 +1,7 @@
 //! The small pieces the two routing panels share: the job's material and machine chips, the text
 //! ellipsised to a row, and the number formatting both panels show. One implementation each, so
-//! the Toolpaths panel and the Tool Database panel draw them alike (the one-implementation rule
-//! the Tool Database review asked for). The Tool Database and the Materials panel also share their
+//! the Toolpaths panel and the Tool Library panel draw them alike (the one-implementation rule
+//! the Tool Library review asked for). The Tool Library and the Materials panel also share their
 //! group headers, their two-line rows and the keyboard on them.
 
 use solidcraft_theme::Tokens;

@@ -1160,7 +1160,7 @@ pub struct SolveApp {
     pub bom: Option<bom_panel::BomPanel>,
     /// The Toolpaths panel (P6.3), when open.
     pub routing_panel: Option<routing_panel::ToolpathsPanel>,
-    /// The Tool Database panel (P6.4), when open.
+    /// The Tool Library panel (P6.4), when open.
     pub routing_tools_panel: Option<routing_tools_panel::ToolsPanel>,
     /// The user's material database as last read, for the material pickers.
     pub routing_materials: Vec<solidcraft_engine::feature_routing::Material>,
@@ -4305,7 +4305,7 @@ impl SolveApp {
             }
             return;
         }
-        // The ribbon's Tool Libraries button: the Tool Database panel (§8.4, P6.4). `routing.library.list`
+        // The ribbon's Tool Libraries button: the Tool Library panel (§8.4, P6.4). `routing.library.list`
         // is read-only; the panel's own library reads run it through `run`, which this intercept does
         // not see.
         if id == "routing.library.list" {

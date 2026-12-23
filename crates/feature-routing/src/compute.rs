@@ -1051,6 +1051,13 @@ pub fn compute(kind: &Kind, name: &str, geometry: &Geometry) -> Result<Vec<Op>, 
             };
             let plug = || -> Result<Vec<Op>, RoutingError> {
                 let mut ops = vcarve_ops(&male, params, ip.male_depth + ip.start_depth, v_tool, clear_tool.as_ref(), &format!("{name} - plug"))?;
+                // The V-bit's pass alone: the clearing tool reached none of the background.
+                if let [carve] = ops.as_mut_slice() {
+                    carve.toolpath.warnings.push(
+                        "the clearing tool does not fit round the plug, so its background is left standing and the plug cannot seat: give a wider margin or a smaller clearing tool"
+                            .into(),
+                    );
+                }
                 if *part == InlayPart::Both {
                     // Cut in one place, the plug would cut away its own pocket: it goes beside it.
                     let dx = inlay_plug_shift(regions, ip.margin);
@@ -2178,6 +2185,32 @@ mod setup_tests {
         assert_eq!(said(&carve(11.0, false, 0.5), &shape), Vec::<String>::new());
         let flat = ops(0.5);
         assert!(flat[0].toolpath.notes.iter().any(|n| n.contains("0.5 mm wider")), "{:?}", flat[0].toolpath.notes);
+    }
+
+    /// The settings an inlay opens with clear the plug's background with the starter 1/4 in end
+    /// mill, whichever starter V-bit carves it. In a margin too narrow for the end mill the
+    /// background stays, and that is said.
+    #[test]
+    fn an_inlay_as_it_opens_clears_its_plugs_background() {
+        let plug = |angle_deg: f64, margin: f64| Kind::Inlay {
+            inlay: InlayParams { margin, ..InlayParams::default() },
+            params: VCarveParams::default(),
+            v_tool: Tool { kind: ToolKind::VBit, diameter: 12.7, angle_deg, ..Tool::default() },
+            clear_tool: Some(Tool { diameter: 6.35, ..Tool::default() }),
+            part: InlayPart::Male,
+        };
+        let shape = [square(0.0, 40.0)];
+        let ops = |angle, margin| compute(&plug(angle, margin), "Cut", &Geometry::Regions(&shape)).unwrap();
+        for angle in [60.0, 90.0] {
+            let cut = ops(angle, InlayParams::default().margin);
+            assert_eq!(cut.len(), 2, "{angle}: the clearing, then the V-bit");
+            assert!(cut.iter().all(|o| o.toolpath.warnings.is_empty()));
+            let floor = cut[0].toolpath.passes.iter().flat_map(|p| &p.moves).map(|m| m.to.z).fold(0.0, f64::min);
+            assert!((floor + 7.5).abs() < 1e-9, "2.5 mm down and 5 mm more: {floor}");
+            let narrow = ops(angle, 5.0);
+            assert_eq!(narrow.len(), 1);
+            assert!(narrow[0].toolpath.warnings[0].contains("does not fit"), "{:?}", narrow[0].toolpath.warnings);
+        }
     }
 
     /// The work budget counts each pass once, however the passes are set: 100 passes asked for by

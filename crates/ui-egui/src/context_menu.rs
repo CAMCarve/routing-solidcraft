@@ -170,7 +170,7 @@ pub enum Target {
     Toolpath {
         id: u64,
     },
-    /// A tool in the Tool Database panel (its id).
+    /// A tool in the Tool Library panel (its id).
     Tool {
         id: String,
     },

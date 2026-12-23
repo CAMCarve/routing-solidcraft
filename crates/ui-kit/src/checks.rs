@@ -51,6 +51,19 @@ pub(super) fn paint_box(ui: &Ui, square: Rect, response: &Response, on: bool, mi
     }
 }
 
+/// The box of a list row whose one response covers several targets, drawn at `center`: the row
+/// finds which was clicked itself. `hovered` when the pointer is on the box.
+pub fn row_check(ui: &Ui, center: egui::Pos2, on: bool, hovered: bool) {
+    let t = Tokens::get();
+    let square = box_at(ui, center);
+    let edge = if on || hovered { t.form_primary } else { t.control_border };
+    let fill = if on { t.form_primary_fill } else { t.control_fill };
+    ui.painter().rect(square, t.radius_sm, fill, egui::Stroke::new(1.0, edge), egui::StrokeKind::Inside);
+    if on {
+        paint_check_glyph(ui.painter(), square, false, t.on_accent);
+    }
+}
+
 /// Checkboxes only via crate::checkbox. Labels, accessibility, keyboard and response stay native.
 pub fn checkbox(ui: &mut Ui, label: &str, value: &mut bool) -> Response {
     checkbox_indeterminate(ui, label, value, false)

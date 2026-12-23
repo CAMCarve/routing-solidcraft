@@ -4,9 +4,9 @@
 //! It reads only what the session has already computed ([`RoutingPaths`]): the result kept for
 //! each toolpath's saved fingerprint. Nothing is computed here, on the window thread; a toolpath
 //! never computed draws nothing until regenerated. What is drawn is built once per design and set
-//! of kept results, and each frame only projects it. A toolpath turned off is not drawn; one the
-//! Browser's eye hides is not drawn; one whose design changed since it was computed (stale) is
-//! drawn faint, as the result it last had. The same build answers the Browser's rows with each
+//! of kept results, and each frame only projects it. One the eye hides is not drawn; one left out of
+//! the G-code, or whose design changed since it was computed (stale), is drawn faint, as the result
+//! it last had. The same build answers the Browser's rows with each
 //! toolpath's state ([`statuses`]), so a row and its lines cannot disagree.
 //!
 //! The window thread rebuilds only what changed. The states (each toolpath's fingerprint against
@@ -34,7 +34,8 @@ use solidcraft_engine::feature_routing::{Op, Segment, Stroke, Tick, TurnOver, ti
 use crate::SolveApp;
 use crate::viewport::{Hit, Proj, seg_dist};
 
-/// One toolpath as drawn: its lines, and whether they are the result of its design as it is now.
+/// One toolpath as drawn: its lines, and whether they are what the G-code would cut now: the
+/// result of its design as it is, not left out.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Drawn {
     pub id: u64,
@@ -168,9 +169,9 @@ fn build(app: &SolveApp, hidden: &std::collections::HashSet<u64>, bodies: &std::
         let Some(ops) = app.session.routing_paths.get(tp.id, inputs) else { continue };
         let turn = turn_of(&placed, tp);
         let last = prev.and_then(|c| c.thinned.get(&tp.id.0)).filter(|t| Arc::ptr_eq(&t.ops, &ops) && t.turn == turn);
-        if !tp.enabled || hidden.contains(&tp.id.0) {
+        if hidden.contains(&tp.id.0) {
             // Not drawn: its lines are not thinned now, but those already thinned are kept, so
-            // turning it back on draws them at once.
+            // showing it again draws them at once.
             if let Some(t) = last {
                 thinned.insert(tp.id.0, Thinned { ops: Arc::clone(&t.ops), turn: t.turn, lines: Arc::clone(&t.lines) });
             }
@@ -181,7 +182,7 @@ fn build(app: &SolveApp, hidden: &std::collections::HashSet<u64>, bodies: &std::
             None => Arc::new(display_lines(&placed, tp, &ops)),
         };
         let up_to_date = matches!(tp_state, ToolpathState::UpToDate);
-        drawn.push(Drawn { id: tp.id.0, up_to_date, lines: Arc::clone(&lines) });
+        drawn.push(Drawn { id: tp.id.0, up_to_date: up_to_date && tp.enabled, lines: Arc::clone(&lines) });
         thinned.insert(tp.id.0, Thinned { ops, turn, lines });
     }
     Built { drawn, statuses, states, thinned }
@@ -506,10 +507,10 @@ mod tests {
         assert!(Arc::ptr_eq(&d, &drawn(&h.app)), "built once, drawn every frame");
     }
 
-    /// An edit since the toolpath was computed draws it faint, as it last was; a toolpath turned
-    /// off is not drawn.
+    /// An edit since the toolpath was computed draws it faint, as it last was; so is one
+    /// left out of the G-code.
     #[test]
-    fn stale_toolpaths_draw_faint_and_off_ones_not_at_all() {
+    fn stale_toolpaths_and_ones_left_out_draw_faint() {
         let (mut h, id) = routed(1);
         run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
         run(&mut h, "routing.toolpath.profile", json!({"id": id, "depth": 2.0}));
@@ -517,8 +518,10 @@ mod tests {
         assert_eq!(d.len(), 1);
         assert!(!d[0].up_to_date, "stale until computed again");
         assert_eq!(span(&d[0], 2), (-3.0, -3.0), "the result it last had");
+        run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
+        assert!(drawn(&h.app)[0].up_to_date);
         run(&mut h, "routing.toolpath.enable", json!({"toolpath": id, "enabled": false}));
-        assert!(drawn(&h.app).is_empty());
+        assert!(!drawn(&h.app)[0].up_to_date, "left out of the G-code, it shows faint: the eye hides it");
     }
 
     /// Side 2 is computed turned over (end over end about Y 25) and drawn back where it was
@@ -542,7 +545,7 @@ mod tests {
     }
 
     /// A click on a drawn line picks its toolpath, a click far from every line picks nothing,
-    /// and a toolpath turned off is not drawn and so not picked either (Routing plan §8.2).
+    /// and a hidden toolpath is not drawn and so not picked either (Routing plan §8.2).
     #[test]
     fn clicks_near_drawn_lines_pick_their_toolpath() {
         let (mut h, id) = routed(1);
@@ -557,9 +560,9 @@ mod tests {
         // A click well off the job picks nothing.
         let far = Pos2::new(at.x + 400.0, at.y + 400.0);
         assert!(toolpath_near(&h.app, &proj, far).is_empty(), "a click far from every line picks nothing");
-        // The toolpath off: not drawn, so not picked either.
-        run(&mut h, "routing.toolpath.enable", json!({"toolpath": id, "enabled": false}));
+        // Hidden: not drawn, so not picked either.
+        crate::browser::toggle_toolpath_eye(&mut h.app, want);
         assert!(drawn(&h.app).is_empty());
-        assert!(toolpath_near(&h.app, &proj, at).is_empty(), "an off toolpath is not picked");
+        assert!(toolpath_near(&h.app, &proj, at).is_empty(), "a hidden toolpath is not picked");
     }
 }

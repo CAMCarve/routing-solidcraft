@@ -87,9 +87,9 @@ struct DocWork {
     bom: Option<crate::bom_panel::BomPanel>,
     /// The Toolpaths panel, as the BOM's: it belongs to the design it was opened on.
     toolpaths: Option<crate::routing_panel::ToolpathsPanel>,
-    /// The Tool Database panel, as the Toolpaths': it belongs to the design it was opened on.
+    /// The Tool Library panel, as the Toolpaths': it belongs to the design it was opened on.
     tools: Option<crate::routing_tools_panel::ToolsPanel>,
-    /// The Materials panel, as the Tool Database's.
+    /// The Materials panel, as the Tool Library's.
     materials: Option<crate::routing_materials_panel::MaterialsPanel>,
     params: Option<crate::params_dialog::ParamsDialog>,
     design_properties: Option<crate::design_properties::DesignProperties>,

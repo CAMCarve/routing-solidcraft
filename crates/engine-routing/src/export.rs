@@ -2,7 +2,7 @@
 //!
 //! The command reads the toolpaths, computes each from its sources as they are now (the same
 //! computation `routing.toolpath.paths` reports; a result the session keeps for those very inputs
-//! answers without computing), gives each Tool Database tool the job material's feeds (a tool with
+//! answers without computing), gives each Tool Library tool the job material's feeds (a tool with
 //! none for it is refused), and hands the operations to the model's export (`export_files`: checks,
 //! placement on the machine, files and programs). It writes the files into a folder or a `.zip`,
 //! or returns their text when no path is given. It never changes the design.

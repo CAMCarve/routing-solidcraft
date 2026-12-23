@@ -1103,7 +1103,7 @@ pub fn job_context(lib: &Library, setup: &crate::setup::Setup) -> (String, Strin
 }
 
 /// Gives `tool` the cutting data of the job's material, its pass depth and stepover with its feeds
-/// and speed, when it came from the Tool Database for another material: a toolpath made for MDF,
+/// and speed, when it came from the Tool Library for another material: a toolpath made for MDF,
 /// cut in a job in hardwood, takes the hardwood data. A tool whose data is already the job
 /// material's keeps its own (an edit made in the toolpath's form stays). Returns how the data fits;
 /// a tool with none for the material is left as it is and reported [`CuttingFit::Missing`].

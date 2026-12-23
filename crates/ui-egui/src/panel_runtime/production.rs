@@ -587,7 +587,7 @@ struct ProductionSnapshot {
     bom_focus_attempt: Option<(u64, LogicalRect)>,
     /// The Toolpaths panel's open-once-per-run edge, as [`bom_focus_attempt`] is for the BOM.
     toolpaths_focus_attempt: Option<(u64, LogicalRect)>,
-    /// The Tool Database panel's open-once-per-run edge, as [`toolpaths_focus_attempt`] is for it.
+    /// The Tool Library panel's open-once-per-run edge, as [`toolpaths_focus_attempt`] is for it.
     tools_focus_attempt: Option<(u64, LogicalRect)>,
     materials_focus_attempt: Option<(u64, LogicalRect)>,
     /// The Machines panel's open-once-per-run edge, as [`materials_focus_attempt`] is for it.
@@ -1324,7 +1324,7 @@ fn sync_toolpaths(app: &mut crate::SolveApp) -> PanelResult<()> {
     Ok(())
 }
 
-/// The Tool Database panel's open-once edge, as [`sync_toolpaths`]'s: the `routing.library.list`
+/// The Tool Library panel's open-once edge, as [`sync_toolpaths`]'s: the `routing.library.list`
 /// start focuses it, or opens it in the right zone once, and a layout that already holds it is only
 /// focused.
 fn sync_tools(app: &mut crate::SolveApp) -> PanelResult<()> {
@@ -1737,7 +1737,7 @@ fn registry() -> PanelResult<PanelRegistry> {
                 },
             },
             default_size: Size {
-                // The Toolpaths, Tool Database, Materials and Machines panels are two-line rows
+                // The Toolpaths, Tool Library, Materials and Machines panels are two-line rows
                 // under a toolbar (Toolpaths carries a summary strip below the rows too): 250 × 320
                 // leaves them cramped, and the approved wireframes' panels are 470 wide.
                 width: if product == Product::PartsLibrary {

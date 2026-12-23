@@ -121,16 +121,16 @@ fn the_rows_menu_commands_act_on_the_toolpath() {
     };
     assert_eq!(item("Edit").id, "ui.toolpathEdit");
     assert!(item("Duplicate Toolpath").enabled && item("Rename").enabled && item("Regenerate").enabled && item("Delete").enabled);
-    assert!(item("Turn Off").enabled, "the toolpath is on");
+    assert!(item("Leave Out of the G-code").enabled, "the toolpath is on");
     assert!(!item("Move Up").enabled, "the first toolpath cannot move up");
     assert!(item("Move Up").tip.is_some(), "the greyed item says why");
     assert!(item("Move Down").enabled, "a second toolpath follows");
-    let reply = h.call("ui.menuPick", json!({"item": "Turn Off"}));
+    let reply = h.call("ui.menuPick", json!({"item": "Leave Out of the G-code"}));
     assert_eq!(reply["ok"], true, "{reply}");
-    assert!(!h.app.session.doc.routing.as_ref().unwrap().job.toolpaths[0].enabled, "the menu turned it off");
-    // The turned-off toolpath offers Turn On; the last row's Move Down is greyed at the end.
+    assert!(!h.app.session.doc.routing.as_ref().unwrap().job.toolpaths[0].enabled, "the menu left it out");
+    // The toolpath left out offers Include; the last row's Move Down is greyed at the end.
     let items = menu_of(&mut h, id);
-    assert!(items.iter().any(|i| i.label == "Turn On" && i.enabled), "Turn On comes back");
+    assert!(items.iter().any(|i| i.label == "Include in the G-code" && i.enabled), "Include comes back");
     crate::context_menu::close(&mut h.app);
     let second = h.app.session.doc.routing.as_ref().unwrap().job.toolpaths[1].id.0;
     let items = menu_of(&mut h, second);

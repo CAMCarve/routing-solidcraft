@@ -1,6 +1,6 @@
 {
   "en": {
-    "help.routing.library.list": "Opens the Tool Database panel: the design's tools grouped by kind, with the job's material and machine, and the actions on the picked one — new, copy, edit, delete — and the tool libraries in SolidCraft's data folder: open, new, save and import. Use it to manage the tools a job cuts with.",
+    "help.routing.library.list": "Opens the Tool Library panel: the design's tools grouped by kind, with the job's material and machine, and the actions on the picked one — new, copy, edit, delete — and the tool libraries in SolidCraft's data folder: open, new, save and import. Use it to manage the tools a job cuts with.",
     "routing_tool.angle": "Angle",
     "routing_tool.corner_radius": "Corner radius",
     "routing_tool.diameter": "Diameter",
@@ -56,7 +56,7 @@
     "routing_tools_panel.save_to": "Save to “{name}”"
   },
   "ar": {
-    "help.routing.library.list": "يفتح لوحة قاعدة بيانات الأدوات: أدوات التصميم مجمّعة حسب النوع، مع مادة العمل والآلة، والإجراءات على الأداة المختارة — جديدة، نسخ، تحرير، حذف — ومكتبات الأدوات في مجلد بيانات SolidCraft: فتح، جديدة، حفظ، استيراد. استخدمها لإدارة الأدوات التي يقطع بها العمل.",
+    "help.routing.library.list": "يفتح لوحة مكتبة الأدوات: أدوات التصميم مجمّعة حسب النوع، مع مادة العمل والآلة، والإجراءات على الأداة المختارة — جديدة، نسخ، تحرير، حذف — ومكتبات الأدوات في مجلد بيانات SolidCraft: فتح، جديدة، حفظ، استيراد. استخدمها لإدارة الأدوات التي يقطع بها العمل.",
     "routing_tool.angle": "الزاوية",
     "routing_tool.corner_radius": "نصف قطر الزاوية",
     "routing_tool.diameter": "القطر",
@@ -112,7 +112,7 @@
     "routing_tools_panel.save_to": "حفظ إلى “{name}”"
   },
   "he": {
-    "help.routing.library.list": "פותח את לוח מסד הנתונים של הכלים: הכלים של העיצוב מקובצים לפי סוג, יחד עם החומר והמכונה של העבודה והפעולות על הכלי הנבחר — חדש, העתקה, עריכה, מחיקה — וספריות הכלים בתיקיית הנתונים של SolidCraft: פתיחה, חדשה, שמירה וייבוא. השתמש בו לניהול הכלים שהעבודה חורשת בהם.",
+    "help.routing.library.list": "פותח את לוח ספריית הכלים: הכלים של העיצוב מקובצים לפי סוג, יחד עם החומר והמכונה של העבודה והפעולות על הכלי הנבחר — חדש, העתקה, עריכה, מחיקה — וספריות הכלים בתיקיית הנתונים של SolidCraft: פתיחה, חדשה, שמירה וייבוא. השתמש בו לניהול הכלים שהעבודה חורשת בהם.",
     "routing_tool.angle": "זווית",
     "routing_tool.corner_radius": "רדיוס פינה",
     "routing_tool.diameter": "קוטר",
@@ -168,7 +168,7 @@
     "routing_tools_panel.save_to": "שמירה ל־{name}"
   },
   "ja": {
-    "help.routing.library.list": "「工具データベース」パネルを開きます：デザイン内の工具を種類別にまとめ、ジョブの素材と機械、選択した工具の操作（新規・コピー・編集・削除）、SolidCraft のデータフォルダ内の工具ライブラリ（開く・新規・保存・インポート）を行います。ジョブで使う工具の管理に使ってください。",
+    "help.routing.library.list": "「工具ライブラリ」パネルを開きます：デザイン内の工具を種類別にまとめ、ジョブの素材と機械、選択した工具の操作（新規・コピー・編集・削除）、SolidCraft のデータフォルダ内の工具ライブラリ（開く・新規・保存・インポート）を行います。ジョブで使う工具の管理に使ってください。",
     "routing_tool.angle": "角度",
     "routing_tool.corner_radius": "コーナー半径",
     "routing_tool.diameter": "直径",
@@ -224,7 +224,7 @@
     "routing_tools_panel.save_to": "「{name}」に保存"
   },
   "vi": {
-    "help.routing.library.list": "Mở bảng Cơ sở dữ liệu dao: các dao của thiết kế được nhóm theo loại, cùng vật liệu và máy của job, và các thao tác trên dao đã chọn — mới, sao chép, sửa, xóa — và các thư viện dao trong thư mục dữ liệu của SolidCraft: mở, mới, lưu và nhập. Dùng để quản lý các dao mà job dùng để cắt.",
+    "help.routing.library.list": "Mở bảng Thư viện dao: các dao của thiết kế được nhóm theo loại, cùng vật liệu và máy của job, và các thao tác trên dao đã chọn — mới, sao chép, sửa, xóa — và các thư viện dao trong thư mục dữ liệu của SolidCraft: mở, mới, lưu và nhập. Dùng để quản lý các dao mà job dùng để cắt.",
     "routing_tool.angle": "Góc",
     "routing_tool.corner_radius": "Bán kính góc",
     "routing_tool.diameter": "Đường kính",
@@ -280,7 +280,7 @@
     "routing_tools_panel.save_to": "Lưu vào “{name}”"
   },
   "zh": {
-    "help.routing.library.list": "打开“刀具数据库”面板：按类型分组显示设计中的刀具，以及作业的素材和机床、所选刀具的操作（新建、复制、编辑、删除），还有 SolidCraft 数据文件夹中的刀具库（打开、新建、保存、导入）。用于管理作业切削所用的刀具。",
+    "help.routing.library.list": "打开“刀具库”面板：按类型分组显示设计中的刀具，以及作业的素材和机床、所选刀具的操作（新建、复制、编辑、删除），还有 SolidCraft 数据文件夹中的刀具库（打开、新建、保存、导入）。用于管理作业切削所用的刀具。",
     "routing_tool.angle": "角度",
     "routing_tool.corner_radius": "圆角半径",
     "routing_tool.diameter": "直径",

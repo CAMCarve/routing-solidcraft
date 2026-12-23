@@ -742,9 +742,11 @@ pub struct InlayParams {
     pub plug_to_edge: bool,
 }
 
+/// The margin leaves room for a 1/4 in end mill between the slopes a 90 degree bit cuts 5 mm deep
+/// (10 mm of slopes and 6.35 mm of tool): narrower, the plug's background is not cleared.
 impl Default for InlayParams {
     fn default() -> Self {
-        InlayParams { pocket_depth: 5.0, start_depth: 2.5, male_depth: 5.0, margin: 5.0, pocket_start_depth: 0.0, plug_to_edge: false }
+        InlayParams { pocket_depth: 5.0, start_depth: 2.5, male_depth: 5.0, margin: 20.0, pocket_start_depth: 0.0, plug_to_edge: false }
     }
 }
 
@@ -902,7 +904,7 @@ mod tests {
         assert_eq!((p.min_diameter, p.max_diameter), (0.0, 0.0));
 
         let p = InlayParams::default();
-        assert_eq!((p.pocket_depth, p.start_depth, p.male_depth, p.margin), (5.0, 2.5, 5.0, 5.0));
+        assert_eq!((p.pocket_depth, p.start_depth, p.male_depth, p.margin), (5.0, 2.5, 5.0, 20.0));
         assert_eq!(INLAY_PLUG_GAP, 10.0);
 
         let p = VCarveParams::default();

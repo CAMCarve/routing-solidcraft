@@ -4029,11 +4029,7 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
         }
         if r.eye {
             // The eye is the overlay's: a view choice kept in the session, never an undo step.
-            if hidden {
-                app.toolpath_eye.remove(&id);
-            } else {
-                app.toolpath_eye.insert(id);
-            }
+            toggle_toolpath_eye(app, id);
         }
         if r.slow_rename {
             start_inline_rename(app, crate::context_menu::RenameWhat::Toolpath(id), r.name_at());
@@ -4044,6 +4040,13 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
         if let Some(p) = r.secondary {
             acts.menu = Some((p, Target::Toolpath { id }));
         }
+    }
+}
+
+/// Shows or hides a toolpath's lines in the view: the Browser's eye and the Toolpaths panel's.
+pub(crate) fn toggle_toolpath_eye(app: &mut SolveApp, id: u64) {
+    if !app.toolpath_eye.remove(&id) {
+        app.toolpath_eye.insert(id);
     }
 }
 
@@ -4064,7 +4067,7 @@ pub fn toolpath_items(app: &SolveApp, id: u64) -> Vec<Item> {
         Item::action("routing.toolpath.duplicate", "Duplicate Toolpath", "copy").with(json!({ "toolpath": id })),
         Item::action("ui.rename", "Rename", "rename").key("F2").with(json!({ "toolpath": id })),
         Item::sep(),
-        Item::action("routing.toolpath.enable", if tp.enabled { "Turn Off" } else { "Turn On" }, "activate")
+        Item::action("routing.toolpath.enable", if tp.enabled { tr!("routing_panel.leave_out") } else { tr!("routing_panel.include") }, "activate")
             .with(json!({ "toolpath": id, "enabled": !tp.enabled })),
         Item::sep(),
         Item::action("routing.toolpath.move", "Move Up", "reorder")
@@ -4080,7 +4083,7 @@ pub fn toolpath_items(app: &SolveApp, id: u64) -> Vec<Item> {
     ]
 }
 
-/// The menu of a tool in the Tool Database panel: the engine's own commands, each in the design's
+/// The menu of a tool in the Tool Library panel: the engine's own commands, each in the design's
 /// undo. Edit and Delete go through the panel (`ui.toolEdit`, `ui.toolDelete`); Copy runs the engine
 /// directly and the panel's pick follows the copy.
 pub fn tool_items(app: &SolveApp, id: &str) -> Vec<Item> {

@@ -25,10 +25,12 @@
     "routing_panel.regenerate_all": "Regenerate All ({count})",
     "routing_panel.tool_changed": "Tool changed",
     "routing_panel.total_time": "total {time}",
-    "routing_panel.turn_off": "Turn off",
-    "routing_panel.turn_on": "Turn on",
-    "routing_panel.turned_off": "Turned off",
-    "routing_panel.update_tool": "Update to the tool as it is now"
+    "routing_panel.turned_off": "Not in the G-code",
+    "routing_panel.update_tool": "Update to the tool as it is now",
+    "routing_panel.include": "Include in the G-code",
+    "routing_panel.leave_out": "Leave Out of the G-code",
+    "routing_panel.show": "Show in the view",
+    "routing_panel.hide": "Hide in the view"
   },
   "ar": {
     "cmd.routing_list": "مسارات التشغيل",
@@ -56,10 +58,12 @@
     "routing_panel.regenerate_all": "إعادة حساب الكل ({count})",
     "routing_panel.tool_changed": "تغيّرت الأداة",
     "routing_panel.total_time": "المجموع {time}",
-    "routing_panel.turn_off": "إيقاف",
-    "routing_panel.turn_on": "تشغيل",
-    "routing_panel.turned_off": "متوقف",
-    "routing_panel.update_tool": "التحديث إلى الأداة بحالتها الحالية"
+    "routing_panel.turned_off": "ليس في G-code",
+    "routing_panel.update_tool": "التحديث إلى الأداة بحالتها الحالية",
+    "routing_panel.include": "تضمين في G-code",
+    "routing_panel.leave_out": "استبعاد من G-code",
+    "routing_panel.show": "إظهار في العرض",
+    "routing_panel.hide": "إخفاء في العرض"
   },
   "he": {
     "cmd.routing_list": "נתיבי חיתוך",
@@ -87,10 +91,12 @@
     "routing_panel.regenerate_all": "חישוב מחדש הכול ({count})",
     "routing_panel.tool_changed": "הכלי השתנה",
     "routing_panel.total_time": "סה״כ {time}",
-    "routing_panel.turn_off": "כבה",
-    "routing_panel.turn_on": "הפעל",
-    "routing_panel.turned_off": "כבוי",
-    "routing_panel.update_tool": "עדכון לכלי כפי שהוא עכשיו"
+    "routing_panel.turned_off": "לא ב־G-code",
+    "routing_panel.update_tool": "עדכון לכלי כפי שהוא עכשיו",
+    "routing_panel.include": "כלול ב־G-code",
+    "routing_panel.leave_out": "השמט מה־G-code",
+    "routing_panel.show": "הצג בתצוגה",
+    "routing_panel.hide": "הסתר בתצוגה"
   },
   "ja": {
     "cmd.routing_list": "工具経路",
@@ -118,10 +124,12 @@
     "routing_panel.regenerate_all": "すべて再計算 ({count})",
     "routing_panel.tool_changed": "工具が変更されました",
     "routing_panel.total_time": "合計 {time}",
-    "routing_panel.turn_off": "オフにする",
-    "routing_panel.turn_on": "オンにする",
-    "routing_panel.turned_off": "オフ",
-    "routing_panel.update_tool": "現在の工具に更新"
+    "routing_panel.turned_off": "G-code に含めない",
+    "routing_panel.update_tool": "現在の工具に更新",
+    "routing_panel.include": "G-code に含める",
+    "routing_panel.leave_out": "G-code から除外",
+    "routing_panel.show": "ビューに表示",
+    "routing_panel.hide": "ビューで非表示"
   },
   "vi": {
     "cmd.routing_list": "Đường dao",
@@ -149,10 +157,12 @@
     "routing_panel.regenerate_all": "Tính lại tất cả ({count})",
     "routing_panel.tool_changed": "Dao đã thay đổi",
     "routing_panel.total_time": "tổng {time}",
-    "routing_panel.turn_off": "Tắt",
-    "routing_panel.turn_on": "Bật",
-    "routing_panel.turned_off": "Đã tắt",
-    "routing_panel.update_tool": "Cập nhật theo dao hiện tại"
+    "routing_panel.turned_off": "Không có trong G-code",
+    "routing_panel.update_tool": "Cập nhật theo dao hiện tại",
+    "routing_panel.include": "Đưa vào G-code",
+    "routing_panel.leave_out": "Bỏ khỏi G-code",
+    "routing_panel.show": "Hiện trong khung nhìn",
+    "routing_panel.hide": "Ẩn trong khung nhìn"
   },
   "zh": {
     "cmd.routing_list": "刀具路径",
@@ -180,9 +190,11 @@
     "routing_panel.regenerate_all": "全部重新生成 ({count})",
     "routing_panel.tool_changed": "刀具已更改",
     "routing_panel.total_time": "总计 {time}",
-    "routing_panel.turn_off": "关闭",
-    "routing_panel.turn_on": "开启",
-    "routing_panel.turned_off": "已关闭",
-    "routing_panel.update_tool": "更新为当前的刀具"
+    "routing_panel.turned_off": "不在 G-code 中",
+    "routing_panel.update_tool": "更新为当前的刀具",
+    "routing_panel.include": "包含在 G-code 中",
+    "routing_panel.leave_out": "从 G-code 中排除",
+    "routing_panel.show": "在视图中显示",
+    "routing_panel.hide": "在视图中隐藏"
   }
 }

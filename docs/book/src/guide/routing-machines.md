@@ -2,7 +2,7 @@
 
 SolidCraft keeps a library of the machines you cut on, in your data folder and not in a design. It
 starts with a generic GRBL router and an xTool D1 Pro laser. A job picks one of them, and the
-machine's settings, its tool database and its cutting data come with it.
+machine's settings, its tool library and its cutting data come with it.
 
 ## The machine library
 
@@ -21,7 +21,7 @@ A machine has:
 - the laser's settings: the S value for full power (GRBL's `$30`), M4, steppers, air assist;
 - its limits, each one optional: the X, Y and Z travel, the fastest spindle speed and the fastest
   feed;
-- its default tool database: a tool library from the tool library folder, which several machines
+- its default tool library: one from the tool library folder, which several machines
   may share.
 
 Each machine has a hidden id, which designs and cutting data link to. Rename a machine as often as
@@ -56,7 +56,7 @@ designs that use it keep their copy.
 
 ## What follows the machine
 
-- **The tool database.** A pick gives the job the machine's tool library, unless the design already
+- **The tool library.** A pick gives the job the machine's tool library, unless the design already
   has one, which it keeps. A machine whose tool library is not in the folder is refused, and
   nothing changes.
 - **Cutting data and tool numbers.** A tool keeps its speeds, feeds and number for each machine.
