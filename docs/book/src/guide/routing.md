@@ -5,6 +5,13 @@ design's tools and the toolpaths over the design's sketches — and the G-code o
 the design (there is no separate routing document), and every step is a command, so an agent or a
 script can drive the same flow the tabs do.
 
+New to it? Start with [your first router job](routing-first-router-job.md) or [your first laser
+job](routing-first-laser-job.md). Then see [tabs](routing-tabs.md),
+[templates](routing-templates.md), [inlays](routing-inlays.md), [two-sided
+jobs](routing-two-sided-jobs.md) and [the CAMCarve Vault](routing-vault.md).
+
+What the tab has:
+
 - [**Job Setup**](../reference/commands.md#command-routing.job_setup): the stock's width, height
   and thickness, the datum (a corner or the centre), Z zero (the surface or the bed), flip,
   resolution, and the model's position and gap above or below the stock. Calling the command with
