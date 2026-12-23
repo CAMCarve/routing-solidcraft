@@ -61,7 +61,7 @@ fn an_outside_profile_writes_its_corners_as_arcs() {
 #[test]
 fn drilling_dwell_is_written() {
     // The maths side is solidcore's (the dwell rides on the result,
-    // `drilling_carries_its_dwell_time`); STATUS assigned this line to P2.3.
+    // `drilling_carries_its_dwell_time`).
     let p = DrillSpec { depth: 3.0, peck: 0.0, dwell_s: 0.5, ..DrillSpec::default() };
     let circles = vec![(Vec2::new(10.0, 10.0), 2.5), (Vec2::new(30.0, 10.0), 1.5), (Vec2::new(20.0, 25.0), 4.0)];
     let toolpath = drill(&circles, &p).unwrap();

@@ -1279,7 +1279,7 @@ pub(crate) fn run_select(s: &mut Session, p: &Value) -> Result<Value> {
             ids.iter().map(|id| model.sketch(*id).ok_or_else(|| bad(SELECT, format!("no sketch feature {id}")))).collect::<Result<Vec<_>>>()?
         }
     };
-    // The longer side of a run of points' box, seen from above.
+    // The longer side of the box round some segments, seen from above.
     let size_of = |top: &OnTop, segs: &[cad_values::Seg2]| {
         let size = top.bounds(segs).size();
         size.x.max(size.y)
