@@ -31,6 +31,7 @@
 use cad_geom::det;
 use cad_geom::ring::Ring;
 use cad_geom::vec_geom::Vec2Geom;
+use cad_geom::Aabb2;
 use cad_values::{Vec2, Vec3};
 
 use super::corners::right_of;
@@ -508,16 +509,8 @@ fn with_leads(
 /// [`StartAt::Outline`] leaves it as it is.
 fn started(ring: Ring<Vec2>, start: StartAt) -> Ring<Vec2> {
     let pts = ring.to_vec();
-    let (lo, hi) = pts.iter().fold(
-        (Vec2::new(f64::MAX, f64::MAX), Vec2::new(f64::MIN, f64::MIN)),
-        |(lo, hi), q| {
-            (
-                Vec2::new(lo.x.min(q.x), lo.y.min(q.y)),
-                Vec2::new(hi.x.max(q.x), hi.y.max(q.y)),
-            )
-        },
-    );
-    match start.on_box(lo, hi) {
+    let around: Aabb2 = pts.iter().copied().collect();
+    match start.on_box(around.min, around.max) {
         Some(q) => Ring::new(start_nearest(&pts, q)),
         None => ring,
     }

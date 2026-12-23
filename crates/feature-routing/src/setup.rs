@@ -39,6 +39,7 @@
 //! about — as `origin` and `z_shift_for` are of where the zero is and which face Z0 is on.
 
 use crate::{RoutingError, err};
+use cad_geom::Aabb2;
 use cad_values::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use solidcore_toolpath::DwellWord;
@@ -218,7 +219,11 @@ impl JobSetup {
     /// The material's lower-left and upper-right corners in the design, when it has a size of its
     /// own (not [`JobSetup::fitted`]).
     pub fn sheet(&self) -> Option<(Vec2, Vec2)> {
-        (!self.fitted()).then(|| (Vec2::new(self.x, self.y), Vec2::new(self.x + self.width, self.y + self.height)))
+        (!self.fitted()).then(|| self.rectangle()).map(|b| (b.min, b.max))
+    }
+    /// The rectangle the material fills in the design, seen from above.
+    pub fn rectangle(&self) -> Aabb2 {
+        Aabb2 { min: Vec2::new(self.x, self.y), max: Vec2::new(self.x + self.width, self.y + self.height) }
     }
     /// X0 Y0 in design coordinates.
     pub fn origin(&self) -> Vec2 {

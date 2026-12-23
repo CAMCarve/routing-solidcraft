@@ -28,7 +28,7 @@
 //!   there. Its file titles
 //!   drop upstream's "Carvepath: " prefix (the writer's header already names the program that
 //!   made the file). `program`'s laser branch is here too — a file of nothing but lasers is
-//!   written by [`laser_gcode`], with [`material_note`]'s comment — and [`lasers_within`] is
+//!   written by [`laser_gcode`], with [`material_comment`] — and [`lasers_within`] is
 //!   upstream's, the laser's cuts refused past the material where a router's are only a warning.
 
 use crate::checks::Check;
@@ -289,7 +289,7 @@ pub fn export_files(
                 if let Some((name, s30)) = declared {
                     laser_notes.push(format!("machine: {name}, declared $30 = S{s30}"));
                 }
-                laser_notes.push(material_note(job));
+                laser_notes.push(material_comment(job));
                 laser_gcode(&part, &title, &ls, &laser_notes)?
             } else {
                 job_gcode_notes(&part, &title, &post, None, notes)?
@@ -407,17 +407,12 @@ pub(crate) fn machine_speeds(ops: &[&Op], m: &crate::Machine, name: &str) -> Vec
     out
 }
 
-/// Where the material lies in the program's coordinates, for a sender to show the job on it (a
-/// laser sender reads it; upstream's `material_note`). Turning the material over mirrors it across
-/// its own middle, so side 2's is the same.
-fn material_note(job: &JobSetup) -> String {
-    // The material's corner in the program's coordinates: the job's corner less the origin. The
-    // subtraction is the vector type's own (cad_values' Vec2), so the component arithmetic runs
-    // in solidcore's impl, not the app crate's — the app-geometry check grades the component
-    // form, `job.x - o.x`, as geometry computed in the app, and this is the same numbers spelled
-    // as a call to solidcore.
-    let Vec2 { x, y } = Vec2::new(job.x, job.y) - job.origin();
-    format!("Material: X {:.3} to {:.3}, Y {:.3} to {:.3} mm", x, x + job.width, y, y + job.height)
+/// Where the material lies in the program's coordinates, for a sender to show the job on it.
+/// Turning the material over mirrors it across its own middle, so side 2's is the same.
+fn material_comment(job: &JobSetup) -> String {
+    let (material, origin) = (job.rectangle(), job.origin());
+    let (lo, hi) = (material.min - origin, material.max - origin);
+    format!("Material: X {:.3} to {:.3}, Y {:.3} to {:.3} mm", lo.x, hi.x, lo.y, hi.y)
 }
 
 /// Laser toolpaths must stay on the material: refuse any whose cut runs past the Job Setup's
@@ -429,32 +424,18 @@ fn lasers_within<'a>(ops: impl IntoIterator<Item = (&'a Op, &'a str)>, job: &Job
     if job.fit_to_part == Some(true) {
         return Ok(());
     }
+    let material = job.rectangle();
     for (o, name) in ops {
         if !o.tool.is_laser() {
             continue;
         }
         let tol = o.tool.diameter / 2.0 + 1e-3;
-        let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
-        for m in o.toolpath.passes.iter().flat_map(|p| &p.moves).filter(|m| !m.rapid) {
-            for (i, v) in [m.to.x, m.to.y].into_iter().enumerate() {
-                lo[i] = lo[i].min(v);
-                hi[i] = hi[i].max(v);
-            }
-        }
-        if lo[0] > hi[0] {
-            continue;
-        }
-        if lo[0] < job.x - tol || lo[1] < job.y - tol || hi[0] > job.x + job.width + tol || hi[1] > job.y + job.height + tol {
+        let cut = o.toolpath.cut_bounds();
+        let allowed = material.inflated(tol);
+        if !cut.is_empty() && !(allowed.contains(cut.min) && allowed.contains(cut.max)) {
             out.push(format!(
                 "{name} runs X {:.1} to {:.1}, Y {:.1} to {:.1}; the material is X {:.1} to {:.1}, Y {:.1} to {:.1}",
-                lo[0],
-                hi[0],
-                lo[1],
-                hi[1],
-                job.x,
-                job.x + job.width,
-                job.y,
-                job.y + job.height
+                cut.min.x, cut.max.x, cut.min.y, cut.max.y, material.min.x, material.max.x, material.min.y, material.max.y
             ));
         }
     }
@@ -825,10 +806,10 @@ mod tests {
         use crate::ToolKind;
         // Drawn round the design's origin, X0 Y0 at the material's lower left: 0 to 100.
         let job = JobSetup { x: -50.0, y: -50.0, width: 100.0, height: 80.0, thickness: 3.0, ..JobSetup::default() };
-        assert_eq!(material_note(&job), "Material: X 0.000 to 100.000, Y 0.000 to 80.000 mm");
+        assert_eq!(material_comment(&job), "Material: X 0.000 to 100.000, Y 0.000 to 80.000 mm");
         // X0 Y0 in the middle: the material is round it.
         let centred = JobSetup { datum: Datum::Center, ..job };
-        assert_eq!(material_note(&centred), "Material: X -50.000 to 50.000, Y -40.000 to 40.000 mm");
+        assert_eq!(material_comment(&centred), "Material: X -50.000 to 50.000, Y -40.000 to 40.000 mm");
 
         let laser = Op {
             name: "t".into(),

@@ -28,6 +28,7 @@
 //! shapes is 0 instead of -∞.
 
 use cad_geom::ring::Ring;
+use cad_geom::Aabb2;
 use cad_values::Vec2;
 
 use super::region::Region;
@@ -100,12 +101,11 @@ impl std::error::Error for InlayError {}
 
 /// The extent of the regions' outer loops: `(x0, y0, x1, y1)`.
 fn bbox(regions: &[Region]) -> (f64, f64, f64, f64) {
-    regions
+    let b: Aabb2 = regions
         .iter()
-        .flat_map(|r| r.outer.iter())
-        .fold((f64::MAX, f64::MAX, f64::MIN, f64::MIN), |b, q| {
-            (b.0.min(q.x), b.1.min(q.y), b.2.max(q.x), b.3.max(q.y))
-        })
+        .flat_map(|r| r.outer.iter().copied())
+        .collect();
+    (b.min.x, b.min.y, b.max.x, b.max.y)
 }
 
 /// How far along +X an inlay that cuts both parts moves its plug, so the plug (and the block of

@@ -1288,10 +1288,8 @@ pub(crate) fn run_select(s: &mut Session, p: &Value) -> Result<Value> {
     };
     // The longer side of a run of points' box, seen from above.
     let size_of = |top: &OnTop, segs: &[cad_values::Seg2]| {
-        let pts: Vec<cad_values::Vec2> = polyline(segs, SOURCE_STEP).into_iter().map(|q| top.point(q)).collect();
-        let (lo, hi) =
-            pts.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), q| ([lo[0].min(q.x), lo[1].min(q.y)], [hi[0].max(q.x), hi[1].max(q.y)]));
-        (hi[0] - lo[0]).max(hi[1] - lo[1])
+        let size = top.bounds(segs).size();
+        size.x.max(size.y)
     };
     let mut sources = Vec::new();
     let mut shapes = 0usize;

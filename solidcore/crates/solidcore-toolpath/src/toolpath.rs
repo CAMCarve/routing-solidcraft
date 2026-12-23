@@ -17,7 +17,8 @@
 //! [`Toolpath::cut_length`] is upstream's `Operation::cut_length` (P1.7): within each pass only,
 //! as upstream's, so the travel between passes the writer adds is not counted.
 
-use cad_values::Vec3;
+use cad_geom::Aabb2;
+use cad_values::{Vec2, Vec3};
 
 /// One move of the tool: where it goes, and whether the machine runs it as a rapid or as a cut
 /// at the feed rate (upstream's `Move`).
@@ -112,6 +113,17 @@ impl Toolpath {
             .fold(0.0, f64::max)
     }
 
+    /// The box the tool's centre cuts in, seen from above: every feed move's end, rapids left out.
+    /// Empty when nothing is cut.
+    pub fn cut_bounds(&self) -> Aabb2 {
+        let cuts = self
+            .passes
+            .iter()
+            .flat_map(|p| &p.moves)
+            .filter(|m| !m.rapid);
+        cuts.map(|m| Vec2::new(m.to.x, m.to.y)).collect()
+    }
+
     /// The length the tool cuts, mm: every feed move within a pass, rapids excluded (upstream's
     /// `Operation::cut_length`).
     pub fn cut_length(&self) -> f64 {
@@ -164,6 +176,13 @@ mod tests {
             ..Toolpath::default()
         };
         assert_eq!(tp.cut_length(), 18.0);
+        // The box of what is cut: the rapid's end is where the next cut goes down, so it is in.
+        let b = tp.cut_bounds();
+        assert_eq!((b.min, b.max), (Vec2::new(0.0, 0.0), Vec2::new(51.0, 4.0)));
+        let mut away = tp.clone();
+        away.passes[0].moves.push(m(-90.0, 90.0, 5.0, true));
+        assert_eq!(away.cut_bounds(), b, "a rapid cuts nothing");
+        assert!(Toolpath::default().cut_bounds().is_empty());
         assert_eq!(Toolpath::default().cut_length(), 0.0);
     }
 

@@ -596,26 +596,14 @@ pub fn check_against(ops: &[Op], job: &JobSetup) -> Vec<Check> {
             let text = format!("{} cuts {past:.2} mm into the bed (the material is {:.2} mm thick)", o.name, job.thickness);
             notes.push(Check { serious: past > THROUGH_CUT + 1e-6, text });
         }
-        let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
-        for p in &o.toolpath.passes {
-            for m in &p.moves {
-                if m.rapid {
-                    continue;
-                }
-                for (i, v) in [m.to.x, m.to.y].into_iter().enumerate() {
-                    lo[i] = lo[i].min(v);
-                    hi[i] = hi[i].max(v);
-                }
-            }
-        }
+        let cut = o.toolpath.cut_bounds();
         // With no size set there is no edge to pass: an outside cut runs round the part's box.
-        if lo[0] <= hi[0] && job.fit_to_part != Some(true) {
-            let tol = 1e-3;
-            let out = lo[0] < job.x - tol || lo[1] < job.y - tol || hi[0] > job.x + job.width + tol || hi[1] > job.y + job.height + tol;
-            if out {
+        if !cut.is_empty() && job.fit_to_part != Some(true) {
+            let allowed = job.rectangle().inflated(1e-3);
+            if !(allowed.contains(cut.min) && allowed.contains(cut.max)) {
                 notes.push(Check::serious(format!(
                     "{} goes outside the material (it spans X {:.1} to {:.1}, Y {:.1} to {:.1} in the design): turn on Size to part in Job Setup, or correct the size and position",
-                    o.name, lo[0], hi[0], lo[1], hi[1]
+                    o.name, cut.min.x, cut.max.x, cut.min.y, cut.max.y
                 )));
             }
         }
