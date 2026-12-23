@@ -347,7 +347,8 @@ mod tests {
         s.clear = 0;
         assert_eq!(s.params(&h.app).unwrap().get("clear_tool"), Some(&Value::Null), "none: the V-bit alone");
         s.clear = 2;
-        assert_eq!(s.params(&h.app).unwrap().get("clear_tool"), Some(&json!("Bull")), "the design's first clearing tool after the kept one");
+        let bull = h.app.session.doc.routing.as_ref().unwrap().tools.find("Bull", "").unwrap().id.clone();
+        assert_eq!(s.params(&h.app).unwrap().get("clear_tool"), Some(&json!(bull)), "the design's first clearing tool after the kept one");
         let p = s.params(&h.app).unwrap();
         h.app.session.execute(VCARVE, &Value::Object(p)).unwrap();
         let list = h.app.session.execute("routing.list", &json!({})).unwrap();
@@ -375,6 +376,10 @@ mod tests {
         let (mut h, sketch) = routed();
         h.app.start(INLAY);
         h.frames(3);
+        // The form opens on the design's clearing tool: none is the user's choice.
+        if let Some(DialogKind::RoutingToolpath(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            s.clear = 0;
+        }
         h.app.dialog.as_mut().unwrap().inputs[0].items.push(Sel::Profile { sketch, index: 0 });
         h.frames(2);
         h.step(&json!({"key": "Enter"})).unwrap();
