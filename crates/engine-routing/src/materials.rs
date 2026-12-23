@@ -21,6 +21,7 @@ use solidcraft_engine::schema::routing::{MaterialListed, MaterialResult, Materia
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::{JobMaterial, LaserUse, MATERIALS_FILE, Material, MaterialCategory, Materials, starter_materials};
 
+use crate::unknown::{Held, kept};
 use crate::{opt_enum, opt_str, reject_unknown_fields, value_of};
 
 pub(crate) const LIST: &str = "routing.material.list";
@@ -67,9 +68,19 @@ fn parse(bytes: &[u8], file: &str, cmd: &str) -> Result<Materials> {
 
 /// Check `db` and write it whole or not at all, as the tool libraries are.
 fn write(dir: &Path, db: &Materials, cmd: &str) -> Result<()> {
+    write_from(dir, db, None, cmd)
+}
+
+/// [`write`] with materials read from the file `from`. What another program keeps in the files stays
+/// with the materials it was on.
+fn write_from(dir: &Path, db: &Materials, from: Option<Held>, cmd: &str) -> Result<()> {
     db.check().map_err(|e| bad(cmd, e.0))?;
     vfs::create_dir_all(&dir.to_string_lossy()).map_err(|e| bad(cmd, format!("the material database's folder can't be made: {e}")))?;
-    solidcraft_engine::io::safe_write::write_atomic(Path::new(&file_in(dir)), db.to_text().as_bytes(), false)
+    let file = file_in(dir);
+    let before = vfs::exists(&file).then(|| vfs::read(&file, MAX_BYTES).ok()).flatten();
+    let before = before.and_then(|bytes| Held::of(&bytes, &parse(&bytes, &file, cmd).ok()?));
+    let held: Vec<Held> = from.into_iter().chain(before).collect();
+    solidcraft_engine::io::safe_write::write_atomic(Path::new(&file), kept(db.to_text(), &held).as_bytes(), false)
         .map_err(|e| bad(cmd, format!("the material database can't be written: {e}")))
 }
 
@@ -353,10 +364,11 @@ pub fn import_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
         // Another program's JSON file reads as a database with nothing in it.
         return Err(bad(IMPORT, format!("{path} holds no materials")));
     }
+    let source = Held::of(&bytes, &from);
     let mut db = read(dir, IMPORT)?;
     let merged = db.merge(from);
     if !merged.added.is_empty() || !vfs::exists(&file_in(dir)) {
-        write(dir, &db, IMPORT)?;
+        write_from(dir, &db, source, IMPORT)?;
     }
     let (added, skipped, kept, unlinked) = (merged.added, left_out(merged.skipped), merged.kept, merged.unlinked);
     value_of(&MaterialsImported { added, skipped, kept, unlinked, materials: states(&db) }, IMPORT)

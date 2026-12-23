@@ -846,8 +846,15 @@ fn open_and_save_carry_tools_between_the_design_and_its_library() {
     let before = s.doc.to_json();
     let r = libraries::save_in(&mut s, &json!({}), dir.path()).unwrap();
     assert_eq!(s.doc.to_json(), before, "a save leaves the design as it is");
-    assert_eq!(r["added"], 1);
-    assert_eq!(r["updated"], starter().tools().count());
+    assert_eq!((&r["added"], &r["updated"]), (&json!(1), &json!(0)));
+    // The library's own of the tool edited stays, and the reply says what differs.
+    let differ = json!([{"id": first.1.id, "name": first.1.name, "held_name": first.1.name, "parts": ["notes"]}]);
+    assert_eq!(r["differ"], differ);
+    let held = read_library(dir.path(), "Shop");
+    assert_eq!(held.tools().find(|(_, t)| t.id == first.1.id).unwrap().1, &first.1);
+    refuse_in(&mut s, libraries::save_in, json!({"replace": ["no such tool"]}), dir.path());
+    let r = libraries::save_in(&mut s, &json!({"replace": [first.1.id]}), dir.path()).unwrap();
+    assert_eq!((&r["added"], &r["updated"], r.get("differ")), (&json!(0), &json!(1), None));
     assert_eq!(r["tools"], starter().tools().count() + 1);
     let lib = read_library(dir.path(), "Shop");
     // The edited tool is replaced where it stood, in its group; the new one is in "My tools".
@@ -6350,6 +6357,72 @@ fn renaming_a_machine_keeps_its_links() {
     assert!(read("Other tools").names_machine("Shop router"), "another library is not changed");
 }
 
+/// CAMCarve/routing#119: a rename refused because another machine has the name leaves the machine's
+/// own tool library as it was too.
+#[test]
+fn a_refused_machine_rename_changes_nothing() {
+    let (mdir, tdir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut s = crate::session();
+    let add = |s: &mut Session, p: Value| machines::add_in(s, &p, mdir.path()).unwrap()["machine"].as_str().unwrap().to_string();
+    let id = add(&mut s, json!({"name": "Shop router", "spindle": true, "library": "Shop tools"}));
+    add(&mut s, json!({"name": "Big router", "spindle": true}));
+    let number = solidcraft_feature_routing::Number { machine: "Shop router".into(), number: 3, machine_id: None };
+    let tool = LibTool { id: "bit".into(), name: "Bit".into(), numbers: vec![number], ..LibTool::default() };
+    let lib = Library { groups: vec![solidcraft_feature_routing::Group { name: "Bits".into(), tools: vec![tool] }], ..Library::default() };
+    let (tools, all) = (tdir.path().join("Shop tools.json"), mdir.path().join("machines.json"));
+    std::fs::write(&tools, serde_json::to_string(&lib).unwrap()).unwrap();
+    let files = || (std::fs::read(&tools).unwrap(), std::fs::read(&all).unwrap());
+    let before = files();
+    machines::edit_at(&mut s, &json!({"machine": id, "name": "Big router"}), mdir.path(), Some(tdir.path())).unwrap_err();
+    assert_eq!(files(), before);
+}
+
+/// CAMCarve/routing#119: what another program keeps in the library files stays in them when
+/// SolidCraft writes them, on the tool, machine or material it was on.
+#[test]
+fn library_files_keep_the_fields_solidcraft_does_not_know() {
+    let (dir, tdir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut s = crate::session();
+    let mark = |file: &std::path::Path, list: &str| {
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        v["maker"] = json!("Shop");
+        v[list][0]["colour"] = json!("red");
+        std::fs::write(file, v.to_string()).unwrap();
+        v[list][0].clone()
+    };
+    let marked = |file: &std::path::Path, list: &str| {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let found = v[list].as_array().unwrap().iter().find(|m| m["colour"] == "red").cloned();
+        (v["maker"] == "Shop", found)
+    };
+    machines::add_in(&mut s, &json!({"name": "Shop router", "spindle": true}), dir.path()).unwrap();
+    let file = dir.path().join("machines.json");
+    let first = mark(&file, "machines");
+    machines::edit_in(&mut s, &json!({"machine": first["id"], "notes": "Z probe"}), dir.path()).unwrap();
+    let (kept, machine) = marked(&file, "machines");
+    let machine = machine.expect("the machine keeps it");
+    assert!(kept && machine["id"] == first["id"] && machine["notes"] == "Z probe", "{machine}");
+
+    materials::add_in(&mut s, &json!({"name": "Shop board", "category": "wood"}), dir.path()).unwrap();
+    let file = dir.path().join("materials.json");
+    let first = mark(&file, "materials");
+    materials::edit_in(&mut s, &json!({"material": first["id"], "notes": "Pine"}), dir.path()).unwrap();
+    let (kept, material) = marked(&file, "materials");
+    assert!(kept && material.is_some_and(|m| m["id"] == first["id"] && m["notes"] == "Pine"));
+
+    libraries::new_in(&mut s, &json!({"name": "Shop"}), tdir.path()).unwrap();
+    let file = tdir.path().join("Shop.json");
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    v["groups"][0]["tools"][0]["coating"] = json!("TiN");
+    let id = v["groups"][0]["tools"][0]["id"].clone();
+    std::fs::write(&file, v.to_string()).unwrap();
+    run(&mut s, "routing.tool.edit", json!({"tool": id, "notes": "resharpened"}));
+    libraries::save_in(&mut s, &json!({"replace": [id]}), tdir.path()).unwrap();
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let tool = &v["groups"][0]["tools"][0];
+    assert_eq!((&tool["coating"], &tool["notes"]), (&json!("TiN"), &json!("resharpened")));
+}
+
 /// A design whose copy is of another machine of the same name (made on another computer) is not
 /// on the machine renamed here: its job keeps its machine's name (#93).
 #[test]
@@ -6456,8 +6529,13 @@ fn machines_move_between_computers_by_export_and_import() {
     machines::edit_in(&mut s, &json!({"machine": "Shop router", "max_feed": 6000.0}), here.path()).unwrap();
     let one = machines::export_in(&mut s, &json!({"path": file, "machines": ["shop ROUTER"]}), here.path()).unwrap();
     assert_eq!(one["machines"], json!(["Shop router"]));
-    let r = machines::import_in(&mut s, &json!({"path": file}), there.path()).unwrap();
-    assert_eq!((&r["added"], &r["updated"]), (&json!([]), &json!(["Shop router"])));
+    let kept = machines::import_in(&mut s, &json!({"path": file}), there.path()).unwrap();
+    let id = mine["machines"].as_array().unwrap().iter().find(|m| m["name"] == "Shop router").unwrap()["id"].clone();
+    assert_eq!(kept["differ"], json!([{"id": id, "name": "Shop router", "held_name": "Shop router"}]));
+    let feed = |r: &Value| r["machines"].as_array().unwrap().iter().find(|m| m["id"] == id).unwrap()["max_feed"].clone();
+    assert_eq!((&kept["updated"], feed(&kept)), (&json!([]), json!(5000.0)), "the machine there stays");
+    let r = machines::import_in(&mut s, &json!({"path": file, "replace": [id]}), there.path()).unwrap();
+    assert_eq!((&r["added"], &r["updated"], feed(&r)), (&json!([]), &json!(["Shop router"]), json!(6000.0)));
     // Another machine of that name, with its own id, is left out.
     let elsewhere = tempfile::tempdir().unwrap();
     machines::add_in(&mut s, &json!({"name": "Shop router", "spindle": true}), elsewhere.path()).unwrap();

@@ -1075,7 +1075,8 @@ impl RoutingToolpath {
         // A kept tool leads the picker: chosen, it sends nothing, and the toolpath keeps its own.
         let kept = usize::from(self.kept_tool.is_some());
         if let Some(t) = self.tool.checked_sub(kept).and_then(|i| tool_options(app, self.def).into_iter().nth(i)) {
-            p.insert("tool".into(), json!(t.name));
+            // By its id: another tool may take the name before the command runs.
+            p.insert("tool".into(), json!(t.id));
         }
         if self.def.clear {
             // "None" sends null rather than nothing: on an update, leaving the key out would keep
@@ -1086,7 +1087,7 @@ impl RoutingToolpath {
             if !(kept == 1 && self.clear == 1) {
                 match self.clear.checked_sub(1 + kept).and_then(|i| clear_tool_options(app).into_iter().nth(i)) {
                     Some(t) => {
-                        p.insert("clear_tool".into(), json!(t.name));
+                        p.insert("clear_tool".into(), json!(t.id));
                     }
                     None => {
                         p.insert("clear_tool".into(), Value::Null);
@@ -1098,10 +1099,10 @@ impl RoutingToolpath {
             && self.more != self.held_more
         {
             let options = more_options(app, self.def);
-            let mut names = Vec::new();
+            let mut ids = Vec::new();
             for m in self.more.iter().filter(|m| **m > 0) {
                 match m.checked_sub(1 + self.kept_more.len()).and_then(|i| options.get(i)) {
-                    Some(t) => names.push(t.name.clone()),
+                    Some(t) => ids.push(t.id.clone()),
                     // The command takes the design's tools: one it no longer has cannot go in a
                     // changed list, and is said, never dropped.
                     None => {
@@ -1110,7 +1111,7 @@ impl RoutingToolpath {
                     }
                 }
             }
-            p.insert(more.key.into(), json!(names));
+            p.insert(more.key.into(), json!(ids));
         }
         if self.picks_starts() {
             p.insert("start_points".into(), self.places.json(Which::Start));
@@ -2582,7 +2583,8 @@ mod tests {
         assert_eq!((tp["kind"]["depth"].as_f64(), tp["kind"]["tool"]["diameter"].as_f64()), (Some(5.0), Some(6.35)), "{tp}");
         let Some((DialogKind::RoutingToolpath(mut s), _)) = edit(&h.app, id) else { panic!("the toolpath opens") };
         s.tool = 2;
-        assert_eq!(s.params(&h.app).unwrap().get("tool"), Some(&json!("Wide")), "the design's tool, when picked");
+        let wide = h.app.session.doc.routing.as_ref().unwrap().tools.find("Wide", "").unwrap().id.clone();
+        assert_eq!(s.params(&h.app).unwrap().get("tool"), Some(&json!(wide)), "the design's tool by its id, when picked");
     }
 
     /// Review fix (P5.3a): an edit's pick box opens on the toolpath's own sources, and OK with
@@ -2809,7 +2811,8 @@ mod tests {
             assert_eq!(h.app.dialog.as_ref().unwrap().inputs[0].items, [Sel::Profile { sketch, index: 0 }], "{key}: what was picked");
             assert_eq!(tool_options(&h.app, s.def).len(), made, "{key}");
         }
-        assert_eq!(form(&h).params(&h.app).unwrap()["tool"], json!("New tool"), "the tool made is the one picked");
+        let new = h.app.session.doc.routing.as_ref().unwrap().tools.find("New tool", "").unwrap().id.clone();
+        assert_eq!(form(&h).params(&h.app).unwrap()["tool"], json!(new), "the tool made is the one picked");
     }
 
     /// Opening another toolpath over a form with changes asks: Cancel keeps the form, Discard opens

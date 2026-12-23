@@ -22,11 +22,12 @@ use serde_json::Value;
 use solidcraft_doc::routing::RoutingJob;
 use solidcraft_engine::io::vfs;
 use solidcraft_engine::params::bad;
-use solidcraft_engine::schema::routing::{LibraryListed, LibraryOpened, LibrarySaved, ListedToolLibrary};
+use solidcraft_engine::schema::routing::{LibraryListed, LibraryOpened, LibrarySaved, ListedToolLibrary, RoutingToolPart, ToolDiffers};
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::{LibTool, Library, NumberClash, number_clash, starter};
 
 use crate::tools::MAX_TOOLS;
+use crate::unknown::{Held, kept};
 use crate::{opt_bool, opt_str, reject_unknown_fields, value_of};
 
 pub(crate) const OPEN: &str = "routing.library.open";
@@ -152,15 +153,24 @@ fn parse(bytes: &[u8], name: &str, cmd: &str) -> Result<Library> {
 /// Write `lib` as the library `name` in `dir`, giving it a hidden id first when it has none (#98):
 /// every library SolidCraft writes carries one, which designs and machines link to it by.
 fn write_named(dir: &Path, name: &str, lib: &mut Library, cmd: &str) -> Result<String> {
+    write_from(dir, name, lib, None, cmd)
+}
+
+/// [`write_named`] for a library read from the file `from`.
+fn write_from(dir: &Path, name: &str, lib: &mut Library, from: Option<Held>, cmd: &str) -> Result<String> {
     if lib.id.is_empty() {
         lib.id = new_id(cmd)?;
     }
-    let lib = &*lib;
     let file = file_in(dir, name);
+    // What another program keeps in the file stays in it, whichever file the tools came from.
+    let before = vfs::exists(&file).then(|| vfs::read(&file, MAX_BYTES).ok()).flatten();
+    let before = before.and_then(|bytes| Held::of(&bytes, &parse(&bytes, name, cmd).ok()?));
+    let held: Vec<Held> = from.into_iter().chain(before).collect();
+    let text = kept(lib.to_text(), &held);
     vfs::create_dir_all(&dir.to_string_lossy()).map_err(|e| bad(cmd, format!("the tool library folder can't be made: {e}")))?;
     // Written whole or not at all, as the app writes its other files (designs, autosave): a crash
     // mid-write leaves the library as it was, never torn.
-    solidcraft_engine::io::safe_write::write_atomic(Path::new(&file), lib.to_text().as_bytes(), false)
+    solidcraft_engine::io::safe_write::write_atomic(Path::new(&file), text.as_bytes(), false)
         .map_err(|e| bad(cmd, format!("the tool library {name} can't be written: {e}")))?;
     Ok(file)
 }
@@ -327,17 +337,36 @@ pub(crate) fn for_machine(
 /// A machine renamed from `old` to `new` (#93): its default tool database `own` (when it has one
 /// the folder holds) has its data moved to the new name and is written; the names of the folder's
 /// other libraries that still hold data under the old name come back, for the rename to warn of —
-/// they are not changed. Nothing is written when nothing in `own` moves.
-pub(crate) fn rename_machine(dir: &Path, own: Option<(Option<&str>, &str)>, id: &str, old: &str, new: &str, cmd: &str) -> Result<Vec<String>> {
+/// they are not changed. Nothing is written when nothing in `own` moves. `commit` writes the machine
+/// itself: when it is refused the library is put back as it was, so a refused rename changes nothing
+/// (CAMCarve/routing#119).
+pub(crate) fn rename_machine(
+    dir: &Path,
+    own: Option<(Option<&str>, &str)>,
+    (id, old, new): (&str, &str, &str),
+    cmd: &str,
+    commit: impl FnOnce() -> Result<()>,
+) -> Result<Vec<String>> {
     let own = match own {
         Some((library_id, name)) => Some(locate(dir, library_id, name, cmd)?),
         None => None,
     };
+    let mut before = None;
     if let Some(name) = &own
         && let Some(mut lib) = read_named(dir, name, cmd)?
         && lib.rename_machine(id, old, new)
     {
+        let file = file_in(dir, name);
+        let bytes = vfs::read(&file, MAX_BYTES).map_err(|e| bad(cmd, format!("the tool library {name} can't be read: {e}")))?;
         write_named(dir, name, &mut lib, cmd)?;
+        before = Some((file, bytes));
+    }
+    if let Err(e) = commit() {
+        if let Some((file, bytes)) = before {
+            solidcraft_engine::io::safe_write::write_atomic(Path::new(&file), &bytes, false)
+                .map_err(|w| bad(cmd, format!("{e}; and the machine's tool library could not be put back as it was: {w}")))?;
+        }
+        return Err(e);
     }
     let mut others = Vec::new();
     for name in names_in(dir, cmd)? {
@@ -458,7 +487,10 @@ pub fn import_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
             lib.id = have.id;
             file_in(dir, &name)
         }
-        Ok(None) => write_named(dir, &name, &mut lib, IMPORT)?,
+        Ok(None) => {
+            let from = Held::of(&bytes, &lib);
+            write_from(dir, &name, &mut lib, from, IMPORT)?
+        }
         Ok(Some(_)) => {
             return Err(bad(IMPORT, format!("the tool library folder already has a different {name}: import it under another `name`")));
         }
@@ -473,9 +505,26 @@ pub(crate) fn run_save(s: &mut Session, p: &Value) -> Result<Value> {
     save_in(s, p, &dir)
 }
 
-/// `routing.library.save` into `dir`. The design is not changed.
+/// What of the library's tool `held` the design's tool `t` has another of.
+fn parts_that_differ(held: &LibTool, t: &LibTool) -> Vec<RoutingToolPart> {
+    [
+        (RoutingToolPart::Name, held.name != t.name),
+        (RoutingToolPart::Shape, held.geometry != t.geometry || held.units != t.units),
+        (RoutingToolPart::Cutting, held.cutting != t.cutting),
+        (RoutingToolPart::Numbers, held.numbers != t.numbers),
+        (RoutingToolPart::Notes, held.notes != t.notes),
+    ]
+    .into_iter()
+    .filter_map(|(part, differs)| differs.then_some(part))
+    .collect()
+}
+
+/// `routing.library.save` into `dir`. The design is not changed. A tool the library has otherwise is
+/// left as the library has it and named in the reply, unless the call's `replace` lists it
+/// (CAMCarve/routing#119).
 pub fn save_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, SAVE, &["name"])?;
+    reject_unknown_fields(p, SAVE, &["name", "replace"])?;
+    let replace = crate::ids_to_replace(p, SAVE)?;
     seed_quietly(dir, SAVE);
     let name = match opt_str(p, "name", SAVE)? {
         Some(n) => spelled(dir, &checked_name(&n, SAVE)?, SAVE)?,
@@ -489,8 +538,23 @@ pub fn save_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
         return Err(bad(SAVE, "the design has no tools to save"));
     }
     let mut lib = read_named(dir, &name, SAVE)?.unwrap_or_default();
-    let updated = tools.iter().filter(|t| lib.tools().any(|(_, l)| l.id == t.id)).count();
-    lib.merge_tools(&tools, HOME_GROUP);
+    if let Some(id) = replace.iter().find(|id| !tools.iter().any(|t| t.id == **id)) {
+        return Err(bad(SAVE, format!("`replace` names {id}, which is no tool of the design")));
+    }
+    let (mut write, mut differ, mut added, mut updated) = (Vec::new(), Vec::new(), 0, 0);
+    for t in tools {
+        match lib.tools().map(|(_, l)| l).find(|l| l.id == t.id) {
+            None => added += 1,
+            Some(held) if *held == t => continue,
+            Some(_) if replace.contains(&t.id) => updated += 1,
+            Some(held) => {
+                differ.push(ToolDiffers { id: t.id.clone(), name: t.name.clone(), held_name: held.name.clone(), parts: parts_that_differ(held, &t) });
+                continue;
+            }
+        }
+        write.push(t);
+    }
+    lib.merge_tools(&write, HOME_GROUP);
     // The design's tools passed these checks when they were made; a library file's tools passed
     // them when it was read. The merge is checked again before it is written: a design tool and a
     // library tool of different ids can share a number on one machine, and a library holding
@@ -500,7 +564,7 @@ pub fn save_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
         return Err(bad(SAVE, clash_message(&c, &format!("in {name}; give one of them another number, then save again"))));
     }
     let file = write_named(dir, &name, &mut lib, SAVE)?;
-    value_of(&LibrarySaved { library: name, file, added: tools.len() - updated, updated, tools: lib.tools().count() }, SAVE)
+    value_of(&LibrarySaved { library: name, file, added, updated, differ, tools: lib.tools().count() }, SAVE)
 }
 
 pub(crate) fn run_list(s: &mut Session, p: &Value) -> Result<Value> {

@@ -93,7 +93,7 @@ fn schemas_and_the_key_check_agree() {
     assert_keys(input_schema_for::<ToolCopyParams>(), &["name", "tool"]);
     assert_keys(input_schema_for::<ToolDeleteParams>(), &["tool"]);
     assert_keys(input_schema_for::<LibraryOpenParams>(), &["name"]);
-    assert_keys(input_schema_for::<LibrarySaveParams>(), &["name"]);
+    assert_keys(input_schema_for::<LibrarySaveParams>(), &["name", "replace"]);
     assert_keys(input_schema_for::<LibraryNewParams>(), &["name", "starter"]);
     assert_keys(input_schema_for::<LibraryImportParams>(), &["name", "path"]);
     assert_keys(input_schema_for::<LibraryListParams>(), &["library"]);

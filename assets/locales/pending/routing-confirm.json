@@ -9,7 +9,13 @@
     "routing_confirm.save": "Save",
     "routing_confirm.save_title": "Save to {name}?",
     "routing_confirm.tool": "Toolpaths that use it keep their own copy.",
-    "routing_confirm.toolpath": "It is removed from the job. Undo brings it back."
+    "routing_confirm.toolpath": "It is removed from the job. Undo brings it back.",
+    "routing_confirm.replace_tools_title": "{name} has some tools otherwise",
+    "routing_confirm.replace_tools": "Tick the ones to replace with this design's. The rest stay as the library has them.",
+    "routing_confirm.replace_machines_title": "Some machines differ from yours",
+    "routing_confirm.replace_machines": "Tick the ones to replace with the file's. The rest stay as you have them.",
+    "routing_confirm.replace": "Replace ticked",
+    "routing_confirm.keep": "Keep all"
   },
   "ar": {
     "routing_confirm.delete_title": "حذف {name}؟",
@@ -21,7 +27,13 @@
     "routing_confirm.save": "حفظ",
     "routing_confirm.save_title": "الحفظ في {name}؟",
     "routing_confirm.tool": "تحتفظ المسارات التي تستخدمها بنسختها.",
-    "routing_confirm.toolpath": "يُزال من المهمة. يعيده التراجع."
+    "routing_confirm.toolpath": "يُزال من المهمة. يعيده التراجع.",
+    "routing_confirm.replace_tools_title": "بعض الأدوات في {name} مختلفة",
+    "routing_confirm.replace_tools": "حدّد ما تريد استبداله بأدوات هذا التصميم. يبقى الباقي كما هو في المكتبة.",
+    "routing_confirm.replace_machines_title": "بعض الآلات تختلف عن آلاتك",
+    "routing_confirm.replace_machines": "حدّد ما تريد استبداله بما في الملف. يبقى الباقي كما هو لديك.",
+    "routing_confirm.replace": "استبدال المحدد",
+    "routing_confirm.keep": "الاحتفاظ بالكل"
   },
   "he": {
     "routing_confirm.delete_title": "למחוק את {name}?",
@@ -33,7 +45,13 @@
     "routing_confirm.save": "שמור",
     "routing_confirm.save_title": "לשמור ב־{name}?",
     "routing_confirm.tool": "מסלולים שמשתמשים בו שומרים על עותק משלהם.",
-    "routing_confirm.toolpath": "הוא יוסר מהעבודה. ביטול מחזיר אותו."
+    "routing_confirm.toolpath": "הוא יוסר מהעבודה. ביטול מחזיר אותו.",
+    "routing_confirm.replace_tools_title": "ב־{name} יש כלים שונים",
+    "routing_confirm.replace_tools": "סמן את אלה להחלפה בכלים של התכנון הזה. השאר יישארו כפי שהם בספרייה.",
+    "routing_confirm.replace_machines_title": "חלק מהמכונות שונות משלך",
+    "routing_confirm.replace_machines": "סמן את אלה להחלפה בכאלה שבקובץ. השאר יישארו כפי שהם אצלך.",
+    "routing_confirm.replace": "החלף את המסומנים",
+    "routing_confirm.keep": "השאר הכול"
   },
   "ja": {
     "routing_confirm.delete_title": "{name} を削除しますか？",
@@ -45,7 +63,13 @@
     "routing_confirm.save": "保存",
     "routing_confirm.save_title": "{name} に保存しますか？",
     "routing_confirm.tool": "この工具を使う加工経路には、それぞれの控えが残ります。",
-    "routing_confirm.toolpath": "ジョブから削除します。元に戻すと復元できます。"
+    "routing_confirm.toolpath": "ジョブから削除します。元に戻すと復元できます。",
+    "routing_confirm.replace_tools_title": "{name} の一部の工具が異なります",
+    "routing_confirm.replace_tools": "このデザインの工具で置き換えるものを選んでください。残りはライブラリのままです。",
+    "routing_confirm.replace_machines_title": "一部のマシンがお使いのものと異なります",
+    "routing_confirm.replace_machines": "ファイルの内容で置き換えるものを選んでください。残りは今のままです。",
+    "routing_confirm.replace": "選択したものを置き換え",
+    "routing_confirm.keep": "すべて残す"
   },
   "vi": {
     "routing_confirm.delete_title": "Xóa {name}?",
@@ -57,7 +81,13 @@
     "routing_confirm.save": "Lưu",
     "routing_confirm.save_title": "Lưu vào {name}?",
     "routing_confirm.tool": "Các đường chạy dao dùng nó vẫn giữ bản sao riêng.",
-    "routing_confirm.toolpath": "Nó bị bỏ khỏi công việc. Hoàn tác sẽ đưa nó trở lại."
+    "routing_confirm.toolpath": "Nó bị bỏ khỏi công việc. Hoàn tác sẽ đưa nó trở lại.",
+    "routing_confirm.replace_tools_title": "Một số dao trong {name} khác",
+    "routing_confirm.replace_tools": "Chọn những dao cần thay bằng dao của thiết kế này. Số còn lại giữ nguyên như trong thư viện.",
+    "routing_confirm.replace_machines_title": "Một số máy khác với máy của bạn",
+    "routing_confirm.replace_machines": "Chọn những máy cần thay bằng máy trong tệp. Số còn lại giữ nguyên.",
+    "routing_confirm.replace": "Thay mục đã chọn",
+    "routing_confirm.keep": "Giữ tất cả"
   },
   "zh": {
     "routing_confirm.delete_title": "删除 {name}？",
@@ -69,6 +99,12 @@
     "routing_confirm.save": "保存",
     "routing_confirm.save_title": "保存到 {name}？",
     "routing_confirm.tool": "使用它的刀路会保留各自的副本。",
-    "routing_confirm.toolpath": "它将从作业中移除。撤销可恢复。"
+    "routing_confirm.toolpath": "它将从作业中移除。撤销可恢复。",
+    "routing_confirm.replace_tools_title": "{name} 中有些刀具不同",
+    "routing_confirm.replace_tools": "勾选要用此设计的刀具替换的项。其余保持刀具库中的内容。",
+    "routing_confirm.replace_machines_title": "有些机床与您的不同",
+    "routing_confirm.replace_machines": "勾选要用文件中的机床替换的项。其余保持不变。",
+    "routing_confirm.replace": "替换所勾选项",
+    "routing_confirm.keep": "全部保留"
   }
 }

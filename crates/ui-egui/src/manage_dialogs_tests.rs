@@ -1868,6 +1868,38 @@ fn the_tool_library_opened_last_is_remembered_and_seeds_new_designs() {
     let _ = std::fs::remove_file(&file);
 }
 
+/// CAMCarve/routing#119: saving the design's tools over a library that has one otherwise leaves the
+/// library's own and asks; the ticked ones are replaced, and Keep all replaces none.
+#[test]
+fn saving_a_tool_library_asks_before_it_writes_over_a_tool() {
+    let Some(folder) = solidcraft_engine::recovery::data_dir() else { return };
+    let _turn = TOOL_LIBRARIES.lock().unwrap_or_else(|e| e.into_inner());
+    let (name, file) = tool_library_name(&folder);
+    let _ = std::fs::remove_file(&file);
+    let mut h = Harness::new();
+    h.app.session.execute("routing.tool.add", &json!({"name": "Asked flat", "kind": "end_mill", "diameter": 6.0})).unwrap();
+    h.app.run("routing.library.save", json!({"name": name})).unwrap();
+    h.app.session.execute("routing.tool.edit", &json!({"tool": "Asked flat", "diameter": 8.0})).unwrap();
+    let held = || {
+        let lib: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        lib["groups"][0]["tools"][0]["geometry"]["diameter"].as_f64().unwrap()
+    };
+    let mut answer = |button: &str| {
+        let reply = h.app.run("routing.library.save", json!({"name": name})).unwrap();
+        crate::routing_confirm::replace_tools(&mut h.app, &reply);
+        h.frames(3);
+        assert_eq!(held(), 6.0, "nothing is replaced before it is answered");
+        h.step(&json!({"click": {"handle": button}})).unwrap();
+        h.frames(3);
+        assert!(h.app.routing_confirm.is_none(), "{button}");
+        held()
+    };
+    let kept = answer("dialog:cancel");
+    let replaced = answer("dialog:ok");
+    assert_eq!((kept, replaced), (6.0, 8.0));
+    let _ = std::fs::remove_file(&file);
+}
+
 /// Opening a different tool library updates what is remembered, and it stays until then (#64).
 #[test]
 fn opening_a_different_tool_library_updates_what_is_remembered() {

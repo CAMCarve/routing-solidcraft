@@ -19,11 +19,12 @@ use serde_json::Value;
 use solidcraft_engine::io::vfs;
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{
-    MachineListed, MachineResult, MachineSkipped, MachineState, MachinesExported, MachinesImported, MachinesRestored,
+    MachineDiffers, MachineListed, MachineResult, MachineSkipped, MachineState, MachinesExported, MachinesImported, MachinesRestored,
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::{Dialect, LaserSetup, MACHINES_FILE, Machine, Machines, SpindleStart, ToolChange, Units, starter_machines};
 
+use crate::unknown::{Held, kept};
 use crate::{clearable_enum, clearable_num, opt_bool, opt_enum, opt_num, opt_str, reject_unknown_fields, value_of};
 
 pub(crate) const LIST: &str = "routing.machine.list";
@@ -95,10 +96,24 @@ fn parse(bytes: &[u8], file: &str, cmd: &str) -> Result<Machines> {
 
 /// Check `db` and write it whole or not at all, as the material database is.
 fn write(dir: &Path, db: &Machines, cmd: &str) -> Result<()> {
+    write_from(dir, db, None, cmd)
+}
+
+/// [`write`] with machines read from the file `from`. What another program keeps in the files stays
+/// with the machines it was on.
+fn write_from(dir: &Path, db: &Machines, from: Option<Held>, cmd: &str) -> Result<()> {
     db.check().map_err(|e| bad(cmd, e.0))?;
     vfs::create_dir_all(&dir.to_string_lossy()).map_err(|e| bad(cmd, format!("the machine library's folder can't be made: {e}")))?;
-    solidcraft_engine::io::safe_write::write_atomic(Path::new(&file_in(dir)), db.to_text().as_bytes(), false)
+    let held: Vec<Held> = from.into_iter().chain(held_in(&file_in(dir), cmd)).collect();
+    solidcraft_engine::io::safe_write::write_atomic(Path::new(&file_in(dir)), kept(db.to_text(), &held).as_bytes(), false)
         .map_err(|e| bad(cmd, format!("the machine library can't be written: {e}")))
+}
+
+/// The machines file `file` as it stands, for what in it SolidCraft does not know; `None` when there
+/// is none, or it can't be read.
+fn held_in(file: &str, cmd: &str) -> Option<Held> {
+    let bytes = vfs::exists(file).then(|| vfs::read(file, MAX_BYTES).ok()).flatten()?;
+    Held::of(&bytes, &parse(&bytes, file, cmd).ok()?)
 }
 
 /// Run `f`, which lists what the app keeps in its own folder `dir`, for a caller kept to some
@@ -317,16 +332,20 @@ pub fn edit_at(s: &mut Session, p: &Value, dir: &Path, tools: Option<&Path>) -> 
     link_library(m, p, tools, EDIT)?;
     let (id, new, library, library_id) = (m.id.clone(), m.name.clone(), m.library.clone(), m.library_id.clone());
     let renamed = !folded_eq(&old, &new);
-    // The tool libraries first: a library that can't be written leaves the machine's name too.
+    // The tool libraries first: a library that can't be written leaves the machine's name too, and a
+    // machine that can't be written leaves the library.
+    db.check().map_err(|e| bad(EDIT, e.0))?;
+    let commit = || if db != held { write(dir, &db, EDIT) } else { Ok(()) };
     let others = match (renamed, tools) {
         (true, Some(folder)) => {
-            crate::libraries::rename_machine(folder, library.as_deref().map(|l| (library_id.as_deref(), l)), &id, &old, &new, EDIT)?
+            let own = library.as_deref().map(|l| (library_id.as_deref(), l));
+            crate::libraries::rename_machine(folder, own, (&id, &old, &new), EDIT, commit)?
         }
-        _ => Vec::new(),
+        _ => {
+            commit()?;
+            Vec::new()
+        }
     };
-    if db != held {
-        write(dir, &db, EDIT)?;
-    }
     if renamed {
         rename_in_design(s, &id, &old, &new);
     }
@@ -424,25 +443,36 @@ fn json_path(p: &Value, cmd: &str, what: &str) -> Result<String> {
     Ok(path)
 }
 
-/// `routing.machine.import` into the library in `dir` (#95): the file's machines are added, or,
-/// when the library has one by the same id, update it; one whose name another machine has is left
-/// out and reported. A newer or broken file is refused, and so is an import that would leave the
+/// `routing.machine.import` into the library in `dir` (#95): the file's machines are added. One
+/// the library has by the same id, set otherwise, stays as the library has it and is reported,
+/// unless the call's `replace` lists it (CAMCarve/routing#119); one whose name another machine has
+/// is left out and reported. A newer or broken file is refused, and so is an import that would leave the
 /// library failing its checks: nothing is written.
 pub fn import_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, IMPORT, &["path"])?;
+    reject_unknown_fields(p, IMPORT, &["path", "replace"])?;
+    let replace = crate::ids_to_replace(p, IMPORT)?;
     let path = json_path(p, IMPORT, "the machines file to import")?;
     let bytes = vfs::read(&path, MAX_BYTES).map_err(|e| bad(IMPORT, format!("{path} can't be read: {e}")))?;
     let from = parse(&bytes, &path, IMPORT)?;
     if from.machines.is_empty() {
         return Err(bad(IMPORT, format!("{path} holds no machines")));
     }
+    let source = Held::of(&bytes, &from);
+    if let Some(id) = replace.iter().find(|id| !from.machines.iter().any(|m| m.id == **id)) {
+        return Err(bad(IMPORT, format!("`replace` names {id}, which is no machine of {path}")));
+    }
     let mut db = read(dir, IMPORT)?;
-    let (mut added, mut updated, mut skipped) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut added, mut updated, mut differ, mut skipped) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for m in from.machines {
         if let Some(held) = db.machines.iter_mut().find(|h| h.id == m.id) {
-            if *held != m {
+            if *held == m {
+                continue;
+            }
+            if replace.contains(&m.id) {
                 updated.push(m.name.clone());
                 *held = m;
+            } else {
+                differ.push(MachineDiffers { id: m.id, name: m.name, held_name: held.name.clone() });
             }
         } else if let Some(held) = db.machines.iter().find(|h| folded_eq(&h.name, &m.name)) {
             skipped.push(MachineSkipped { name: m.name.clone(), held_by: held.name.clone() });
@@ -452,9 +482,9 @@ pub fn import_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
         }
     }
     if !added.is_empty() || !updated.is_empty() || !vfs::exists(&file_in(dir)) {
-        write(dir, &db, IMPORT)?;
+        write_from(dir, &db, source, IMPORT)?;
     }
-    value_of(&MachinesImported { added, updated, skipped, machines: states(&db) }, IMPORT)
+    value_of(&MachinesImported { added, updated, differ, skipped, machines: states(&db) }, IMPORT)
 }
 
 pub(crate) fn run_export(s: &mut Session, p: &Value) -> Result<Value> {
@@ -496,7 +526,8 @@ pub fn export_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
     }
     let out = Machines { machines: chosen, ..db };
     out.check().map_err(|e| bad(EXPORT, e.0))?;
-    solidcraft_engine::io::safe_write::write_atomic(Path::new(&path), out.to_text().as_bytes(), false)
+    let held: Vec<Held> = held_in(&file_in(dir), EXPORT).into_iter().collect();
+    solidcraft_engine::io::safe_write::write_atomic(Path::new(&path), kept(out.to_text(), &held).as_bytes(), false)
         .map_err(|e| bad(EXPORT, format!("{path} can't be written: {e}")))?;
     value_of(&MachinesExported { path, machines: out.machines.iter().map(|m| m.name.clone()).collect() }, EXPORT)
 }

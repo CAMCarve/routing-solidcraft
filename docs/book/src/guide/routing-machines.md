@@ -88,7 +88,8 @@ routing.machine.export {"path": "machines.json"}
 routing.machine.import {"path": "machines.json"}
 ```
 
-A machine you already have, with the same id, is updated to the file's. One whose name another of
+A machine you already have, with the same id but other settings, stays as you have it, and the panel
+asks which to replace with the file's (`replace` lists their ids). One whose name another of
 your machines has is left out, and the panel says which. A file from a newer SolidCraft, or one that
 can't be read, is refused, and nothing is written.
 

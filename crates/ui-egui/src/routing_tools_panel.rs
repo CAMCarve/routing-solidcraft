@@ -266,7 +266,14 @@ fn act(app: &mut SolveApp, d: &mut ToolsPanel, action: Action) {
             Err(e) => refuse(d, app, e),
         },
         Action::LibNew => crate::dialogs_routing_tool::open_new_library(app),
-        Action::LibSave => run(app, d, "routing.library.save", json!({})),
+        Action::LibSave => match app.run("routing.library.save", json!({})) {
+            Ok(reply) => {
+                d.error = None;
+                d.refused_at = None;
+                crate::routing_confirm::replace_tools(app, &reply);
+            }
+            Err(e) => refuse(d, app, e),
+        },
         Action::LibImport => {
             let document = d.document.clone();
             app.pick_file(tr!("cmd.routing.library.import"), &["json"], move |app, path| {
@@ -302,16 +309,6 @@ fn open_call(path: &str, folder: &str) -> (&'static str, Value) {
     }
 }
 
-fn run(app: &mut SolveApp, d: &mut ToolsPanel, command: &str, params: Value) {
-    match app.run(command, params) {
-        Ok(_) => {
-            d.error = None;
-            d.refused_at = None;
-        }
-        Err(e) => refuse(d, app, e),
-    }
-}
-
 fn refuse(d: &mut ToolsPanel, app: &SolveApp, e: impl std::fmt::Display) {
     d.error = Some(e.to_string());
     d.refused_at = Some(app.session.revision);
@@ -330,6 +327,13 @@ pub(crate) fn note_refusal(app: &mut SolveApp, error: String) {
 pub(crate) fn note_copied(app: &mut SolveApp, copy_id: &str) {
     if let Some(d) = app.routing_tools_panel.as_mut().filter(|d| d.document == app.session.document_id) {
         d.picked = Some(copy_id.to_string());
+    }
+}
+
+/// Saves the design's tools to a library as `params` say, once what to replace was chosen.
+pub(crate) fn save_library(app: &mut SolveApp, params: Value) {
+    if let Err(e) = app.run("routing.library.save", params) {
+        note_refusal(app, e);
     }
 }
 

@@ -252,7 +252,8 @@ mod tests {
         let mut s = RoutingToolpath::fresh(def_of_command(VCARVE).unwrap(), job_units(&h.app));
         s.clear = 1;
         let p = s.params(&h.app).unwrap();
-        assert_eq!(p["clear_tool"], json!("Bit"), "the picker's tool by name");
+        let bit = h.app.session.doc.routing.as_ref().unwrap().tools.find("Bit", "").unwrap().id.clone();
+        assert_eq!(p["clear_tool"], json!(bit), "the picker's tool by its id");
         let s = RoutingToolpath::fresh(def_of_command(VCARVE).unwrap(), job_units(&h.app));
         let p = s.params(&h.app).unwrap();
         assert_eq!(p["clear_tool"], Value::Null, "none sends null, not nothing");
@@ -346,7 +347,8 @@ mod tests {
         s.clear = 0;
         assert_eq!(s.params(&h.app).unwrap().get("clear_tool"), Some(&Value::Null), "none: the V-bit alone");
         s.clear = 2;
-        assert_eq!(s.params(&h.app).unwrap().get("clear_tool"), Some(&json!("Bull")), "the design's first clearing tool after the kept one");
+        let bull = h.app.session.doc.routing.as_ref().unwrap().tools.find("Bull", "").unwrap().id.clone();
+        assert_eq!(s.params(&h.app).unwrap().get("clear_tool"), Some(&json!(bull)), "the design's first clearing tool after the kept one");
         let p = s.params(&h.app).unwrap();
         h.app.session.execute(VCARVE, &Value::Object(p)).unwrap();
         let list = h.app.session.execute("routing.list", &json!({})).unwrap();
