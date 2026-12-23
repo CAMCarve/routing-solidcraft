@@ -36,6 +36,7 @@ pub mod paths;
 mod relief;
 pub mod setup;
 mod source;
+pub mod starter_ids;
 mod tool;
 
 pub use export::{ExportFile, Split, export_files, file_plan, place, require_job};

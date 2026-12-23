@@ -5,6 +5,7 @@
 //! (`libraries::*_in`), never the user's.
 
 use serde_json::{Value, json};
+use solidcraft_feature_routing::starter_ids::{machine as starter_machine, material as starter_material, tool as starter_tool};
 use std::sync::Arc;
 
 use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
@@ -1062,8 +1063,8 @@ fn an_older_starter_library_gets_the_newer_cutting_data_once() {
     assert_eq!(listed["libraries"].as_array().map(Vec::len), Some(1), "the copy is not listed: {listed}");
     let now = read_library(dir.path(), libraries::STARTER);
     let held = |lib: &Library, id: &str| lib.tools().find(|(_, t)| t.id == id).unwrap().1.clone();
-    assert!(held(&now, "1-4-in-end-mill").cutting.iter().any(|c| c.material == "XPS foam"));
-    assert_eq!(held(&now, "1-8-in-end-mill").cutting[0].feed, 1234.0, "the user's own value stays");
+    assert!(held(&now, starter_tool::END_MILL_1_4_IN).cutting.iter().any(|c| c.material == "XPS foam"));
+    assert_eq!(held(&now, starter_tool::END_MILL_1_8_IN).cutting[0].feed, 1234.0, "the user's own value stays");
     assert_eq!(held(&now, "mine"), held(&old, "mine"));
     assert_eq!(std::fs::read_to_string(dir.path().join("Starter tools.json.bak")).unwrap(), old.to_text());
 
@@ -1144,7 +1145,7 @@ fn materials_are_added_edited_copied_and_deleted() {
     assert_eq!(m["id"], id.as_str());
     assert_eq!(
         (&m["name"], &m["category"], &m["thicknesses"], &m["cuts_like"]),
-        (&json!("Bamboo"), &json!("wood"), &json!([6.0, 19.05]), &json!("hardwood"))
+        (&json!("Bamboo"), &json!("wood"), &json!([6.0, 19.05]), &json!(starter_material::HARDWOOD))
     );
     // One field changes; the rest stay. An empty cuts_like clears it.
     let r = materials::edit_in(&mut s, &json!({"material": "bamboo PLY", "notes": "Splinters", "cuts_like": ""}), dir.path()).unwrap();
@@ -1153,7 +1154,7 @@ fn materials_are_added_edited_copied_and_deleted() {
     let r = materials::copy_in(&mut s, &json!({"material": "bamboo"}), dir.path()).unwrap();
     assert!(r["material"].as_str().is_some_and(|c| c != id && c.len() == 26), "the copy has its own id");
     assert_eq!((&of(&r, "Bamboo copy")["notes"], &of(&r, "Bamboo copy")["other_names"]), (&json!("Splinters"), &json!([])));
-    let r = materials::delete_in(&mut s, &json!({"material": "hardwood"}), dir.path()).unwrap();
+    let r = materials::delete_in(&mut s, &json!({"material": starter_material::HARDWOOD}), dir.path()).unwrap();
     assert_eq!(r["unlinked"], json!(["Baltic birch plywood"]));
 }
 
@@ -1185,12 +1186,12 @@ fn a_bad_material_call_is_refused_and_changes_nothing() {
     for p in [
         json!({"name": "X"}),
         json!({"material": "gone"}),
-        json!({"material": "mdf", "cuts_like": "mdf"}),
-        json!({"material": "mdf", "name": "Brass"}),
+        json!({"material": starter_material::MDF, "cuts_like": starter_material::MDF}),
+        json!({"material": starter_material::MDF, "name": "Brass"}),
     ] {
         refuse_in(&mut s, materials::edit_in, p, dir.path());
     }
-    refuse_in(&mut s, materials::copy_in, json!({"material": "mdf", "name": "brass"}), dir.path());
+    refuse_in(&mut s, materials::copy_in, json!({"material": starter_material::MDF, "name": "brass"}), dir.path());
     refuse_in(&mut s, materials::delete_in, json!({"material": ""}), dir.path());
     // A file that can't be read is the user's only copy: every command refuses and none writes.
     let file = dir.path().join("materials.json");
@@ -1212,12 +1213,12 @@ fn a_material_file_is_merged_into_the_users_database() {
     run(&mut s, "routing.job_setup", json!({"material_name": "MDF"}));
     let design = s.doc.to_json();
     materials::list_in(&mut s, &json!({}), &dir).unwrap();
-    materials::edit_in(&mut s, &json!({"material": "mdf", "notes": "mine"}), &dir).unwrap();
+    materials::edit_in(&mut s, &json!({"material": starter_material::MDF, "notes": "mine"}), &dir).unwrap();
     let text = json!({"version": 1, "materials": [
-        {"id": "mdf", "name": "MDF", "notes": "theirs"},
-        {"id": "softwood", "name": "Softwood"},
+        {"id": starter_material::MDF, "name": "MDF", "notes": "theirs"},
+        {"id": starter_material::SOFTWOOD, "name": "Softwood"},
         {"id": "acrylic-sheet", "name": "Plexiglass"},
-        {"id": "cork", "name": "Cork", "cuts_like": "softwood"},
+        {"id": "cork", "name": "Cork", "cuts_like": starter_material::SOFTWOOD},
         {"id": "display-acrylic", "name": "Display acrylic", "cuts_like": "acrylic-sheet"},
     ]})
     .to_string();
@@ -1236,7 +1237,7 @@ fn a_material_file_is_merged_into_the_users_database() {
     let now = materials::list_in(&mut s, &json!({}), &dir).unwrap();
     assert_eq!((&now["materials"], material_names(&now).len()), (&r["materials"], 21), "the reply is what the file holds now");
     let of = |id: &str| now["materials"].as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap();
-    assert_eq!((&of("mdf")["notes"], &of("cork")["cuts_like"]), (&json!("mine"), &json!("softwood")));
+    assert_eq!((&of(starter_material::MDF)["notes"], &of("cork")["cuts_like"]), (&json!("mine"), &json!(starter_material::SOFTWOOD)));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "the imported file is left as it is");
     assert_eq!(s.doc.to_json(), design, "the design is not touched");
     // Again: nothing is new, and nothing is written.
@@ -1296,13 +1297,16 @@ fn a_material_file_that_is_not_one_changes_nothing() {
 fn a_job_keeps_its_own_copy_of_its_material() {
     let mut s = crate::session();
     let r = run(&mut s, "routing.job_setup", json!({"material_name": "Plexiglass"}));
-    assert_eq!((&r["material_name"], &r["material"]["id"]), (&json!("Plexiglass"), &json!("cast-acrylic")));
+    assert_eq!((&r["material_name"], &r["material"]["id"]), (&json!("Plexiglass"), &json!(starter_material::CAST_ACRYLIC)));
     run(&mut s, "routing.job_setup", json!({"material_name": "Baltic birch plywood", "width": 300.0}));
     let held = s.doc.routing.as_ref().unwrap().setup.material.clone().unwrap();
-    assert_eq!((held.material.id.as_str(), held.cuts_like.unwrap().id.as_str()), ("baltic-birch-plywood", "hardwood"));
+    assert_eq!(
+        (held.material.id.as_str(), held.cuts_like.unwrap().id.as_str()),
+        (starter_material::BALTIC_BIRCH_PLYWOOD, starter_material::HARDWOOD)
+    );
     // A call that doesn't name the material leaves it.
     let r = run(&mut s, "routing.job_setup", json!({"width": 310.0}));
-    assert_eq!(r["material"]["id"], "baltic-birch-plywood");
+    assert_eq!(r["material"]["id"], starter_material::BALTIC_BIRCH_PLYWOOD);
     let back = solidcraft_doc::Document::from_json(&s.doc.to_json()).unwrap();
     assert_eq!(back.routing, s.doc.routing, "saved with the design");
     // Another computer's material: naming it again keeps the copy this database can't replace.
@@ -1310,7 +1314,7 @@ fn a_job_keeps_its_own_copy_of_its_material() {
     let setup = &mut doc.routing.as_mut().unwrap().setup;
     setup.material_name = Some("Their stock".into());
     let r = run(&mut s, "routing.job_setup", json!({"material_name": "Their stock"}));
-    assert_eq!(r["material"]["id"], "baltic-birch-plywood");
+    assert_eq!(r["material"]["id"], starter_material::BALTIC_BIRCH_PLYWOOD);
     let r = run(&mut s, "routing.job_setup", json!({"material_name": "Unobtainium"}));
     assert_eq!((&r["material_name"], &r["material"]), (&json!("Unobtainium"), &Value::Null));
     run(&mut s, "routing.job_setup", json!({"material_name": "MDF"}));
@@ -1540,18 +1544,18 @@ fn picking_a_machine_copies_its_settings_and_writes_nothing_back() {
     let mut s = crate::session();
     // The job's own rows stay the job's: the summary line is the design's, not the machine's.
     setup_in(&mut s, json!({"summary": true}), dir.path());
-    let r = setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    let r = setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER}), dir.path());
     // The pick sets the name, copies every setting the machine holds, and links by id.
     assert_eq!(r["machine_name"], "Generic GRBL router");
     let link = &r["machine_link"];
     assert_eq!(link["name"], "Generic GRBL router");
-    assert_eq!(link["id"], "generic-grbl-router");
+    assert_eq!(link["id"], starter_machine::GENERIC_GRBL_ROUTER);
     assert_eq!(link["in_list"], true);
     assert_eq!(link["changed"], false);
     assert_eq!(link["overrides"], json!([]));
     // The design keeps its own copy of the machine, and the machine's settings are the job's.
     let entry = machine_entry(&s).expect("the design keeps its copy");
-    assert_eq!(entry.id, "generic-grbl-router");
+    assert_eq!(entry.id, starter_machine::GENERIC_GRBL_ROUTER);
     let machine = s.doc.routing.as_ref().unwrap().setup.machine.expect("a Machine Setup");
     assert_eq!(machine.safe_z, entry.safe_z);
     assert_eq!(machine.home_x, entry.home_x);
@@ -1559,16 +1563,16 @@ fn picking_a_machine_copies_its_settings_and_writes_nothing_back() {
     // Picking and then changing the job leaves machines.json exactly as it was — read back. The
     // library file does not exist yet: a pick never writes one.
     assert!(!dir.path().join("machines.json").exists(), "a pick never writes the library");
-    setup_in(&mut s, json!({"machine": "generic-grbl-router", "safe_z": 7.0}), dir.path());
+    setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER, "safe_z": 7.0}), dir.path());
     assert!(!dir.path().join("machines.json").exists(), "a pick and an override never write the library");
     // With the library file there, a pick and an override leave its bytes untouched — read back.
     let file = dir.path().join("machines.json");
     std::fs::write(&file, solidcraft_feature_routing::starter_machines().to_text()).unwrap();
     let before = std::fs::read(&file).unwrap();
-    setup_in(&mut s, json!({"machine": "xtool-d1-pro"}), dir.path());
-    setup_in(&mut s, json!({"machine": "generic-grbl-router", "safe_z": 6.0}), dir.path());
+    setup_in(&mut s, json!({"machine": starter_machine::XTOOL_D1_PRO}), dir.path());
+    setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER, "safe_z": 6.0}), dir.path());
     assert_eq!(std::fs::read(&file).unwrap(), before, "a pick never writes the library");
-    assert_eq!(machine_entry(&s).unwrap().id, "generic-grbl-router");
+    assert_eq!(machine_entry(&s).unwrap().id, starter_machine::GENERIC_GRBL_ROUTER);
     // The job's override reads as an override, not as a change to the machine.
     let r = setup_in(&mut s, json!({}), dir.path());
     let link = &r["machine_link"];
@@ -1580,7 +1584,7 @@ fn picking_a_machine_copies_its_settings_and_writes_nothing_back() {
 fn a_pick_takes_the_machines_laser_settings_and_fields_given_override_the_copied_ones() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
-    let r = setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    let r = setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER}), dir.path());
     // The pick copies the machine's laser settings into the job's.
     let laser = r["laser"].clone();
     assert!(!laser.is_null(), "a machine with laser settings gives them to the job");
@@ -1588,7 +1592,7 @@ fn a_pick_takes_the_machines_laser_settings_and_fields_given_override_the_copied
     let m = starter.find("Generic GRBL router").unwrap();
     assert_eq!(laser["s_max"], m.laser_setup.s_max);
     // Fields given in the same call override what was copied.
-    let r = setup_in(&mut s, json!({"machine": "generic-grbl-router", "safe_z": 9.5}), dir.path());
+    let r = setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER, "safe_z": 9.5}), dir.path());
     assert_eq!(r["machine"]["safe_z"], 9.5, "the given field wins over the copied one");
     let machine = s.doc.routing.as_ref().unwrap().setup.machine.unwrap();
     assert_eq!(machine.safe_z, 9.5);
@@ -1603,7 +1607,7 @@ fn a_pick_takes_the_machines_laser_settings_and_fields_given_override_the_copied
 fn reset_puts_settings_back_to_the_machines_values() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
-    setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER}), dir.path());
     let starter = solidcraft_feature_routing::starter_machines();
     let live = starter.find("Generic GRBL router").unwrap();
     // The job overrides three settings…
@@ -1630,11 +1634,11 @@ fn reset_puts_settings_back_to_the_machines_values() {
 fn update_bringing_the_machines_current_values_keeps_overrides() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
-    setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER}), dir.path());
     // The job overrides one setting and edits the machine in the library.
     setup_in(&mut s, json!({"safe_z": 1.0}), dir.path());
     let mut live = solidcraft_feature_routing::starter_machines();
-    let machine = live.machines.iter_mut().find(|m| m.id == "generic-grbl-router").unwrap();
+    let machine = live.machines.iter_mut().find(|m| m.id == starter_machine::GENERIC_GRBL_ROUTER).unwrap();
     machine.home_x = 33.0;
     machine.notes = "edited after the job picked it".into();
     std::fs::write(dir.path().join("machines.json"), live.to_text()).unwrap();
@@ -1664,13 +1668,13 @@ fn an_older_design_links_by_name_and_keeps_its_own_settings_as_overrides() {
     let link = &r["machine_link"];
     assert_eq!(link["name"], "generic grbl ROUTER", "the design's name stays as it wrote it");
     assert_eq!(link["in_list"], true, "the name links in any case");
-    assert_eq!(link["id"], "generic-grbl-router");
+    assert_eq!(link["id"], starter_machine::GENERIC_GRBL_ROUTER);
     // The design's settings that differ from the machine read as overrides.
     assert_eq!(link["overrides"], json!(["safe_z"]));
     // A write pins the link: the copy is the machine as it is now, by its id from here on.
     setup_in(&mut s, json!({"plunge_gap": 0.5}), dir.path());
     let entry = machine_entry(&s).expect("a write pins the link");
-    assert_eq!(entry.id, "generic-grbl-router");
+    assert_eq!(entry.id, starter_machine::GENERIC_GRBL_ROUTER);
     // The design keeps its own settings where the machine is gone: the name alone, never renamed
     // or dropped.
     let mut orphan = crate::session();
@@ -1686,10 +1690,10 @@ fn an_older_design_links_by_name_and_keeps_its_own_settings_as_overrides() {
 fn reset_and_update_refuse_when_the_machine_is_gone_and_pick_needs_a_library() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
-    setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER}), dir.path());
     // The machine is deleted from the library; the job keeps its settings and is told.
     let mut live = solidcraft_feature_routing::starter_machines();
-    live.machines.retain(|m| m.id != "generic-grbl-router");
+    live.machines.retain(|m| m.id != starter_machine::GENERIC_GRBL_ROUTER);
     std::fs::write(dir.path().join("machines.json"), live.to_text()).unwrap();
     let before = s.doc.to_json();
     for p in [json!({"reset": "all"}), json!({"update": true})] {
@@ -1702,7 +1706,7 @@ fn reset_and_update_refuse_when_the_machine_is_gone_and_pick_needs_a_library() {
     let r = setup_in(&mut s, json!({}), dir.path());
     assert_eq!(r["machine_link"]["in_list"], false);
     // A pick, reset or update with no library folder to read is refused.
-    match solidcraft_engine_app::routing_machine_setup(&mut s, &json!({"machine": "generic-grbl-router"}), None) {
+    match solidcraft_engine_app::routing_machine_setup(&mut s, &json!({"machine": starter_machine::GENERIC_GRBL_ROUTER}), None) {
         Err(solidcraft_engine::EngineError::BadParams { .. }) => {}
         other => panic!("a pick with no data folder should be refused: {other:?}"),
     }
@@ -1712,7 +1716,7 @@ fn reset_and_update_refuse_when_the_machine_is_gone_and_pick_needs_a_library() {
 fn clearing_the_name_unlinks_the_machines_copy_and_routing_list_reports_the_link() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
-    setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER}), dir.path());
     // Clearing the name unlinks: the job's settings stay, as its own.
     let r = setup_in(&mut s, json!({"machine_name": ""}), dir.path());
     assert_eq!(r["machine_name"], Value::Null);
@@ -1720,11 +1724,11 @@ fn clearing_the_name_unlinks_the_machines_copy_and_routing_list_reports_the_link
     assert!(r["machine_link"].is_null(), "no name, no link to report");
     // routing.list gives the job's machine and its link (#35's pattern), through #90's seam: the
     // link reads the machine library in `dir`, where the pick left the starter machine.
-    setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER}), dir.path());
     let list = list_at(&mut s, dir.path());
     assert_eq!(list["machine_name"], "Generic GRBL router");
     assert_eq!(list["machine_link"]["name"], "Generic GRBL router");
-    assert_eq!(list["machine_link"]["id"], "generic-grbl-router");
+    assert_eq!(list["machine_link"]["id"], starter_machine::GENERIC_GRBL_ROUTER);
     assert_eq!(list["machine_link"]["in_list"], true);
     assert_eq!(list["machine_link"]["changed"], false);
     assert_eq!(list["machine_link"]["overrides"], json!([]));
@@ -1740,7 +1744,7 @@ fn a_pick_with_a_different_name_is_refused() {
     let before = s.doc.to_json();
     let err = match solidcraft_engine_app::routing_machine_setup(
         &mut s,
-        &json!({"machine": "generic-grbl-router", "machine_name": "Shop"}),
+        &json!({"machine": starter_machine::GENERIC_GRBL_ROUTER, "machine_name": "Shop"}),
         Some(dir.path()),
     ) {
         Err(e) => e.to_string(),
@@ -1749,14 +1753,14 @@ fn a_pick_with_a_different_name_is_refused() {
     assert!(err.contains("Shop") && err.contains("Generic GRBL router"), "{err}");
     assert_eq!(s.doc.to_json(), before, "a refusal changes nothing");
     // A name that is the machine picked — its own, in any case — is the pick's own: it goes through.
-    let r = setup_in(&mut s, json!({"machine": "generic-grbl-router", "machine_name": "Generic GRBL Router"}), dir.path());
+    let r = setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER, "machine_name": "Generic GRBL Router"}), dir.path());
     assert_eq!(r["machine_name"], "Generic GRBL Router");
-    assert_eq!(machine_entry(&s).unwrap().id, "generic-grbl-router");
+    assert_eq!(machine_entry(&s).unwrap().id, starter_machine::GENERIC_GRBL_ROUTER);
     // An empty name clears the link the pick just made: a different name too, and refused.
     let before = s.doc.to_json();
     let err = match solidcraft_engine_app::routing_machine_setup(
         &mut s,
-        &json!({"machine": "generic-grbl-router", "machine_name": ""}),
+        &json!({"machine": starter_machine::GENERIC_GRBL_ROUTER, "machine_name": ""}),
         Some(dir.path()),
     ) {
         Err(e) => e.to_string(),
@@ -1772,11 +1776,11 @@ fn a_pick_with_a_different_name_is_refused() {
 fn a_new_name_on_a_linked_job_drops_the_copy_and_links_by_name() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
-    let picked = setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    let picked = setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER}), dir.path());
     let settings = picked["machine"].clone();
     let r = setup_in(&mut s, json!({"machine_name": "xTool D1 Pro"}), dir.path());
     assert_eq!(r["machine_name"], "xTool D1 Pro");
-    assert_eq!(machine_entry(&s).unwrap().id, "xtool-d1-pro", "the list has it: the link pins it");
+    assert_eq!(machine_entry(&s).unwrap().id, starter_machine::XTOOL_D1_PRO, "the list has it: the link pins it");
     assert_eq!(r["machine_link"]["in_list"], true);
     assert_eq!(r["machine"], settings, "the job's settings stay, as its own");
     // A name the list doesn't have: kept and reported not in the list, with no copy to pin.
@@ -1785,10 +1789,10 @@ fn a_new_name_on_a_linked_job_drops_the_copy_and_links_by_name() {
     assert!(machine_entry(&s).is_none());
     assert_eq!(r["machine_link"]["in_list"], false);
     // A spelling of the machine the job is on keeps the copy: the same machine under another name.
-    setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER}), dir.path());
     let r = setup_in(&mut s, json!({"machine_name": "GENERIC GRBL ROUTER"}), dir.path());
     assert_eq!(r["machine_name"], "GENERIC GRBL ROUTER");
-    assert_eq!(machine_entry(&s).unwrap().id, "generic-grbl-router", "the copy stays: the same machine");
+    assert_eq!(machine_entry(&s).unwrap().id, starter_machine::GENERIC_GRBL_ROUTER, "the copy stays: the same machine");
     assert_eq!(r["machine_link"]["in_list"], true);
 }
 
@@ -1802,7 +1806,7 @@ fn a_machine_that_pins_no_units_follows_the_jobs_units() {
     let mut s = crate::session();
     // A job in inch G-code picks a machine that pins no units: the pick takes the job's.
     run(&mut s, "routing.job_setup", json!({"units": "in"}));
-    let r = setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    let r = setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER}), dir.path());
     assert_eq!(r["machine"]["units"], "inch");
     assert_eq!(r["machine_link"]["overrides"], json!([]));
     // A Job Setup unit change after the pick: the job's units differ from the machine's value —
@@ -1833,13 +1837,13 @@ fn update_keeps_a_units_override_on_a_machine_that_pins_none() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
     run(&mut s, "routing.job_setup", json!({"units": "mm"}));
-    setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER}), dir.path());
     // The job sets inch G-code on purpose: an override the link lists.
     let r = setup_in(&mut s, json!({"units": "inch"}), dir.path());
     assert_eq!(r["machine_link"]["overrides"], json!(["units"]));
     // The machine is edited in the library; `update` takes the edit and keeps the override.
     let mut live = solidcraft_feature_routing::starter_machines();
-    let router = live.machines.iter_mut().find(|m| m.id == "generic-grbl-router").unwrap();
+    let router = live.machines.iter_mut().find(|m| m.id == starter_machine::GENERIC_GRBL_ROUTER).unwrap();
     assert!(router.units.is_none(), "the starter router follows the job's units");
     router.safe_z += 3.0;
     let safe_z = router.safe_z;
@@ -1859,10 +1863,10 @@ fn update_keeps_a_units_override_on_a_machine_that_pins_none() {
 fn update_clears_changed_when_the_machine_edits_an_overridden_setting() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
-    setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER}), dir.path());
     setup_in(&mut s, json!({"safe_z": 11.0}), dir.path());
     let mut live = solidcraft_feature_routing::starter_machines();
-    let router = live.machines.iter_mut().find(|m| m.id == "generic-grbl-router").unwrap();
+    let router = live.machines.iter_mut().find(|m| m.id == starter_machine::GENERIC_GRBL_ROUTER).unwrap();
     router.safe_z = 6.5;
     router.home_z = 33.0;
     std::fs::write(dir.path().join("machines.json"), live.to_text()).unwrap();
@@ -1876,12 +1880,12 @@ fn update_clears_changed_when_the_machine_edits_an_overridden_setting() {
 fn a_machine_that_pins_units_keeps_them_whatever_the_job_says() {
     let dir = tempfile::tempdir().unwrap();
     let mut live = solidcraft_feature_routing::starter_machines();
-    live.machines.iter_mut().find(|m| m.id == "generic-grbl-router").unwrap().units = Some(solidcraft_feature_routing::Units::Inch);
+    live.machines.iter_mut().find(|m| m.id == starter_machine::GENERIC_GRBL_ROUTER).unwrap().units = Some(solidcraft_feature_routing::Units::Inch);
     std::fs::write(dir.path().join("machines.json"), live.to_text()).unwrap();
     let mut s = crate::session();
     run(&mut s, "routing.job_setup", json!({"units": "mm"}));
     // The pick takes the machine's own units, not the job's.
-    let r = setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    let r = setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER}), dir.path());
     assert_eq!(r["machine"]["units"], "inch");
     // A Job Setup change after the pick does not carry over: the machine pins its units.
     run(&mut s, "routing.job_setup", json!({"units": "in"}));
@@ -1897,7 +1901,7 @@ fn a_machine_that_pins_units_keeps_them_whatever_the_job_says() {
 fn the_machine_link_reads_the_users_list_under_a_file_scope() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
-    setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER}), dir.path());
     // Under a scope that reaches no folder the raw read is refused — the link would say the list
     // has no machine. Through `app_files`, as the command runs it, the user's list is read all the
     // same.
@@ -1906,7 +1910,7 @@ fn the_machine_link_reads_the_users_list_under_a_file_scope() {
     })
     .unwrap();
     assert_eq!(plugins["machine_link"]["in_list"], true, "the user's list is read, not refused");
-    assert_eq!(plugins["machine_link"]["id"], "generic-grbl-router");
+    assert_eq!(plugins["machine_link"]["id"], starter_machine::GENERIC_GRBL_ROUTER);
     assert!(!plugins.to_string().contains(&*dir.path().to_string_lossy()), "{plugins}");
 }
 
@@ -6004,7 +6008,7 @@ fn changing_the_jobs_machine_feeds_its_toolpaths_again() {
     let mut s = crate::session();
     machines::add_in(&mut s, &json!({"name": "Second router", "spindle": true}), dir.path()).unwrap();
     run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "material_name": "MDF"}));
-    setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER}), dir.path());
     run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 6.0, "pass_depth": 3.0, "feed": 1111.0, "plunge_feed": 300.0, "rpm": 18000.0}));
     let part = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Part"}))["sketch"].as_u64().unwrap();
     run(&mut s, "sketch.rectangle.two_point", json!({"p0": [10, 10], "p1": [50, 30]}));
@@ -6021,7 +6025,7 @@ fn changing_the_jobs_machine_feeds_its_toolpaths_again() {
     // No data of the new machine's own yet: the material's data from another machine serves, as
     // a tool's cutting data always has (that machine's, else any machine's).
     assert!(program(&mut s).contains("F1111"), "the material's data from the other machine");
-    setup_in(&mut s, json!({"machine": "generic-grbl-router"}), dir.path());
+    setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER}), dir.path());
     assert_eq!(state(&mut s), "up_to_date", "back on the router, the toolpath is as it was made");
 
     setup_in(&mut s, json!({"machine": "Second router"}), dir.path());
@@ -6367,7 +6371,7 @@ fn a_renamed_tool_library_file_keeps_its_links() {
     assert_eq!(setup.library_id.as_deref(), Some(lib.id.as_str()));
 
     // A machine pointing at the library holds its id too.
-    let r = machines::edit_at(&mut s, &json!({"machine": "generic-grbl-router", "library": "Shop"}), &mdir, Some(&tools)).unwrap();
+    let r = machines::edit_at(&mut s, &json!({"machine": starter_machine::GENERIC_GRBL_ROUTER, "library": "Shop"}), &mdir, Some(&tools)).unwrap();
     assert!(r["machines"].as_array().unwrap().iter().any(|m| m["library"] == "Shop"));
     let file: String = std::fs::read_dir(&mdir).unwrap().filter_map(|f| std::fs::read_to_string(f.unwrap().path()).ok()).collect();
     assert!(file.contains(&format!("\"library_id\": \"{}\"", lib.id)), "{file}");

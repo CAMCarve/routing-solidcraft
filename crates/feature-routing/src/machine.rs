@@ -199,18 +199,6 @@ impl Machines {
         self.machines.iter().find(|m| m.id == key).or_else(|| self.machines.iter().find(|m| folded(&m.name) == folded(key)))
     }
 
-    /// An id no machine has, from a name: "xtool-d1-pro", then "-2", ...
-    pub fn fresh_id(&self, name: &str) -> String {
-        let ids: BTreeSet<&str> = self.machines.iter().map(|m| m.id.as_str()).collect();
-        let base: String = name.to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-        let base = base.split('-').filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-");
-        let base = if base.is_empty() { "machine".to_string() } else { base };
-        if !ids.contains(base.as_str()) {
-            return base;
-        }
-        (2..).map(|k| format!("{base}-{k}")).find(|id| !ids.contains(id.as_str())).unwrap_or(base)
-    }
-
     /// Take out the machine `id`. The designs that name it keep their own copy.
     pub fn remove(&mut self, id: &str) {
         self.machines.retain(|m| m.id != id);
@@ -317,14 +305,14 @@ fn check_machine(m: &Machine) -> Result<(), RoutingError> {
 /// defaults of their own.
 pub fn starter_machines() -> Machines {
     let router = Machine {
-        id: "generic-grbl-router".into(),
+        id: crate::starter_ids::machine::GENERIC_GRBL_ROUTER.into(),
         name: "Generic GRBL router".into(),
         notes: "Any GRBL-family router — Shapeoko, Onefinity, LongMill, X-Carve and the like — at the built-in defaults.".into(),
         spindle: true,
         ..Machine::default()
     };
     let d1 = Machine {
-        id: "xtool-d1-pro".into(),
+        id: crate::starter_ids::machine::XTOOL_D1_PRO.into(),
         name: "xTool D1 Pro".into(),
         notes: "The diode laser at its defaults: S 1000 at full power, M4, M17, back home at the end. Any GRBL-family controller in laser \
                 mode ($32=1) reads the same settings."
@@ -339,6 +327,7 @@ pub fn starter_machines() -> Machines {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use crate::starter_ids::machine::{GENERIC_GRBL_ROUTER, XTOOL_D1_PRO};
 
     #[test]
     fn the_starter_set_passes_its_own_checks_and_reads_back() {
@@ -352,7 +341,7 @@ mod tests {
         assert_eq!(router.laser_setup, LaserSetup::default());
         // Both starters follow the job's units, as a design with no Machine Setup does today.
         assert!(router.units.is_none(), "the starter holds today's built-in defaults");
-        let d1 = db.find("xtool-d1-pro").unwrap();
+        let d1 = db.find(XTOOL_D1_PRO).unwrap();
         assert!((d1.spindle, d1.laser) == (false, true));
         assert!(d1.units.is_none());
         assert_eq!(d1.laser_setup.s_max, 1000.0);
@@ -362,10 +351,10 @@ mod tests {
     fn a_machine_is_found_by_its_id_and_name_in_any_case() {
         let db = starter_machines();
         for (key, id) in [
-            ("xtool-d1-pro", "xtool-d1-pro"),
-            (" XTOOL D1 PRO ", "xtool-d1-pro"),
-            ("generic-grbl-router", "generic-grbl-router"),
-            ("Generic GRBL ROUTER", "generic-grbl-router"),
+            (XTOOL_D1_PRO, XTOOL_D1_PRO),
+            (" XTOOL D1 PRO ", XTOOL_D1_PRO),
+            (GENERIC_GRBL_ROUTER, GENERIC_GRBL_ROUTER),
+            ("Generic GRBL ROUTER", GENERIC_GRBL_ROUTER),
         ] {
             assert_eq!(db.find(key).map(|m| m.id.as_str()), Some(id), "{key}");
         }
@@ -380,7 +369,7 @@ mod tests {
             Machines::parse(&db.to_text()).unwrap_err().to_string()
         };
         assert!(refused(&|d| d.machines[1].name = "generic grbl router".into()).contains("used twice"));
-        assert!(refused(&|d| d.machines[1].id = "generic-grbl-router".into()).contains("share the id"));
+        assert!(refused(&|d| d.machines[1].id = GENERIC_GRBL_ROUTER.into()).contains("share the id"));
         assert!(
             refused(&|d| {
                 d.machines[0].spindle = false;
@@ -414,8 +403,8 @@ mod tests {
     #[test]
     fn restoring_adds_only_what_is_missing_and_changes_nothing_else() {
         let mut db = starter_machines();
-        db.remove("generic-grbl-router");
-        db.remove("xtool-d1-pro");
+        db.remove(GENERIC_GRBL_ROUTER);
+        db.remove(XTOOL_D1_PRO);
         db.machines.push(Machine { id: "shop-d1".into(), name: "xTool D1 Pro".into(), laser: true, notes: "mine".into(), ..Machine::default() });
         let (added, skipped) = db.restore_starters();
         assert_eq!(added, ["Generic GRBL router"]);

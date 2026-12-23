@@ -1,0 +1,233 @@
+{
+  "version": 1,
+  "materials": [
+    {
+      "id": "2anxve8vy19mdabdsn165kgjme",
+      "name": "Softwood",
+      "category": "wood",
+      "other_names": [
+        "Pine",
+        "Spruce",
+        "Fir",
+        "Cedar"
+      ],
+      "laser": "yes"
+    },
+    {
+      "id": "7wte2gn5jm8mnrw3jps0ctjs7t",
+      "name": "Hardwood",
+      "category": "wood",
+      "other_names": [
+        "Oak",
+        "Maple",
+        "Walnut",
+        "Cherry",
+        "Beech"
+      ],
+      "laser": "yes"
+    },
+    {
+      "id": "5hhw90zp9e8w887g3xk25fkfb0",
+      "name": "Softwood plywood",
+      "category": "wood",
+      "other_names": [
+        "Plywood"
+      ],
+      "thicknesses": [
+        6.35,
+        19.049999999999997
+      ],
+      "laser": "yes",
+      "cuts_like": "2anxve8vy19mdabdsn165kgjme"
+    },
+    {
+      "id": "72zh4y65zf9tdsb73076csde1j",
+      "name": "Baltic birch plywood",
+      "category": "wood",
+      "other_names": [
+        "Birch plywood",
+        "Baltic birch"
+      ],
+      "thicknesses": [
+        6.35,
+        19.049999999999997
+      ],
+      "notes": "Harder than construction plywood.",
+      "laser": "yes",
+      "cuts_like": "7wte2gn5jm8mnrw3jps0ctjs7t"
+    },
+    {
+      "id": "7sgd2sw88q9herhx1wytm9knmr",
+      "name": "MDF",
+      "category": "wood",
+      "other_names": [
+        "Medium-density fibreboard",
+        "Medium-density fiberboard"
+      ],
+      "thicknesses": [
+        6.35,
+        12.7,
+        15.875,
+        19.049999999999997
+      ],
+      "laser": "yes"
+    },
+    {
+      "id": "5vvccv7jsc8sqa7zmy8zpynan4",
+      "name": "Particleboard",
+      "category": "wood",
+      "other_names": [
+        "Chipboard",
+        "Melamine"
+      ],
+      "laser": "unknown",
+      "cuts_like": "7sgd2sw88q9herhx1wytm9knmr"
+    },
+    {
+      "id": "6txm7hzb5x8k4stysxm5z3re2q",
+      "name": "Cast acrylic",
+      "category": "plastic",
+      "other_names": [
+        "Acrylic",
+        "Plexiglass",
+        "Perspex",
+        "PMMA"
+      ],
+      "thicknesses": [
+        1.5875,
+        3.175
+      ],
+      "laser": "yes"
+    },
+    {
+      "id": "34tz4053ex9qe8mrjqysfw930e",
+      "name": "Extruded acrylic",
+      "category": "plastic",
+      "notes": "Melts onto the bit more easily than cast acrylic: keep the feed up and the chips clear.",
+      "laser": "yes",
+      "cuts_like": "6txm7hzb5x8k4stysxm5z3re2q"
+    },
+    {
+      "id": "5djb8awrxg9arb30tkmfprhv6h",
+      "name": "HDPE",
+      "category": "plastic",
+      "other_names": [
+        "High-density polyethylene"
+      ],
+      "thicknesses": [
+        4.762499999999999
+      ],
+      "notes": "Soft: too light a chip melts it.",
+      "warning": "Never cut it with a laser: it melts and can catch fire.",
+      "laser": "no",
+      "cuts_like": "6txm7hzb5x8k4stysxm5z3re2q"
+    },
+    {
+      "id": "1w0n4fz146923rpa7jkfp46tns",
+      "name": "Polycarbonate",
+      "category": "plastic",
+      "other_names": [
+        "Lexan"
+      ],
+      "thicknesses": [
+        9.524999999999999
+      ],
+      "warning": "Never cut it with a laser: it melts and can catch fire.",
+      "laser": "no",
+      "cuts_like": "6txm7hzb5x8k4stysxm5z3re2q"
+    },
+    {
+      "id": "5hk5g1qzvn9jn81zzcs7tw0w7v",
+      "name": "PVC foam board",
+      "category": "plastic",
+      "other_names": [
+        "Expanded PVC",
+        "Sintra",
+        "PVC"
+      ],
+      "warning": "Never cut it with a laser: it gives off chlorine gas.",
+      "laser": "no",
+      "cuts_like": "6txm7hzb5x8k4stysxm5z3re2q"
+    },
+    {
+      "id": "56nzszmznj9sz9hg3zrg9xfrts",
+      "name": "ABS",
+      "category": "plastic",
+      "warning": "Never cut it with a laser: it gives off toxic fumes.",
+      "laser": "no"
+    },
+    {
+      "id": "2vhgjqpcp28my98ahzrsfw3pxe",
+      "name": "Aluminium",
+      "category": "metal",
+      "other_names": [
+        "Aluminum"
+      ],
+      "laser": "no"
+    },
+    {
+      "id": "4tbj00fp169ejts419rwvywq6z",
+      "name": "Brass",
+      "category": "metal",
+      "laser": "no",
+      "cuts_like": "2vhgjqpcp28my98ahzrsfw3pxe"
+    },
+    {
+      "id": "091kc2wwhh9hgv1rwyg909q9vx",
+      "name": "Solid surface",
+      "category": "composite",
+      "other_names": [
+        "Corian"
+      ],
+      "laser": "unknown",
+      "cuts_like": "6txm7hzb5x8k4stysxm5z3re2q"
+    },
+    {
+      "id": "4aaav9e2e79pp9f5taqwqdhrmr",
+      "name": "HDU sign foam",
+      "category": "foam",
+      "other_names": [
+        "HDU",
+        "High-density urethane",
+        "Precision Board"
+      ],
+      "laser": "unknown",
+      "cuts_like": "7sgd2sw88q9herhx1wytm9knmr"
+    },
+    {
+      "id": "0ggakg2n4c9svbspfht9b34jh6",
+      "name": "XPS foam",
+      "category": "foam",
+      "other_names": [
+        "Extruded polystyrene"
+      ],
+      "warning": "Never cut it with a laser: it catches fire.",
+      "laser": "no"
+    },
+    {
+      "id": "3081qpm7c099wvph1namyzwe2h",
+      "name": "G10 / FR4",
+      "category": "composite",
+      "other_names": [
+        "G10",
+        "FR4",
+        "Garolite",
+        "Fibreglass",
+        "Fiberglass"
+      ],
+      "warning": "Its dust is harmful to breathe: use extraction and a respirator, and never clear it with compressed air.",
+      "laser": "no"
+    },
+    {
+      "id": "25gjy4v6s58b49z7t2bbrxbxzm",
+      "name": "Carbon fibre",
+      "category": "composite",
+      "other_names": [
+        "Carbon fiber",
+        "CFRP"
+      ],
+      "warning": "Its dust is harmful to breathe and conducts electricity: use extraction and a respirator, keep it out of the machine's electronics, and never clear it with compressed air.",
+      "laser": "no"
+    }
+  ]
+}

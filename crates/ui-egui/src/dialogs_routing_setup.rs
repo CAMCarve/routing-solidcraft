@@ -627,6 +627,7 @@ pub fn commands(s: &RoutingSetup) -> Result<Vec<(String, Value)>, String> {
 mod tests {
     use super::*;
     use crate::scenario::{Harness, handle_at};
+    use solidcraft_engine::feature_routing::starter_ids::machine as starter_machine;
 
     fn form(h: &Harness) -> RoutingSetup {
         match h.app.dialog.as_ref().map(|d| &d.kind) {
@@ -954,20 +955,24 @@ mod tests {
         let Some((mut h, _turn, _held)) = on_machines() else { return };
         open_machine(&mut h);
         assert!(handle_at("dialog:routing_machine:machine_name").is_some(), "the machine is a choice of the user's");
-        let router = listed(&mut h).into_iter().find(|m| m.id == "generic-grbl-router").unwrap();
-        pick_in_form(&mut h, "generic-grbl-router");
+        let router = listed(&mut h).into_iter().find(|m| m.id == starter_machine::GENERIC_GRBL_ROUTER).unwrap();
+        pick_in_form(&mut h, starter_machine::GENERIC_GRBL_ROUTER);
         assert_eq!(form(&h).value_of("safe_z"), Some(json!(router.safe_z)), "the pick fills the rows");
         assert_eq!(form(&h).value_of("home_z"), Some(json!(router.home_z)));
         set(&mut h, "safe_z", Slot::Number(router.safe_z + 4.0));
         let sent = form(&h).params().unwrap();
-        assert_eq!(sent, json!({"machine": "generic-grbl-router", "safe_z": router.safe_z + 4.0}), "the pick, and only the row changed since");
+        assert_eq!(
+            sent,
+            json!({"machine": starter_machine::GENERIC_GRBL_ROUTER, "safe_z": router.safe_z + 4.0}),
+            "the pick, and only the row changed since"
+        );
         let before = library();
         h.step(&json!({"key": "Enter"})).unwrap();
         h.settle();
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
         let read = machine_read(&mut h);
         assert_eq!(read["machine_name"], "Generic GRBL router");
-        assert_eq!(read["machine_link"]["id"], "generic-grbl-router");
+        assert_eq!(read["machine_link"]["id"], starter_machine::GENERIC_GRBL_ROUTER);
         assert_eq!(read["machine_link"]["overrides"], json!(["safe_z"]));
         assert_eq!(library(), before, "OK changes the job only: the machine's definition is unchanged");
     }
@@ -977,8 +982,8 @@ mod tests {
     #[test]
     fn an_overridden_row_is_marked_and_resets_to_the_machine() {
         let Some((mut h, _turn, _held)) = on_machines() else { return };
-        h.app.session.execute(MACHINE, &json!({"machine": "generic-grbl-router"})).unwrap();
-        let router = listed(&mut h).into_iter().find(|m| m.id == "generic-grbl-router").unwrap();
+        h.app.session.execute(MACHINE, &json!({"machine": starter_machine::GENERIC_GRBL_ROUTER})).unwrap();
+        let router = listed(&mut h).into_iter().find(|m| m.id == starter_machine::GENERIC_GRBL_ROUTER).unwrap();
         h.app.session.execute(MACHINE, &json!({"safe_z": 11.0, "home_z": 44.0})).unwrap();
         open_machine(&mut h);
         assert!(handle_at("dialog:routing_machine:reset:safe_z").is_some() && handle_at("dialog:routing_machine:reset:home_z").is_some());
@@ -1002,9 +1007,12 @@ mod tests {
     #[test]
     fn update_brings_over_a_machine_edited_since() {
         let Some((mut h, _turn, _held)) = on_machines() else { return };
-        h.app.session.execute(MACHINE, &json!({"machine": "generic-grbl-router"})).unwrap();
+        h.app.session.execute(MACHINE, &json!({"machine": starter_machine::GENERIC_GRBL_ROUTER})).unwrap();
         h.app.session.execute(MACHINE, &json!({"safe_z": 11.0})).unwrap();
-        h.app.session.execute("routing.machine.edit", &json!({"machine": "generic-grbl-router", "home_z": 33.0, "safe_z": 6.5})).unwrap();
+        h.app
+            .session
+            .execute("routing.machine.edit", &json!({"machine": starter_machine::GENERIC_GRBL_ROUTER, "home_z": 33.0, "safe_z": 6.5}))
+            .unwrap();
         open_machine(&mut h);
         assert!(handle_at("dialog:routing_machine:update").is_some(), "the machine has changed");
         click(&mut h, "dialog:routing_machine:update");
@@ -1053,14 +1061,14 @@ mod tests {
     #[test]
     fn save_to_machine_asks_then_writes_the_machine() {
         let Some((mut h, _turn, _held)) = on_machines() else { return };
-        h.app.session.execute(MACHINE, &json!({"machine": "generic-grbl-router"})).unwrap();
+        h.app.session.execute(MACHINE, &json!({"machine": starter_machine::GENERIC_GRBL_ROUTER})).unwrap();
         open_machine(&mut h);
         set(&mut h, "home_z", Slot::Number(51.0));
         let before = library();
         click(&mut h, "dialog:routing_machine:save");
         assert_eq!(library(), before, "the first press only asks");
         click(&mut h, "dialog:routing_machine:save");
-        let router = listed(&mut h).into_iter().find(|m| m.id == "generic-grbl-router").unwrap();
+        let router = listed(&mut h).into_iter().find(|m| m.id == starter_machine::GENERIC_GRBL_ROUTER).unwrap();
         assert_eq!(router.home_z, 51.0, "the second writes the machine");
     }
 
@@ -1069,23 +1077,23 @@ mod tests {
     #[test]
     fn picking_another_machine_drops_an_ask() {
         let Some((mut h, _turn, _held)) = on_machines() else { return };
-        h.app.session.execute(MACHINE, &json!({"machine": "generic-grbl-router"})).unwrap();
+        h.app.session.execute(MACHINE, &json!({"machine": starter_machine::GENERIC_GRBL_ROUTER})).unwrap();
         open_machine(&mut h);
         click(&mut h, "dialog:routing_machine:delete");
-        pick_in_form(&mut h, "xtool-d1-pro");
+        pick_in_form(&mut h, starter_machine::XTOOL_D1_PRO);
         click(&mut h, "dialog:routing_machine:delete");
-        assert!(listed(&mut h).iter().any(|m| m.id == "xtool-d1-pro"), "the press after the pick only asks");
+        assert!(listed(&mut h).iter().any(|m| m.id == starter_machine::XTOOL_D1_PRO), "the press after the pick only asks");
     }
 
     /// A laser-only machine hides the spindle's rows; a machine with no laser hides the laser's.
     #[test]
     fn the_rows_follow_the_machines_spindle_and_laser() {
         let Some((mut h, _turn, _held)) = on_machines() else { return };
-        h.app.session.execute(MACHINE, &json!({"machine": "xtool-d1-pro"})).unwrap();
+        h.app.session.execute(MACHINE, &json!({"machine": starter_machine::XTOOL_D1_PRO})).unwrap();
         open_machine(&mut h);
         assert!(handle_at("dialog:routing_machine:laser.s_max").is_some(), "a laser's machine shows its rows");
         assert!(handle_at("dialog:routing_machine:tool_change").is_none() && handle_at("dialog:routing_machine:spindle_start").is_none());
-        pick_in_form(&mut h, "generic-grbl-router");
+        pick_in_form(&mut h, starter_machine::GENERIC_GRBL_ROUTER);
         assert!(handle_at("dialog:routing_machine:laser.s_max").is_none(), "a router with no laser has none");
         assert!(handle_at("dialog:routing_machine:tool_change").is_some());
     }
