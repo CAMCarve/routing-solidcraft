@@ -399,7 +399,7 @@ pub(crate) fn import(app: &mut SolveApp, path: &str, replace: &[String]) {
     with_panel(app, |app, d| {
         if let Some(reply) = run(app, d, "routing.machine.import", json!({ "path": path, "replace": replace })) {
             d.note = Some(imported(&reply));
-            asks = Some(reply).filter(|_| replace.is_empty());
+            asks = replace.is_empty().then_some(reply);
         }
     });
     if let Some(reply) = asks {
