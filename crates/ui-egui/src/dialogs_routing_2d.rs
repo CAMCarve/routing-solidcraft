@@ -1157,14 +1157,17 @@ fn mill_series() -> std::rc::Rc<[(solidcraft_kernel::threads::ThreadItem, String
     }
     SERIES.with(|kept| {
         kept.get_or_init(|| {
-            let sixty = |t: &solidcraft_engine::doc::thread_forms::ScrewThread| t.taper.is_none() && t.included_angle.is_some_and(|a| (a - 60.0).abs() < 1e-6);
+            let sixty = |t: &solidcraft_engine::doc::thread_forms::ScrewThread| {
+                t.taper.is_none() && t.included_angle.is_some_and(|a| (a - 60.0).abs() < 1e-6)
+            };
             crate::dialogs_thread::catalogue()
                 .iter()
                 .filter(|c| !solidcraft_engine::doc::thread_forms::is_custom(c.item))
                 .filter(|c| {
-                    [true, false].iter().flat_map(|&side| crate::dialogs_thread::numbers(c.item, side).first().cloned()).any(|n| {
-                        solidcraft_engine::doc::thread_forms::read_thread(&n.designation).is_ok_and(|t| sixty(&t))
-                    })
+                    [true, false]
+                        .iter()
+                        .flat_map(|&side| crate::dialogs_thread::numbers(c.item, side).first().cloned())
+                        .any(|n| solidcraft_engine::doc::thread_forms::read_thread(&n.designation).is_ok_and(|t| sixty(&t)))
                 })
                 .map(|c| (c.item, solidcraft_engine::doc::thread_forms::series_key(c.item), c.name.clone()))
                 .collect()
@@ -1223,7 +1226,8 @@ impl RoutingToolpath {
     /// stands beside numbers it did not give. The form opens on the thread its numbers are, if any.
     /// Only the numbers are sent. Whether anything changed.
     fn sync_thread(&mut self) -> bool {
-        let (Some(si), Some(zi), Some(pi), Some(mi)) = (self.row_at("thread_series"), self.row_at("thread_size"), self.row_at("pitch"), self.row_at("major_diameter"))
+        let (Some(si), Some(zi), Some(pi), Some(mi)) =
+            (self.row_at("thread_series"), self.row_at("thread_size"), self.row_at("pitch"), self.row_at("major_diameter"))
         else {
             return false;
         };
