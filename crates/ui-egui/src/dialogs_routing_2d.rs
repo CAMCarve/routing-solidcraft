@@ -24,6 +24,7 @@
 
 use serde_json::{Map, Value, json};
 use solidcraft_engine::Sel;
+use solidcraft_engine::doc::routing_follow::profiles_of_loops;
 use solidcraft_engine::feature_routing::compute::MAX_MORE_TOOLS;
 use solidcraft_engine::feature_routing::{CanvasId, JobType, Kind, LaserParams, MAX_CURVES_PER_LOOP, MAX_LOOPS, ProfileParams, SourceRef, ToolKind};
 use solidcraft_ui_text::tr;
@@ -148,7 +149,9 @@ pub(crate) const fn section(id: &'static str, label: &'static str, rows: &'stati
 /// What the kind's sources pick in the view.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Source {
-    /// Closed profiles (Profile, Pocket, Chamfer, Prism).
+    /// Closed profiles, and lines (Profile, Laser Profile).
+    Outlines,
+    /// Closed profiles (Pocket, Chamfer, Prism).
     Profiles,
     /// Specific curves (Quick Engrave, Fluting).
     Curves,
@@ -335,7 +338,7 @@ pub(crate) const fn start_section() -> Section {
 }
 
 /// The pick boxes the form's controls show under themselves.
-pub(crate) const OPEN_LINES: &str = "routing.2d.open_lines";
+pub(crate) const OUTLINES: &str = "routing.2d.outlines";
 pub(crate) const CROSSING_LINES: &str = "routing.2d.crossing_lines";
 pub(crate) const BOUNDARY_SHAPES: &str = "routing.3d.boundary_shapes";
 /// The pick box of the line a Photo V-carve's grooves follow.
@@ -617,7 +620,7 @@ const KINDS: &[KindDef] = &[
         command: PROFILE,
         title: "cmd.routing.toolpath.profile",
         sections: PROFILE_SECTIONS,
-        source: Source::Profiles,
+        source: Source::Outlines,
         clear: false,
         preview_toggle: false,
         more: None,
@@ -713,7 +716,7 @@ const KINDS: &[KindDef] = &[
         command: LASER_PROFILE,
         title: "cmd.routing.toolpath.laser_profile",
         sections: LASER_SECTIONS,
-        source: Source::Profiles,
+        source: Source::Outlines,
         clear: false,
         preview_toggle: false,
         more: None,
@@ -825,7 +828,31 @@ pub struct RoutingToolpath {
     held: Vec<Option<Slot>>,
     /// The Thread Mill's preset rows: what they last filled in.
     thread: ThreadPick,
+    /// Select by filter, under the source picks.
+    pub(crate) filter: SourceFilter,
 }
+
+/// The source picker's filter: the shapes `routing.toolpath.select` finds by
+/// kind and size, in every sketch on the material's top or only those picked already. Select puts
+/// them in the pick boxes; nothing of it is the toolpath's.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct SourceFilter {
+    /// [`FILTER_SHAPES`]: closed, open or any.
+    pub(crate) shapes: usize,
+    /// The longer side of each shape's box seen from above, in the job's units: 0 is no limit.
+    pub(crate) min: f64,
+    pub(crate) max: f64,
+    /// Only in the sketches of the shapes picked already.
+    pub(crate) in_picked: bool,
+    /// Select was pressed: answered after the frame, with the session ([`answer_filter`]).
+    pub(crate) ask: bool,
+    /// What the last Select found, or why it found nothing.
+    pub(crate) said: Option<String>,
+}
+
+/// The filter's shape kinds: the engine's value, and its label key.
+const FILTER_SHAPES: &[(&str, &str)] =
+    &[("closed", "routing.2d.filter_closed"), ("open", "routing.2d.filter_open"), ("any", "routing.2d.filter_any")];
 
 impl RoutingToolpath {
     /// The form a ribbon click opens, on the engine's defaults, in the job's units.
@@ -856,6 +883,7 @@ impl RoutingToolpath {
             used: Vec::new(),
             held: vec![None; slots.len()],
             thread: ThreadPick::default(),
+            filter: SourceFilter::default(),
             slots,
         }
     }
@@ -894,6 +922,7 @@ impl RoutingToolpath {
             used,
             held: own,
             thread: ThreadPick::default(),
+            filter: SourceFilter::default(),
             slots,
         }
     }
@@ -1582,7 +1611,6 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
     let picks = held_picks(app, &tp.sources);
     let mut inputs = inputs_for(def);
     let second = |sel: &Sel| match def.source {
-        Source::Profiles => def.tabs && matches!(sel, Sel::SketchCurve { .. }),
         Source::Body => matches!(sel, Sel::Profile { .. }),
         _ => false,
     };
@@ -1616,10 +1644,8 @@ fn held_picks(app: &SolveApp, sources: &[SourceRef]) -> Vec<Sel> {
                     out.extend((0..ss.profiles.len()).map(|index| Sel::Profile { sketch: *sketch, index }));
                     continue;
                 }
-                for curves in loops {
-                    let Some(index) = ss.profiles.iter().position(|p| &p.outer_curves == curves) else { return Vec::new() };
-                    out.push(Sel::Profile { sketch: *sketch, index });
-                }
+                let Ok(picked) = profiles_of_loops(ss, loops) else { return Vec::new() };
+                out.extend(picked.into_iter().map(|index| Sel::Profile { sketch: *sketch, index }));
             }
             SourceRef::Curves { sketch, curves } => {
                 out.extend(curves.iter().map(|id| Sel::SketchCurve { id: id.clone(), sketch: Some(*sketch) }));
@@ -1680,6 +1706,70 @@ fn shape_sources(loops: Vec<(u64, Vec<Vec<String>>)>, curves: Vec<(u64, Vec<Stri
     out
 }
 
+/// Answers the form's Select by filter ([`SourceFilter`]): `routing.toolpath.select` with the
+/// filter's numbers, and the shapes it finds put in the pick boxes that take them, in place of
+/// what they held. The form says how many it took, or the engine's refusal as it is.
+pub(crate) fn answer_filter(app: &mut SolveApp) {
+    let Some(dialog) = app.dialog.as_ref() else { return };
+    let crate::dialogs::Kind::RoutingToolpath(form) = &dialog.kind else { return };
+    if !form.filter.ask {
+        return;
+    }
+    let f = form.filter.clone();
+    let mm = job_units(app).mm();
+    let mut p = json!({"shapes": FILTER_SHAPES[f.shapes.min(FILTER_SHAPES.len() - 1)].0, "min_size": f.min * mm, "max_size": f.max * mm});
+    if f.in_picked {
+        let mut sketches: Vec<u64> = dialog.inputs.iter().flat_map(|i| &i.items).filter_map(sketch_of).collect();
+        sketches.sort_unstable();
+        sketches.dedup();
+        p["sketches"] = json!(sketches);
+    }
+    let reply = app.session.execute("routing.toolpath.select", &p);
+    let found: Result<Vec<Sel>, String> = reply.map_err(|e| e.to_string()).and_then(|r| {
+        let sources: Vec<SourceRef> = serde_json::from_value(r["sources"].clone()).map_err(|e| e.to_string())?;
+        Ok(held_picks(app, &sources))
+    });
+    let Some(dialog) = app.dialog.as_mut() else { return };
+    let said = match found {
+        Ok(found) => {
+            // Each box takes what it accepts; the first that does, as a click would put it there.
+            let mut taken = 0usize;
+            let mut filled: Vec<usize> = Vec::new();
+            for sel in &found {
+                let Some(at) = dialog.inputs.iter().position(|i| i.label != LAY_ONTO && crate::dialogs::fits(i.accept, sel)) else { continue };
+                let input = &mut dialog.inputs[at];
+                if !filled.contains(&at) {
+                    input.items.clear();
+                    filled.push(at);
+                }
+                if input.multi || input.items.is_empty() {
+                    input.items.push(sel.clone());
+                    taken += 1;
+                }
+            }
+            if taken == 0 {
+                tr!("routing.2d.filter_none").to_string()
+            } else {
+                tr!("routing.2d.filter_took", count = taken.to_string().as_str()).to_string()
+            }
+        }
+        Err(why) => why,
+    };
+    if let crate::dialogs::Kind::RoutingToolpath(form) = &mut dialog.kind {
+        form.filter.ask = false;
+        form.filter.said = Some(said);
+    }
+}
+
+/// The sketch a pick in a source box belongs to.
+fn sketch_of(sel: &Sel) -> Option<u64> {
+    match sel {
+        Sel::Profile { sketch, .. } => Some(*sketch),
+        Sel::SketchCurve { sketch, .. } => *sketch,
+        _ => None,
+    }
+}
+
 /// Opens the Edit form for a toolpath — the Toolpaths folder's double-click and row menu: the
 /// toolpath's kind's form on its own parameters. False when the design holds no such toolpath, or
 /// it is not one the toolpath dialogs make.
@@ -1736,6 +1826,7 @@ pub(crate) fn reopens_unchanged(h: &mut crate::scenario::Harness, command: &str,
 /// The sources' pick box: many picks, the kind's own geometry.
 fn inputs_for(def: &KindDef) -> Vec<SelInput> {
     let (label, accept) = match def.source {
+        Source::Outlines => (OUTLINES, selection::PROFILES | selection::CURVES),
         Source::Profiles => ("ui.profiles", selection::PROFILES),
         Source::Curves => ("ui.curves", selection::CURVES),
         Source::Circles => ("ui.profiles", selection::PROFILES | selection::CURVES),
@@ -1752,7 +1843,6 @@ fn inputs_for(def: &KindDef) -> Vec<SelInput> {
     };
     let mut inputs = vec![SelInput::new(label, accept, true)];
     if def.tabs {
-        inputs.push(SelInput::new(OPEN_LINES, selection::CURVES, true).follows_control());
         inputs.push(SelInput::new(CROSSING_LINES, selection::CURVES, true).follows_control());
     }
     // Last: the body the cut is laid onto, optional.
@@ -1881,7 +1971,6 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
         if let Some(bucket) = sec_of.get(i).and_then(|si| buckets.get_mut(*si)) {
             // The pick boxes a control shows stand right under it.
             let field = match r.key {
-                "open_side" => field.reveals(&[OPEN_LINES]),
                 "boundary" if follows_shape => field.reveals(&[BOUNDARY_SHAPES]),
                 "direction" if follows_line => field.reveals(&[FOLLOW_LINES]),
                 _ => field,
@@ -1976,7 +2065,39 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
             fields.push(Field::section(id, tr(sec.label), open, children));
         }
     }
+    // Select by filter, folded and last, below the kind's own rows: the kinds that cut a sketch's
+    // shapes.
+    let filtered = !matches!(def.source, Source::Body | Source::Canvas);
+    let shape_labels: Vec<&str> = FILTER_SHAPES.iter().map(|(_, key)| tr(*key)).collect();
+    let mut select = false;
+    if filtered {
+        let f = &mut s.filter;
+        let mut children = vec![
+            Field::choice("filter_shapes", tr!("routing.2d.filter_shapes"), &mut f.shapes, &shape_labels).target("dialog:routing_2d:filter_shapes"),
+            Field::numeric(
+                "filter_min",
+                Numeric::BoundedLength(tr!("routing.2d.filter_min"), &mut f.min, unit_name(units), decimals, 0.0..=MOST, 0.5),
+            )
+            .target("dialog:routing_2d:filter_min"),
+            Field::numeric(
+                "filter_max",
+                Numeric::BoundedLength(tr!("routing.2d.filter_max"), &mut f.max, unit_name(units), decimals, 0.0..=MOST, 0.5),
+            )
+            .with_help(tr!("routing.2d.filter_size_help"))
+            .target("dialog:routing_2d:filter_max"),
+            Field::toggle("filter_in_picked", tr!("routing.2d.filter_in_picked"), &mut f.in_picked).target("dialog:routing_2d:filter_in_picked"),
+            Field::action("filter_select", tr!("routing.2d.filter_select"), true, &mut select).target("dialog:routing_2d:filter_select"),
+        ];
+        if let Some(said) = &f.said {
+            children.push(Field::hint("filter_said", said).target("dialog:routing_2d:filter_said"));
+        }
+        fields.push(Field::section("source_filter", tr!("routing.2d.filter"), false, children));
+    }
     host.show(fields);
+    if select {
+        s.filter.ask = true;
+        host.request_repaint();
+    }
     // A thread picked fills the pitch and diameter, shown at once; one edited is Custom again.
     if s.sync_thread() {
         host.request_repaint();
@@ -2057,7 +2178,7 @@ fn cut_picks(s: &RoutingToolpath, inputs: &[SelInput]) -> Vec<Sel> {
     if s.def.source == Source::Canvas {
         return if s.follows_line() { selection::items(inputs, 0).to_vec() } else { Vec::new() };
     }
-    let beside = s.def.tabs || (s.def.source == Source::Body && s.follows_shape());
+    let beside = s.def.source == Source::Body && s.follows_shape();
     let onto = inputs.iter().find(|i| i.label == LAY_ONTO).map_or(&[][..], |i| i.items.as_slice());
     selection::items(inputs, 0).iter().chain(if beside { selection::items(inputs, 1) } else { &[] }).chain(onto).cloned().collect()
 }
@@ -2112,7 +2233,7 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
     };
     for sel in picks {
         match sel {
-            Sel::Profile { sketch, index } if matches!(def.source, Source::Profiles | Source::Circles | Source::Body) => {
+            Sel::Profile { sketch, index } if matches!(def.source, Source::Outlines | Source::Profiles | Source::Circles | Source::Body) => {
                 let ids = app.session.model.state().sketch(*sketch).and_then(|ss| ss.profiles.get(*index)).map(|pr| pr.outer_curves.clone());
                 if let Some(ids) = ids
                     && !ids.is_empty()
@@ -2120,7 +2241,7 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
                     add_loop(&mut loops, *sketch, ids);
                 }
             }
-            Sel::SketchCurve { id, sketch } if def.tabs || matches!(def.source, Source::Curves | Source::Circles | Source::Canvas) => {
+            Sel::SketchCurve { id, sketch } if matches!(def.source, Source::Outlines | Source::Curves | Source::Circles | Source::Canvas) => {
                 let Some(sketch) = sketch.or(app.session.active_sketch) else { continue };
                 add_curve(&mut curves, sketch, id.clone());
             }
@@ -2164,6 +2285,52 @@ mod tests {
         h.app.session.execute("sketch.rectangle.two_point", &json!({"p0": [10, 10], "p1": [50, 20]})).unwrap();
         h.app.session.execute("sketch.finish", &json!({})).unwrap();
         (h, sketch)
+    }
+
+    /// Select by filter puts the shapes `routing.toolpath.select` finds in the
+    /// pick box, by kind, by size and in the sketches picked; a kind the box does not take leaves
+    /// it as it was and says so.
+    #[test]
+    fn select_by_filter_fills_the_pick_box() {
+        let (mut h, part) = routed();
+        let small = h.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Small"})).unwrap()["sketch"].as_u64().unwrap();
+        h.app.session.execute("sketch.rectangle.two_point", &json!({"p0": [60, 30], "p1": [65, 35]})).unwrap();
+        h.app.session.execute("sketch.line", &json!({"points": [[70, 10], [90, 10]]})).unwrap();
+        h.app.session.execute("sketch.finish", &json!({})).unwrap();
+        h.app.start(POCKET);
+        h.frames(3);
+        let select = |h: &mut Harness, filter: SourceFilter| {
+            if let Some(DialogKind::RoutingToolpath(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+                s.filter = SourceFilter { ask: true, ..filter };
+            }
+            h.frames(3);
+            let d = h.app.dialog.as_ref().unwrap();
+            let DialogKind::RoutingToolpath(s) = &d.kind else { panic!("the form") };
+            assert!(!s.filter.ask, "answered");
+            (d.inputs[0].items.clone(), s.filter.said.clone().unwrap_or_default())
+        };
+        let big = Sel::Profile { sketch: part, index: 0 };
+        let little = Sel::Profile { sketch: small, index: 0 };
+        // Closed, at least 20 mm: the 40 mm part, not the 5 mm square.
+        let (items, said) = select(&mut h, SourceFilter { shapes: 0, min: 20.0, ..SourceFilter::default() });
+        assert_eq!(items, vec![big.clone()], "{said}");
+        assert!(said.contains('1'), "{said}");
+        // Any size: both. At most 10 mm: the square alone.
+        let (items, _) = select(&mut h, SourceFilter::default());
+        assert_eq!(items.len(), 2, "{items:?}");
+        assert!(items.contains(&big) && items.contains(&little));
+        let (items, _) = select(&mut h, SourceFilter { max: 10.0, ..SourceFilter::default() });
+        assert_eq!(items, vec![little.clone()]);
+        // Only in the sketches picked: the square's sketch, so the part stays out.
+        let (items, _) = select(&mut h, SourceFilter { in_picked: true, ..SourceFilter::default() });
+        assert_eq!(items, vec![little.clone()], "in the Small sketch only");
+        // Open curves: a pocket's box takes none, and keeps what it had.
+        let (items, said) = select(&mut h, SourceFilter { shapes: 1, ..SourceFilter::default() });
+        assert_eq!(items, vec![little]);
+        assert_eq!(said, solidcraft_ui_text::tr_by_id("routing.2d.filter_none"));
+        // A size the engine refuses is said as it words it.
+        let (_, said) = select(&mut h, SourceFilter { min: -1.0, ..SourceFilter::default() });
+        assert!(said.contains("min_size"), "{said}");
     }
 
     /// A design tool's name that suits the kind, the first of the design's the engine accepts.
@@ -2905,7 +3072,43 @@ mod tests {
         assert_eq!(more_pickers(&full), full, "no room for one more");
     }
 
-    /// The second pick box's open lines are cut beside the shapes, on the side chosen.
+    /// The edges of a sketch go in a Profile's and a Laser Profile's first pick box, as its
+    /// regions do; a cut outside goes once round regions that touch, twins with the same curves
+    /// round them included, and the form opens on them again.
+    #[test]
+    fn edges_and_touching_regions_are_picked_in_the_first_box() {
+        let (mut h, _) = routed();
+        let sketch = h.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Circles"})).unwrap()["sketch"].as_u64().unwrap();
+        for x in [200, 212] {
+            h.app.session.execute("sketch.circle.center", &json!({"center": [x, 0], "radius": 10})).unwrap();
+        }
+        h.app.session.execute("sketch.finish", &json!({})).unwrap();
+        let edge = crate::viewport::Hit::SketchCurve { sketch, id: "c1".into(), straight: false, point: Default::default(), ink_frame: None };
+        for command in [PROFILE, LASER_PROFILE] {
+            let def = def_of_command(command).unwrap();
+            assert!(inputs_for(def)[0].accepts(&edge, None, |_, _| false).is_some(), "{command} takes an edge");
+        }
+        h.app.start(PROFILE);
+        h.frames(3);
+        let picks: Vec<Sel> = (0..3).map(|index| Sel::Profile { sketch, index }).collect();
+        h.app.dialog.as_mut().unwrap().inputs[0].items = picks.clone();
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let id = h.app.session.execute("routing.list", &json!({})).unwrap()["toolpaths"][0]["id"].as_u64().unwrap();
+        let paths = h.app.session.execute("routing.toolpath.paths", &json!({"toolpath": id})).unwrap();
+        let least = paths["ops"][0]["passes"].as_array().unwrap().iter().flat_map(|p| p["moves"].as_array().unwrap()).map(|m| {
+            let at = |k: usize| m["to"][k].as_f64().unwrap();
+            [200.0, 212.0].into_iter().map(|x| ((at(0) - x) * (at(0) - x) + at(1) * at(1)).sqrt()).fold(f64::INFINITY, f64::min)
+        });
+        assert!(least.fold(f64::INFINITY, f64::min) > 10.0, "no cut inside either circle");
+        let Some((_, inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
+        assert_eq!(inputs[0].items, picks);
+    }
+
+    /// Lines are picked in the same box as closed shapes, and an open one is cut on the side
+    /// chosen.
     #[test]
     fn a_profile_s_open_lines_are_sent_with_their_side() {
         let (mut h, _) = routed();
@@ -2916,7 +3119,7 @@ mod tests {
         h.app.start(PROFILE);
         h.frames(3);
         choose(&mut h, "open_side", "left");
-        let input = h.app.dialog.as_mut().unwrap().inputs.iter_mut().find(|i| i.label == OPEN_LINES).unwrap();
+        let input = h.app.dialog.as_mut().unwrap().inputs.iter_mut().find(|i| i.label == OUTLINES).unwrap();
         input.items = vec![Sel::SketchCurve { id: curve.clone(), sketch: Some(line) }];
         h.frames(2);
         h.step(&json!({"key": "Enter"})).unwrap();
@@ -2927,7 +3130,7 @@ mod tests {
         assert_eq!(tp["kind"]["open_side"], "left");
         let id = tp["id"].as_u64().unwrap();
         let Some((DialogKind::RoutingToolpath(s), inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
-        assert!(inputs.iter().any(|i| i.label == OPEN_LINES && i.items.len() == 1), "an edit opens on its line");
+        assert!(inputs.iter().any(|i| i.label == OUTLINES && i.items.len() == 1), "an edit opens on its line");
         assert!(commands(&h.app, &s, &inputs).unwrap()[0].1.get("sources").is_none());
     }
 

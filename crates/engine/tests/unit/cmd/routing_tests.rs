@@ -2583,6 +2583,90 @@ fn a_pocket_joins_rectangles_that_each_have_their_own_line() {
     }
 }
 
+/// How near any cutting move of `op` comes to `p`, seen from above.
+fn nearest_cut(op: &Value, p: [f64; 2]) -> f64 {
+    let pts = cut_points(op);
+    let cuts: Vec<[[f64; 2]; 2]> = pts.windows(2).map(|w| [[w[0][0], w[0][1]], [w[1][0], w[1][1]]]).collect();
+    nearest(&cuts, p)
+}
+
+/// Every toolpath that cuts closed shapes follows the outline touching
+/// profiles make together, as a pocket clears it: a profile, outside or inside, a V-carve and
+/// a chamfer of two squares side by side never run along the line between them. Each square cut by
+/// itself, the tool comes within its radius of the line's middle (and the V-carve to its ends).
+#[test]
+fn touching_profiles_are_cut_as_their_joined_outline() {
+    let rect = |p0: [i32; 2], p1: [i32; 2]| ("sketch.rectangle.two_point", json!({"p0": p0, "p1": p1}));
+    let (mut s, sketch, profiles) = drawn_session(&[rect([0, 0], [20, 20]), rect([20, 0], [40, 20])]);
+    assert!(profiles.len() >= 2, "two squares: {profiles:?}");
+    run(&mut s, "routing.tool.add", json!({"name": "V90", "kind": "v_bit", "diameter": 12.7, "angle_deg": 90.0, "pass_depth": 10.0}));
+    let picked = json!([{"type": "profiles", "sketch": sketch, "loops": profiles}]);
+    for sources in [all_profiles(sketch), picked] {
+        for side in ["outside", "inside"] {
+            let p = json!({"tool": "Bit", "sources": sources, "depth": 3.0, "side": side, "ramp_angle_deg": 0.0});
+            let op = computed_op(&mut s, "routing.toolpath.profile", p);
+            let near = nearest_cut(&op, [20.0, 10.0]);
+            assert!(near > 5.0, "{side} profile: the line between the squares is cut, the tool {near} from its middle");
+        }
+        let op = computed_op(&mut s, "routing.toolpath.vcarve", json!({"tool": "V90", "sources": sources, "max_depth": 10.0}));
+        let near = nearest_cut(&op, [20.0, 0.0]);
+        assert!(near > 5.0, "V-carve: carved toward the line's end, {near} from it");
+        let op = computed_op(&mut s, "routing.toolpath.chamfer", json!({"tool": "V90", "sources": sources, "width": 2.0}));
+        let near = nearest_cut(&op, [20.0, 10.0]);
+        assert!(near > 5.0, "chamfer: the line between the squares is chamfered, {near} from its middle");
+    }
+}
+
+/// A ring picked alone keeps its hole: its outside profile runs round the hole too, inside it, as
+/// the disk in the hole's is outside it.
+#[test]
+fn a_ring_profiled_alone_keeps_its_hole() {
+    const R: f64 = 1.5875;
+    let (mut s, sketch, profiles) = drawn_session(&[
+        ("sketch.circle.center", json!({"center": [0, 0], "radius": 20})),
+        ("sketch.circle.center", json!({"center": [0, 0], "radius": 8})),
+    ]);
+    let mut nears: Vec<f64> = profiles
+        .iter()
+        .map(|one| {
+            let sources = json!([{"type": "profiles", "sketch": sketch, "loops": [one]}]);
+            let p = json!({"tool": "Bit", "sources": sources, "depth": 3.0, "side": "outside", "ramp_angle_deg": 0.0});
+            nearest_cut(&computed_op(&mut s, "routing.toolpath.profile", p), [0.0, 0.0])
+        })
+        .collect();
+    nears.sort_by(f64::total_cmp);
+    assert_eq!(nears.len(), 2, "a ring and a disk: {profiles:?}");
+    assert!((nears[0] - (8.0 - R)).abs() < 0.05 && (nears[1] - (8.0 + R)).abs() < 0.05, "{nears:?}");
+}
+
+/// An engraved "O" is filled as a ring: the disk in its hole shares the hole's line with it, but
+/// is nested in it, so it is left out before touching shapes are joined, and its middle stays
+/// unfilled.
+#[test]
+fn an_engraved_rings_fill_leaves_its_hole_empty() {
+    let (mut s, sketch, _) = drawn_session(&[
+        ("sketch.circle.center", json!({"center": [0, 0], "radius": 20})),
+        ("sketch.circle.center", json!({"center": [0, 0], "radius": 8})),
+    ]);
+    run(&mut s, "routing.tool.add", json!({"name": "V90", "kind": "v_bit", "diameter": 12.7, "angle_deg": 90.0}));
+    let p = json!({"tool": "V90", "sources": all_profiles(sketch), "depth": 0.3, "fill": "raster"});
+    let op = computed_op(&mut s, "routing.toolpath.quick_engrave", p);
+    // The feed moves, not their ends: a fill row runs from edge to edge.
+    let mut cuts: Vec<[[f64; 2]; 2]> = Vec::new();
+    for pass in op["passes"].as_array().unwrap() {
+        let at = |m: &Value| [m["to"][0].as_f64().unwrap(), m["to"][1].as_f64().unwrap()];
+        let moves = pass["moves"].as_array().unwrap();
+        cuts.extend(moves.windows(2).filter(|w| w[1]["rapid"] == false).map(|w| [at(&w[0]), at(&w[1])]));
+    }
+    let mid = |[a, b]: &[[f64; 2]; 2]| {
+        let (x, y) = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0);
+        (x * x + y * y).sqrt()
+    };
+    assert!(cuts.iter().any(|c| mid(c) > 9.0 && mid(c) < 19.0), "the ring is filled");
+    let inside = nearest(&cuts, [0.0, 0.0]);
+    assert!(inside > 8.0 - 1e-3, "nothing is cut inside the hole's line, the nearest {inside} from the middle");
+}
+
 /// A session with one rectangle from `p0` to `p1` and a pocket of it called P.
 fn pocketed(p0: [f64; 2], p1: [f64; 2]) -> Session {
     let (mut s, sketch, _) = drawn_session(&[("sketch.rectangle.two_point", json!({"p0": p0, "p1": p1}))]);
@@ -2924,8 +3008,8 @@ fn a_pocket_of_profiles_that_meet_at_a_corner_keeps_both() {
     assert!(nearest(&cuts, [25.0, 15.0]) > 1.5875 && nearest(&cuts, [15.0, 25.0]) > 1.5875, "nor in the other two");
 }
 
-/// Joining is a pocket's: a profile toolpath still follows each picked outline, the line two
-/// rectangles share included.
+/// A profile on the line follows each picked outline as drawn, the line two rectangles share
+/// included: only a cut beside the line joins touching shapes.
 #[test]
 fn a_profile_toolpath_still_follows_each_touching_profile() {
     let (mut s, sketch, profiles) = drawn_session(&[
@@ -5864,6 +5948,80 @@ fn a_start_depth_takes_the_whole_cut_down() {
         assert!((now - was - 1.25).abs() < 1e-9, "{cmd}: {was} to {now}");
         refuse(&mut s, cmd, json!({"id": id, "start_depth": -1.0}));
     }
+}
+
+/// The least distance from the tool's centre to any of `centres`, over everything an operation
+/// cuts, and how many laps it makes.
+fn clear_of(op: &Value, centres: &[[f64; 2]]) -> (f64, usize) {
+    let passes = op["passes"].as_array().unwrap();
+    let points = passes.iter().flat_map(|p| p["moves"].as_array().unwrap()).map(|m| [0, 1].map(|k| m["to"][k].as_f64().unwrap()));
+    let least = points.flat_map(|q| centres.iter().map(move |c| (q[0] - c[0]).hypot(q[1] - c[1]))).fold(f64::INFINITY, f64::min);
+    (least, passes.len())
+}
+
+/// The outside of a sketch whose lines cross: a new profile or laser cut goes once round the
+/// joined outline of the regions picked, though the three areas of two overlapping circles are
+/// bounded by the same two curves. One such area alone can't be told from the others, and is
+/// refused.
+#[test]
+fn a_profile_cuts_round_the_outside_of_touching_shapes() {
+    const R: f64 = 1.5875;
+    let circle = |x: i32| ("sketch.circle.center", json!({"center": [x, 0], "radius": 10}));
+    let (mut s, sketch, profiles) = drawn_session(&[circle(0), circle(12)]);
+    assert_eq!(profiles.len(), 3, "{profiles:?}");
+    let picked = json!([{"type": "profiles", "sketch": sketch, "loops": profiles}]);
+    let given = |sources: &Value, more: Value| {
+        let mut p = json!({"tool": "Bit", "sources": sources, "depth": 3.0, "ramp_angle_deg": 0.0});
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        p
+    };
+    for sources in [all_profiles(sketch), picked.clone()] {
+        let op = computed_op(&mut s, "routing.toolpath.profile", given(&sources, json!({})));
+        let (x0, x1, y0, y1, ..) = extents(&op);
+        for (got, want) in [(x0, -10.0 - R), (x1, 22.0 + R), (y0, -10.0 - R), (y1, 10.0 + R)] {
+            assert!((got - want).abs() < 0.02, "{got} for {want}");
+        }
+        let (least, laps) = clear_of(&op, &[[0.0, 0.0], [12.0, 0.0]]);
+        assert!(least > 10.0 + R - 0.02 && laps == 1, "{least} from a centre, {laps} laps");
+    }
+    refuse(&mut s, "routing.toolpath.profile", given(&json!([{"type": "profiles", "sketch": sketch, "loops": [profiles[0]]}]), json!({})));
+
+    run(&mut s, "routing.tool.add", json!({"name": "Laser", "kind": "laser", "diameter": 0.2, "power_pct": 80.0}));
+    let laser = |sources: &Value| json!({"tool": "Laser", "sources": sources});
+    let op = computed_op(&mut s, "routing.toolpath.laser_profile", laser(&picked));
+    let (x0, x1, ..) = extents(&op);
+    assert!((x0 + 10.1).abs() < 0.02 && (x1 - 22.1).abs() < 0.02, "{x0}..{x1}");
+    assert!(clear_of(&op, &[[0.0, 0.0], [12.0, 0.0]]).0 > 10.07);
+}
+
+/// A rectangle with a line across it, cut outside by its four edges, picked as lines: one lap
+/// round it, the line across left alone. A laser cuts the same edges, and refuses ones that don't
+/// join up.
+#[test]
+fn a_profile_cuts_the_outside_by_the_edges_picked() {
+    const R: f64 = 1.5875;
+    let (mut s, sketch, _) = drawn_session(&[
+        ("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [40, 20]})),
+        ("sketch.line", json!({"points": [[20, 0], [20, 20]]})),
+    ]);
+    let seen = run(&mut s, "sketch.inspect", json!({"sketch": sketch}));
+    let ids: Vec<Value> = seen["curves"].as_array().unwrap().iter().map(|c| c["id"].clone()).collect();
+    assert_eq!(ids.len(), 5, "{seen}");
+    let edges = |n: usize| json!([{"type": "curves", "sketch": sketch, "curves": ids[..n]}]);
+    let op = computed_op(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": edges(4), "depth": 3.0, "ramp_angle_deg": 0.0}));
+    let (x0, x1, y0, y1, ..) = extents(&op);
+    for (got, want) in [(x0, -R), (x1, 40.0 + R), (y0, -R), (y1, 20.0 + R)] {
+        assert!((got - want).abs() < 1e-3, "{got} for {want}");
+    }
+    assert_eq!(op["passes"].as_array().unwrap().len(), 1);
+    run(&mut s, "routing.tool.add", json!({"name": "Laser", "kind": "laser", "diameter": 0.2, "power_pct": 80.0}));
+    let op = computed_op(&mut s, "routing.toolpath.laser_profile", json!({"tool": "Laser", "sources": edges(4)}));
+    let (x0, x1, ..) = extents(&op);
+    assert!((x0 + 0.1).abs() < 1e-3 && (x1 - 40.1).abs() < 1e-3, "{x0}..{x1}");
+    let made = run(&mut s, "routing.toolpath.laser_profile", json!({"tool": "Laser", "sources": edges(3)}));
+    let id = made["toolpath"]["id"].as_u64().unwrap();
+    let e = s.execute("routing.toolpath.paths", &json!({"toolpath": id})).unwrap_err().to_string();
+    assert!(e.contains("don't join into a closed shape"), "{e}");
 }
 
 /// An open line is cut along itself, or the tool's radius to its left or its right as it was
