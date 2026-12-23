@@ -1997,7 +1997,18 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
         // opens without previewing.
         fields.push(Field::toggle("preview", tr!("routing.3d.preview"), &mut s.preview).target("dialog:routing_2d:preview"));
     }
-    // Select by filter, folded: the kinds that cut a sketch's shapes (#105).
+    for (sec, children) in def.sections.iter().zip(buckets) {
+        if !children.is_empty() {
+            let (id, open) = match FOLDED.iter().find(|(id, _)| *id == sec.id) {
+                Some((_, in_use)) if s.used.contains(&sec.id) => (*in_use, true),
+                Some((id, _)) => (*id, false),
+                None => (sec.id, true),
+            };
+            fields.push(Field::section(id, tr(sec.label), open, children));
+        }
+    }
+    // Select by filter, folded and last, below the kind's own rows: the kinds that cut a sketch's
+    // shapes (#105).
     let filtered = !matches!(def.source, Source::Body | Source::Canvas);
     let shape_labels: Vec<&str> = FILTER_SHAPES.iter().map(|(_, key)| tr(*key)).collect();
     let mut select = false;
@@ -2023,16 +2034,6 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
             children.push(Field::hint("filter_said", said).target("dialog:routing_2d:filter_said"));
         }
         fields.push(Field::section("source_filter", tr!("routing.2d.filter"), false, children));
-    }
-    for (sec, children) in def.sections.iter().zip(buckets) {
-        if !children.is_empty() {
-            let (id, open) = match FOLDED.iter().find(|(id, _)| *id == sec.id) {
-                Some((_, in_use)) if s.used.contains(&sec.id) => (*in_use, true),
-                Some((id, _)) => (*id, false),
-                None => (sec.id, true),
-            };
-            fields.push(Field::section(id, tr(sec.label), open, children));
-        }
     }
     host.show(fields);
     if select {
