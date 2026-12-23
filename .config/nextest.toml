@@ -212,6 +212,7 @@ package(=solidcraft-ui-egui) & (
     | test(/^routing_machines_panel/)
     | test(/^routing_materials_panel/)
     | test(/^routing_material_pick/)
+    | (binary(integration) & test(/^machines_panel_render::/))
 )
 """
 test-group = "routing-data"
