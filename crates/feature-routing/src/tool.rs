@@ -270,10 +270,8 @@ impl Tool {
         {
             return bad("a keyhole bit needs a neck narrower than its head, and the head's height (its cutting length)");
         }
-        if self.kind == ToolKind::DragKnife {
-            if !(self.blade_offset > 0.0 && self.blade_offset.is_finite()) {
-                return bad("a drag knife needs its blade offset: how far the blade's tip trails the holder's axis, above 0");
-            }
+        if self.kind == ToolKind::DragKnife && !(self.blade_offset > 0.0 && self.blade_offset.is_finite()) {
+            return bad("a drag knife needs its blade offset: how far the blade's tip trails the holder's axis, above 0");
         }
         if !(self.feed > 0.0 && self.feed.is_finite() && self.plunge_feed > 0.0 && self.plunge_feed.is_finite()) {
             return bad("feeds must be positive");
