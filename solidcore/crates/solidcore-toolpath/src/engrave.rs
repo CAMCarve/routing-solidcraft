@@ -256,6 +256,7 @@ pub fn quick_engrave(
         notes: Vec::new(),
         powers: Vec::new(),
         also_at: Vec::new(),
+        turning: None,
     })
 }
 

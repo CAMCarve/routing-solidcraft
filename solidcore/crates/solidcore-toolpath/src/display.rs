@@ -38,6 +38,14 @@ const STRAIGHT_DOWN: f64 = 1e-6;
 /// within about `most`. A tolerance or limit that is not a positive number thins nothing.
 pub fn display_segments(t: &Toolpath, tolerance: f64, most: usize) -> Vec<Segment> {
     let thin = tolerance.is_finite() && tolerance > 0.0;
+    let wound;
+    let t = match &t.turning {
+        Some(turning) => {
+            wound = round_the_work(t, turning);
+            &wound
+        }
+        None => t,
+    };
     let mut out = segments(t, if thin { tolerance } else { 0.0 });
     // Every spindle of a head, where it goes.
     let first = out.len();
@@ -59,6 +67,34 @@ pub fn display_segments(t: &Toolpath, tolerance: f64, most: usize) -> Vec<Segmen
         out = strided(&out, stride);
     }
     out
+}
+
+/// The degrees between two points of a drawn turn.
+const DRAWN_STEP: f64 = 10.0;
+
+/// The path as the turning work carries it: each move wound round the axis.
+fn round_the_work(t: &Toolpath, turning: &crate::Turning) -> Toolpath {
+    let wind = |(pass, degrees): (&crate::Pass, &Vec<f64>)| {
+        let mut moves: Vec<crate::Move> = Vec::new();
+        let mut before: Option<(Vec3, f64)> = None;
+        for (m, &d) in pass.moves.iter().zip(degrees) {
+            let (from, was) = before.unwrap_or((m.to, d));
+            let n = ((d - was).abs() / DRAWN_STEP).ceil().max(1.0) as usize;
+            moves.extend((1..=n).map(|k| {
+                let f = k as f64 / n as f64;
+                crate::Move {
+                    to: turning.on_work(from + (m.to - from) * f, was + (d - was) * f),
+                    rapid: m.rapid,
+                }
+            }));
+            before = Some((m.to, d));
+        }
+        crate::Pass { moves }
+    };
+    Toolpath {
+        passes: t.passes.iter().zip(&turning.degrees).map(wind).collect(),
+        ..Toolpath::default()
+    }
 }
 
 /// Every move as a segment, cut points within `tolerance` of their neighbours' line dropped.

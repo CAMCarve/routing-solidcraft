@@ -614,6 +614,7 @@ pub fn profile_lines(
         notes,
         powers: Vec::new(),
         also_at: Vec::new(),
+        turning: None,
     })
 }
 
