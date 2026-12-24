@@ -103,6 +103,8 @@ const UPDATE_TOOLS_CONTRACT: TypedContract<solidcraft_engine::schema::routing::T
 const MOVE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathMoveParams> = TypedContract::new();
 const DELETE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathDeleteParams> = TypedContract::new();
 const DUPLICATE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathDuplicateParams> = TypedContract::new();
+const MERGE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathMergeParams> = TypedContract::new();
+const UNMERGE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathUnmergeParams> = TypedContract::new();
 const EXPORT_GCODE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ExportGcodeParams> = TypedContract::new();
 const TOOLPATH_DRILL_CONTRACT: TypedContract<ToolpathDrillParams> = TypedContract::new();
 const TOOLPATH_THREAD_MILL_CONTRACT: TypedContract<ToolpathThreadMillParams> = TypedContract::new();
@@ -489,6 +491,22 @@ pub static COMMANDS: &[CommandSpec] = &[
              the copy's entry as routing.list gives it: the same kind, parameters, sources and side, turned on, placed right \
              after the original in the cutting order; up to date when the original's result is kept",
         ),
+    CommandSpec::new(manage::MERGE, "Merge Toolpaths", solidcraft_engine::checked!("routing.toolpath.merge", manage::run_merge))
+        .icon("routing_toolpath_merge")
+        .contract(&MERGE_CONTRACT)
+        .output(output_schema_for::<solidcraft_engine::schema::routing::ToolpathMerged>)
+        .params(
+            "toolpaths ([ids or names], two or more: all of one tool, on one side, in no other merge), name?, order? \
+             (listed|shortest; default listed: one after another; shortest: the nearest piece next, but never before one listed \
+             earlier that cuts in the same place), id? (a merge to change, by id or name; the fields left out stay) -> merge {id, \
+             name, toolpaths, order, why?}, toolpaths: the export cuts them in one go with no tool change, at the first one's \
+             place, in a file of the merge's name; each stays a toolpath with its own settings",
+        ),
+    CommandSpec::new(manage::UNMERGE, "Take Merged Toolpaths Apart", solidcraft_engine::checked!("routing.toolpath.unmerge", manage::run_unmerge))
+        .icon("routing_toolpath_unmerge")
+        .contract(&UNMERGE_CONTRACT)
+        .output(output_schema_for::<solidcraft_engine::schema::routing::ToolpathList>)
+        .params("merge (id or name) -> toolpaths: the job's, in cutting order, cut one by one again"),
     CommandSpec::new(manage::DELETE, "Delete Toolpath", solidcraft_engine::checked!("routing.toolpath.delete", manage::run_delete))
         .icon("routing_toolpath_delete")
         .contract(&DELETE_CONTRACT)
@@ -1529,6 +1547,7 @@ pub fn list_in(s: &mut Session, _p: &Value, dir: Option<&Path>) -> Result<Value>
         return value_of(
             &ListResult {
                 toolpaths: Vec::new(),
+                merges: Vec::new(),
                 tools: Vec::new(),
                 library: None,
                 material_name: None,
@@ -1578,6 +1597,7 @@ pub fn list_in(s: &mut Session, _p: &Value, dir: Option<&Path>) -> Result<Value>
     value_of(
         &ListResult {
             toolpaths,
+            merges: routing.job.merges.iter().map(|m| manage::merge_entry(&routing.job, m)).collect(),
             tools: tools::tool_states(s),
             library: routing.tools.library.clone(),
             material_name: setup.material_name.clone(),
