@@ -31,6 +31,8 @@ carries every field.
    `.pocket` empties a region, `.vcarve` engraves, `.drill` makes holes, `.prism` and `.chamfer`
    cut prismatic features, `.roughing_3d` and `.finishing_3d` cut the model's surfaces. Rows are
    managed with `.enable`, `.move`, `.duplicate`, `.rename` and `.delete`, in cutting order.
+   Several of one part: draw it once and give each of its toolpaths `copies`
+   (`{"columns": 3, "rows": 2, "spacing_x": 120, "spacing_y": 80}`, the original counted).
 6. **Check** with `routing.list` (read-only): every row in cutting order with its state —
    `up_to_date`, `stale`, `never_computed` or `needs_attention` — and the why of the last.
    `routing.toolpath.regenerate` with `wait` recomputes the job.

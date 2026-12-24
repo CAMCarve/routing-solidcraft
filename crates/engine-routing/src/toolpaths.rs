@@ -32,12 +32,12 @@ use solidcraft_doc::routing_follow::{SourceStatus, profile_sources, profiles_of_
 use solidcraft_doc::routing_place::shown_setup;
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{
-    ComputedMove, ComputedOp, ComputedPass, PlacesResult, RoutingBoundary, RoutingCanvasId, RoutingChamferLine, RoutingChamferSize,
-    RoutingCurvePoint, RoutingCurveSide, RoutingCutOrder, RoutingCuttingData, RoutingDepthOrder, RoutingDirection, RoutingEdgePass, RoutingFill,
-    RoutingFinishPattern, RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart, RoutingLaserFill, RoutingLead, RoutingLineDir, RoutingOpenSide,
-    RoutingPassOrder, RoutingPasses, RoutingPlace, RoutingPocketStyle, RoutingRampBy, RoutingRampStyle, RoutingRasterDir, RoutingRoughPattern,
-    RoutingSide, RoutingSidedCurve, RoutingSketchHatch, RoutingSourceRef, RoutingStartAt, RoutingTabShape, RoutingToolpathState, TemplateLoaded,
-    ToolpathEntry, ToolpathPaths, ToolpathSaved,
+    ComputedMove, ComputedOp, ComputedPass, PlacesResult, RoutingBoundary, RoutingCanvasId, RoutingChamferLine, RoutingChamferSize, RoutingCopies,
+    RoutingCopiesParams, RoutingCurvePoint, RoutingCurveSide, RoutingCutOrder, RoutingCuttingData, RoutingDepthOrder, RoutingDirection,
+    RoutingEdgePass, RoutingFill, RoutingFinishPattern, RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart, RoutingLaserFill, RoutingLead,
+    RoutingLineDir, RoutingOpenSide, RoutingPassOrder, RoutingPasses, RoutingPlace, RoutingPocketStyle, RoutingRampBy, RoutingRampStyle,
+    RoutingRasterDir, RoutingRoughPattern, RoutingSide, RoutingSidedCurve, RoutingSketchHatch, RoutingSourceRef, RoutingStartAt, RoutingTabShape,
+    RoutingToolpathState, TemplateLoaded, ToolpathEntry, ToolpathPaths, ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{
@@ -46,7 +46,7 @@ use solidcraft_feature_routing::compute::{
 use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
-    Boundary, CanvasId, ChamferLine, ChamferSize, CurvePoint, CutOrder, CuttingFit, DepthOrder, Direction, EdgePass, Fill, FinishParams,
+    Boundary, CanvasId, ChamferLine, ChamferSize, Copies, CurvePoint, CutOrder, CuttingFit, DepthOrder, Direction, EdgePass, Fill, FinishParams,
     FinishPattern, FluteRamp, ImageRelief, InlayPart, Job, Kind, LaserFill, Lead, LineDir, MAX_CURVES_PER_LOOP, MAX_POINTS, Op, OpenSide, PassOrder,
     PassesBy, PhotoParams, PickedSide, PocketStyle, ProfileParams, RampBy, RampStyle, RasterDir, ReliefSource, RoughParams, RoughPattern, Side,
     SidedPick, SketchHatch, SourceRef, StartAt, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId, what_changed,
@@ -995,6 +995,12 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
         },
     };
 
+    // The copies: what is given over the toolpath's own.
+    let copies = copies_given(p, existing.as_ref().and_then(|t| t.copies), cmd)?;
+    if let Some(copies) = &copies {
+        copies.check(&kind).map_err(|e| bad(cmd, e.0))?;
+    }
+
     // The name: given, it is this toolpath's alone; absent, a fresh one of the kind's label.
     let name_given = opt_str(p, "name", cmd)?;
     let name = match name_given {
@@ -1041,6 +1047,7 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
         // An update keeps whether the toolpath is on; a create is on.
         enabled: existing.as_ref().is_none_or(|t| t.enabled),
         side: side.or(existing.as_ref().map(|t| t.side)).unwrap_or_default(),
+        copies,
         id: new_id,
         name: name.or(existing_name).unwrap_or_default(),
         sources: sources.or(existing_sources).unwrap_or_default(),
@@ -1052,6 +1059,26 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
     routing.job.upsert(def.clone());
     let entry = entry_of(s, &def, cmd)?;
     value_of(&ToolpathSaved { toolpath: entry }, cmd)
+}
+
+/// The copies a call leaves the toolpath with: `copies`'s fields over the `held` ones, and none when
+/// they come to the original alone.
+fn copies_given(p: &Value, held: Option<Copies>, cmd: &str) -> Result<Option<Copies>> {
+    let Some(given) = p.get("copies").filter(|v| !v.is_null()) else { return Ok(held) };
+    let given: RoutingCopiesParams = serde_json::from_value(given.clone()).map_err(|e| bad(cmd, format!("`copies`: {e}")))?;
+    let held = held.unwrap_or(Copies::ONE);
+    let copies = Copies {
+        columns: given.columns.unwrap_or(held.columns),
+        rows: given.rows.unwrap_or(held.rows),
+        spacing_x: given.spacing_x.unwrap_or(held.spacing_x),
+        spacing_y: given.spacing_y.unwrap_or(held.spacing_y),
+    };
+    Ok(copies.some())
+}
+
+/// The toolpath's copies as `routing.list` gives them.
+pub(crate) fn copies_of(tp: &ToolpathDef) -> Option<RoutingCopies> {
+    tp.copies.map(|c| RoutingCopies { columns: c.columns, rows: c.rows, spacing_x: c.spacing_x, spacing_y: c.spacing_y })
 }
 
 /// The toolpath `paths` computes, as its `toolpath` parameter gave it: a whole number is its id; a
@@ -1194,7 +1221,11 @@ pub(crate) fn run_template_save(s: &mut Session, p: &Value) -> Result<Value> {
         kind.drop_places();
         let kind = serde_json::to_value(&kind).map_err(|e| bad(TEMPLATE_SAVE, format!("{}: {e}", tp.name)))?;
         let side = if tp.side == JobSide::Two { 2 } else { 1 };
-        toolpaths.push(json!({"name": tp.name, "material_side": side, "kind": kind}));
+        let mut entry = json!({"name": tp.name, "material_side": side, "kind": kind});
+        if let Some(copies) = &tp.copies {
+            entry["copies"] = json!(copies);
+        }
+        toolpaths.push(entry);
     }
     Ok(json!({"template": {"format": TEMPLATE_FORMAT, "version": TEMPLATE_VERSION, "toolpaths": toolpaths}}))
 }
@@ -1275,6 +1306,10 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
             Some(2) => JobSide::Two,
             Some(_) => return Err(bad(cmd, format!("the template's toolpath `{name}`: its side is 1 or 2"))),
         };
+        let copies = copies_given(entry, None, cmd)?;
+        if let Some(copies) = &copies {
+            copies.check(&kind).map_err(|e| bad(cmd, format!("the template's toolpath `{name}`: {}", e.0)))?;
+        }
         let taken = job.toolpaths.iter().any(|t| t.name.trim().eq_ignore_ascii_case(&name));
         let name = if name.is_empty() {
             job.fresh_name(kind.label())
@@ -1285,7 +1320,7 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
         };
         let id = ToolpathId(next);
         next = next.checked_add(1).ok_or_else(|| bad(cmd, "the design's identifier space is exhausted"))?;
-        let def = ToolpathDef { enabled: true, side, id, name, sources: sources.clone(), inputs: None, kind };
+        let def = ToolpathDef { enabled: true, side, copies, id, name, sources: sources.clone(), inputs: None, kind };
         job.upsert(def.clone());
         made.push(def);
     }
@@ -1472,6 +1507,8 @@ pub(crate) fn computed(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Vec<O
 /// above with side 1 up, are mirrored across the material first, so the operation cuts what the
 /// machine sees and climb stays climb, pockets clear climb and threads stay right-handed. Its
 /// operations are in that turned frame; [`shown`] turns them back for showing on the design.
+///
+/// A toolpath with copies is computed once and what it cuts repeated at each copy's place.
 pub(crate) fn computed_in(
     model: &ModelState,
     canvases: &[Canvas],
@@ -1480,6 +1517,14 @@ pub(crate) fn computed_in(
     cmd: &str,
     stop: &dyn Fn() -> bool,
 ) -> Result<Vec<Op>> {
+    let Some(copies) = &tp.copies else { return computed_once(model, canvases, setup, tp, cmd, stop) };
+    copies.check(&tp.kind).map_err(|e| bad(cmd, format!("{}: {}", tp.name, e.0)))?;
+    let ops = computed_once(model, canvases, setup, tp, cmd, stop)?;
+    copies.repeat(ops, turn_of(setup, tp), setup).map_err(|e| bad(cmd, format!("{}: {}", tp.name, e.0)))
+}
+
+/// [`computed_in`] for the original alone.
+fn computed_once(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &ToolpathDef, cmd: &str, stop: &dyn Fn() -> bool) -> Result<Vec<Op>> {
     // A 2D or V-carve toolpath with a body beside its sketch sources is laid onto the body's
     // surface: computed flat from the sketch, then each cut moved down onto it.
     let is_body = |s: &SourceRef| matches!(s, SourceRef::Body { .. });
@@ -1737,6 +1782,7 @@ pub(crate) fn run_places(s: &mut Session, p: &Value) -> Result<Value> {
                 side: JobSide::One,
                 sources,
                 kind: Kind::Profile(ProfileParams::default()),
+                copies: None,
                 inputs: None,
             };
             let (regions, lines) = outlines_of(&model, &asked, PLACES)?;
@@ -2149,6 +2195,7 @@ pub(crate) fn entry_of(s: &Session, tp: &ToolpathDef, cmd: &str) -> Result<Toolp
         why,
         enabled: tp.enabled,
         material_side: if tp.side == JobSide::Two { 2 } else { 1 },
+        copies: copies_of(tp),
     })
 }
 

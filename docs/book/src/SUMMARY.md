@@ -24,6 +24,7 @@
   - [Machines](guide/routing-machines.md)
   - [Tabs](guide/routing-tabs.md)
   - [Toolpath templates](guide/routing-templates.md)
+  - [Copies of a part](guide/routing-copies.md)
   - [Inlays](guide/routing-inlays.md)
   - [Textures](guide/routing-textures.md)
   - [Sketch carving](guide/routing-sketch-carving.md)

@@ -651,6 +651,38 @@ pub struct ToolpathEntry {
     pub enabled: bool,
     /// The face of the material it cuts: 1, or 2 on a double-sided job.
     pub material_side: u8,
+    /// The copies it cuts of itself, or `null` when it cuts one.
+    pub copies: Option<RoutingCopies>,
+}
+
+/// The copies a toolpath cuts of itself: columns along X and rows along Y, the original the first.
+#[derive(Clone, Copy, Debug, Serialize, JsonSchema, PartialEq)]
+pub struct RoutingCopies {
+    /// How many along X, the original counted.
+    pub columns: u32,
+    /// How many along Y, the original counted.
+    pub rows: u32,
+    /// From one copy to the same point of the next along X, mm; negative goes left.
+    pub spacing_x: f64,
+    /// From one copy to the same point of the next along Y, mm; negative goes down.
+    pub spacing_y: f64,
+}
+
+/// The copies a toolpath is given. What is left out stays as the toolpath has it; 1 by 1 takes the
+/// copies away.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RoutingCopiesParams {
+    /// How many along X, the original counted: 1 or more. At most 1,000 copies in all.
+    pub columns: Option<u32>,
+    /// How many along Y, the original counted: 1 or more.
+    pub rows: Option<u32>,
+    /// From one copy to the same point of the next along X, mm, as seen from above; negative goes
+    /// left. Needed with more than one column.
+    pub spacing_x: Option<f64>,
+    /// From one copy to the same point of the next along Y, mm, as seen from above; negative goes
+    /// down. Needed with more than one row.
+    pub spacing_y: Option<f64>,
 }
 
 /// How a toolpath's tools' cutting data fits the job's material.
@@ -2215,7 +2247,7 @@ pub struct TemplateSaveParams {
 pub struct TemplateSaved {
     /// The template, to keep as a file and give to `routing.template.load`: `format`
     /// (`solidcraft-routing-template`), `version` (1) and `toolpaths`, each its `name`,
-    /// `material_side` and `kind` (its settings and tools, as a design saves them, without the
+    /// `material_side`, its `copies` when it has any, and `kind` (its settings and tools, as a design saves them, without the
     /// places picked on the design's curves). No sources.
     pub template: serde_json::Value,
 }
@@ -2365,6 +2397,10 @@ pub struct ToolpathProfileParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_side_schema")]
     pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
     /// Cut depth, mm, more than 0 (to the bottom of the material for a cut-out). The tool's pass
     /// depth splits it into passes: a toolpath may not ask for more than 1,000.
     #[serde(default)]
@@ -2524,6 +2560,10 @@ pub struct ToolpathLaserProfileParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_side_schema")]
     pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
     /// Which side of the region the cut is on.
     #[serde(default)]
     pub side: Option<RoutingSide>,
@@ -2636,6 +2676,10 @@ pub struct ToolpathPocketParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_side_schema")]
     pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
     /// Cut depth, mm, more than 0. The tool's pass depth splits it into passes: a toolpath may
     /// not ask for more than 1,000.
     #[serde(default)]
@@ -2729,6 +2773,10 @@ pub struct ToolpathTextureParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_side_schema")]
     pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
     /// The deepest any scoop goes below the top, mm.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
@@ -2798,6 +2846,10 @@ pub struct ToolpathSketchCarveParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_side_schema")]
     pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
     /// The deepest a stroke goes below the top, mm.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
@@ -2876,6 +2928,10 @@ pub struct ToolpathStraightInlayParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_side_schema")]
     pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
     /// The pocket's depth, mm, more than 0. The tool's pass depth splits it into passes: a toolpath may
     /// not ask for more than 1,000.
     #[serde(default)]
@@ -2988,6 +3044,10 @@ pub struct ToolpathDrillParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_side_schema")]
     pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
     /// Depth of each hole below the top, mm, more than 0.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
@@ -3054,6 +3114,10 @@ pub struct ToolpathThreadMillParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_side_schema")]
     pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
     /// Thread pitch, mm, more than 0.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
@@ -3138,6 +3202,10 @@ pub struct ToolpathVcarveParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_side_schema")]
     pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
     /// The deepest the V-bit goes, mm; where a shape is wider, its floor is flat at this depth.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
@@ -3246,6 +3314,10 @@ pub struct ToolpathInlayParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_side_schema")]
     pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
     /// The pocket's depth, mm; more than `start_depth`.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
@@ -3359,6 +3431,10 @@ pub struct ToolpathChamferParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_side_schema")]
     pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
     /// Width of the chamfer across the top face, mm; more than the V-bit's tip radius.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
@@ -3428,6 +3504,10 @@ pub struct ToolpathPrismParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_side_schema")]
     pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
     /// Depth of the bevel at the shape's edge, mm (0: deep enough that the widest part of each shape peaks at the surface).
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
@@ -3474,6 +3554,10 @@ pub struct ToolpathQuickEngraveParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_side_schema")]
     pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
     /// Engraving depth, mm, more than 0.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
@@ -3546,6 +3630,10 @@ pub struct ToolpathFlutingParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_side_schema")]
     pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
     /// Flute depth, mm, more than 0.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
@@ -3947,6 +4035,10 @@ pub struct ToolpathRoughing3dParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_side_schema")]
     pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
     /// Where the picture lies and how deep it carves, for a toolpath made from a canvas (its
     /// source a `canvas`); refused for one cut from a body. The fields given write over the
     /// toolpath's own (on create: a 100 mm wide picture at the origin, 3 mm deep).
@@ -4027,6 +4119,10 @@ pub struct ToolpathFinishing3dParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_side_schema")]
     pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
     /// Where the picture lies and how deep it carves, for a toolpath made from a canvas (its
     /// source a `canvas`); refused for one cut from a body. The fields given write over the
     /// toolpath's own (on create: a 100 mm wide picture at the origin, 3 mm deep).
@@ -4097,6 +4193,7 @@ pub struct ToolpathFinishing3dParams {
 /// lower-left corner and width (the height follows the picture's proportions), and how deep
 /// black carves below white. Each field absent keeps the toolpath's own.
 #[derive(Debug, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
 pub struct RoutingImageRelief {
     /// The picture's width on the stock, mm (more than 0).
@@ -4160,6 +4257,10 @@ pub struct ToolpathPhotoVcarveParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_side_schema")]
     pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
     /// The picture's width on the stock, mm (more than 0); the height follows its proportions.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
