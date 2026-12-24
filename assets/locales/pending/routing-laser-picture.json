@@ -1,0 +1,74 @@
+{
+  "en": {
+    "cmd.routing.toolpath.laser_picture": "Laser Picture (experimental)",
+    "help.routing.toolpath.laser_picture": "Burns a canvas's picture into the material with a laser, line by line. Use it to engrave photos and drawings on wood, leather or card.",
+    "routing.picture.both_ways": "Burn both ways",
+    "routing.picture.dot_pattern": "Pattern of dots",
+    "routing.picture.dots": "Scattered dots",
+    "routing.picture.min_power": "Lowest power",
+    "routing.picture.min_power_help": "The power of the lightest shade that burns; white isn't burned.",
+    "routing.picture.shades": "Power follows the shade",
+    "routing.picture.shading": "Shading",
+    "routing.picture.skip_white": "Cross white at full speed"
+  },
+  "ar": {
+    "cmd.routing.toolpath.laser_picture": "صورة بالليزر (تجريبي)",
+    "help.routing.toolpath.laser_picture": "يحرق صورة اللوحة المرجعية على المادة بالليزر سطرًا بعد سطر. استخدمه لنقش الصور والرسوم على الخشب أو الجلد أو الورق المقوى.",
+    "routing.picture.both_ways": "الحرق في الاتجاهين",
+    "routing.picture.dot_pattern": "نمط من النقاط",
+    "routing.picture.dots": "نقاط متناثرة",
+    "routing.picture.min_power": "أدنى طاقة",
+    "routing.picture.min_power_help": "طاقة أفتح درجة تُحرق؛ الأبيض لا يُحرق.",
+    "routing.picture.shades": "الطاقة تتبع درجة اللون",
+    "routing.picture.shading": "التظليل",
+    "routing.picture.skip_white": "عبور الأبيض بأقصى سرعة"
+  },
+  "he": {
+    "cmd.routing.toolpath.laser_picture": "תמונה בלייזר (ניסיוני)",
+    "help.routing.toolpath.laser_picture": "צורב את תמונת הקנבס בחומר בלייזר, שורה אחר שורה. השתמש בו כדי לחרוט תמונות וציורים על עץ, עור או קרטון.",
+    "routing.picture.both_ways": "צריבה בשני הכיוונים",
+    "routing.picture.dot_pattern": "דפוס נקודות",
+    "routing.picture.dots": "נקודות מפוזרות",
+    "routing.picture.min_power": "ההספק הנמוך ביותר",
+    "routing.picture.min_power_help": "ההספק של הגוון הבהיר ביותר שנצרב; לבן אינו נצרב.",
+    "routing.picture.shades": "ההספק עוקב אחרי הגוון",
+    "routing.picture.shading": "הצללה",
+    "routing.picture.skip_white": "חציית לבן במהירות מלאה"
+  },
+  "ja": {
+    "cmd.routing.toolpath.laser_picture": "レーザー画像 (試験的)",
+    "help.routing.toolpath.laser_picture": "キャンバスの画像を、レーザーで1行ずつ材料に焼き付けます。木材、革、厚紙に写真や絵を彫るときに使います。",
+    "routing.picture.both_ways": "往復で焼く",
+    "routing.picture.dot_pattern": "規則的な点",
+    "routing.picture.dots": "散らした点",
+    "routing.picture.min_power": "最小パワー",
+    "routing.picture.min_power_help": "焼く中で最も薄い部分のパワーです。白は焼きません。",
+    "routing.picture.shades": "濃さに合わせてパワーを変える",
+    "routing.picture.shading": "濃淡の表し方",
+    "routing.picture.skip_white": "白い部分を最高速で通過"
+  },
+  "vi": {
+    "cmd.routing.toolpath.laser_picture": "Ảnh laser (thử nghiệm)",
+    "help.routing.toolpath.laser_picture": "Đốt tranh trên Canvas lên vật liệu bằng laser, từng dòng một. Dùng để khắc ảnh và hình vẽ lên gỗ, da hoặc bìa.",
+    "routing.picture.both_ways": "Đốt cả hai chiều",
+    "routing.picture.dot_pattern": "Chấm theo mẫu",
+    "routing.picture.dots": "Chấm rải rác",
+    "routing.picture.min_power": "Công suất thấp nhất",
+    "routing.picture.min_power_help": "Công suất của sắc độ nhạt nhất được đốt; màu trắng không bị đốt.",
+    "routing.picture.shades": "Công suất theo sắc độ",
+    "routing.picture.shading": "Cách tạo sắc độ",
+    "routing.picture.skip_white": "Lướt qua phần trắng ở tốc độ tối đa"
+  },
+  "zh": {
+    "cmd.routing.toolpath.laser_picture": "激光图片（实验性）",
+    "help.routing.toolpath.laser_picture": "用激光把画布上的图片逐行烧刻到材料上。用于在木材、皮革或卡纸上雕刻照片和图画。",
+    "routing.picture.both_ways": "往返烧刻",
+    "routing.picture.dot_pattern": "规则的点阵",
+    "routing.picture.dots": "散布的点",
+    "routing.picture.min_power": "最低功率",
+    "routing.picture.min_power_help": "会烧刻的最浅色调所用的功率；白色不烧刻。",
+    "routing.picture.shades": "功率随明暗变化",
+    "routing.picture.shading": "明暗方式",
+    "routing.picture.skip_white": "全速越过白色部分"
+  }
+}

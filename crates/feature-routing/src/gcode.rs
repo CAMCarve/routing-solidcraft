@@ -45,6 +45,14 @@ pub struct Op {
     pub toolpath: Toolpath,
 }
 
+impl Op {
+    /// The box it cuts, seen from above, its tool's centre: a laser's without the runs it makes with
+    /// the laser off. Empty when nothing is cut.
+    pub fn cut_bounds(&self) -> cad_geom::Aabb2 {
+        if self.tool.is_laser() { self.toolpath.burn_bounds() } else { self.toolpath.cut_bounds() }
+    }
+}
+
 /// The operations a program's head lists: each once, with all of its pieces. A merge cut by the
 /// shortest travel comes back to a toolpath for each of them.
 fn once_each<'a>(ops: &[&'a Op]) -> Vec<(&'a Op, Vec<&'a Op>)> {
@@ -468,9 +476,13 @@ pub fn laser_gcode(ops: &[Op], title: &str, ls: &LaserSetup, notes: &[String]) -
             air = want_air;
         }
         let s = (t.power_pct.clamp(0.0, 100.0) / 100.0 * ls.s_max).round();
-        for pass in &o.toolpath.passes {
+        for (i, pass) in o.toolpath.passes.iter().enumerate() {
             let Some(first) = pass.start() else { continue };
             out.line(&format!("G0 X{} Y{}", n4(first.x), n4(first.y)));
+            if let Some(powers) = o.toolpath.powers.get(i) {
+                shaded_pass(&mut out, pass, powers, s, t.feed);
+                continue;
+            }
             let mut at = Vec3 { x: first.x, y: first.y, z: 0.0 };
             let mut set = false;
             // Whether the power was last set to 0 for an overscan's run: the next burning move sets
@@ -543,13 +555,42 @@ pub fn laser_gcode(ops: &[Op], title: &str, ls: &LaserSetup, notes: &[String]) -
     Ok(out.g)
 }
 
+/// A laser's pass whose moves have powers of their own ([`Toolpath::powers`]), after the travel to its
+/// start: straight moves, the power written where it changes. `full` is the tool's own S.
+fn shaded_pass(out: &mut Out, pass: &solidcore_toolpath::Pass, powers: &[u8], full: f64, feed: f64) {
+    let mut last = None;
+    for (m, power) in pass.moves.iter().zip(powers).skip(1) {
+        let mut line = format!("G1 X{} Y{}", n4(m.to.x), n4(m.to.y));
+        if last != Some(power) {
+            line.push_str(&format!(" S{:.0}", full * f64::from(*power) / 255.0));
+        }
+        if last.is_none() {
+            line.push_str(&format!(" F{}", n4(feed)));
+        }
+        out.line(&line);
+        last = Some(power);
+    }
+}
+
+/// A laser picture's operation with each pass, one straight run at one feed, as its ends alone: it
+/// takes the same time, and the window reads that of a million moves at once. Any other as it is.
+fn ends_only(op: &Op) -> Op {
+    if op.toolpath.powers.is_empty() {
+        return op.clone();
+    }
+    let ends = |p: &solidcore_toolpath::Pass| p.moves.first().into_iter().chain(p.moves.last()).copied().collect();
+    let passes = op.toolpath.passes.iter().map(|p| solidcore_toolpath::Pass { moves: ends(p) }).collect();
+    Op { name: op.name.clone(), tool: op.tool.clone(), toolpath: Toolpath { passes, ..Toolpath::default() } }
+}
+
 /// How long `ops` take as a G-code program of their own, as the exporter writes it with this setup.
 /// No placement first (the module header says why); the writer's refusal of a feed makes this a
 /// `Result`.
 pub fn estimate_ops(ops: &[Op], setup: &crate::Setup) -> Result<Estimate, RoutingError> {
     // A job of nothing but lasers is estimated from the laser program, in GRBL's spelling.
     if !ops.is_empty() && ops.iter().all(|o| o.tool.is_laser()) {
-        let program = laser_gcode(ops, "", &setup.laser_or_default(), &[])?;
+        let ops: Vec<Op> = ops.iter().map(ends_only).collect();
+        let program = laser_gcode(&ops, "", &setup.laser_or_default(), &[])?;
         return Ok(estimate(&program, DwellWord::PSeconds, RAPID).unwrap_or_default());
     }
     let post = Post::from_setup(setup, crate::setup::MachineSetup::default().safe_z);
@@ -568,7 +609,7 @@ pub fn check_against(ops: &[Op], job: &JobSetup) -> Vec<Check> {
             let text = format!("{} cuts {past:.2} mm into the bed (the material is {:.2} mm thick)", o.name, job.thickness);
             notes.push(Check { serious: past > THROUGH_CUT + 1e-6, text });
         }
-        let cut = o.toolpath.cut_bounds();
+        let cut = o.cut_bounds();
         // With no size set there is no edge to pass: an outside cut runs round the part's box.
         if !cut.is_empty() && job.fit_to_part != Some(true) {
             let allowed = job.rectangle().inflated(1e-3);

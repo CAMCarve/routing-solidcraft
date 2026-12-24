@@ -254,6 +254,7 @@ pub fn quick_engrave(
         dwell_each_peck: false,
         warnings: Vec::new(),
         notes: Vec::new(),
+        powers: Vec::new(),
     })
 }
 

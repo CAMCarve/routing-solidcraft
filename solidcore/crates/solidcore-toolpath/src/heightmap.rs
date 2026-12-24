@@ -1022,6 +1022,7 @@ mod tests {
             dwell_each_peck: false,
             warnings: Vec::new(),
             notes: Vec::new(),
+            powers: Vec::new(),
         };
         let laid = map.project(&flat).unwrap();
         let moves = &laid.passes[0].moves;

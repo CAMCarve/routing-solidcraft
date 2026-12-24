@@ -636,7 +636,7 @@ const PRISM_SECTIONS: &[Section] = &[
 /// The Laser Profile's tabs, which the command calls bridges. Its `step` (the offset's flattening
 /// step) has no row.
 const BRIDGES: &str = "routing_laser:bridges";
-const POWER: &str = "routing_laser:power";
+pub(crate) const POWER: &str = "routing_laser:power";
 const LASER_FILL: &str = "routing_laser:fill";
 /// A Laser Profile's fills.
 const LASER_FILLS: &[(&str, &str)] =
@@ -844,6 +844,7 @@ pub(crate) fn def_of_kind(kind: &Kind) -> Option<&'static KindDef> {
         Kind::Finishing3d(_) => crate::dialogs_routing_3d::FINISHING_3D,
         Kind::PhotoVcarve(_) => crate::dialogs_routing_3d::PHOTO_VCARVE,
         Kind::LaserProfile(_) => LASER_PROFILE,
+        Kind::LaserPicture(_) => crate::dialogs_routing_3d::LASER_PICTURE,
     };
     def_of_command(command)
 }

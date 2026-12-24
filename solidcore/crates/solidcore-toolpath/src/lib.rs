@@ -58,6 +58,7 @@ mod heightmap;
 mod image;
 mod inlay;
 mod laser;
+mod laser_picture;
 mod lead;
 mod medial;
 mod merged;
@@ -109,6 +110,10 @@ pub use inlay::{
 pub use laser::{
     laser_dark, laser_profile, LaserError, LaserFill, LaserSpec, PassOrder, LASER_DARK_Z,
     MAX_REPEATS,
+};
+pub use laser_picture::{
+    laser_picture, LaserPictureError, LaserPictureSpec, Shading, MAX_PICTURE_DOTS,
+    MAX_PICTURE_MOVES, MAX_PICTURE_OVERSCAN, MIN_PICTURE_SPACING,
 };
 pub use lead::{LeadShape, LeadSpec};
 pub use medial::{max_inscribed_radius, TriangulationError};

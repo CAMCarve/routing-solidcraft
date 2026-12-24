@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::copies::Copies;
 use crate::fingerprint::Fingerprint;
 use crate::image::{ImagePlace, PhotoParams};
-use crate::laser::LaserParams;
+use crate::laser::{LaserParams, LaserPictureParams};
 use crate::merge::Merge;
 use crate::ops::{
     ChamferParams, ChamferSize, DrillParams, EngraveParams, FluteParams, InlayParams, PassesBy, PocketParams, PrismParams, ProfileParams, StartAt,
@@ -73,6 +73,7 @@ pub enum Kind {
     Finishing3d(FinishParams),
     PhotoVcarve(PhotoParams),
     LaserProfile(LaserParams),
+    LaserPicture(LaserPictureParams),
     /// A straight-sided inlay: a pocket and its plug, both pocketed with `pocket`'s end mill.
     /// `pocket.depth` is the pocket's depth.
     StraightInlay {
@@ -180,6 +181,7 @@ impl Kind {
             Kind::Finishing3d(p) => &p.tool,
             Kind::PhotoVcarve(p) => &p.tool,
             Kind::LaserProfile(p) => &p.tool,
+            Kind::LaserPicture(p) => &p.tool,
             Kind::StraightInlay { pocket, .. } => &pocket.tool,
         }
     }
@@ -221,6 +223,7 @@ impl Kind {
             Kind::Finishing3d(p) => &mut p.tool,
             Kind::PhotoVcarve(p) => &mut p.tool,
             Kind::LaserProfile(p) => &mut p.tool,
+            Kind::LaserPicture(p) => &mut p.tool,
             Kind::StraightInlay { pocket, .. } => &mut pocket.tool,
         }
     }
@@ -255,7 +258,7 @@ impl Kind {
             Kind::Fluting(_) => &[BallNose, VBit, EndMill],
             Kind::ThreadMill(_) => &[ThreadMill],
             Kind::Roughing3d(_) | Kind::Finishing3d(_) => &[EndMill, BallNose, BullNose, TaperedBallNose],
-            Kind::LaserProfile(_) => &[Laser],
+            Kind::LaserProfile(_) | Kind::LaserPicture(_) => &[Laser],
         }
     }
     pub fn label(&self) -> &'static str {
@@ -274,6 +277,7 @@ impl Kind {
             Kind::Finishing3d(_) => "3D Finishing",
             Kind::PhotoVcarve(_) => "Photo V-carve",
             Kind::LaserProfile(_) => "Laser Profile",
+            Kind::LaserPicture(_) => "Laser Picture",
             Kind::StraightInlay { .. } => "Straight inlay",
         }
     }
@@ -300,7 +304,7 @@ impl Kind {
             Kind::Prism(p) => p.start_depth,
             Kind::ThreadMill(p) => p.start_depth,
             Kind::PhotoVcarve(p) => p.start_depth,
-            Kind::Roughing3d(_) | Kind::Finishing3d(_) | Kind::LaserProfile(_) => 0.0,
+            Kind::Roughing3d(_) | Kind::Finishing3d(_) | Kind::LaserProfile(_) | Kind::LaserPicture(_) => 0.0,
         }
     }
     /// The places picked on curves that the cut depends on.
@@ -411,6 +415,8 @@ impl Kind {
             Kind::Fluting(_) => &["ramp_pct"],
             // Without a fill, its spacing and angle.
             Kind::LaserProfile(l) if l.fill == crate::LaserFill::None => &["fill_spacing", "fill_angle_deg"],
+            // The least power, read only where the power follows the shade.
+            Kind::LaserPicture(p) if p.shading != crate::PictureShading::Grayscale => &["min_power_pct"],
             // The line angle, read only by grooves at an angle.
             Kind::PhotoVcarve(p) if p.direction != crate::LineDir::Angle => &["line_angle_deg"],
             // The size the chamfer is not given by, and the face angle a V-bit sets itself.
@@ -472,6 +478,7 @@ impl Kind {
             Kind::Roughing3d(p) => p.image.as_ref().map(|i| &i.place),
             Kind::Finishing3d(p) => p.image.as_ref().map(|i| &i.place),
             Kind::PhotoVcarve(p) => Some(&p.place),
+            Kind::LaserPicture(p) => Some(&p.place),
             _ => None,
         }
     }

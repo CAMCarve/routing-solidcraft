@@ -303,6 +303,7 @@ pub fn chamfer(regions: &[Region], p: &ChamferSpec) -> Result<Toolpath, ChamferE
         dwell_each_peck: false,
         warnings: Vec::new(),
         notes: Vec::new(),
+        powers: Vec::new(),
     })
 }
 
@@ -432,6 +433,7 @@ pub fn ball_chamfer(regions: &[Region], p: &BallChamferSpec) -> Result<Toolpath,
         dwell_each_peck: false,
         warnings: Vec::new(),
         notes: Vec::new(),
+        powers: Vec::new(),
     })
 }
 

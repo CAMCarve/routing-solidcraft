@@ -524,6 +524,7 @@ pub fn finishing_tools_until(
             dwell_each_peck: false,
             warnings: Vec::new(),
             notes,
+            powers: Vec::new(),
         });
         for (a, b) in left.z.iter_mut().zip(&next.z) {
             *a = a.min(*b);
@@ -971,6 +972,7 @@ pub fn roughing_until(
         dwell_each_peck: false,
         warnings: Vec::new(),
         notes: Vec::new(),
+        powers: Vec::new(),
     })
 }
 

@@ -60,6 +60,10 @@ pub struct Toolpath {
     /// What is worth knowing about a cut that is still the one asked for: a shorter lead, a tool
     /// with nothing left to cut, how to set the machine up.
     pub notes: Vec<String>,
+    /// For a laser whose power varies along the cut, the power of each move of each pass, of 255
+    /// for the tool's own (0: the laser is off). Empty for every other toolpath, whose moves have
+    /// one power.
+    pub powers: Vec<Vec<u8>>,
 }
 
 impl Toolpath {
@@ -101,6 +105,41 @@ impl Toolpath {
             .flat_map(|p| &p.moves)
             .filter(|m| !m.rapid);
         cuts.map(|m| Vec2::new(m.to.x, m.to.y)).collect()
+    }
+
+    /// The passes in `range` as a toolpath of their own, with all that belongs to each pass and to the
+    /// cut (its dwell); its warnings and notes stay with the whole. Empty when there are none.
+    #[must_use]
+    pub fn passes_in(&self, range: std::ops::Range<usize>) -> Toolpath {
+        Toolpath {
+            passes: self.passes.get(range.clone()).unwrap_or_default().to_vec(),
+            powers: self.powers.get(range).unwrap_or_default().to_vec(),
+            dwell_s: self.dwell_s,
+            dwell_each_peck: self.dwell_each_peck,
+            ..Toolpath::default()
+        }
+    }
+
+    /// The box a laser burns, seen from above: both ends of every move with the laser on, without the
+    /// runs beside them with it off. Empty when nothing is burned.
+    pub fn burn_bounds(&self) -> Aabb2 {
+        let pairs = self.passes.iter().flat_map(|p| p.moves.windows(2));
+        let burned = pairs.filter_map(|w| match w {
+            [a, b] if !b.rapid && !crate::laser_dark(b) => Some([a.to, b.to]),
+            _ => None,
+        });
+        burned.flatten().map(|q| Vec2::new(q.x, q.y)).collect()
+    }
+
+    /// How far the tool runs past the edges of the sheet from `min` to `max`, mm, seen from above:
+    /// the most any move, cutting or not, is outside it.
+    pub fn runs_past(&self, min: Vec2, max: Vec2) -> f64 {
+        let past = |q: &Vec3| {
+            let across = (min.x - q.x).max(q.x - max.x);
+            across.max(min.y - q.y).max(q.y - max.y)
+        };
+        let points = self.passes.iter().flat_map(Pass::points);
+        points.map(past).fold(0.0, f64::max)
     }
 
     /// The length the tool cuts, mm: every feed move within a pass, rapids excluded.
@@ -209,6 +248,7 @@ mod tests {
             dwell_each_peck: false,
             warnings: Vec::new(),
             notes: Vec::new(),
+            powers: Vec::new(),
         };
         assert!((tp.deepest() - 4.0).abs() < 1e-12);
         assert_eq!(Toolpath::default().deepest(), 0.0);
@@ -240,5 +280,69 @@ mod tests {
             !straight_down(v(1.0, 2.0, -3.0), v(1.0, 2.0, -1.0)),
             "up is not down"
         );
+    }
+
+    /// A piece of a toolpath, copies of one and one turned over keep each move's power with it.
+    #[test]
+    fn powers_go_with_their_passes() {
+        let pass = |x: f64| Pass::cut([Vec3::new(x, 0.0, 0.0), Vec3::new(x, 5.0, 0.0)]);
+        let tp = Toolpath {
+            passes: vec![pass(0.0), pass(1.0), pass(2.0)],
+            powers: vec![vec![0, 10], vec![0, 20], vec![0, 30]],
+            dwell_s: 0.5,
+            ..Toolpath::default()
+        };
+        let piece = tp.passes_in(1..3);
+        assert_eq!(piece.passes, tp.passes[1..3]);
+        assert_eq!(piece.powers, tp.powers[1..3]);
+        assert_eq!(piece.dwell_s.to_bits(), 0.5_f64.to_bits());
+        assert!(tp.passes_in(2..9).passes.is_empty());
+        let grid = crate::CopyGrid {
+            columns: 2,
+            rows: 1,
+            spacing: Vec2::new(9.0, 0.0),
+        };
+        assert_eq!(
+            grid.repeat(&tp).powers,
+            [tp.powers.clone(), tp.powers.clone()].concat()
+        );
+        let turned = crate::TurnOver::SideOverSide { mid: 5.0 }.toolpath(&tp);
+        assert_eq!(turned.powers, tp.powers);
+        let mut lower = tp.clone();
+        lower.start_at(3.0);
+        lower.shift(Vec3::new(1.0, 2.0, 18.0));
+        assert_eq!(lower.powers, tp.powers);
+    }
+
+    /// 2 mm of overscan either side of a cut from 5 to 9 mm is not burned; the cut's start is, though
+    /// the move that ends there is off.
+    #[test]
+    fn a_laser_burns_only_between_its_overscans() {
+        let at = |x: f64, z: f64| Vec3::new(x, 1.0, z);
+        let off = crate::LASER_DARK_Z;
+        let tp = Toolpath {
+            passes: vec![Pass::cut([
+                at(3.0, off),
+                at(5.0, off),
+                at(9.0, 0.0),
+                at(11.0, off),
+            ])],
+            ..Toolpath::default()
+        };
+        let b = tp.burn_bounds();
+        assert_eq!([b.min.x, b.min.y, b.max.x, b.max.y], [5.0, 1.0, 9.0, 1.0]);
+        assert!(Toolpath::default().burn_bounds().is_empty());
+    }
+
+    #[test]
+    fn a_run_past_the_sheet_is_the_farthest_move_outside_it() {
+        let to = |x: f64, y: f64| Toolpath {
+            passes: vec![Pass::cut([Vec3::new(5.0, 5.0, 0.0), Vec3::new(x, y, 1.0)])],
+            ..Toolpath::default()
+        };
+        let past = |x, y| to(x, y).runs_past(Vec2::new(0.0, 0.0), Vec2::new(10.0, 20.0));
+        assert!(past(10.0, 20.0).abs() < 1e-12);
+        assert!((past(12.0, 3.0) - 2.0).abs() < 1e-12);
+        assert!((past(-1.0, 24.0) - 4.0).abs() < 1e-12);
     }
 }

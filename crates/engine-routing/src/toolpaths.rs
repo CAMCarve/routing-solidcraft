@@ -35,9 +35,9 @@ use solidcraft_engine::schema::routing::{
     ComputedMove, ComputedOp, ComputedPass, PlacesResult, RoutingBoundary, RoutingCanvasId, RoutingChamferLine, RoutingChamferSize, RoutingCopies,
     RoutingCopiesParams, RoutingCurvePoint, RoutingCurveSide, RoutingCutOrder, RoutingCuttingData, RoutingDepthOrder, RoutingDirection,
     RoutingEdgePass, RoutingFill, RoutingFinishPattern, RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart, RoutingLaserFill, RoutingLead,
-    RoutingLineDir, RoutingOpenSide, RoutingPassOrder, RoutingPasses, RoutingPlace, RoutingPocketStyle, RoutingRampBy, RoutingRampStyle,
-    RoutingRasterDir, RoutingRoughPattern, RoutingSide, RoutingSidedCurve, RoutingSourceRef, RoutingStartAt, RoutingTabShape, RoutingToolpathState,
-    TemplateLoaded, ToolpathEntry, ToolpathPaths, ToolpathSaved,
+    RoutingLineDir, RoutingOpenSide, RoutingPassOrder, RoutingPasses, RoutingPictureShading, RoutingPlace, RoutingPocketStyle, RoutingRampBy,
+    RoutingRampStyle, RoutingRasterDir, RoutingRoughPattern, RoutingSide, RoutingSidedCurve, RoutingSourceRef, RoutingStartAt, RoutingTabShape,
+    RoutingToolpathState, TemplateLoaded, ToolpathEntry, ToolpathPaths, ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{
@@ -47,9 +47,9 @@ use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
     Boundary, CanvasId, ChamferLine, ChamferSize, Copies, CurvePoint, CutOrder, CuttingFit, DepthOrder, Direction, EdgePass, Fill, FinishParams,
-    FinishPattern, FluteRamp, ImageRelief, InlayPart, Job, Kind, LaserFill, Lead, LineDir, MAX_CURVES_PER_LOOP, MAX_POINTS, Op, OpenSide, PassOrder,
-    PassesBy, PhotoParams, PickedSide, PocketStyle, ProfileParams, RampBy, RampStyle, RasterDir, ReliefSource, RoughParams, RoughPattern, Side,
-    SidedPick, SourceRef, StartAt, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId, what_changed,
+    FinishPattern, FluteRamp, ImagePlace, ImageRelief, InlayPart, Job, Kind, LaserFill, Lead, LineDir, MAX_CURVES_PER_LOOP, MAX_POINTS, Op, OpenSide,
+    PassOrder, PassesBy, PhotoParams, PickedSide, PictureShading, PocketStyle, ProfileParams, RampBy, RampStyle, RasterDir, ReliefSource,
+    RoughParams, RoughPattern, Side, SidedPick, SourceRef, StartAt, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId, what_changed,
 };
 use solidcraft_kernel::{BoolOp, planar_regions_boolean};
 
@@ -66,6 +66,7 @@ pub(crate) const THREAD_MILL: &str = "routing.toolpath.thread_mill";
 pub(crate) const CHAMFER: &str = "routing.toolpath.chamfer";
 pub(crate) const ROUGHING_3D: &str = "routing.toolpath.roughing_3d";
 pub(crate) const FINISHING_3D: &str = "routing.toolpath.finishing_3d";
+pub(crate) const LASER_PICTURE: &str = "routing.toolpath.laser_picture";
 pub(crate) const PHOTO_VCARVE: &str = "routing.toolpath.photo_vcarve";
 pub(crate) const VCARVE: &str = "routing.toolpath.vcarve";
 pub(crate) const INLAY: &str = "routing.toolpath.inlay";
@@ -315,12 +316,40 @@ pub(crate) fn run_photo_vcarve(s: &mut Session, p: &Value) -> Result<Value> {
     toolpath_write(s, p, PHOTO_VCARVE, Kind::PhotoVcarve(PhotoParams::default()), photo_vcarve_fields)
 }
 
+pub(crate) fn run_laser_picture(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, LASER_PICTURE)?;
+    toolpath_write(s, p, LASER_PICTURE, Kind::LaserPicture(Default::default()), laser_picture_fields)
+}
+
+fn laser_picture_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::LaserPicture(params) = kind else { return Err(wrong_kind(cmd)) };
+    place_fields(p, cmd, &mut params.place)?;
+    set_num(p, "line_spacing", cmd, &mut params.line_spacing)?;
+    set_num(p, "line_angle_deg", cmd, &mut params.line_angle_deg)?;
+    set_enum(p, "shading", cmd, &mut params.shading, |v: RoutingPictureShading| match v {
+        RoutingPictureShading::Grayscale => PictureShading::Grayscale,
+        RoutingPictureShading::Dots => PictureShading::Dots,
+        RoutingPictureShading::Pattern => PictureShading::Pattern,
+    })?;
+    set_num(p, "power_pct", cmd, &mut params.power_pct)?;
+    set_num(p, "min_power_pct", cmd, &mut params.min_power_pct)?;
+    set_num(p, "feed", cmd, &mut params.feed)?;
+    set_num(p, "overscan", cmd, &mut params.overscan)?;
+    set_bool(p, "both_ways", cmd, &mut params.both_ways)?;
+    set_bool(p, "skip_white", cmd, &mut params.skip_white)
+}
+
+/// Where a picture lies, as a call gives it.
+fn place_fields(p: &Value, cmd: &str, place: &mut ImagePlace) -> Result<()> {
+    set_num(p, "width", cmd, &mut place.width)?;
+    set_num(p, "x", cmd, &mut place.x)?;
+    set_num(p, "y", cmd, &mut place.y)?;
+    set_bool(p, "invert", cmd, &mut place.invert)
+}
+
 fn photo_vcarve_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     let Kind::PhotoVcarve(params) = kind else { return Err(wrong_kind(cmd)) };
-    set_num(p, "width", cmd, &mut params.place.width)?;
-    set_num(p, "x", cmd, &mut params.place.x)?;
-    set_num(p, "y", cmd, &mut params.place.y)?;
-    set_bool(p, "invert", cmd, &mut params.place.invert)?;
+    place_fields(p, cmd, &mut params.place)?;
     set_num(p, "line_spacing", cmd, &mut params.line_spacing)?;
     set_num(p, "max_depth", cmd, &mut params.max_depth)?;
     set_num(p, "min_depth", cmd, &mut params.min_depth)?;
@@ -1321,7 +1350,7 @@ pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(
             PATHS,
             format!(
-                "the toolpath computes {moves} moves, more than the {MAX_REPORTED_MOVES} `paths` reports in one call: give the tool a deeper pass or cut shallower"
+                "the toolpath computes {moves} moves, more than the {MAX_REPORTED_MOVES} `paths` reports in one call: a picture needs wider lines or less size to be reported (it still exports), a cut a deeper pass or less depth"
             ),
         ));
     }
@@ -1809,6 +1838,7 @@ fn shown_height(kind: &mut Kind, ratio: f64) {
             img.place.height = Some(img.place.width * ratio);
         }
         Kind::PhotoVcarve(p) => p.place.height = Some(p.place.width * ratio),
+        Kind::LaserPicture(p) => p.place.height = Some(p.place.width * ratio),
         _ => {}
     }
 }

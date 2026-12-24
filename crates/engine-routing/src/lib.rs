@@ -47,8 +47,8 @@ use solidcraft_engine::schema::routing::{
     RoutingJobUnits, RoutingLaserSetupParams, RoutingLaserSetupState, RoutingModelPosition, RoutingResolution, RoutingSpindleStart,
     RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams,
     ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams,
-    ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams, ToolpathPrismParams,
-    ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathStraightInlayParams,
+    ToolpathLaserPictureParams, ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams,
+    ToolpathPrismParams, ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathStraightInlayParams,
     ToolpathThreadMillParams, ToolpathVcarveParams,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
@@ -88,6 +88,7 @@ const MACHINE_DELETE_CONTRACT: TypedContract<MachineDeleteParams> = TypedContrac
 const MACHINE_IMPORT_CONTRACT: TypedContract<MachineImportParams> = TypedContract::new();
 const MACHINE_EXPORT_CONTRACT: TypedContract<MachineExportParams> = TypedContract::new();
 const TOOLPATH_PROFILE_CONTRACT: TypedContract<ToolpathProfileParams> = TypedContract::new();
+const TOOLPATH_LASER_PICTURE_CONTRACT: TypedContract<ToolpathLaserPictureParams> = TypedContract::new();
 const TOOLPATH_LASER_PROFILE_CONTRACT: TypedContract<ToolpathLaserProfileParams> = TypedContract::new();
 const TOOLPATH_POCKET_CONTRACT: TypedContract<ToolpathPocketParams> = TypedContract::new();
 const TOOLPATH_PLACES_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathPlacesParams> = TypedContract::new();
@@ -367,6 +368,21 @@ pub static COMMANDS: &[CommandSpec] = &[
          max_depth? (mm >= 0; 0: where grooves meet), min_depth? (mm >= 0), direction? (x|y|angle|follow; follow: grooves alongside a \
          drawn line, its `curves` given as sources beside the canvas, joining end to end), line_angle_deg? (degrees from X, with \
          angle), cross_hatch? (bool: a second set at 90 degrees; not with follow), lift_length? (mm >= 0), start_depth? (mm >= 0)",
+    ),
+    CommandSpec::new(
+        toolpaths::LASER_PICTURE,
+        "Laser Picture (experimental)",
+        solidcraft_engine::checked!("routing.toolpath.laser_picture", toolpaths::run_laser_picture),
+    )
+    .icon("routing_laser_picture")
+    .contract(&TOOLPATH_LASER_PICTURE_CONTRACT)
+    .output(output_schema_for::<ToolpathSaved>)
+    .params(
+        "a laser picture toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); one `canvas` source; a \
+         laser; kind fields: width? (mm > 0), x?, y? (the picture's lower-left corner, mm), invert?, line_spacing? (mm >= 0.02), \
+         line_angle_deg? (degrees from X), shading? (grayscale: the power follows the shade|dots|pattern: dots at one power), \
+         power_pct? (black's; 0: the tool's own), min_power_pct? (the lightest shade's, with grayscale), feed? (mm/min; 0: the \
+         tool's own), overscan? (mm, 0 to 100), both_ways? (bool), skip_white? (bool)",
     ),
     CommandSpec::new(toolpaths::PRISM, "Prism", solidcraft_engine::checked!("routing.toolpath.prism", toolpaths::run_prism))
         .icon("routing_prism")
