@@ -26,6 +26,7 @@ mod laser;
 mod library;
 mod machine;
 mod material;
+mod merge;
 pub mod ops;
 pub mod paths;
 mod relief;
@@ -36,7 +37,7 @@ mod tool;
 
 pub use checks::{Check, toolpath_checks, what_changed};
 pub use copies::{Copies, MAX_COPIES};
-pub use export::{ExportFile, Split, export_files, file_plan, place, require_job};
+pub use export::{ExportFile, Split, export_files, export_merged, file_plan, place, require_job};
 pub use fingerprint::{FINGERPRINT_HEX_LEN, Fingerprint, is_fingerprint};
 pub use gcode::{Op, check_against, check_tools, estimate_ops, job_gcode, job_gcode_notes, job_gcode_post, laser_gcode};
 pub use image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
@@ -51,6 +52,7 @@ pub use material::{
     JobMaterial, LaserUse, MATERIALS_FILE, MATERIALS_VERSION, MAX_MATERIALS, Material, MaterialCategory, Materials, MaterialsMerged,
     starter_materials,
 };
+pub use merge::{Merge, MergeOrder, Run, cannot_merge};
 pub use ops::{
     ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, INLAY_PLUG_GAP,
     InlayParams, KeyholeParams, Lead, OpenSide, PassesBy, PocketParams, PocketStyle, PrismParams, ProfileParams, RampBy, RampStyle, Side, StartAt,

@@ -703,6 +703,9 @@ pub enum RoutingCuttingData {
 pub struct ListResult {
     /// The toolpaths, in cutting order; empty when the design has no routing job yet.
     pub toolpaths: Vec<ToolpathEntry>,
+    /// The toolpaths cut in one go (`routing.toolpath.merge`); absent when none are.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub merges: Vec<MergeEntry>,
     /// The design's tools, in their order; empty when it has none.
     pub tools: Vec<ToolState>,
     /// The tool library the design's tools came from, or `null`.
@@ -3728,6 +3731,72 @@ pub struct ToolpathList {
     pub toolpaths: Vec<ToolpathEntry>,
 }
 
+/// The order merged toolpaths are cut in.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingMergeOrder {
+    /// One toolpath after another, in cutting order.
+    Listed,
+    /// The nearest piece next, whichever toolpath it is of; a piece still waits for those listed
+    /// before it that cut in the same place.
+    Shortest,
+}
+
+/// Toolpaths cut in one go.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct MergeEntry {
+    /// The merge's id.
+    pub id: u64,
+    /// Its name: its file's, with a file for each toolpath.
+    pub name: String,
+    /// Its toolpaths' ids, in cutting order.
+    pub toolpaths: Vec<u64>,
+    /// The order they are cut in.
+    pub order: RoutingMergeOrder,
+    /// Why they can't be cut in one go as they are now (another tool or side since); the export
+    /// refuses them until that is put right.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+}
+
+/// Parameters for `routing.toolpath.merge`.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathMergeParams {
+    /// The merge to change, by its id or name; absent: a new one.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_merge_key_schema")]
+    pub id: Option<serde_json::Value>,
+    /// Two toolpaths or more, by id or name: all of one tool, on one side, in no other merge.
+    /// Absent with `id`: those it has.
+    #[serde(default)]
+    #[schemars(schema_with = "toolpath_keys_schema")]
+    pub toolpaths: Option<Vec<serde_json::Value>>,
+    /// The merge's name, no toolpath's or other merge's; absent: the one it has, or the next free
+    /// "Merged".
+    pub name: Option<String>,
+    /// The order they are cut in; absent: the one it has, or `listed`.
+    pub order: Option<RoutingMergeOrder>,
+}
+
+/// Parameters for `routing.toolpath.unmerge`.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathUnmergeParams {
+    /// The merge to take apart: its id or name.
+    #[schemars(schema_with = "merge_key_schema")]
+    pub merge: serde_json::Value,
+}
+
+/// What `routing.toolpath.merge` returns.
+#[derive(Debug, Serialize, JsonSchema)]
+pub struct ToolpathMerged {
+    /// The merge.
+    pub merge: MergeEntry,
+    /// The job's toolpaths, in cutting order: the merged ones are together now.
+    pub toolpaths: Vec<ToolpathEntry>,
+}
+
 /// Parameters for `routing.toolpath.regenerate`.
 #[derive(Debug, Deserialize, JsonSchema, Default)]
 #[schemars(deny_unknown_fields)]
@@ -3804,6 +3873,22 @@ pub struct ToolpathPathsParams {
     /// name (any case). An id is matched before a name.
     #[schemars(schema_with = "toolpath_key_schema")]
     pub toolpath: serde_json::Value,
+}
+
+fn optional_merge_key_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "The merge's id (a whole number) or its id or name as a string.",
+        "type": ["integer", "string", "null"],
+        "minimum": 0
+    })
+}
+
+fn merge_key_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "The merge's id (a whole number) or its id or name as a string.",
+        "type": ["integer", "string"],
+        "minimum": 0
+    })
 }
 
 fn toolpath_key_schema(_: &mut SchemaGenerator) -> Schema {

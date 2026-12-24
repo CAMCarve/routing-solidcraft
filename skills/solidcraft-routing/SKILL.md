@@ -33,6 +33,7 @@ carries every field.
    managed with `.enable`, `.move`, `.duplicate`, `.rename` and `.delete`, in cutting order.
    Several of one part: draw it once and give each of its toolpaths `copies`
    (`{"columns": 3, "rows": 2, "spacing_x": 120, "spacing_y": 80}`, the original counted).
+   Several with one tool: `routing.toolpath.merge` cuts them in one go, in one file.
 6. **Check** with `routing.list` (read-only): every row in cutting order with its state —
    `up_to_date`, `stale`, `never_computed` or `needs_attention` — and the why of the last.
    `routing.toolpath.regenerate` with `wait` recomputes the job.
