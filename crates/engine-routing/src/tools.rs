@@ -251,6 +251,9 @@ fn apply_fields(t: &mut LibTool, p: &Value, tools: &ToolSnapshot, pair: &JobPair
     if let Some(v) = nonnegative("tip_radius")? {
         t.geometry.tip_radius = v;
     }
+    if let Some(v) = nonnegative("neck_diameter")? {
+        t.geometry.neck_diameter = v;
+    }
     if let Some(v) = nonnegative("corner_radius")? {
         t.geometry.corner_radius = v;
     }
@@ -337,6 +340,12 @@ fn check_shape(t: &LibTool, cmd: &str) -> Result<()> {
     }
     if g.kind == ToolKind::TaperedBallNose && g.tip_radius > g.diameter / 2.0 {
         return Err(bad(cmd, format!("{}: the tip radius must be at most half the diameter ({} mm)", t.name, g.diameter / 2.0)));
+    }
+    if g.kind == ToolKind::Keyhole && !(g.neck_diameter > 0.0 && g.neck_diameter < g.diameter && g.flute_length > 0.0) {
+        return Err(bad(
+            cmd,
+            format!("{}: a keyhole bit needs a neck narrower than its {} mm head, and the head's height as its flute length", t.name, g.diameter),
+        ));
     }
     check_tool(t).map_err(|e| bad(cmd, e.0))
 }
@@ -481,6 +490,7 @@ pub(crate) fn tool_state(t: &LibTool) -> ToolState {
         angle_deg: g.angle_deg,
         tip_diameter: g.tip_diameter,
         tip_radius: g.tip_radius,
+        neck_diameter: g.neck_diameter,
         corner_radius: g.corner_radius,
         flutes: g.flutes,
         flute_length: g.flute_length,

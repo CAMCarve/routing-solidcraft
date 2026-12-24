@@ -1,0 +1,80 @@
+{
+  "en": {
+    "cmd.routing.toolpath.texture": "Texture",
+    "help.routing.toolpath.texture": "Covers the picked closed shapes with short scoops of a round-nosed bit, in overlapping rows, for a hand-tooled look. Nothing is cut outside the shapes.",
+    "routing.texture.depth_help": "The deepest any scoop goes; the spread only makes scoops shallower.",
+    "routing.texture.length": "Scoop length",
+    "routing.texture.spacing": "Row spacing",
+    "routing.texture.spacing_help": "Rows wider apart than the scoops are wide leave flat strips between them.",
+    "routing.texture.spread": "Spread",
+    "routing.texture.spread_help": "0: every scoop the same. 1: lengths, places and depths vary the most.",
+    "routing.texture.angle": "Stroke angle",
+    "routing.texture.seed": "Seed",
+    "routing.texture.seed_help": "Another number gives another pattern from the same settings."
+  },
+  "ar": {
+    "cmd.routing.toolpath.texture": "نقش",
+    "help.routing.toolpath.texture": "يغطي الأشكال المغلقة المختارة بضربات قصيرة من لقمة مستديرة الرأس، في صفوف متداخلة، لمظهر منحوت يدويًا. لا يُقطع شيء خارج الأشكال.",
+    "routing.texture.depth_help": "أعمق ما تبلغه أي ضربة؛ التفاوت يجعل الضربات أقل عمقًا فقط.",
+    "routing.texture.length": "طول الضربة",
+    "routing.texture.spacing": "المسافة بين الصفوف",
+    "routing.texture.spacing_help": "الصفوف المتباعدة أكثر من عرض الضربات تترك شرائط مستوية بينها.",
+    "routing.texture.spread": "التفاوت",
+    "routing.texture.spread_help": "0: كل الضربات متماثلة. 1: أكبر تفاوت في الأطوال والمواضع والأعماق.",
+    "routing.texture.angle": "زاوية الضربات",
+    "routing.texture.seed": "البذرة",
+    "routing.texture.seed_help": "رقم آخر يعطي نمطًا آخر من الإعدادات نفسها."
+  },
+  "he": {
+    "cmd.routing.toolpath.texture": "טקסטורה",
+    "help.routing.toolpath.texture": "מכסה את הצורות הסגורות שנבחרו בגריפות קצרות של מקדח בעל ראש מעוגל, בשורות חופפות, למראה של גילוף ידני. שום דבר לא נחתך מחוץ לצורות.",
+    "routing.texture.depth_help": "העומק המרבי של כל גריפה; הפיזור רק מקטין את עומק הגריפות.",
+    "routing.texture.length": "אורך הגריפה",
+    "routing.texture.spacing": "מרווח בין שורות",
+    "routing.texture.spacing_help": "שורות רחוקות זו מזו יותר מרוחב הגריפות משאירות ביניהן פסים שטוחים.",
+    "routing.texture.spread": "פיזור",
+    "routing.texture.spread_help": "0: כל הגריפות זהות. 1: האורכים, המיקומים והעומקים משתנים הכי הרבה.",
+    "routing.texture.angle": "זווית המשיכות",
+    "routing.texture.seed": "זרע",
+    "routing.texture.seed_help": "מספר אחר נותן דוגמה אחרת מאותן הגדרות."
+  },
+  "ja": {
+    "cmd.routing.toolpath.texture": "テクスチャ",
+    "help.routing.toolpath.texture": "選択した閉じた図形を、丸刃ビットの短いすくい彫りで重なり合う列状に覆い、手彫り風に仕上げます。図形の外側は削りません。",
+    "routing.texture.depth_help": "すくい彫りの最大深さ。ばらつきは浅くする方向にのみ働きます。",
+    "routing.texture.length": "すくい長さ",
+    "routing.texture.spacing": "列の間隔",
+    "routing.texture.spacing_help": "すくい彫りの幅より列の間隔が広いと、間に平らな帯が残ります。",
+    "routing.texture.spread": "ばらつき",
+    "routing.texture.spread_help": "0：すべて同じ。1：長さ・位置・深さが最も大きくばらつきます。",
+    "routing.texture.angle": "ストローク角度",
+    "routing.texture.seed": "シード",
+    "routing.texture.seed_help": "別の数値で、同じ設定から別の模様になります。"
+  },
+  "vi": {
+    "cmd.routing.toolpath.texture": "Họa tiết",
+    "help.routing.toolpath.texture": "Phủ các hình kín được chọn bằng những nhát khoét ngắn của mũi đầu tròn, theo các hàng chồng lên nhau, cho vẻ chạm tay. Không cắt gì bên ngoài các hình.",
+    "routing.texture.depth_help": "Độ sâu lớn nhất của một nhát khoét; độ biến thiên chỉ làm nhát khoét nông hơn.",
+    "routing.texture.length": "Chiều dài nhát khoét",
+    "routing.texture.spacing": "Khoảng cách hàng",
+    "routing.texture.spacing_help": "Các hàng cách nhau xa hơn bề rộng nhát khoét sẽ để lại dải phẳng giữa chúng.",
+    "routing.texture.spread": "Độ biến thiên",
+    "routing.texture.spread_help": "0: mọi nhát khoét giống nhau. 1: chiều dài, vị trí và độ sâu thay đổi nhiều nhất.",
+    "routing.texture.angle": "Góc nét",
+    "routing.texture.seed": "Hạt giống",
+    "routing.texture.seed_help": "Một số khác cho một mẫu khác từ cùng các thiết lập."
+  },
+  "zh": {
+    "cmd.routing.toolpath.texture": "纹理",
+    "help.routing.toolpath.texture": "用圆头铣刀的短挖刀在选中的闭合图形上铺满相互重叠的行，呈现手工雕刻效果。图形外不会切削。",
+    "routing.texture.depth_help": "任一挖刀的最大深度；随机变化只会让挖刀更浅。",
+    "routing.texture.length": "挖刀长度",
+    "routing.texture.spacing": "行距",
+    "routing.texture.spacing_help": "行距大于挖刀宽度时，行间会留下平整的条带。",
+    "routing.texture.spread": "随机变化",
+    "routing.texture.spread_help": "0：每刀相同。1：长度、位置和深度变化最大。",
+    "routing.texture.angle": "刀路角度",
+    "routing.texture.seed": "种子",
+    "routing.texture.seed_help": "换一个数字，即可用相同设置得到另一种图案。"
+  }
+}

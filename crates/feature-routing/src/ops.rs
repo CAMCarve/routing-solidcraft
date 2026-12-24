@@ -389,6 +389,46 @@ impl Default for DrillParams {
     }
 }
 
+/// Keyhole slots for hanging, one from each picked circle's centre.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct KeyholeParams {
+    /// The keyhole bit.
+    pub tool: Tool,
+    /// The depth of the slot's floor, mm: at least the bit's head height.
+    pub depth: f64,
+    /// The slot's length, from the circle's centre to the far end's, mm.
+    pub length: f64,
+    /// The slot's direction, degrees anticlockwise from +X: 90 runs it up, for hanging.
+    pub angle_deg: f64,
+    /// How far below the material's top the cut starts, mm; its depth is measured from there.
+    pub start_depth: f64,
+    /// The order the slots are cut in.
+    pub order: CutOrder,
+}
+
+impl Default for KeyholeParams {
+    fn default() -> Self {
+        KeyholeParams {
+            tool: Tool {
+                kind: ToolKind::Keyhole,
+                diameter: 9.525,
+                neck_diameter: 4.7625,
+                flute_length: 3.175,
+                feed: 600.0,
+                plunge_feed: 250.0,
+                rpm: 16000.0,
+                ..Tool::default()
+            },
+            depth: 8.0,
+            length: 12.0,
+            angle_deg: 90.0,
+            start_depth: 0.0,
+            order: CutOrder::Optimized,
+        }
+    }
+}
+
 /// A chamfer along a region's edges, with a V-bit.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
@@ -848,6 +888,47 @@ impl VCarveParams {
             return crate::err("the spindle speed must be 0 or above");
         }
         Ok(())
+    }
+}
+
+/// A texture: short scoops of a round-nosed bit in rows across the picked shapes, for a
+/// hand-tooled look.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct TextureParams {
+    /// A ball nose, bull nose or tapered ball nose.
+    pub tool: Tool,
+    /// The deepest any scoop goes, mm.
+    pub depth: f64,
+    /// A scoop's length, mm.
+    pub length: f64,
+    /// Between the rows, mm.
+    pub spacing: f64,
+    /// How much each scoop varies, 0 to 1: its length, its place, and its depth only shallower.
+    pub spread: f64,
+    /// The strokes' direction, degrees anticlockwise from +X.
+    pub angle_deg: f64,
+    /// Another seed, another pattern from the same settings.
+    pub seed: u32,
+    /// The shapes' flattening step, mm.
+    pub step: f64,
+    /// How far below the material's top the cut starts, mm; its depth is measured from there.
+    pub start_depth: f64,
+}
+
+impl Default for TextureParams {
+    fn default() -> Self {
+        TextureParams {
+            tool: Tool { kind: ToolKind::BallNose, diameter: 6.35, pass_depth: 3.0, ..Tool::default() },
+            depth: 1.5,
+            length: 25.0,
+            spacing: 6.0,
+            spread: 0.3,
+            angle_deg: 0.0,
+            seed: 1,
+            step: 0.15,
+            start_depth: 0.0,
+        }
     }
 }
 

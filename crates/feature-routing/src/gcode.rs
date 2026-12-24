@@ -26,7 +26,8 @@ use crate::setup::{Comment, Pause, Post, SpindleStart, ToolChange, Units, ZZero}
 use crate::{JobSetup, RoutingError, Tool, err};
 use cad_values::Vec3;
 use solidcore_toolpath::{
-    ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM, DwellWord, Estimate, RAPID, Toolpath, arc_offsets, estimate, fit_arc, straight_down,
+    ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM, DwellWord, Estimate, RAPID, Toolpath, arc_offsets, arc_writes_whole, estimate, fit_arc,
+    straight_down,
 };
 
 /// The longest run of moves the writer will fit as one arc: `fit_arc` is quadratic in it, and a 20
@@ -43,6 +44,19 @@ pub struct Op {
     pub tool: Tool,
     /// Its passes, the drill dwell and the parameters' warnings.
     pub toolpath: Toolpath,
+}
+
+impl Op {
+    /// The box it cuts, seen from above, its tool's centre: a laser's without the runs it makes with
+    /// the laser off. Empty when nothing is cut.
+    pub fn cut_bounds(&self) -> cad_geom::Aabb2 {
+        if self.tool.is_laser() { self.toolpath.burn_bounds() } else { self.toolpath.cut_bounds() }
+    }
+
+    /// Whether a head of several drills cuts it, not the router's spindle.
+    pub(crate) fn by_head(&self) -> bool {
+        !self.toolpath.also_at.is_empty()
+    }
 }
 
 /// The operations a program's head lists: each once, with all of its pieces. A merge cut by the
@@ -150,6 +164,8 @@ pub fn job_gcode_notes(ops: &[Op], title: &str, post: &Post, only_tool: Option<&
     let inch = post.units == Units::Inch;
     // Lengths and feeds in the program's units.
     let u = |v: f64| if inch { v / 25.4 } else { v };
+    // The step the coordinates are written to, four decimals of the program's unit, in mm.
+    let written = if inch { 25.4e-4 } else { 1e-4 };
     let feed = |v: f64| if inch { format!("{:.1}", v / 25.4) } else { format!("{v:.0}") };
     let safe = if inch { format!("{:.4}", u(post.safe_z)) } else { format!("{:.3}", post.safe_z) };
     let zero = match post.z_zero {
@@ -300,6 +316,18 @@ pub fn job_gcode_notes(ops: &[Op], title: &str, post: &Post, only_tool: Option<&
             out.line(&format!("G0 X{:.4} Y{:.4}", u(first.x), u(first.y)));
             let mut at = Vec3::new(first.x, first.y, post.safe_z);
             out.comment(&format!("pass {}", i + 1));
+            if let Some(turning) = &o.toolpath.turning {
+                // From a flat face up, and back to it after whole turns: called 0 again, so no
+                // angle grows from pass to pass and nothing is wound back.
+                let a = post.rotary.word.letter();
+                out.line(&format!("G0 {a}0"));
+                for line in crate::rounding::turned_pass(turning, i, pass, &o.tool, post.rotary, u) {
+                    out.line(&line);
+                }
+                out.line(&format!("G0 Z{safe}"));
+                out.line(&format!("G92 {a}0"));
+                continue;
+            }
             let mut k = 0;
             while k < pass.moves.len() {
                 let m = &pass.moves[k];
@@ -323,7 +351,11 @@ pub fn job_gcode_notes(ops: &[Op], title: &str, post: &Post, only_tool: Option<&
                 if !m.rapid && post.arcs {
                     let run: Vec<Vec3> =
                         std::iter::once(at).chain(pass.moves[k - 1..].iter().take_while(|m| !m.rapid).take(ARC_MAX_POINTS).map(|m| m.to)).collect();
-                    if let Some((e, c, ccw)) = fit_arc(&run, ARC_TOLERANCE_MM, ARC_MIN_STEPS, ARC_MAX_RADIUS_MM) {
+                    // One whose numbers, rounded as written, no longer make an arc goes on as a line, and the
+                    // rest of the run is tried again from there.
+                    if let Some((e, c, ccw)) = fit_arc(&run, ARC_TOLERANCE_MM, ARC_MIN_STEPS, ARC_MAX_RADIUS_MM)
+                        && arc_writes_whole(at, run[e], c, written)
+                    {
                         let end = run[e];
                         let (i, j) = arc_offsets(at, c);
                         out.line(&format!(
@@ -468,9 +500,13 @@ pub fn laser_gcode(ops: &[Op], title: &str, ls: &LaserSetup, notes: &[String]) -
             air = want_air;
         }
         let s = (t.power_pct.clamp(0.0, 100.0) / 100.0 * ls.s_max).round();
-        for pass in &o.toolpath.passes {
+        for (i, pass) in o.toolpath.passes.iter().enumerate() {
             let Some(first) = pass.start() else { continue };
             out.line(&format!("G0 X{} Y{}", n4(first.x), n4(first.y)));
+            if let Some(powers) = o.toolpath.powers.get(i) {
+                shaded_pass(&mut out, pass, powers, s, t.feed);
+                continue;
+            }
             let mut at = Vec3 { x: first.x, y: first.y, z: 0.0 };
             let mut set = false;
             // Whether the power was last set to 0 for an overscan's run: the next burning move sets
@@ -543,13 +579,42 @@ pub fn laser_gcode(ops: &[Op], title: &str, ls: &LaserSetup, notes: &[String]) -
     Ok(out.g)
 }
 
+/// A laser's pass whose moves have powers of their own ([`Toolpath::powers`]), after the travel to its
+/// start: straight moves, the power written where it changes. `full` is the tool's own S.
+fn shaded_pass(out: &mut Out, pass: &solidcore_toolpath::Pass, powers: &[u8], full: f64, feed: f64) {
+    let mut last = None;
+    for (m, power) in pass.moves.iter().zip(powers).skip(1) {
+        let mut line = format!("G1 X{} Y{}", n4(m.to.x), n4(m.to.y));
+        if last != Some(power) {
+            line.push_str(&format!(" S{:.0}", full * f64::from(*power) / 255.0));
+        }
+        if last.is_none() {
+            line.push_str(&format!(" F{}", n4(feed)));
+        }
+        out.line(&line);
+        last = Some(power);
+    }
+}
+
+/// A laser picture's operation with each pass, one straight run at one feed, as its ends alone: it
+/// takes the same time, and the window reads that of a million moves at once. Any other as it is.
+fn ends_only(op: &Op) -> Op {
+    if op.toolpath.powers.is_empty() {
+        return op.clone();
+    }
+    let ends = |p: &solidcore_toolpath::Pass| p.moves.first().into_iter().chain(p.moves.last()).copied().collect();
+    let passes = op.toolpath.passes.iter().map(|p| solidcore_toolpath::Pass { moves: ends(p) }).collect();
+    Op { name: op.name.clone(), tool: op.tool.clone(), toolpath: Toolpath { passes, ..Toolpath::default() } }
+}
+
 /// How long `ops` take as a G-code program of their own, as the exporter writes it with this setup.
 /// No placement first (the module header says why); the writer's refusal of a feed makes this a
 /// `Result`.
 pub fn estimate_ops(ops: &[Op], setup: &crate::Setup) -> Result<Estimate, RoutingError> {
     // A job of nothing but lasers is estimated from the laser program, in GRBL's spelling.
     if !ops.is_empty() && ops.iter().all(|o| o.tool.is_laser()) {
-        let program = laser_gcode(ops, "", &setup.laser_or_default(), &[])?;
+        let ops: Vec<Op> = ops.iter().map(ends_only).collect();
+        let program = laser_gcode(&ops, "", &setup.laser_or_default(), &[])?;
         return Ok(estimate(&program, DwellWord::PSeconds, RAPID).unwrap_or_default());
     }
     let post = Post::from_setup(setup, crate::setup::MachineSetup::default().safe_z);
@@ -568,7 +633,7 @@ pub fn check_against(ops: &[Op], job: &JobSetup) -> Vec<Check> {
             let text = format!("{} cuts {past:.2} mm into the bed (the material is {:.2} mm thick)", o.name, job.thickness);
             notes.push(Check { serious: past > THROUGH_CUT + 1e-6, text });
         }
-        let cut = o.toolpath.cut_bounds();
+        let cut = o.cut_bounds();
         // With no size set there is no edge to pass: an outside cut runs round the part's box.
         if !cut.is_empty() && job.fit_to_part != Some(true) {
             let allowed = job.rectangle().inflated(1e-3);
@@ -590,7 +655,8 @@ pub fn check_tools(ops: &[Op]) -> Vec<Check> {
     ops.iter()
         .flat_map(|o| {
             let too_deep = o.tool.max_cut_depth().and_then(|max| {
-                let deepest = o.toolpath.deepest();
+                // Beside work that turns, from its corners.
+                let deepest = o.toolpath.deepest() + crate::rounding::above(o);
                 (deepest > max + 1e-6)
                     .then(|| Check::serious(format!("{} cuts {:.2} mm deep; the {} only reaches {:.2} mm", o.name, deepest, o.tool.name(), max)))
             });
@@ -905,6 +971,41 @@ mod tests {
         let arcs = g.lines().filter(|l| l.starts_with("G2 ") || l.starts_with("G3 ")).count();
         let lines = g.lines().filter(|l| l.starts_with("G1 ")).count();
         assert!((1..=4).contains(&arcs) && lines < 10, "arcs {arcs}, lines {lines}\n{g}");
+    }
+
+    /// Small arcs of 150 degrees in an inch program, 3,000 of them at places that round every way: each one written
+    /// has its two radii within the 0.004 mm the writer keeps to (some would be further apart without
+    /// it), and all but a few are still arcs.
+    #[test]
+    fn small_inch_arcs_are_written_whole_or_as_lines() {
+        for (units, mm) in [(crate::setup::Units::Inch, 25.4), (crate::setup::Units::Mm, 1.0)] {
+            let post = Post { units, arcs: true, ..Post::from_setup(&crate::setup::Setup::default(), 5.0) };
+            let (mut arcs, mut worst) = (0, 0.0f64);
+            for k in 0..3000u32 {
+                let (cx, cy) = (f64::from(k) * 0.01371, f64::from(k) * 0.00733);
+                let moves = (0..=30)
+                    .map(|s| {
+                        let (sin, cos) = cad_geom::det::sin_cos((f64::from(k) * 0.37 + f64::from(s) * 5.0).to_radians());
+                        m(cx + 0.5 * cos, cy + 0.5 * sin, -0.3, s == 0)
+                    })
+                    .collect();
+                let g = job_gcode_post(&[op("Arc", Tool::default(), moves)], "arcs", &post, None).unwrap();
+                let (mut x, mut y) = (0.0, 0.0);
+                for l in g.lines().filter(|l| l.starts_with('G')) {
+                    let word = |c: char| l.split_whitespace().find_map(|t| t.strip_prefix(c)).and_then(|t| t.parse::<f64>().ok());
+                    let (nx, ny) = (word('X').unwrap_or(x), word('Y').unwrap_or(y));
+                    if let (Some(i), Some(j)) = (word('I'), word('J')) {
+                        arcs += 1;
+                        let (ex, ey) = (nx - x - i, ny - y - j);
+                        let (at_start, at_end) = ((i * i + j * j).sqrt(), (ex * ex + ey * ey).sqrt());
+                        worst = worst.max((at_start - at_end).abs() * mm);
+                    }
+                    (x, y) = (nx, ny);
+                }
+            }
+            assert!(worst < 0.00401, "{units:?}: {worst} mm apart");
+            assert!(arcs >= 2900, "{units:?}: {arcs} arcs");
+        }
     }
 
     #[test]

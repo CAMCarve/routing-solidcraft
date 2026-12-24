@@ -19,6 +19,9 @@ pub const ARC_MIN_STEPS: usize = 4;
 
 /// The largest radius, mm, an arc may have.
 pub const ARC_MAX_RADIUS_MM: f64 = 2000.0;
+/// The most a written arc's radii at its start and its end may differ, mm: a little inside the
+/// 0.005 mm controllers allow a small arc, for their own rounding.
+pub const ARC_RADII_AGREE_MM: f64 = 0.004;
 
 /// The longest arc starting at `pts[0]`: how many points it covers after the start, its centre
 /// (XY) and whether it turns counter-clockwise about that centre. Every point of a run lies
@@ -71,6 +74,23 @@ pub fn fit_arc(
 /// are always in XY.
 pub fn arc_offsets(start: Vec3, centre: Vec2) -> (f64, f64) {
     (centre.x - start.x, centre.y - start.y)
+}
+
+/// Whether an arc still holds together once its numbers are written to the nearest `step` (mm): the
+/// radius at its start and the one at its end, measured from the written centre, agree within
+/// [`ARC_RADII_AGREE_MM`] or a thousandth of the radius. A controller refuses an arc whose radii
+/// don't, which stops the job. `step` must be positive and finite; anything else gives `false`.
+pub fn arc_writes_whole(start: Vec3, end: Vec3, centre: Vec2, step: f64) -> bool {
+    if !(step > 0.0 && step.is_finite()) {
+        return false;
+    }
+    let w = |v: f64| (v / step).round() * step;
+    let (i, j) = arc_offsets(start, centre);
+    let (i, j) = (w(i), w(j));
+    let to_start = (i * i + j * j).sqrt();
+    let (ex, ey) = (w(end.x) - w(start.x) - i, w(end.y) - w(start.y) - j);
+    let to_end = (ex * ex + ey * ey).sqrt();
+    (to_start - to_end).abs() <= ARC_RADII_AGREE_MM.max(to_end * 0.001)
 }
 
 /// The circle in XY through three points, or `None` when they are (nearly) in a line.
@@ -138,7 +158,9 @@ mod tests {
     use cad_geom::det;
     use cad_values::{Vec2, Vec3};
 
-    use super::{arc_offsets, fit_arc, ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM};
+    use super::{
+        arc_offsets, arc_writes_whole, fit_arc, ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM,
+    };
 
     /// Points along a circle's arc, `steps` chords from `from_deg` to `to_deg` at depth `z`.
     fn arc_points(c: Vec2, r: f64, from_deg: f64, to_deg: f64, steps: usize, z: f64) -> Vec<Vec3> {
@@ -281,6 +303,37 @@ mod tests {
         }
         // The same quarter turn fits with the real tolerance.
         assert!(fit_arc(&quarter, ARC_TOLERANCE_MM, ARC_MIN_STEPS, ARC_MAX_RADIUS_MM).is_some());
+    }
+
+    /// A quarter circle of 1 mm radius, its numbers rounded to a step: whole at a fine step, whole
+    /// when every number already sits on the step, and not when the rounding pulls the two radii
+    /// 0.1 mm apart. The same rounding on a 200 mm arc is within a thousandth of its radius.
+    #[test]
+    fn an_arc_is_whole_when_its_written_radii_agree() {
+        let quarter = |r: f64, at: f64| {
+            (
+                Vec3::new(at + r, 0.0, -1.0),
+                Vec3::new(at, r, -1.0),
+                Vec2::new(at, 0.0),
+            )
+        };
+        let whole = |(a, b, c): (Vec3, Vec3, Vec2), step: f64| arc_writes_whole(a, b, c, step);
+        assert!(whole(quarter(1.0, 0.04), 1e-4));
+        assert!(whole(quarter(1.0, 0.0), 0.1));
+        // Written to 0.1: the start at (1.3, 0) and I -1.3, so 1.3 from the centre; the end at
+        // (0.1, 1.2), which is 1.204 from it.
+        assert!(!whole(
+            (
+                Vec3::new(1.34, 0.0, 0.0),
+                Vec3::new(0.06, 1.24, 0.0),
+                Vec2::new(0.06, 0.0)
+            ),
+            0.1
+        ));
+        assert!(whole(quarter(200.0, 0.06), 0.1));
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(!whole(quarter(1.0, 0.0), bad), "{bad}");
+        }
     }
 
     #[test]
