@@ -1190,8 +1190,11 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
         }
         Kind::Texture(p) => {
             let regions = geometry.regions(kind.label())?;
-            let ops = single(name, &p.tool, texture(regions, &spec_texture(p)).map_err(|e| RoutingError(e.to_string()))?)?;
-            from_depth(ops, p.start_depth)
+            let mut cut = texture(regions, &spec_texture(p)).map_err(|e| RoutingError(e.to_string()))?;
+            if let Some(w) = one_pass_deeper(p.depth, &p.tool) {
+                cut.warnings.push(w);
+            }
+            from_depth(single(name, &p.tool, cut)?, p.start_depth)
         }
         Kind::SketchCarve(p) => {
             let (paths, _) = geometry.lines(kind.label())?;
@@ -1844,6 +1847,19 @@ fn spec_flute(p: &FluteParams) -> FluteSpec {
     }
 }
 
+/// What to say of strokes cut in one pass deeper than the tool's depth per pass: their look comes
+/// from that one pass, so they're cut that way, but the bit takes more than it was set for.
+fn one_pass_deeper(depth: f64, tool: &Tool) -> Option<String> {
+    (depth > tool.pass_depth + 1e-9).then(|| {
+        format!(
+            "each stroke is cut {} mm deep in one pass, deeper than the {} mm a pass {} is set for: slow the feed, or make the strokes shallower",
+            crate::tool::fmt_num(depth),
+            crate::tool::fmt_num(tool.pass_depth),
+            tool.name()
+        )
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::indexing_slicing)]
 mod relief_tests {
@@ -2400,6 +2416,11 @@ mod setup_tests {
         };
         refused(TextureParams { tool: Tool { diameter: 6.0, ..Tool::default() }, ..TextureParams::default() }, "round-nosed");
         refused(TextureParams { spread: 1.5, ..TextureParams::default() }, "spread");
+        // Deeper than the tool's depth per pass: still one pass, and said.
+        let said = |p: TextureParams| compute(&kind(p), "Panel", &Geometry::Regions(&shape)).unwrap()[0].toolpath.warnings.clone();
+        assert!(!said(TextureParams::default()).iter().any(|w| w.contains("in one pass")));
+        let shallow_passes = TextureParams { tool: Tool { pass_depth: 1.0, ..TextureParams::default().tool }, ..TextureParams::default() };
+        assert!(said(shallow_passes).iter().any(|w| w.contains("1.5 mm deep in one pass")));
     }
 
     /// Sketch carving: one operation of strokes along the line, none deeper than the depth, the
