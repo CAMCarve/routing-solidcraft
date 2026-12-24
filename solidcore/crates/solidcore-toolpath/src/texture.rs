@@ -262,7 +262,11 @@ pub fn texture(regions: &[Region], p: &TextureSpec) -> Result<Toolpath, TextureE
             p.depth
         ));
     }
-    Ok(Toolpath { passes, warnings, ..Toolpath::default() })
+    Ok(Toolpath {
+        passes,
+        warnings,
+        ..Toolpath::default()
+    })
 }
 
 #[cfg(test)]

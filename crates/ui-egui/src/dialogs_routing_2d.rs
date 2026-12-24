@@ -3109,7 +3109,7 @@ mod tests {
             "the end mill, and the V-bit, which cuts beside the line"
         );
         let chamfer = tool_options(&h.app, def_of_command(CHAMFER).unwrap());
-        assert_eq!(chamfer.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["V"], "only the V-bit");
+        assert_eq!(chamfer.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["V", "Ball"], "the V-bit, and the ball nose, which rounds the edge");
         let thread = tool_options(&h.app, def_of_command(THREAD_MILL).unwrap());
         assert_eq!(thread.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["TM"], "only the thread mill");
         let laser = tool_options(&h.app, def_of_command(LASER_PROFILE).unwrap());
