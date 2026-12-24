@@ -579,6 +579,7 @@ pub fn photo_vcarve(g: &Gray, p: &PhotoSpec) -> Result<Toolpath, ImageError> {
         notes: Vec::new(),
         powers: Vec::new(),
         also_at: Vec::new(),
+        turning: None,
     })
 }
 

@@ -22,6 +22,7 @@ A machine has:
 - its limits, each one optional: the X, Y and Z travel, the fastest spindle speed and the fastest
   feed;
 - its [drill head](routing-drill-bank.md), if it has one: several drills that go down together;
+- its [rotary axis](routing-rounding.md), if it has one;
 - its default tool library: one from the tool library folder, which several machines
   may share.
 

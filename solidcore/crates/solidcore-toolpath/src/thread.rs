@@ -381,6 +381,7 @@ pub fn thread_mill(circles: &[(Vec2, f64)], p: &ThreadSpec) -> Result<Toolpath, 
         notes: Vec::new(),
         powers: Vec::new(),
         also_at: Vec::new(),
+        turning: None,
     })
 }
 

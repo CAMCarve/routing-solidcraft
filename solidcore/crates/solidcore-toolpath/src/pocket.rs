@@ -262,6 +262,7 @@ pub fn pocket_tools(
             notes,
             powers: Vec::new(),
             also_at: Vec::new(),
+            turning: None,
         });
     }
     if out.iter().all(|t| t.passes.is_empty()) {

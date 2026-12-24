@@ -4741,6 +4741,61 @@ fn a_drill_bank_drills_rows_with_the_machines_head() {
     }
 }
 
+/// A square blank turned round: no sources, the job's material its default, and the file only for a
+/// machine that can turn it.
+#[test]
+fn rounding_turns_the_jobs_blank_on_the_machines_axis() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    let edit = |p: Value| machines::edit_in(&mut crate::session(), &p, dir.path());
+    let router = starter_machine::GENERIC_GRBL_ROUTER;
+    let cmd = "routing.toolpath.rounding";
+    setup_in(&mut s, json!({"machine": router, "safe_z": 15.0}), dir.path());
+    run(
+        &mut s,
+        "routing.tool.add",
+        json!({"name": "Mill", "kind": "end_mill", "diameter": 10.0, "pass_depth": 5.0, "stepover": 0.4, "feed": 1000.0}),
+    );
+    run(&mut s, "routing.job_setup", json!({"width": 120.0, "height": 50.0, "thickness": 50.0}));
+    let made = run(&mut s, cmd, json!({"tool": "Mill"}));
+    let (id, kind) = (made["toolpath"]["id"].clone(), &made["toolpath"]["kind"]);
+    assert_eq!((&kind["diameter"], &kind["start_x"], &kind["length"]), (&json!(50.0), &json!(10.0), &json!(100.0)), "{made}");
+    run(&mut s, cmd, json!({"id": id, "diameter": 40.0}));
+    // Four levels, each 26 turns the tool stands over the axis for.
+    let shown = run(&mut s, "routing.toolpath.paths", json!({"toolpath": id.to_string()}));
+    let passes = shown["ops"][0]["passes"].as_array().unwrap();
+    assert_eq!(passes.iter().map(|p| p["moves"].as_array().unwrap().len()).collect::<Vec<_>>(), [27; 4]);
+    run(&mut s, "routing.toolpath.regenerate", json!({"toolpath": id, "wait": true}));
+    let id_n = id.as_u64().unwrap();
+    assert_eq!(state_of(&mut s, id_n), "up_to_date");
+
+    // The machine has no axis until it is given one, which the job takes with an update.
+    assert!(refuse(&mut s, "routing.export_gcode", json!({})).contains("has none"));
+    let r = edit(json!({"machine": router, "rotary": {"max_speed": 3600.0}})).unwrap();
+    assert_eq!(r["machines"][0]["rotary"], json!({"word": "a", "max_speed": 3600.0}));
+    for bad in [json!({"max_speed": -1.0}), json!({"word": "c"}), json!({"speed": 1})] {
+        assert!(edit(json!({"machine": router, "rotary": bad})).is_err(), "{bad}");
+    }
+    assert_eq!(setup_in(&mut s, json!({}), dir.path())["machine_link"]["changed"], true);
+    setup_in(&mut s, json!({"update": true}), dir.path());
+    setup_in(&mut s, json!({"safe_z": 15.0}), dir.path());
+    let program = run(&mut s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    assert_eq!(program.matches("A9360.000").count(), 4, "{program}");
+    assert_eq!(program.matches("G92 A0").count(), 4);
+    let r = edit(json!({"machine": router, "rotary": null})).unwrap();
+    assert_eq!(r["machines"][0]["rotary"], Value::Null);
+
+    // Another blank makes it out of date; a blank that isn't square is refused when it is computed.
+    run(&mut s, "routing.job_setup", json!({"width": 130.0}));
+    assert_eq!(state_of(&mut s, id_n), "stale");
+    run(&mut s, "routing.job_setup", json!({"thickness": 40.0}));
+    assert!(refuse(&mut s, "routing.toolpath.paths", json!({"toolpath": id.to_string()})).contains("square blank"));
+
+    let picked = json!({"tool": "Mill", "sources": [{"type": "body", "name": "Block"}]});
+    assert!(refuse(&mut s, cmd, picked).contains("sources"));
+    assert!(refuse(&mut s, cmd, json!({"id": id, "copies": {"columns": 2}})).contains("copies"));
+}
+
 /// The flip that mirrors Y turns a head's rows round, never the head: ten holes along Y from 20 to
 /// 308 on a 400 mm sheet run from 92 to 380 turned over, and the head still stands towards Y+ from
 /// its first drill.

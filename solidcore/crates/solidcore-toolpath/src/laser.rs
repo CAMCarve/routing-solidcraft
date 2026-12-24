@@ -788,6 +788,7 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
         notes,
         powers: Vec::new(),
         also_at: Vec::new(),
+        turning: None,
     })
 }
 

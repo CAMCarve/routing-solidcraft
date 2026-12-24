@@ -44,6 +44,7 @@ pub const POCKET: &str = "routing.toolpath.pocket";
 pub const STRAIGHT_INLAY: &str = "routing.toolpath.straight_inlay";
 pub const DRILL: &str = "routing.toolpath.drill";
 pub const DRILL_BANK: &str = "routing.toolpath.drill_bank";
+pub const ROUNDING: &str = "routing.toolpath.rounding";
 pub const CHAMFER: &str = "routing.toolpath.chamfer";
 pub const QUICK_ENGRAVE: &str = "routing.toolpath.quick_engrave";
 pub const FLUTING: &str = "routing.toolpath.fluting";
@@ -169,6 +170,8 @@ pub(crate) enum Source {
     /// A canvas (a picture in the design), chosen from a drop-down — there is no view pick for a
     /// canvas (Photo V-Carve).
     Canvas,
+    /// The job's material: nothing is picked (Rounding).
+    Blank,
 }
 
 impl Source {
@@ -564,6 +567,14 @@ const DRILL_BANK_SECTIONS: &[Section] = &[
     copies_section(),
 ];
 
+/// Rounding's rows: no side or copies, since it turns the whole blank.
+const ROUNDING_SECTIONS: &[Section] = &[cut(&[
+    Row { help: Some("routing.rounding.zero_help"), ..row("diameter", "routing.rounding.diameter", Input::Length(0.01, MOST)) },
+    row("start_x", "routing.rounding.start", Input::Length(0.0, MOST)),
+    row("length", "routing.rounding.length", Input::Length(0.01, MOST)),
+    row("allowance", "routing.2d.allowance", Input::Length(0.0, 100.0)),
+])];
+
 /// What sizes a chamfer, the engine's `ChamferSize`.
 const CHAMFER_SIZES: &[(&str, &str)] = &[("width", "ui.width"), ("depth", "ui.depth")];
 /// Which end of the bevel the line is at, the engine's `ChamferLine`.
@@ -787,6 +798,18 @@ const KINDS: &[KindDef] = &[
         default: || Kind::DrillBank(Default::default()),
     },
     KindDef {
+        command: ROUNDING,
+        title: "cmd.routing.toolpath.rounding",
+        sections: ROUNDING_SECTIONS,
+        source: Source::Blank,
+        clear: false,
+        preview_toggle: false,
+        more: None,
+        starts: false,
+        tabs: false,
+        default: || Kind::Rounding(Default::default()),
+    },
+    KindDef {
         command: CHAMFER,
         title: "cmd.routing.toolpath.chamfer",
         sections: CHAMFER_SECTIONS,
@@ -875,6 +898,7 @@ pub(crate) fn def_of_kind(kind: &Kind) -> Option<&'static KindDef> {
         Kind::StraightInlay { .. } => STRAIGHT_INLAY,
         Kind::Drill(_) => DRILL,
         Kind::DrillBank(_) => DRILL_BANK,
+        Kind::Rounding(_) => ROUNDING,
         Kind::Chamfer(_) => CHAMFER,
         Kind::QuickEngrave(_) => QUICK_ENGRAVE,
         Kind::Fluting(_) => FLUTING,
@@ -1654,11 +1678,15 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(DialogKind, Vec<SelInput>)> {
     if matches!((def.default)(), solidcraft_engine::feature_routing::Kind::Inlay { .. }) && !clear_tool_options(app).is_empty() {
         s.clear = 1;
     }
-    // A drill bank is for the head of the job's machine, as the engine makes one.
-    let machine = app.session.doc.routing.as_ref().and_then(|r| r.setup.machine_entry.as_ref());
-    if def.command == DRILL_BANK
-        && let Some(head) = machine.and_then(|m| m.drill_bank).and_then(|b| serde_json::to_value(b.head).ok())
-    {
+    // A drill bank is for the head of the job's machine, and a rounding for the job's blank, as the
+    // engine makes them.
+    let setup = app.session.doc.routing.as_ref().map(|r| &r.setup);
+    let own = match def.command {
+        DRILL_BANK => setup.and_then(|s| s.machine_entry.as_ref()?.drill_bank).and_then(|b| serde_json::to_value(b.head).ok()),
+        ROUNDING => serde_json::to_value(solidcraft_engine::feature_routing::RoundingParams::for_blank(setup.and_then(|s| s.job.as_ref()))).ok(),
+        _ => None,
+    };
+    if let Some(head) = own {
         for (r, at) in flat_rows(def).zip(&mut s.slots) {
             if let Some(v) = head.get(r.key) {
                 *at = slot(r, Some(v), job_units(app));
@@ -2012,6 +2040,7 @@ fn inputs_for(def: &KindDef) -> Vec<SelInput> {
                 SelInput::new(BOUNDARY_SHAPES, selection::PROFILES, true).follows_control(),
             ];
         }
+        Source::Blank => return Vec::new(),
         // A canvas has no view pick: the picture's drop-down is the source. The line its grooves
         // follow is picked in the view, under the direction row.
         Source::Canvas => return vec![SelInput::new(FOLLOW_LINES, selection::CURVES, true).follows_control()],
@@ -2247,7 +2276,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     }
     // Select by filter, folded and last, below the kind's own rows: the kinds that cut a sketch's
     // shapes.
-    let filtered = !matches!(def.source, Source::Body | Source::Canvas);
+    let filtered = !matches!(def.source, Source::Body | Source::Canvas | Source::Blank);
     let shape_labels: Vec<&str> = FILTER_SHAPES.iter().map(|(_, key)| tr(*key)).collect();
     let mut select = false;
     if filtered {
@@ -2527,12 +2556,17 @@ mod tests {
         for def in KINDS {
             let (mut h, sketch) = routed();
             let tool = tool_for(def);
-            let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
-            let made =
-                h.app.session.execute(def.command, &json!({"tool": tool, "sources": sources})).unwrap_or_else(|e| panic!("{}: {e}", def.command));
+            // A kind that cuts the job's blank picks nothing, and refuses sources.
+            let params = match def.source {
+                Source::Blank => json!({"tool": tool}),
+                _ => json!({"tool": tool, "sources": [{"type": "profiles", "sketch": sketch, "loops": []}]}),
+            };
+            let made = h.app.session.execute(def.command, &params).unwrap_or_else(|e| panic!("{}: {e}", def.command));
             // A straight inlay holds its pocket's rows nested, as its form reads them.
             let held = flatten_held(made["toolpath"]["kind"].clone());
-            let opened = RoutingToolpath::fresh(def, job_units(&h.app)).params(&h.app).unwrap();
+            // As the ribbon opens it: a kind made for the job's machine or blank takes their sizes.
+            let Some((DialogKind::RoutingToolpath(form), _)) = start(&h.app, def.command) else { panic!("{}", def.command) };
+            let opened = form.params(&h.app).unwrap();
             for (key, value) in &opened {
                 // The toolpath's own, not its kind's: held as none, shown as one by one.
                 if key == "copies" {
@@ -2991,6 +3025,31 @@ mod tests {
         assert!(cmds[0].1.get("tool").is_none(), "no tool is invented");
         let err = h.app.session.execute(&cmds[0].0, &cmds[0].1).unwrap_err();
         assert!(err.to_string().contains("tool"), "the engine says why: {err}");
+    }
+
+    /// Rounding cuts the job's blank: its form opens on the blank's sizes, has nothing to pick, and
+    /// makes a toolpath that opens again as it was.
+    #[test]
+    fn a_rounding_form_opens_on_the_jobs_blank() {
+        let mut h = Harness::new();
+        h.app.session.execute("routing.job_setup", &json!({"width": 120.0, "height": 50.0, "thickness": 50.0})).unwrap();
+        let mill = json!({"name": "Mill", "kind": "end_mill", "diameter": 10.0, "pass_depth": 5.0});
+        h.app.session.execute("routing.tool.add", &mill).unwrap();
+        h.app.start(ROUNDING);
+        h.frames(3);
+        assert!(handle_at("dialog:routing_2d:diameter").is_some(), "the form is drawn");
+        assert!(handle_at("dialog:routing_2d:filter_shapes").is_none(), "nothing to select");
+        let s = form(&h);
+        let sizes = |s: &RoutingToolpath| ["diameter", "start_x", "length", "allowance"].map(|k| s.value_of(k).unwrap());
+        assert_eq!(sizes(&s), [json!(50.0), json!(10.0), json!(100.0), json!(0.0)]);
+        assert!(h.app.dialog.as_ref().unwrap().inputs.is_empty());
+        let (command, params) = commands(&h.app, &s, &[]).unwrap().remove(0);
+        assert!(params.get("sources").is_none() && params.get("copies").is_none(), "{params}");
+        let made = h.app.session.execute(&command, &params).unwrap();
+        let (kind, inputs) = edit(&h.app, made["toolpath"]["id"].as_u64().unwrap()).unwrap();
+        let DialogKind::RoutingToolpath(again) = kind else { panic!("the toolpath's own form") };
+        assert_eq!(sizes(&again), sizes(&s));
+        assert!(!again.changed(&h.app, &inputs));
     }
 
     /// The words a form shows for what it still needs name no command and no parameter.

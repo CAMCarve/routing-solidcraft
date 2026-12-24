@@ -65,6 +65,9 @@ impl Copies {
                 return err(format!("the {what} spacing must be between -{MAX_SPACING_MM} and {MAX_SPACING_MM} mm"));
             }
         }
+        if count > 1 && matches!(kind, Kind::Rounding(_)) {
+            return err("rounding turns the whole blank, so it can't be copied");
+        }
         // Its background is cleared to the edges of the sheet, so there is no room for another.
         let to_edge = match kind {
             Kind::Inlay { inlay, .. } => inlay.plug_to_edge,

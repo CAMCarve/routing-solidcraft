@@ -75,6 +75,7 @@ mod ramp;
 mod region;
 mod relief;
 mod rest;
+mod rounding;
 mod straight_inlay;
 mod tabs;
 mod thread;
@@ -148,6 +149,7 @@ pub use relief::{
     roughing, roughing_until, Bounds, FinishPattern, FinishSpec, RasterDir, ReliefOpError,
     RoughPattern, RoughSpec,
 };
+pub use rounding::{rounding, RoundingError, RoundingSpec, Turning, MAX_TURNS};
 pub use straight_inlay::{straight_inlay, StraightInlay, StraightInlayError, StraightInlaySpec};
 pub use tabs::{
     apply_ramped_tabs, apply_tabs, ring_length, tab_centres, tab_intervals, tab_slope, TabShape,

@@ -208,6 +208,7 @@ pub fn flute(paths: &[Path], p: &FluteSpec) -> Result<Toolpath, FluteError> {
         notes: Vec::new(),
         powers: Vec::new(),
         also_at: Vec::new(),
+        turning: None,
     })
 }
 

@@ -67,6 +67,9 @@ pub struct Toolpath {
     /// For a head with several spindles that go down together, where the others are from the one the
     /// moves are for. Empty for every other toolpath.
     pub also_at: Vec<Vec2>,
+    /// For work that turns under the tool, how far round it is at each move. None for every other
+    /// toolpath, whose work lies still.
+    pub turning: Option<crate::Turning>,
 }
 
 impl Toolpath {
@@ -77,6 +80,9 @@ impl Toolpath {
             for m in &mut pass.moves {
                 m.to = Vec3::new(m.to.x + by.x, m.to.y + by.y, m.to.z + by.z);
             }
+        }
+        if let Some(t) = &mut self.turning {
+            t.shift(by);
         }
     }
 
@@ -143,6 +149,7 @@ impl Toolpath {
     pub fn passes_in(&self, range: std::ops::Range<usize>) -> Toolpath {
         Toolpath {
             passes: self.passes.get(range.clone()).unwrap_or_default().to_vec(),
+            turning: self.turning.as_ref().map(|t| t.passes_in(range.clone())),
             powers: self.powers.get(range).unwrap_or_default().to_vec(),
             dwell_s: self.dwell_s,
             dwell_each_peck: self.dwell_each_peck,
@@ -281,6 +288,7 @@ mod tests {
             notes: Vec::new(),
             powers: Vec::new(),
             also_at: Vec::new(),
+            turning: None,
         };
         assert!((tp.deepest() - 4.0).abs() < 1e-12);
         assert_eq!(Toolpath::default().deepest(), 0.0);

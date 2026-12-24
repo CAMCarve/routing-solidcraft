@@ -82,6 +82,8 @@ pub fn estimate(
     let mut at = [0.0_f64; 3];
     let mut motion = 0_u32;
     let mut feed = 0.0_f64;
+    // G93: F is one over the minutes a move takes.
+    let mut inverse = false;
     for raw in program.lines() {
         let words = words(raw);
         if words.is_empty() {
@@ -95,6 +97,8 @@ pub fn estimate(
                 ('G', 21) => per_mm = 1.0,
                 ('G', 0..=3) if v.fract() == 0.0 => motion = v as u32,
                 ('G', 4) => dwells = true,
+                ('G', 93) => inverse = true,
+                ('G', 94) => inverse = false,
                 ('M', 0 | 1 | 6) => e.stops += 1,
                 ('F', _) => feed = v,
                 _ => {}
@@ -122,6 +126,7 @@ pub fn estimate(
             (d[0].abs().max(d[1].abs()) / (rapid_xy * per_mm)).max(d[2].abs() / (rapid_z * per_mm));
         let minutes = match motion {
             0 => fastest,
+            _ if inverse => (1.0 / feed).max(fastest),
             1 => (det::hypot(det::hypot(d[0], d[1]), d[2]) / feed).max(fastest),
             _ => {
                 let c = [
@@ -212,6 +217,8 @@ mod tests {
         assert!((secs("G0 X60 Y30 Z-12\n") - 0.6).abs() < 1e-9);
         // A feed faster than the machine's rapids is held to them.
         assert!((secs("G1 Z-12 F100000\n") - 0.6).abs() < 1e-9);
+        // F is one over the minutes, whatever turns, until G94.
+        assert!((secs("G93\nG1 X1 A360 F4\nG94\nG1 X101 F1000\n") - 21.0).abs() < 1e-9);
         // The same in inches.
         assert!((secs("G20\nG1 X1 F10\n") - 6.0).abs() < 1e-9);
         assert!((secs("M3 S18000\nG4 P2.5\n") - 2.5).abs() < 1e-9);

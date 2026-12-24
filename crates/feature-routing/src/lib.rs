@@ -31,6 +31,7 @@ mod merge;
 pub mod ops;
 pub mod paths;
 mod relief;
+mod rounding;
 pub mod setup;
 mod source;
 pub mod starter_ids;
@@ -62,6 +63,7 @@ pub use ops::{
 };
 pub use paths::{KEPT_PER_TOOLPATH, Regenerated, Regeneration, RoutingPaths};
 pub use relief::{Boundary, DepthOrder, FinishParams, FinishPattern, RasterDir, ReliefSource, RoughParams, RoughPattern};
+pub use rounding::{MachineRotary, RotaryWord, RoundingParams};
 pub use setup::{
     Comment, Datum, Dialect, Flip, JobSetup, JobType, JobUnits, MachineSetup, ModelPosition, Pause, Post, Resolution, Setup, SpindleStart, Syntax,
     ToolChange, Units, ZZero,

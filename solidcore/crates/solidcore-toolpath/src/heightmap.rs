@@ -1024,6 +1024,7 @@ mod tests {
             notes: Vec::new(),
             powers: Vec::new(),
             also_at: Vec::new(),
+            turning: None,
         };
         let laid = map.project(&flat).unwrap();
         let moves = &laid.passes[0].moves;

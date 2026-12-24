@@ -20,6 +20,7 @@ use crate::checks::{Check, check_lasers};
 
 use crate::drill_bank::DrillHead;
 use crate::gcode::{Op, check_against, check_tools, job_gcode_notes, laser_gcode};
+use crate::rounding::{check_rotary, rotary_can_turn};
 use crate::setup::{JobSetup, MachineSetup, Post, Setup, Side, ToolChange};
 use crate::{RoutingError, err};
 
@@ -214,6 +215,7 @@ pub fn export_merged(
         machine_can_cut(ops.iter().map(|(n, o, _)| (o, n.as_str())), m, machine_name(setup, m))?;
     }
     let head = head_can_drill(&ops, setup)?;
+    rotary_can_turn(ops.iter().map(|(n, o, _)| (o, n.as_str())), setup)?;
     if setup.machine_or_default().tool_change == ToolChange::M6 {
         one_tool_a_number(ops.iter().map(|(n, o, _)| (o, n.as_str())))?;
     }
@@ -242,6 +244,7 @@ pub fn export_merged(
         let mut these = check_tools(&mine);
         these.extend(check_against(&mine, job));
         these.extend(check_lasers(&mine, setup));
+        these.extend(check_rotary(&mine, setup));
         place_side(&mut mine, job, side);
         // The program moves the router's spindle: to where the head's first drill is on its hole.
         if let Some(h) = head {
@@ -277,6 +280,7 @@ pub fn export_merged(
             if let Some(h) = head.filter(|_| part.iter().any(Op::by_head)) {
                 notes.push(format!("NOTE: {}", h.said()));
             }
+            notes.extend(crate::rounding::said(&part, post.rotary.word).map(|s| format!("NOTE: {s}")));
             let notes = &notes;
             // A file holds one machine's operations (`file_plan` keeps them apart): a laser's go to
             // the laser writer, with the material's position as a note.
