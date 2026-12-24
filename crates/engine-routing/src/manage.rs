@@ -23,12 +23,6 @@ pub(crate) const DELETE: &str = "routing.toolpath.delete";
 pub(crate) const ENABLE: &str = "routing.toolpath.enable";
 pub(crate) const UPDATE_TOOLS: &str = "routing.toolpath.update_tools";
 pub(crate) const DUPLICATE: &str = "routing.toolpath.duplicate";
-const RENAME_KEYS: &[&str] = &["toolpath", "name"];
-const MOVE_KEYS: &[&str] = &["toolpath", "to"];
-const DELETE_KEYS: &[&str] = &["toolpath"];
-const ENABLE_KEYS: &[&str] = &["toolpath", "enabled"];
-const UPDATE_TOOLS_KEYS: &[&str] = &["toolpath"];
-const DUPLICATE_KEYS: &[&str] = &["toolpath", "name"];
 
 /// The design's routing job, or a refusal naming the command: these act on a toolpath, so a
 /// design without a job has none to act on.
@@ -45,7 +39,7 @@ fn key_of(p: &Value, cmd: &str) -> Result<Value> {
 }
 
 pub(crate) fn run_rename(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown_fields(p, RENAME, RENAME_KEYS)?;
+    reject_unknown_fields(p, RENAME)?;
     let routing = job_of(s, RENAME)?;
     let key = key_of(p, RENAME)?;
     let tp = find_toolpath(&routing.job.toolpaths, &key, RENAME)?.clone();
@@ -63,7 +57,7 @@ pub(crate) fn run_rename(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 pub(crate) fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown_fields(p, MOVE, MOVE_KEYS)?;
+    reject_unknown_fields(p, MOVE)?;
     let routing = job_of(s, MOVE)?;
     let key = key_of(p, MOVE)?;
     let id = find_toolpath(&routing.job.toolpaths, &key, MOVE)?.id;
@@ -78,7 +72,7 @@ pub(crate) fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 pub(crate) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown_fields(p, DELETE, DELETE_KEYS)?;
+    reject_unknown_fields(p, DELETE)?;
     let routing = job_of(s, DELETE)?;
     let key = key_of(p, DELETE)?;
     let id = find_toolpath(&routing.job.toolpaths, &key, DELETE)?.id;
@@ -94,7 +88,7 @@ pub(crate) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 pub(crate) fn run_enable(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown_fields(p, ENABLE, ENABLE_KEYS)?;
+    reject_unknown_fields(p, ENABLE)?;
     let routing = job_of(s, ENABLE)?;
     let key = key_of(p, ENABLE)?;
     let tp = find_toolpath(&routing.job.toolpaths, &key, ENABLE)?.clone();
@@ -113,7 +107,7 @@ pub(crate) fn run_enable(s: &mut Session, p: &Value) -> Result<Value> {
 /// toolpath was made: the shape and its cutting data, as picking the tool again does. Refused when
 /// the toolpath can't be cut with the new shape, or nothing has changed.
 pub(crate) fn run_update_tools(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown_fields(p, UPDATE_TOOLS, UPDATE_TOOLS_KEYS)?;
+    reject_unknown_fields(p, UPDATE_TOOLS)?;
     let routing = job_of(s, UPDATE_TOOLS)?;
     let key = key_of(p, UPDATE_TOOLS)?;
     let mut tp = find_toolpath(&routing.job.toolpaths, &key, UPDATE_TOOLS)?.clone();
@@ -132,7 +126,7 @@ pub(crate) fn run_update_tools(s: &mut Session, p: &Value) -> Result<Value> {
 /// result the original has kept for its inputs is kept for the copy too, so the copy is up to date
 /// and drawn at once; without one, the copy is never computed.
 pub(crate) fn run_duplicate(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown_fields(p, DUPLICATE, DUPLICATE_KEYS)?;
+    reject_unknown_fields(p, DUPLICATE)?;
     let routing = job_of(s, DUPLICATE)?;
     let key = key_of(p, DUPLICATE)?;
     let original = find_toolpath(&routing.job.toolpaths, &key, DUPLICATE)?.clone();

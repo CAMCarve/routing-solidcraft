@@ -22,8 +22,6 @@ use crate::tools::NAMED_IN_ERRORS;
 use crate::{opt_bool, opt_enum, opt_str, reject_unknown_fields};
 
 pub(crate) const EXPORT_GCODE: &str = "routing.export_gcode";
-/// Every key `routing.export_gcode` knows.
-const KEYS: &[&str] = &["path", "toolpaths", "files", "numbered", "name", "hold_serious"];
 /// The most toolpaths one call may name.
 const MAX_NAMED: usize = 1_000;
 /// The most copies of one export a folder takes.
@@ -33,7 +31,7 @@ const DEFAULT_JOB_NAME: &str = "Routing job";
 
 pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = EXPORT_GCODE;
-    reject_unknown_fields(p, cmd, KEYS)?;
+    reject_unknown_fields(p, cmd)?;
     let path = opt_str(p, "path", cmd)?.filter(|x| !x.trim().is_empty());
     let split = match opt_enum::<RoutingExportSplit>(p, "files", cmd)? {
         None | Some(RoutingExportSplit::Toolpath) => Split::Toolpath,

@@ -25,6 +25,7 @@ mod toolpaths;
 mod tools;
 mod unknown;
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -708,56 +709,10 @@ const TOOL_FIELDS_HELP: &str = "every field optional -> tool (the new tool's id)
      without them the tool has no cutting data and G-code export refuses it; a material's first are given whole, as for \
      routing.tool.edit; an edit that makes a cutter with data a laser must give power_pct";
 
-/// Every key `routing.job_setup` knows. `material_name` is in the list — the command reads it — but
-/// it is not a Job Setup field: it belongs to the setup beside the job, and a call that gives only
-/// the name writes it apart.
-const JOB_KEYS: &[&str] = &[
-    "job_type",
-    "units",
-    "width",
-    "height",
-    "thickness",
-    "x",
-    "y",
-    "fit_to_part",
-    "datum",
-    "use_offset",
-    "offset_x",
-    "offset_y",
-    "z_zero",
-    "zero_same_side",
-    "flip",
-    "resolution",
-    "model_position",
-    "model_gap",
-    "material_name",
-];
+/// The material's name: `routing.job_setup` reads it, but it is not a Job Setup field. It belongs to
+/// the setup beside the job, and a call that gives only the name writes it apart.
 const JOB_NAME_KEY: &str = "material_name";
-
-/// Every key `routing.machine_setup` knows, read like [`JOB_KEYS`]; `machine_name` is the Machine
-/// Setup's name, not one of its fields. `machine`, `reset` and `update` work through the machine
-/// library: every one of them is a write.
-const MACHINE_KEYS: &[&str] = &[
-    "safe_z",
-    "plunge_gap",
-    "model_position",
-    "model_gap",
-    "summary",
-    "home_x",
-    "home_y",
-    "home_z",
-    "return_home",
-    "units",
-    "tool_change",
-    "spindle_delay_s",
-    "spindle_start",
-    "dialect",
-    "machine_name",
-    "machine",
-    "reset",
-    "update",
-    "laser",
-];
+/// The Machine Setup's name, not one of its fields.
 const MACHINE_NAME_KEY: &str = "machine_name";
 /// The laser's settings: written apart from the rest of the Machine Setup.
 const MACHINE_LASER_KEY: &str = "laser";
@@ -768,42 +723,32 @@ fn given(p: &Value, key: &str) -> bool {
     p.get(key).is_some_and(|v| !v.is_null())
 }
 
-/// Whether the call gives any key the command knows: absent and null both read as "not given", so
-/// a call that gives none reads the design.
-fn writes_job_setup(p: &Value) -> bool {
-    JOB_KEYS.iter().any(|k| given(p, k))
+/// Whether the call gives `cmd` any field besides those in `apart`: absent and null both read as
+/// "not given", so a call that gives none reads the design.
+fn fields_given(p: &Value, cmd: &str, apart: &[&str]) -> bool {
+    known_fields(cmd).iter().any(|k| !apart.contains(&k.as_str()) && given(p, k))
 }
 
-/// Whether the call gives any Machine Setup field, read like [`writes_job_setup`].
-fn writes_machine_setup(p: &Value) -> bool {
-    MACHINE_KEYS.iter().any(|k| given(p, k))
-}
-
-/// Whether the call gives any Job Setup field — every known key but the material name, which the
-/// setup holds and a name-only call writes apart.
-fn job_fields_given(p: &Value) -> bool {
-    JOB_KEYS.iter().any(|k| *k != JOB_NAME_KEY && given(p, k))
-}
-
-/// Whether the call gives any Machine Setup field, read like [`job_fields_given`].
-fn machine_fields_given(p: &Value) -> bool {
-    MACHINE_KEYS.iter().any(|k| *k != MACHINE_NAME_KEY && *k != MACHINE_LASER_KEY && given(p, k))
+/// The fields a command takes, as its contract declares them: the one list of them.
+fn known_fields(cmd: &str) -> Arc<BTreeSet<String>> {
+    COMMANDS.iter().find(|spec| spec.id == cmd).and_then(|spec| spec.contract).map(|contract| contract.allowed_keys()).unwrap_or_default()
 }
 
 /// Refuse a call that gives a key the command does not know, naming it and listing the fields the
-/// command does take — at every check level. The read-or-write shape would otherwise let a typo
-/// (`{"widht": 600}`) read as a successful write; the strict contract refuses the same call through
-/// its `deny_unknown_fields`, and here every level is refused too. An empty call still reads.
-fn reject_unknown_fields(p: &Value, cmd: &str, keys: &[&str]) -> Result<()> {
+/// command does take, at every check level. The read-or-write shape would otherwise let a typo
+/// (`{"widht": 600}`) read as a successful write. An empty call still reads.
+fn reject_unknown_fields(p: &Value, cmd: &str) -> Result<()> {
     let Some(obj) = p.as_object() else {
         return Ok(());
     };
-    let unknown: Vec<&str> = obj.keys().map(String::as_str).filter(|k| !keys.contains(k)).collect();
+    let fields = known_fields(cmd);
+    let unknown: Vec<String> = obj.keys().filter(|k| !fields.contains(*k)).map(|k| format!("`{k}`")).collect();
     if unknown.is_empty() {
         return Ok(());
     }
-    let named = unknown.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", ");
-    Err(bad(cmd, format!("unknown {} {named}; fields: {}", if unknown.len() == 1 { "field" } else { "fields" }, keys.join(", "))))
+    let what = if unknown.len() == 1 { "field" } else { "fields" };
+    let fields: Vec<&str> = fields.iter().map(String::as_str).collect();
+    Err(bad(cmd, format!("unknown {what} {}; fields: {}", unknown.join(", "), fields.join(", "))))
 }
 
 /// A numeric parameter: absent or null reads as "not given"; a present value that is not a number
@@ -917,14 +862,14 @@ fn set_material(setup: &mut solidcraft_feature_routing::Setup, name: Option<Stri
 }
 
 fn run_job_setup(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown_fields(p, JOB_SETUP, JOB_KEYS)?;
-    if !writes_job_setup(p) {
+    reject_unknown_fields(p, JOB_SETUP)?;
+    if !fields_given(p, JOB_SETUP, &[]) {
         return job_setup_result(s, JOB_SETUP);
     }
     // The name is the setup's, not the job's: a call that gives no Job Setup field but the name
     // writes the name alone and leaves `setup.job` as it is, `None` included — a default Job Setup
     // invented for a name would get an export past its Job Setup check, on stock nobody set.
-    if !job_fields_given(p) {
+    if !fields_given(p, JOB_SETUP, &[JOB_NAME_KEY]) {
         let material = setup_name(opt_str(p, JOB_NAME_KEY, JOB_SETUP)?, s.doc.routing.as_ref().and_then(|r| r.setup.material_name.clone()));
         // Clearing a name the design does not hold changes nothing; no section is opened for it.
         if material.is_some() || s.doc.routing.is_some() {
@@ -1246,13 +1191,13 @@ pub fn machine_setup_in(s: &mut Session, p: &Value, dir: Option<&Path>) -> Resul
 /// `routing.machine_setup` with the machine library read from `dir` and the tool library folder
 /// `tools`: the engine tests' seam for a pick that opens its machine's tool database.
 pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: Option<&Path>) -> Result<Value> {
-    reject_unknown_fields(p, MACHINE_SETUP, MACHINE_KEYS)?;
+    reject_unknown_fields(p, MACHINE_SETUP)?;
     let pick = opt_str(p, "machine", MACHINE_SETUP)?;
     let name_given = opt_str(p, MACHINE_NAME_KEY, MACHINE_SETUP)?;
     let reset = opt_enum(p, "reset", MACHINE_SETUP)?;
     let update = opt_bool(p, "update", MACHINE_SETUP)?;
     let laser_given = laser_params_given(p)?;
-    if !writes_machine_setup(p) && laser_given.is_none() {
+    if !fields_given(p, MACHINE_SETUP, &[]) && laser_given.is_none() {
         return machine_setup_result(s, MACHINE_SETUP, dir);
     }
     // The library, read whole when the call picks, resets or updates — a pick from a library that
@@ -1391,7 +1336,7 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
         entry = Some(live.clone());
     }
     // The fields given: the last word, over the pick's copy and over `reset` and `update`.
-    if machine_fields_given(p) {
+    if fields_given(p, MACHINE_SETUP, &[MACHINE_NAME_KEY, MACHINE_LASER_KEY]) {
         if let Some(v) = opt_num(p, "safe_z", MACHINE_SETUP)? {
             machine.safe_z = v;
         }
@@ -1492,7 +1437,11 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
     // A call that gives no Machine Setup field writes the name and the laser alone and leaves
     // `setup.machine` as it is, `None` included — the same rule as the Job Setup's — and a call
     // that changes nothing opens no section.
-    if machine_fields_given(p) || machine_name.is_some() || laser_given.is_some_and(|l| l.is_some()) || s.doc.routing.is_some() {
+    if fields_given(p, MACHINE_SETUP, &[MACHINE_NAME_KEY, MACHINE_LASER_KEY])
+        || machine_name.is_some()
+        || laser_given.is_some_and(|l| l.is_some())
+        || s.doc.routing.is_some()
+    {
         let doc = Arc::make_mut(&mut s.doc);
         let job = doc.routing.get_or_insert_with(RoutingJob::default);
         if let Some((library, library_id, tools)) = tool_library {
@@ -1502,7 +1451,7 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
             job.setup.library_id = library_id;
         }
         let setup = &mut job.setup;
-        if machine_fields_given(p) {
+        if fields_given(p, MACHINE_SETUP, &[MACHINE_NAME_KEY, MACHINE_LASER_KEY]) {
             setup.machine = Some(machine);
         }
         setup.machine_name = machine_name;

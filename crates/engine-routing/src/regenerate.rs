@@ -37,11 +37,10 @@ use crate::{opt_bool, reject_unknown_fields, value_of};
 
 pub(crate) const REGENERATE: &str = "routing.toolpath.regenerate";
 pub(crate) const ADOPT: &str = "routing.toolpath.adopt";
-const KEYS: &[&str] = &["toolpath", "wait", "cancel", "missing"];
 
 pub(crate) fn run_regenerate(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = REGENERATE;
-    reject_unknown_fields(p, cmd, KEYS)?;
+    reject_unknown_fields(p, cmd)?;
     let wait = opt_bool(p, "wait", cmd)?.unwrap_or(false);
     let cancel = opt_bool(p, "cancel", cmd)?.unwrap_or(false);
     let missing = opt_bool(p, "missing", cmd)?.unwrap_or(false);
@@ -142,7 +141,7 @@ pub(crate) fn run_regenerate(s: &mut Session, p: &Value) -> Result<Value> {
 /// left alone (`running` says so); a cancelled run adopts nothing ([`adopt_finished`]).
 pub(crate) fn run_adopt(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = ADOPT;
-    reject_unknown_fields(p, cmd, &[])?;
+    reject_unknown_fields(p, cmd)?;
     let mut reply = RegenerateResult::default();
     adopt_finished(s, &mut reply);
     reply.running = s.routing_paths.running().is_some_and(|job| !job.finished());
