@@ -91,7 +91,6 @@ pub use cutter::{Cutter, CutterError, CutterShape};
 pub use depth::{depths_of, pass_depths, Passes, PassesError};
 pub use display::{display_segments, Segment, Stroke};
 pub use drill::{drill, DrillError, DrillSpec, MAX_RETRACT_GAP, RETRACT_GAP};
-pub use keyhole::{keyhole, KeyholeError, KeyholeSpec, MAX_SLOT_LENGTH};
 pub use engrave::{cut_width, quick_engrave, EngraveError, EngraveSpec, Fill, MAX_ENGRAVE_PASSES};
 pub use estimate::{duration_text, estimate, DwellWord, Estimate, EstimateError, RAPID};
 pub use flute::{flute, FluteError, FluteRamp, FluteSpec};
@@ -105,6 +104,7 @@ pub use inlay::{
     inlay, inlay_male_regions, inlay_male_regions_to, inlay_plug_shift, InlayError, InlaySpec,
     INLAY_PLUG_GAP,
 };
+pub use keyhole::{keyhole, KeyholeError, KeyholeSpec, MAX_SLOT_LENGTH};
 pub use laser::{
     laser_dark, laser_profile, LaserError, LaserFill, LaserSpec, PassOrder, LASER_DARK_Z,
     MAX_REPEATS,

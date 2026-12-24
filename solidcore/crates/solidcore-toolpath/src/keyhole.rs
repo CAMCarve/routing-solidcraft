@@ -176,7 +176,11 @@ mod tests {
         assert_eq!(first.len(), 4);
         assert!(first[0].rapid && close(first[0].to, Vec3::new(10.0, 5.0, DRILL_CLEARANCE)));
         assert!(!first[1].rapid && close(first[1].to, Vec3::new(10.0, 5.0, -8.0)));
-        assert!(close(first[2].to, Vec3::new(10.0, 17.0, -8.0)), "{:?}", first[2].to);
+        assert!(
+            close(first[2].to, Vec3::new(10.0, 17.0, -8.0)),
+            "{:?}",
+            first[2].to
+        );
         assert!(close(first[3].to, Vec3::new(10.0, 5.0, -8.0)));
         assert!(close(t.passes[1].moves[2].to, Vec3::new(50.0, 17.0, -8.0)));
     }
@@ -221,7 +225,11 @@ mod tests {
                 ..spec()
             },
         ] {
-            assert_eq!(keyhole(&circles, &bad), Err(KeyholeError::Invalid), "{bad:?}");
+            assert_eq!(
+                keyhole(&circles, &bad),
+                Err(KeyholeError::Invalid),
+                "{bad:?}"
+            );
         }
         let mut no_feed = spec();
         no_feed.tool.plunge_feed = 0.0;
