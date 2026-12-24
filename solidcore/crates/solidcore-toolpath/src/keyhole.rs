@@ -58,7 +58,7 @@ impl std::fmt::Display for KeyholeError {
             ),
             KeyholeError::TooShallow { depth, head } => write!(
                 f,
-                "keyhole slot: the slot is {depth} mm deep, less than the bit's {head} mm head is tall, so there is no lip for a screw head to catch on: cut it at least {head} mm deep"
+                "keyhole slot: the slot is {depth} mm deep, no deeper than the bit's {head} mm head is tall, so there is no lip for a screw head to catch on: cut it deeper than {head} mm"
             ),
             KeyholeError::FeedNotPositive => {
                 f.write_str("keyhole slot: the feed and the plunge feed must be positive")
@@ -84,7 +84,7 @@ impl KeyholeSpec {
         {
             return Err(KeyholeError::Invalid);
         }
-        if !(self.depth >= self.head_height) {
+        if !(self.depth > self.head_height + 1e-9) {
             return Err(KeyholeError::TooShallow {
                 depth: self.depth,
                 head: self.head_height,

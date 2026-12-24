@@ -2,7 +2,7 @@
   "en": {
     "cmd.routing.toolpath.keyhole": "Keyhole Slot",
     "help.routing.toolpath.keyhole": "Cuts a keyhole slot from each picked circle with a keyhole bit, so a sign or a frame hangs on a screw head. Use it on the back of a part.",
-    "routing.keyhole.depth_help": "At least the bit's head height.",
+    "routing.keyhole.depth_help": "More than the bit's head height, so a lip is left over the head.",
     "routing.keyhole.length": "Slot length",
     "routing.keyhole.angle": "Slot angle",
     "routing.keyhole.angle_help": "90°: up, for hanging.",
@@ -14,7 +14,7 @@
   "ar": {
     "cmd.routing.toolpath.keyhole": "فتحة تعليق",
     "help.routing.toolpath.keyhole": "يقطع فتحة تعليق من كل دائرة مختارة بلقمة فتحة التعليق، ليُعلَّق اللوح أو الإطار على رأس برغي. استخدمه على ظهر القطعة.",
-    "routing.keyhole.depth_help": "لا يقل عن ارتفاع رأس اللقمة.",
+    "routing.keyhole.depth_help": "أكثر من ارتفاع رأس اللقمة، لتبقى حافة فوق الرأس.",
     "routing.keyhole.length": "طول الفتحة",
     "routing.keyhole.angle": "زاوية الفتحة",
     "routing.keyhole.angle_help": "90°: إلى الأعلى، للتعليق.",
@@ -26,7 +26,7 @@
   "he": {
     "cmd.routing.toolpath.keyhole": "חריץ תלייה",
     "help.routing.toolpath.keyhole": "חותך חריץ תלייה מכל עיגול שנבחר בעזרת מקדח חריץ תלייה, כך ששלט או מסגרת נתלים על ראש בורג. השתמשו בו בגב החלק.",
-    "routing.keyhole.depth_help": "לפחות גובה ראש המקדח.",
+    "routing.keyhole.depth_help": "יותר מגובה ראש המקדח, כך שנשארת שפה מעל הראש.",
     "routing.keyhole.length": "אורך החריץ",
     "routing.keyhole.angle": "זווית החריץ",
     "routing.keyhole.angle_help": "90°: למעלה, לתלייה.",
@@ -38,7 +38,7 @@
   "ja": {
     "cmd.routing.toolpath.keyhole": "キーホールスロット",
     "help.routing.toolpath.keyhole": "選択した各円からキーホールビットでキーホールスロットを加工し、看板や額縁をネジ頭に掛けられるようにします。部品の裏面に使います。",
-    "routing.keyhole.depth_help": "ビットのヘッド高さ以上。",
+    "routing.keyhole.depth_help": "ビットのヘッド高さより深く。ヘッドの上に縁が残ります。",
     "routing.keyhole.length": "スロット長さ",
     "routing.keyhole.angle": "スロット角度",
     "routing.keyhole.angle_help": "90°：上向き、掛けるため。",
@@ -50,7 +50,7 @@
   "vi": {
     "cmd.routing.toolpath.keyhole": "Rãnh treo",
     "help.routing.toolpath.keyhole": "Cắt một rãnh treo từ mỗi đường tròn được chọn bằng mũi phay rãnh treo, để biển hoặc khung treo được lên đầu vít. Dùng ở mặt sau của chi tiết.",
-    "routing.keyhole.depth_help": "Ít nhất bằng chiều cao đầu mũi.",
+    "routing.keyhole.depth_help": "Sâu hơn chiều cao đầu mũi, để còn một gờ phía trên đầu.",
     "routing.keyhole.length": "Chiều dài rãnh",
     "routing.keyhole.angle": "Góc rãnh",
     "routing.keyhole.angle_help": "90°: hướng lên, để treo.",
@@ -62,7 +62,7 @@
   "zh": {
     "cmd.routing.toolpath.keyhole": "挂孔槽",
     "help.routing.toolpath.keyhole": "用挂孔铣刀从每个选中的圆开始铣出挂孔槽，使标牌或画框能挂在螺钉头上。用于零件背面。",
-    "routing.keyhole.depth_help": "不小于铣刀头部高度。",
+    "routing.keyhole.depth_help": "大于铣刀头部高度，使头部上方留有边沿。",
     "routing.keyhole.length": "槽长",
     "routing.keyhole.angle": "槽角度",
     "routing.keyhole.angle_help": "90°：向上，用于悬挂。",
