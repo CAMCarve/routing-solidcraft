@@ -11,10 +11,13 @@ use super::cutter::{Cutter, CutterShape};
 use super::offset::inset;
 use super::pocket::scan_spans;
 use super::region::Region;
-use super::{Move, Pass, Toolpath};
+use super::{Pass, Toolpath};
 
 /// The most scoops one texture may have.
 pub const MAX_TEXTURE_STROKES: usize = 20_000;
+
+/// The most moves one texture may have, the routing crate's own limit on a toolpath.
+pub const MAX_TEXTURE_MOVES: usize = 250_000;
 
 /// The longest scoop, mm.
 pub const MAX_STROKE_LENGTH: f64 = 1000.0;
@@ -60,7 +63,7 @@ pub enum TextureError {
     NotRound,
     /// The tool's own sizes are wrong.
     Tool,
-    /// More scoops than [`MAX_TEXTURE_STROKES`].
+    /// More scoops than [`MAX_TEXTURE_STROKES`], or more moves than [`MAX_TEXTURE_MOVES`].
     TooMany,
     /// No shapes, or none with room for the bit inside them.
     NoArea,
@@ -80,7 +83,7 @@ impl std::fmt::Display for TextureError {
             TextureError::Tool => f.write_str("texture: the tool's sizes are not ones a cutter can have"),
             TextureError::TooMany => write!(
                 f,
-                "texture: more than {MAX_TEXTURE_STROKES} scoops: widen the spacing or lengthen the scoops"
+                "texture: more than {MAX_TEXTURE_STROKES} scoops or {MAX_TEXTURE_MOVES} moves: widen the spacing, or texture a smaller area"
             ),
             TextureError::NoArea => f.write_str(
                 "texture: no closed shape with room for the bit inside it, at the depth asked for",
@@ -199,7 +202,7 @@ pub fn texture(regions: &[Region], p: &TextureSpec) -> Result<Toolpath, TextureE
     }
     let mut random = Random::new(p.seed);
     let mut passes: Vec<Pass> = Vec::new();
-    let mut scoops = 0usize;
+    let (mut scoops, mut moves) = (0usize, 0usize);
     for row in 0..rows {
         let y = y0 + p.spacing * (row as f64 + 0.5).min((y1 - y0) / p.spacing);
         let phase = if row % 2 == 1 { pitch / 2.0 } else { 0.0 };
@@ -209,7 +212,8 @@ pub fn texture(regions: &[Region], p: &TextureSpec) -> Result<Toolpath, TextureE
             // on whether its neighbours were cut.
             let (u_len, u_depth, u_along, u_across) =
                 (random.unit(), random.unit(), random.unit(), random.unit());
-            let length = p.length * (1.0 + p.spread * (2.0 * u_len - 1.0));
+            // Never shorter than a tenth of the length: a spread of 1 could otherwise give none.
+            let length = (p.length * (1.0 + p.spread * (2.0 * u_len - 1.0))).max(p.length * 0.1);
             let depth = p.depth * (1.0 - p.spread * u_depth);
             let start =
                 x0 - p.length + phase + pitch * k as f64 + p.spread * p.length * (u_along - 0.5);
@@ -228,6 +232,10 @@ pub fn texture(regions: &[Region], p: &TextureSpec) -> Result<Toolpath, TextureE
                     return Err(TextureError::TooMany);
                 }
                 let n = ((to - from) / SAMPLE_STEP).ceil().max(1.0) as usize;
+                moves += n + 1;
+                if moves > MAX_TEXTURE_MOVES {
+                    return Err(TextureError::TooMany);
+                }
                 let points = (0..=n).map(|i| {
                     let x = from + (to - from) * i as f64 / n as f64;
                     let t = ((x - start) / length).clamp(0.0, 1.0);
