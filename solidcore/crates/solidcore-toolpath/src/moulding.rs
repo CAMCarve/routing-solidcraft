@@ -374,13 +374,7 @@ pub fn moulding_finish(
             );
         }
     }
-    let flat = Toolpath {
-        passes,
-        dwell_s: 0.0,
-        dwell_each_peck: false,
-        warnings: Vec::new(),
-        notes: Vec::new(),
-    };
+    let flat = Toolpath { passes, ..Toolpath::default() };
     let surface = map
         .compensate_until(&p.finish, 0.0, stop)
         .ok_or(MouldingError::Stopped)?;
