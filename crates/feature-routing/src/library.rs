@@ -138,6 +138,9 @@ pub struct Geometry {
     pub tip_radius: f64,
     /// Bull nose corner radius, mm.
     pub corner_radius: f64,
+    /// Keyhole bit: the neck's diameter above the head, mm.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub neck_diameter: f64,
     pub flutes: u32,
     /// Cutting length, mm (0: not known).
     pub flute_length: f64,
@@ -152,6 +155,7 @@ impl Default for Geometry {
             tip_diameter: 0.0,
             tip_radius: 0.0,
             corner_radius: 0.0,
+            neck_diameter: 0.0,
             flutes: 2,
             flute_length: 0.0,
         }
@@ -382,6 +386,7 @@ impl LibTool {
             tip_diameter: g.tip_diameter,
             tip_radius: g.tip_radius,
             corner_radius: g.corner_radius,
+            neck_diameter: g.neck_diameter,
             flutes: g.flutes,
             flute_length: g.flute_length,
             feed: c.feed,
@@ -944,6 +949,40 @@ fn first_starter() -> Library {
         ),
     ];
     lib.groups = groups.into_iter().map(|(name, tools)| Group { name: name.to_string(), tools }).collect();
+    // A keyhole bit for hanging slots, in wood only: it plunges to full depth and runs the slot
+    // in one pass, on a neck half its head's width, so it is fed gently. Starting points; check
+    // on scrap.
+    let keyhole_rows = [("Softwood", 600.0, 250.0), ("Hardwood", 450.0, 200.0), ("MDF", 600.0, 250.0)];
+    let keyhole = LibTool {
+        id: starter_tool::KEYHOLE_3_8_IN.into(),
+        name: "3/8 in keyhole bit".into(),
+        notes: "3/8 in head 1/8 in tall on a 3/16 in neck: check these against your own bit. Wood only; feeds are starting points, check on scrap".into(),
+        geometry: Geometry {
+            kind: ToolKind::Keyhole,
+            diameter: 9.525,
+            neck_diameter: 4.7625,
+            flutes: 2,
+            flute_length: 3.175,
+            ..Geometry::default()
+        },
+        cutting: keyhole_rows
+            .iter()
+            .map(|&(m, feed, plunge_feed)| Cutting {
+                material: m.into(),
+                machine: ROUTER.into(),
+                pass_depth: 12.0,
+                stepover: 0.4,
+                rpm: 16000.0,
+                feed,
+                plunge_feed,
+                ..Cutting::default()
+            })
+            .collect(),
+        // The next router number after the tools above.
+        numbers: vec![Number { machine: ROUTER.to_string(), number: number + 1, ..Number::default() }],
+        units: Some(crate::setup::JobUnits::In),
+    };
+    lib.groups.push(Group { name: "Keyhole Bits".into(), tools: vec![keyhole] });
     // A diode laser, for Laser Profile: an xTool D1 Pro's 10 W module cutting 3 mm sheet. Starting
     // points well short of the maker's figures; a diode doesn't cut clear acrylic or metal.
     let laser_rows = [("Softwood", 300.0, 2), ("Hardwood", 200.0, 3), ("MDF", 240.0, 3)];
@@ -1173,6 +1212,7 @@ mod tests {
             ToolKind::Drill,
             ToolKind::ThreadMill,
             ToolKind::Laser,
+            ToolKind::Keyhole,
         ];
         // A match with no catch-all: a new kind stops this compiling until it is listed in
         // `every`, and then fails the test until the starter set has a tool of it.
@@ -1185,7 +1225,8 @@ mod tests {
                 | ToolKind::VBit
                 | ToolKind::Drill
                 | ToolKind::ThreadMill
-                | ToolKind::Laser => {}
+                | ToolKind::Laser
+                | ToolKind::Keyhole => {}
             }
         }
         let lib = starter();

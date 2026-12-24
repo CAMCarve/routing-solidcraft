@@ -51,7 +51,7 @@ pub use material::{
 };
 pub use ops::{
     ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, INLAY_PLUG_GAP,
-    InlayParams, Lead, OpenSide, PassesBy, PocketParams, PocketStyle, PrismParams, ProfileParams, RampBy, RampStyle, Side, StartAt,
+    InlayParams, KeyholeParams, Lead, OpenSide, PassesBy, PocketParams, PocketStyle, PrismParams, ProfileParams, RampBy, RampStyle, Side, StartAt,
     StraightInlayParams, TabShape, ThreadParams, VCarveParams,
 };
 pub use paths::{KEPT_PER_TOOLPATH, Regenerated, Regeneration, RoutingPaths};

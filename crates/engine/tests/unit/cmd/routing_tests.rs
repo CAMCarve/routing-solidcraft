@@ -4921,6 +4921,36 @@ fn an_inlay_plug_clears_out_to_the_sheet_edge_when_asked() {
     assert!(why.contains("own sheet"), "{why}");
 }
 
+/// Keyhole slots: one from each circle's centre, at the depth, run the length at the angle and
+/// back. A keyhole bit only, its neck narrower than its head, and a slot at least as deep as the
+/// head is tall.
+#[test]
+fn keyhole_slots_run_from_each_circle() {
+    let (mut s, holes, _, _) = shapes_session();
+    run(&mut s, "routing.tool.add", json!({"name": "KH", "kind": "keyhole", "diameter": 9.525, "neck_diameter": 4.7625, "flute_length": 3.175}));
+    let slot = json!({"tool": "KH", "sources": all_profiles(holes), "depth": 6.0, "length": 12.0, "angle_deg": 90.0, "name": "Hang", "order": "left_to_right"});
+    let ops = computed_ops(&mut s, "routing.toolpath.keyhole", slot.clone());
+    assert_eq!(ops.len(), 1);
+    // The circles' centres are (10, 10) and (40, 10): each slot runs up to y = 22.
+    let (x0, x1, y0, y1, z0, _) = extents(&ops[0]);
+    assert!((x0 - 10.0).abs() < 1e-6 && (x1 - 40.0).abs() < 1e-6, "{x0}..{x1}");
+    assert!((y0 - 10.0).abs() < 1e-6 && (y1 - 22.0).abs() < 1e-6, "{y0}..{y1}");
+    assert!((z0 + 6.0).abs() < 1e-6, "{z0}");
+    let with = |extra: Value| {
+        let mut p = slot.clone();
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        p
+    };
+    // Shallower than the head: no lip.
+    refuse(&mut s, "routing.toolpath.keyhole", with(json!({"depth": 2.0})));
+    refuse(&mut s, "routing.toolpath.keyhole", with(json!({"length": 0.0})));
+    // A drill is no keyhole bit.
+    refuse(&mut s, "routing.toolpath.keyhole", with(json!({"tool": "Drill3"})));
+    // A keyhole bit with no neck, or one as wide as its head, is refused.
+    refuse(&mut s, "routing.tool.add", json!({"name": "KH2", "kind": "keyhole", "diameter": 9.525, "neck_diameter": 9.525, "flute_length": 3.175}));
+    refuse(&mut s, "routing.tool.add", json!({"name": "KH3", "kind": "keyhole", "diameter": 9.525, "flute_length": 3.175}));
+}
+
 /// A straight inlay: the rectangle pocketed with an end mill, and its mirrored plug left standing
 /// beside it, its background cleared as deep as the plug is tall. What would spoil the fit is
 /// refused.

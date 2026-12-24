@@ -7,8 +7,8 @@ script can drive the same flow the tabs do.
 
 New to it? Start with [your first router job](routing-first-router-job.md) or [your first laser
 job](routing-first-laser-job.md). Then see [tabs](routing-tabs.md),
-[templates](routing-templates.md), [inlays](routing-inlays.md), [two-sided
-jobs](routing-two-sided-jobs.md) and [the CAMCarve Vault](routing-vault.md).
+[templates](routing-templates.md), [inlays](routing-inlays.md), [keyhole
+slots](routing-keyhole-slots.md), [two-sided jobs](routing-two-sided-jobs.md) and [the CAMCarve Vault](routing-vault.md).
 
 What the tab has:
 

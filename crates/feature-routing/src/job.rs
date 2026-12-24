@@ -18,7 +18,7 @@ use crate::fingerprint::Fingerprint;
 use crate::image::{ImagePlace, PhotoParams};
 use crate::laser::LaserParams;
 use crate::ops::{
-    ChamferParams, ChamferSize, DrillParams, EngraveParams, FluteParams, InlayParams, PassesBy, PocketParams, PrismParams, ProfileParams, StartAt,
+    ChamferParams, ChamferSize, DrillParams, EngraveParams, KeyholeParams, FluteParams, InlayParams, PassesBy, PocketParams, PrismParams, ProfileParams, StartAt,
     StraightInlayParams, ThreadParams, VCarveParams,
 };
 use crate::relief::{Boundary, FinishParams, ReliefSource, RoughParams};
@@ -78,6 +78,8 @@ pub enum Kind {
         pocket: PocketParams,
         part: InlayPart,
     },
+    /// Keyhole slots for hanging, one from each picked circle's centre.
+    KeyholeSlot(KeyholeParams),
 }
 
 /// What a setting was before there was a choice.
@@ -179,6 +181,7 @@ impl Kind {
             Kind::PhotoVcarve(p) => &p.tool,
             Kind::LaserProfile(p) => &p.tool,
             Kind::StraightInlay { pocket, .. } => &pocket.tool,
+            Kind::KeyholeSlot(p) => &p.tool,
         }
     }
     /// Every tool the toolpath cuts with: its main tool, then a V-carve's or inlay's clearing
@@ -220,6 +223,7 @@ impl Kind {
             Kind::PhotoVcarve(p) => &mut p.tool,
             Kind::LaserProfile(p) => &mut p.tool,
             Kind::StraightInlay { pocket, .. } => &mut pocket.tool,
+            Kind::KeyholeSlot(p) => &mut p.tool,
         }
     }
     /// The depth the toolpath is set to cut, mm, for the kinds that have one setting for it
@@ -230,6 +234,7 @@ impl Kind {
             Kind::Profile(p) => Some(p.depth),
             Kind::Pocket(p) | Kind::StraightInlay { pocket: p, .. } => Some(p.depth),
             Kind::Drill(p) => Some(p.depth),
+            Kind::KeyholeSlot(p) => Some(p.depth),
             Kind::QuickEngrave(p) => Some(p.depth),
             Kind::Fluting(p) => Some(p.depth),
             Kind::PhotoVcarve(p) => Some(p.max_depth),
@@ -254,6 +259,7 @@ impl Kind {
             Kind::ThreadMill(_) => &[ThreadMill],
             Kind::Roughing3d(_) | Kind::Finishing3d(_) => &[EndMill, BallNose, BullNose, TaperedBallNose],
             Kind::LaserProfile(_) => &[Laser],
+            Kind::KeyholeSlot(_) => &[Keyhole],
         }
     }
     pub fn label(&self) -> &'static str {
@@ -273,6 +279,7 @@ impl Kind {
             Kind::PhotoVcarve(_) => "Photo V-carve",
             Kind::LaserProfile(_) => "Laser Profile",
             Kind::StraightInlay { .. } => "Straight inlay",
+            Kind::KeyholeSlot(_) => "Keyhole slot",
         }
     }
     /// For 3D toolpaths: how the model is placed, and the finest tool
@@ -292,6 +299,7 @@ impl Kind {
             Kind::Profile(p) => p.start_depth,
             Kind::Pocket(p) | Kind::StraightInlay { pocket: p, .. } => p.start_depth,
             Kind::Drill(p) => p.start_depth,
+            Kind::KeyholeSlot(p) => p.start_depth,
             Kind::Chamfer(p) => p.start_depth,
             Kind::QuickEngrave(p) => p.start_depth,
             Kind::Fluting(p) => p.start_depth,
@@ -495,6 +503,7 @@ impl Kind {
         t.flute_length = lib.flute_length;
         t.corner_radius = lib.corner_radius;
         t.tip_radius = lib.tip_radius;
+        t.neck_diameter = lib.neck_diameter;
         if lib.kind == ToolKind::TaperedBallNose {
             t.angle_deg = lib.angle_deg;
         }
@@ -671,6 +680,22 @@ mod tests {
         assert_eq!(Kind::ThreadMill(ThreadParams::default()).accepts(), &[ThreadMill]);
         assert_eq!(Kind::Roughing3d(RoughParams::default()).accepts(), &[EndMill, BallNose, BullNose, TaperedBallNose]);
         assert_eq!(Kind::Vcarve { params: VCarveParams::default(), v_tool: Tool::default(), clear_tool: None }.accepts(), &[VBit]);
+    }
+
+    /// A keyhole slot is cut with a keyhole bit alone, to its depth from its start; its tool saves
+    /// its neck, and a tool without one saves none.
+    #[test]
+    fn a_keyhole_slot_is_cut_with_a_keyhole_bit() {
+        let kind = Kind::KeyholeSlot(KeyholeParams { depth: 7.0, start_depth: 0.5, ..KeyholeParams::default() });
+        assert_eq!(kind.accepts(), &[ToolKind::Keyhole]);
+        assert_eq!(kind.label(), "Keyhole slot");
+        assert_eq!((kind.depth(), kind.start_depth()), (Some(7.0), 0.5));
+        let saved = serde_json::to_value(&kind).unwrap();
+        assert_eq!((saved["type"].as_str(), saved["tool"]["kind"].as_str()), (Some("keyhole_slot"), Some("keyhole")));
+        assert_eq!(saved["tool"]["neck_diameter"], 4.7625);
+        assert!(serde_json::to_value(Tool::default()).unwrap().get("neck_diameter").is_none(), "other tools save as they did");
+        let back: Kind = serde_json::from_value(saved).unwrap();
+        assert_eq!(back, kind);
     }
 
     /// A straight inlay is its pocket's tools, depth and start, cut with flat end mills alone; the

@@ -62,6 +62,7 @@ pub(crate) const POCKET: &str = "routing.toolpath.pocket";
 pub(crate) const PLACES: &str = "routing.toolpath.places";
 pub(crate) const PATHS: &str = "routing.toolpath.paths";
 pub(crate) const DRILL: &str = "routing.toolpath.drill";
+pub(crate) const KEYHOLE: &str = "routing.toolpath.keyhole";
 pub(crate) const THREAD_MILL: &str = "routing.toolpath.thread_mill";
 pub(crate) const CHAMFER: &str = "routing.toolpath.chamfer";
 pub(crate) const ROUGHING_3D: &str = "routing.toolpath.roughing_3d";
@@ -495,6 +496,20 @@ fn drill_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     set_enum(p, "order", cmd, &mut params.order, cut_order)?;
     set_num(p, "min_diameter", cmd, &mut params.min_diameter)?;
     set_num(p, "max_diameter", cmd, &mut params.max_diameter)
+}
+
+pub(crate) fn run_keyhole(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, KEYHOLE)?;
+    toolpath_write(s, p, KEYHOLE, Kind::KeyholeSlot(Default::default()), keyhole_fields)
+}
+
+fn keyhole_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::KeyholeSlot(params) = kind else { return Err(wrong_kind(cmd)) };
+    set_num(p, "depth", cmd, &mut params.depth)?;
+    set_num(p, "length", cmd, &mut params.length)?;
+    set_num(p, "angle_deg", cmd, &mut params.angle_deg)?;
+    set_num(p, "start_depth", cmd, &mut params.start_depth)?;
+    set_enum(p, "order", cmd, &mut params.order, cut_order)
 }
 
 fn thread_mill_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
@@ -1375,6 +1390,7 @@ fn tool_kind_name(kind: ToolKind) -> &'static str {
         ToolKind::Drill => "drill",
         ToolKind::ThreadMill => "thread mill",
         ToolKind::Laser => "laser",
+        ToolKind::Keyhole => "keyhole bit",
     }
 }
 

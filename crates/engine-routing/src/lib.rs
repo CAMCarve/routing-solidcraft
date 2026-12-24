@@ -46,7 +46,7 @@ use solidcraft_engine::schema::routing::{
     MaterialResult, MaterialsImported, MaterialsRestored, RoutingDatum, RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingJobType,
     RoutingJobUnits, RoutingLaserSetupParams, RoutingLaserSetupState, RoutingModelPosition, RoutingResolution, RoutingSpindleStart,
     RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams,
-    ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams,
+    ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathKeyholeParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams,
     ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams, ToolpathPrismParams,
     ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathStraightInlayParams,
     ToolpathThreadMillParams, ToolpathVcarveParams,
@@ -105,6 +105,7 @@ const DELETE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::Toolpat
 const DUPLICATE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathDuplicateParams> = TypedContract::new();
 const EXPORT_GCODE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ExportGcodeParams> = TypedContract::new();
 const TOOLPATH_DRILL_CONTRACT: TypedContract<ToolpathDrillParams> = TypedContract::new();
+const TOOLPATH_KEYHOLE_CONTRACT: TypedContract<ToolpathKeyholeParams> = TypedContract::new();
 const TOOLPATH_THREAD_MILL_CONTRACT: TypedContract<ToolpathThreadMillParams> = TypedContract::new();
 const TOOLPATH_CHAMFER_CONTRACT: TypedContract<ToolpathChamferParams> = TypedContract::new();
 const TOOLPATH_VCARVE_CONTRACT: TypedContract<ToolpathVcarveParams> = TypedContract::new();
@@ -249,6 +250,17 @@ pub static COMMANDS: &[CommandSpec] = &[
              go; at most 1,000 pecks a hole), full_retract?, retract_gap? (mm, above 0 to 10; default 0.5: the short retract's lift and \
              the gap above the last peck), dwell_s? (0..600), dwell_each_peck? (bool: pause after every peck, not only at the bottom), min_diameter?/max_diameter? (mm >= 0; 0: no limit), \
              start_depth? (mm >= 0), order? (as routing.toolpath.profile's)",
+        ),
+    CommandSpec::new(toolpaths::KEYHOLE, "Keyhole Slot", solidcraft_engine::checked!("routing.toolpath.keyhole", toolpaths::run_keyhole))
+        .icon("routing_keyhole")
+        .contract(&TOOLPATH_KEYHOLE_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "keyhole slots for hanging, created or updated -> toolpath (as routing.toolpath.profile returns); the same create/update \
+             shape, sources picking circles as routing.toolpath.drill's (a slot starts at each circle's centre), a keyhole bit; kind \
+             fields: depth? (mm > 0, at least the bit's head height, its cutting length), length? (mm > 0, at most 1,000), angle_deg? \
+             (degrees anticlockwise from +X; 90: up), start_depth? (mm >= 0), order? (as routing.toolpath.profile's). The bit plunges to \
+             the full depth in one go, runs the slot and back, and lifts out where it went in",
         ),
     CommandSpec::new(
         toolpaths::THREAD_MILL,
@@ -721,7 +733,7 @@ pub static COMMANDS: &[CommandSpec] = &[
 const TOOL_FIELDS_HELP: &str = "every field optional -> tool (the new tool's id), tools (the design's tools); name? (unique; \
      default \"New tool\", \"New tool 2\", ...), notes?, kind? (end_mill|ball_nose|bull_nose|tapered_ball_nose|v_bit|drill|\
      thread_mill|laser; default end_mill), units? (mm|in, display only), sizes in mm: diameter? (> 0), angle_deg? (0..180), \
-     tip_diameter?/tip_radius?/corner_radius?/flute_length? (>= 0), flutes? (1..64), number? (1..9999 on the job's machine, \
+     tip_diameter?/tip_radius?/corner_radius?/neck_diameter?/flute_length? (>= 0; a keyhole bit: a neck narrower than its head, and its head height as flute_length), flutes? (1..64), number? (1..9999 on the job's machine, \
      unique; default the next free); cutting data for the job's machine and material? (a material's name; default the job's): pass_depth? (mm > 0), stepover? \
      (0.05..0.95 of the diameter), rpm?, feed?, plunge_feed? (mm/min > 0), power_pct? (0..100), passes? (1..100), air_assist?; \
      without them the tool has no cutting data and G-code export refuses it; a material's first are given whole, as for \
@@ -1677,5 +1689,5 @@ enum_pair!(model_position, model_position_out, RoutingModelPosition, ModelPositi
 enum_pair!(gcode_units, gcode_units_out, RoutingGcodeUnits, Units { Mm, Inch });
 enum_pair!(tool_change, tool_change_out, RoutingToolChange, ToolChange { Pause, M6 });
 enum_pair!(spindle_start, spindle_start_out, RoutingSpindleStart, SpindleStart { Pause, Wait, None });
-enum_pair!(tool_kind, tool_kind_out, RoutingToolKind, ToolKind { EndMill, BallNose, BullNose, TaperedBallNose, VBit, Drill, ThreadMill, Laser });
+enum_pair!(tool_kind, tool_kind_out, RoutingToolKind, ToolKind { EndMill, BallNose, BullNose, TaperedBallNose, VBit, Drill, ThreadMill, Laser, Keyhole });
 enum_pair!(dialect, dialect_out, RoutingDialect, Dialect { Grbl, Mach, Masso, LinuxCnc, Marlin });

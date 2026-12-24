@@ -217,6 +217,7 @@ pub const DOCUMENTED: &[&str] = &[
     "routing.toolpath.finishing_3d",
     "routing.toolpath.fluting",
     "routing.toolpath.inlay",
+    "routing.toolpath.keyhole",
     "routing.toolpath.laser_profile",
     "routing.toolpath.photo_vcarve",
     "routing.toolpath.pocket",
