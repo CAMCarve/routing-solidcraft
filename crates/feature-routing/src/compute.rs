@@ -9,8 +9,8 @@ use cad_values::{Vec2, Vec3};
 use solidcore_toolpath::{
     BallChamferSpec, Bounds, ChamferSpec, Clearing, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, LaserSpec, LeadSpec, LineAt, Pass, Passes, Path,
     PocketSpec, PrismSpec, ProfileSpec, Region, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec, ball_chamfer, chamfer,
-    chamfer_depth, depths_of, drill, flute, inlay, inlay_plug_shift, laser_profile, layer_step, order_circles, order_paths, order_regions,
-    outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, thread_mill, vcarve_regions,
+    chamfer_depth, depths_of, drill, flute, inlay, inlay_plug_shift, inlay_sheet_gap, laser_profile, layer_step, order_circles, order_paths,
+    order_regions, outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, thread_mill, vcarve_regions,
 };
 
 use solidcore_toolpath::{
@@ -1064,11 +1064,7 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
                 // Run out to the sheet's edges, the clearing tool must still get between the plug
                 // and the nearest edge.
                 if let (Some((lo, hi)), Some(tool), Some(last)) = (sheet, clear_tool.as_ref(), ops.last_mut()) {
-                    let gap = regions
-                        .iter()
-                        .flat_map(|r| r.outer.iter())
-                        .map(|q| (q.x - lo.x).min(q.y - lo.y).min(hi.x - q.x).min(hi.y - q.y))
-                        .fold(f64::INFINITY, f64::min);
+                    let gap = inlay_sheet_gap(regions, (lo, hi));
                     if gap < tool.diameter {
                         last.toolpath.warnings.push(format!(
                             "the plug stands {gap:.2} mm from the sheet's edge, closer than the {:.2} mm clearing tool is wide: the background there is left standing and the plug cannot seat; move the shapes in from the edge",

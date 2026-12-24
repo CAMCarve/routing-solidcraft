@@ -149,6 +149,17 @@ pub fn inlay_male_regions_to(
     Ok(male_regions_in(regions, sheet))
 }
 
+/// How far the shapes stand in from the sheet `(lo, hi)` at their nearest: the smallest gap
+/// between their box and the sheet's edges. The plug is mirrored about the shapes' own centre
+/// line, so it stands the same distance in. Of no shapes it is infinite.
+pub fn inlay_sheet_gap(regions: &[Region], (lo, hi): (Vec2, Vec2)) -> f64 {
+    if regions.is_empty() {
+        return f64::INFINITY;
+    }
+    let (x0, y0, x1, y1) = bbox(regions);
+    (x0 - lo.x).min(y0 - lo.y).min(hi.x - x1).min(hi.y - y1)
+}
+
 /// The plug's background inside the box `(lo, hi)`: the box less the mirrored shapes, and the
 /// shapes' mirrored holes less the mirrored shapes standing in them.
 fn male_regions_in(regions: &[Region], (lo, hi): (Vec2, Vec2)) -> Vec<Region> {
@@ -562,6 +573,22 @@ mod tests {
 
     /// Run out to the sheet's edges, a shape touching an edge is refused: nothing could be
     /// cleared round it there.
+    #[test]
+    fn the_sheet_gap_is_the_nearest_edge() {
+        use crate::region::Region;
+        use cad_values::Vec2;
+        // A 30 mm square at (10, 20): 3 mm below the sheet's top edge.
+        let shapes = [Region {
+            outer: square(10.0, 20.0, 30.0, false),
+            holes: Vec::new(),
+        }];
+        let gap = super::inlay_sheet_gap(&shapes, (Vec2::new(0.0, 0.0), Vec2::new(100.0, 53.0)));
+        assert!((gap - 3.0).abs() < 1e-9, "{gap}");
+        assert!(
+            super::inlay_sheet_gap(&[], (Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0))).is_infinite()
+        );
+    }
+
     #[test]
     fn a_shape_touching_the_sheets_edge_is_refused() {
         use crate::region::Region;

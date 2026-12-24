@@ -99,8 +99,8 @@ pub use image::{
     photo_vcarve, Gray, ImageError, ImagePlace, ImageRelief, LineDir, PhotoSpec, MAX_PHOTO_POINTS,
 };
 pub use inlay::{
-    inlay, inlay_male_regions, inlay_male_regions_to, inlay_plug_shift, InlayError, InlaySpec,
-    INLAY_PLUG_GAP,
+    inlay, inlay_male_regions, inlay_male_regions_to, inlay_plug_shift, inlay_sheet_gap,
+    InlayError, InlaySpec, INLAY_PLUG_GAP,
 };
 pub use laser::{
     laser_dark, laser_profile, LaserError, LaserFill, LaserSpec, PassOrder, LASER_DARK_Z,
