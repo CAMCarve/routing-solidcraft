@@ -60,6 +60,10 @@ pub struct Toolpath {
     /// What is worth knowing about a cut that is still the one asked for: a shorter lead, a tool
     /// with nothing left to cut, how to set the machine up.
     pub notes: Vec<String>,
+    /// For a laser whose power varies along the cut, the power of each move of each pass, of 255
+    /// for the tool's own (0: the laser is off). Empty for every other toolpath, whose moves have
+    /// one power.
+    pub powers: Vec<Vec<u8>>,
 }
 
 impl Toolpath {
@@ -209,6 +213,7 @@ mod tests {
             dwell_each_peck: false,
             warnings: Vec::new(),
             notes: Vec::new(),
+            powers: Vec::new(),
         };
         assert!((tp.deepest() - 4.0).abs() < 1e-12);
         assert_eq!(Toolpath::default().deepest(), 0.0);

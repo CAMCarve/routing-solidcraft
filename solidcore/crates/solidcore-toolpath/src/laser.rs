@@ -786,6 +786,7 @@ pub fn laser_profile(regions: &[Region], p: &LaserSpec) -> Result<Toolpath, Lase
         dwell_each_peck: false,
         warnings,
         notes,
+        powers: Vec::new(),
     })
 }
 

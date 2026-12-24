@@ -333,8 +333,10 @@ fn by_shortest_travel(
             Some(order) => {
                 for piece in order {
                     let Some(whole) = group.get(piece.toolpath) else { continue };
+                    let powers = whole.toolpath.powers.get(piece.passes.clone()).unwrap_or_default().to_vec();
                     let toolpath = Toolpath {
                         passes: whole.toolpath.passes.get(piece.passes).unwrap_or_default().to_vec(),
+                        powers,
                         dwell_s: whole.toolpath.dwell_s,
                         dwell_each_peck: whole.toolpath.dwell_each_peck,
                         ..Toolpath::default()
