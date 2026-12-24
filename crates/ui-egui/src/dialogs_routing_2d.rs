@@ -3109,7 +3109,7 @@ mod tests {
             assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
             let id = h.app.session.execute("routing.list", &json!({})).unwrap()["toolpaths"][index + 1]["id"].as_u64().unwrap();
             let Some((_, inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
-            assert_eq!(inputs[0].items, [pick.clone()]);
+            assert_eq!(inputs[0].items, std::slice::from_ref(pick));
         }
     }
 
