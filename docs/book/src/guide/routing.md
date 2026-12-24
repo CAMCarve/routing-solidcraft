@@ -9,7 +9,7 @@ New to it? Start with [your first router job](routing-first-router-job.md) or [y
 job](routing-first-laser-job.md). Then see [pictures with a laser](routing-laser-pictures.md), [rows of holes with a drill head](routing-drill-bank.md),
 [a square blank turned round](routing-rounding.md), [tabs](routing-tabs.md),
 [templates](routing-templates.md), [copies of a part](routing-copies.md),
-[merged toolpaths](routing-merged-toolpaths.md), [inlays](routing-inlays.md), [keyhole slots](routing-keyhole-slots.md), [textures](routing-textures.md), [two-sided jobs](routing-two-sided-jobs.md) and [the CAMCarve Vault](routing-vault.md).
+[merged toolpaths](routing-merged-toolpaths.md), [inlays](routing-inlays.md), [keyhole slots](routing-keyhole-slots.md), [textures](routing-textures.md), [mouldings](routing-mouldings.md), [two-sided jobs](routing-two-sided-jobs.md) and [the CAMCarve Vault](routing-vault.md).
 
 What the tab has:
 

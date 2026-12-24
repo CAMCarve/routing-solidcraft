@@ -17,6 +17,9 @@ One command per toolpath, all under `routing.toolpath.`; `engine.describe` carri
 - `.texture` scoops a hand-tooled surface over closed shapes with a round-nosed bit: rows of
   short strokes (`depth`, `length`, `spacing`, `angle_deg`), `spread` (0 to 1) to vary them and
   `seed` to repeat them.
+- `.moulding` sweeps a cross-section, one open line in a sketch of its own (`section_sketch`),
+  along rails (`profiles` or `curves` sources), finished with a ball nose and roughed with
+  `rough_tool` if given. Side 1 only.
 
 ## Several parts, or several toolpaths at once
 

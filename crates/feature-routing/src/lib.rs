@@ -28,6 +28,7 @@ mod library;
 mod machine;
 mod material;
 mod merge;
+mod moulding;
 pub mod ops;
 pub mod paths;
 mod relief;
@@ -56,6 +57,7 @@ pub use material::{
     starter_materials,
 };
 pub use merge::{Merge, MergeOrder, Run, cannot_merge};
+pub use moulding::{MouldingParams, MouldingSide};
 pub use ops::{
     ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, INLAY_PLUG_GAP,
     InlayParams, KeyholeParams, Lead, OpenSide, PassesBy, PocketParams, PocketStyle, PrismParams, ProfileParams, RampBy, RampStyle, Side, StartAt,

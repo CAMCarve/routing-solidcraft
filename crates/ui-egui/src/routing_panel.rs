@@ -531,6 +531,7 @@ fn new_menu(ui: &mut egui::Ui, action: &mut Option<Action>) {
             ("routing.toolpath.laser_profile", tr!("cmd.routing.toolpath.laser_profile")),
             ("routing.toolpath.laser_picture", tr!("cmd.routing.toolpath.laser_picture")),
             ("routing.toolpath.texture", tr!("cmd.routing.toolpath.texture")),
+            ("routing.toolpath.moulding", tr!("cmd.routing.toolpath.moulding")),
         ] {
             new_item(ui, cmd, label, action);
         }
@@ -946,6 +947,7 @@ fn kind_word(kind: &Kind) -> &'static str {
         Kind::LaserProfile(_) => tr!("cmd.routing.toolpath.laser_profile"),
         Kind::LaserPicture(_) => tr!("cmd.routing.toolpath.laser_picture"),
         Kind::Texture(_) => tr!("cmd.routing.toolpath.texture"),
+        Kind::Moulding(_) => tr!("cmd.routing.toolpath.moulding"),
     }
 }
 
