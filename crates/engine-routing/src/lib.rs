@@ -46,9 +46,9 @@ use solidcraft_engine::schema::routing::{
     MaterialResult, MaterialsImported, MaterialsRestored, RoutingDatum, RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingJobType,
     RoutingJobUnits, RoutingLaserSetupParams, RoutingLaserSetupState, RoutingModelPosition, RoutingResolution, RoutingSpindleStart,
     RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams,
-    ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathKeyholeParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams,
-    ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams, ToolpathPrismParams,
-    ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathStraightInlayParams,
+    ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams,
+    ToolpathKeyholeParams, ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams,
+    ToolpathPrismParams, ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathStraightInlayParams,
     ToolpathThreadMillParams, ToolpathVcarveParams,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
@@ -1547,6 +1547,7 @@ pub fn list_in(s: &mut Session, _p: &Value, dir: Option<&Path>) -> Result<Value>
             why,
             enabled: tp.enabled,
             material_side: if tp.side == solidcraft_feature_routing::setup::Side::Two { 2 } else { 1 },
+            copies: toolpaths::copies_of(tp),
         });
     }
     let setup = &routing.setup;
@@ -1689,5 +1690,10 @@ enum_pair!(model_position, model_position_out, RoutingModelPosition, ModelPositi
 enum_pair!(gcode_units, gcode_units_out, RoutingGcodeUnits, Units { Mm, Inch });
 enum_pair!(tool_change, tool_change_out, RoutingToolChange, ToolChange { Pause, M6 });
 enum_pair!(spindle_start, spindle_start_out, RoutingSpindleStart, SpindleStart { Pause, Wait, None });
-enum_pair!(tool_kind, tool_kind_out, RoutingToolKind, ToolKind { EndMill, BallNose, BullNose, TaperedBallNose, VBit, Drill, ThreadMill, Laser, Keyhole });
+enum_pair!(
+    tool_kind,
+    tool_kind_out,
+    RoutingToolKind,
+    ToolKind { EndMill, BallNose, BullNose, TaperedBallNose, VBit, Drill, ThreadMill, Laser, Keyhole }
+);
 enum_pair!(dialect, dialect_out, RoutingDialect, Dialect { Grbl, Mach, Masso, LinuxCnc, Marlin });

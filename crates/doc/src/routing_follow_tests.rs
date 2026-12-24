@@ -416,6 +416,7 @@ fn a_sketch_that_does_not_solve_makes_its_source_failed() {
 fn a_toolpath_works_out_its_sources_in_order() {
     let (doc, sketch) = two_circles();
     let toolpath = ToolpathDef {
+        copies: None,
         enabled: true,
         side: Default::default(),
         id: ToolpathId(1),
@@ -439,6 +440,7 @@ fn a_toolpath_works_out_its_sources_in_order() {
     }
     // A toolpath with no sources works out to no statuses.
     let bare = ToolpathDef {
+        copies: None,
         enabled: true,
         side: Default::default(),
         id: ToolpathId(2),
