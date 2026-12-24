@@ -49,6 +49,50 @@ impl Region {
     }
 }
 
+/// What is left of the box `lo`..`hi` once `pieces` stand in it: the area round them to clear.
+/// Each piece's hole is cleared too, round the pieces standing in it, at any depth of nesting:
+/// every hole becomes an area of its own, and every piece's outline a hole in the smallest area
+/// round it. The outer loops run anticlockwise and the holes clockwise.
+pub(crate) fn box_less(lo: Vec2, hi: Vec2, pieces: &[Region]) -> Vec<Region> {
+    let turned = |l: &Ring<Vec2>, anticlockwise: bool| {
+        if (l.signed_area() > 0.0) == anticlockwise {
+            l.clone()
+        } else {
+            Ring::new(l.iter().rev().copied().collect())
+        }
+    };
+    let rect = Ring::new(vec![
+        Vec2::new(lo.x, lo.y),
+        Vec2::new(hi.x, lo.y),
+        Vec2::new(hi.x, hi.y),
+        Vec2::new(lo.x, hi.y),
+    ]);
+    let mut areas: Vec<Region> = std::iter::once(rect)
+        .chain(
+            pieces
+                .iter()
+                .flat_map(|p| p.holes.iter().map(|h| turned(h, true))),
+        )
+        .map(|outer| Region {
+            outer,
+            holes: Vec::new(),
+        })
+        .collect();
+    for piece in pieces {
+        let Some(at) = piece.outer.iter().next().copied() else {
+            continue;
+        };
+        let round = areas
+            .iter_mut()
+            .filter(|a| a.outer.contains(at))
+            .min_by(|a, b| a.outer.signed_area().total_cmp(&b.outer.signed_area()));
+        if let Some(area) = round {
+            area.holes.push(turned(&piece.outer, false));
+        }
+    }
+    areas
+}
+
 /// The distance from `p` to the segment `a`..=`b`, clamped to the segment's ends.
 pub(crate) fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
     let (dx, dy) = (b.x - a.x, b.y - a.y);

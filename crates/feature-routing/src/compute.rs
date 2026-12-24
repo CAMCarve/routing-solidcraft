@@ -2208,6 +2208,36 @@ mod setup_tests {
         }
     }
 
+    /// A shape standing in another's hole keeps its plug: the hole's clearing goes round it. An
+    /// 80 mm square with a 60 mm hole, and a 20 mm square in the hole.
+    #[test]
+    fn an_inlay_keeps_the_plug_of_a_shape_in_a_hole() {
+        let side = |x: f64, s: f64, clockwise: bool| {
+            let mut points = vec![Vec2::new(x, x), Vec2::new(x + s, x), Vec2::new(x + s, x + s), Vec2::new(x, x + s)];
+            if clockwise {
+                points.reverse();
+            }
+            cad_geom::ring::Ring::new(points)
+        };
+        let frame = Region { outer: side(0.0, 80.0, false), holes: vec![side(10.0, 60.0, true)] };
+        let island = Region { outer: side(30.0, 20.0, false), holes: Vec::new() };
+        let plug = Kind::Inlay {
+            inlay: InlayParams::default(),
+            params: VCarveParams::default(),
+            v_tool: Tool { kind: ToolKind::VBit, diameter: 12.7, angle_deg: 60.0, ..Tool::default() },
+            clear_tool: Some(Tool { diameter: 6.0, ..Tool::default() }),
+            part: InlayPart::Male,
+        };
+        let ops = compute(&plug, "Cut", &Geometry::Regions(&[frame, island])).unwrap();
+        let moves = ops.iter().flat_map(|o| &o.toolpath.passes).flat_map(|p| &p.moves);
+        // Mirrored about x = 40, the island's plug stands at 30..50 both ways; well inside it,
+        // nothing cuts below its face.
+        let top = -InlayParams::default().start_depth;
+        let inside = moves.filter(|m| m.to.z < top - 1e-6 && (33.0..47.0).contains(&m.to.x) && (33.0..47.0).contains(&m.to.y)).count();
+        assert_eq!(inside, 0, "the island's plug is left standing");
+        assert!(ops.iter().all(|o| o.toolpath.warnings.is_empty()), "{:?}", ops.iter().map(|o| &o.toolpath.warnings).collect::<Vec<_>>());
+    }
+
     /// The work budget counts each pass once, however the passes are set: 100 passes asked for by
     /// number are 100 times one pass, not 100 times 100.
     #[test]

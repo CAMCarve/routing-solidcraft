@@ -9,7 +9,7 @@ use cad_geom::ring::Ring;
 use cad_geom::Aabb2;
 use cad_values::Vec2;
 
-use super::region::Region;
+use super::region::{box_less, Region};
 use super::vcarve::{vcarve_regions, VCarveError, VCarveResult, VCarveSpec, VCarveStats};
 
 /// Room between the pocket and the plug when one toolpath cuts both, mm.
@@ -141,38 +141,26 @@ pub fn inlay_male_regions_to(
 }
 
 /// The plug's background inside the box `(lo, hi)`: the box less the mirrored shapes, and the
-/// shapes' mirrored holes.
+/// shapes' mirrored holes less the mirrored shapes standing in them.
 fn male_regions_in(regions: &[Region], (lo, hi): (Vec2, Vec2)) -> Vec<Region> {
     let (x0, _, x1, _) = bbox(regions);
     let cx = (x0 + x1) / 2.0;
-    let mirror = |l: &[Vec2]| -> Vec<Vec2> {
-        l.iter()
-            .rev()
-            .map(|q| Vec2::new(2.0 * cx - q.x, q.y))
-            .collect()
+    let mirror = |l: &Ring<Vec2>| -> Ring<Vec2> {
+        Ring::new(
+            l.iter()
+                .rev()
+                .map(|q| Vec2::new(2.0 * cx - q.x, q.y))
+                .collect(),
+        )
     };
-    let rect = vec![
-        Vec2::new(lo.x, lo.y),
-        Vec2::new(hi.x, lo.y),
-        Vec2::new(hi.x, hi.y),
-        Vec2::new(lo.x, hi.y),
-    ];
-    let mut out = vec![Region {
-        outer: Ring::new(rect),
-        holes: regions
-            .iter()
-            .map(|r| Ring::new(mirror(&r.outer)))
-            .collect(),
-    }];
-    for r in regions {
-        for h in &r.holes {
-            out.push(Region {
-                outer: Ring::new(mirror(h)),
-                holes: Vec::new(),
-            });
-        }
-    }
-    out
+    let mirrored: Vec<Region> = regions
+        .iter()
+        .map(|r| Region {
+            outer: mirror(&r.outer),
+            holes: r.holes.iter().map(mirror).collect(),
+        })
+        .collect();
+    box_less(lo, hi, &mirrored)
 }
 
 /// V-carve inlay: the female pocket at `pocket_depth` and the male plug at `male_depth`, the
@@ -498,6 +486,68 @@ mod tests {
                 .err(),
                 Some(InlayError::PlugOffSheet)
             );
+        }
+    }
+
+    fn square(
+        x: f64,
+        y: f64,
+        side: f64,
+        clockwise: bool,
+    ) -> cad_geom::ring::Ring<cad_values::Vec2> {
+        use cad_values::Vec2;
+        let mut points = vec![
+            Vec2::new(x, y),
+            Vec2::new(x + side, y),
+            Vec2::new(x + side, y + side),
+            Vec2::new(x, y + side),
+        ];
+        if clockwise {
+            points.reverse();
+        }
+        cad_geom::ring::Ring::new(points)
+    }
+
+    /// Shapes standing in another's hole, three deep: a frame, an island in its hole, and a
+    /// dot in the island's hole. The plug's background clears round each piece and never over
+    /// one.
+    #[test]
+    fn a_shape_in_anothers_hole_keeps_its_plug() {
+        use crate::region::Region;
+        use cad_values::Vec2;
+        let frame = Region {
+            outer: square(0.0, 0.0, 100.0, false),
+            holes: vec![square(10.0, 10.0, 80.0, true)],
+        };
+        let island = Region {
+            outer: square(25.0, 25.0, 50.0, false),
+            holes: vec![square(35.0, 35.0, 30.0, true)],
+        };
+        let dot = Region {
+            outer: square(45.0, 45.0, 10.0, false),
+            holes: Vec::new(),
+        };
+        let background = inlay_male_regions(&[frame, island, dot], 10.0);
+        let cleared = |p: Vec2| background.iter().any(|r| r.contains(p));
+        // Mirrored about x = 50, the squares stand where they were drawn.
+        for (x, y, what) in [
+            (5.0, 50.0, "the frame"),
+            (30.0, 50.0, "the island"),
+            (50.0, 50.0, "the dot"),
+        ] {
+            assert!(!cleared(Vec2::new(x, y)), "{what}'s plug is cleared away");
+        }
+        for (x, y, what) in [
+            (-5.0, 50.0, "the margin"),
+            (15.0, 50.0, "the frame's hole"),
+            (40.0, 50.0, "the island's hole"),
+        ] {
+            assert!(cleared(Vec2::new(x, y)), "{what} is left standing");
+        }
+        // Every area's outer loop runs anticlockwise, and its holes clockwise.
+        for r in &background {
+            assert!(r.outer.signed_area() > 0.0);
+            assert!(r.holes.iter().all(|h| h.signed_area() < 0.0));
         }
     }
 }
