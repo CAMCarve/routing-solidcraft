@@ -855,14 +855,33 @@ mod tests {
     #[test]
     fn a_drag_knife_takes_its_feeds_without_a_speed() {
         let mut h = tooled();
+        // Tall enough that the form's last rows are drawn: a row out of view has no handle.
+        h.call("ui.resize", json!({"width": 1600, "height": 3000}));
+        let shown = |key: &str| crate::scenario::handle_at(&format!("dialog:routing_tool:{key}")).is_some();
+        // The control: an end mill's form draws the speed, pass depth and stepover rows.
+        open_create(&mut h.app, Some(ToolKind::EndMill));
+        h.frames(3);
+        for key in ["rpm", "pass_depth", "stepover", "plunge_feed"] {
+            assert!(shown(key), "an end mill's {key} is shown");
+        }
+        h.app.dialog = None;
+        h.frames(2);
         open_create(&mut h.app, Some(ToolKind::DragKnife));
         h.frames(3);
+        assert!(shown("plunge_feed"), "the form's end is in view");
         for key in ["rpm", "pass_depth", "stepover"] {
-            assert!(crate::scenario::handle_at(&format!("dialog:routing_tool:{key}")).is_none(), "{key} is shown");
+            assert!(!shown(key), "{key} is shown");
         }
-        assert!(crate::scenario::handle_at("dialog:routing_tool:plunge_feed").is_some());
         let sent = form(&h).params().unwrap();
         assert!(sent.get("rpm").is_none() && sent.get("pass_depth").is_none(), "{sent:?}");
+        // The blade's offset opens at 0, which a drag knife may not have: OK is refused, saying so.
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        let why = h.app.dialog.as_ref().and_then(|d| d.error.clone()).unwrap_or_default();
+        assert!(why.contains("offset"), "{why}");
+        if let Some(Kind::RoutingToolEdit(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            s.blade_offset = 0.25;
+        }
         h.step(&json!({"key": "Enter"})).unwrap();
         h.settle();
         assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
