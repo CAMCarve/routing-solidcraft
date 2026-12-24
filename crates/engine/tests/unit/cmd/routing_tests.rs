@@ -5808,6 +5808,11 @@ fn an_image_toolpath_cuts_one_canvas_and_only_it_does() {
 fn hostile_image_params_never_panic() {
     let (mut s, id) = picture_session();
     run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1}));
+    // A misspelled field is refused by name, not dropped.
+    for cmd in ["routing.toolpath.roughing_3d", "routing.toolpath.finishing_3d"] {
+        let said = refuse(&mut s, cmd, json!({"tool": "Ball", "sources": picture(id), "image": {"widht": 10}}));
+        assert!(said.contains("widht"), "{said}");
+    }
     for (cmd, tool, bad) in [
         ("routing.toolpath.roughing_3d", "Flat", json!({"image": {"width": 0}})),
         ("routing.toolpath.roughing_3d", "Flat", json!({"image": {"width": -5}})),
