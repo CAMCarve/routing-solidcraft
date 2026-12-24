@@ -11,8 +11,6 @@ use serde::{Deserialize, Serialize};
 use crate::tool::{Tool, ToolKind};
 use crate::{RoutingError, err};
 
-/// The library file's name in its folder.
-pub const FILE_NAME: &str = "carvepath-tools.json";
 /// The format version written; older files are read and upgraded.
 pub const VERSION: u32 = 1;
 
@@ -1502,9 +1500,8 @@ mod tests {
         assert_eq!(serde_json::from_str::<ToolSnapshot>("{}").unwrap(), ToolSnapshot::default());
     }
 
-    /// D4 parks the laser toolpaths, not the file.
     #[test]
-    fn a_carvepath_laser_entry_reads() {
+    fn a_laser_entry_reads() {
         let text = r#"{
             "version": 1,
             "materials": ["MDF"],

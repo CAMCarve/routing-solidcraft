@@ -186,7 +186,6 @@ pub(crate) mod parts {
 pub(crate) mod render {
     mod light_union_tests;
 }
-mod routing_import_tests;
 mod routing_tests;
 #[path = "."]
 pub(crate) mod sheet {

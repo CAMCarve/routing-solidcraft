@@ -78,7 +78,6 @@ routing_thread_mill = "thread"
 
 # Routing commands off the ribbon (palette, menus): the shapes of the general list, tool and
 # file operations they are.
-routing_import_carvepath = "import"
 routing_library_import = "import"
 routing_library_list = "library"
 routing_library_new = "new"
