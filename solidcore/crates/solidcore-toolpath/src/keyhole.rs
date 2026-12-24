@@ -105,10 +105,8 @@ pub fn keyhole(circles: &[(Vec2, f64)], p: &KeyholeSpec) -> Result<Toolpath, Key
     if circles.is_empty() {
         return Err(KeyholeError::NoCircles);
     }
-    let along = Vec2::new(
-        p.angle_deg.to_radians().cos(),
-        p.angle_deg.to_radians().sin(),
-    ) * p.length;
+    let (sin, cos) = cad_geom::det::sin_cos(p.angle_deg.to_radians());
+    let along = Vec2::new(cos, sin) * p.length;
     let passes = in_order(circles.iter().map(|(c, _)| *c).collect(), p.order)
         .into_iter()
         .map(|c| {
@@ -171,7 +169,8 @@ mod tests {
         let circles = [(Vec2::new(10.0, 5.0), 2.0), (Vec2::new(50.0, 5.0), 2.0)];
         let t = keyhole(&circles, &spec()).unwrap();
         assert_eq!(t.passes.len(), 2);
-        let close = |a: Vec3, b: Vec3| (a - b).length() < 1e-9;
+        let close =
+            |a: Vec3, b: Vec3| (a.x - b.x).abs() + (a.y - b.y).abs() + (a.z - b.z).abs() < 1e-9;
         let first = &t.passes[0].moves;
         assert_eq!(first.len(), 4);
         assert!(first[0].rapid && close(first[0].to, Vec3::new(10.0, 5.0, DRILL_CLEARANCE)));
