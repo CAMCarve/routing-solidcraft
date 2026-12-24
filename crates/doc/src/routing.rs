@@ -112,6 +112,7 @@ mod tests {
     fn every_kind() -> Vec<ToolpathDef> {
         vec![
             ToolpathDef {
+                copies: None,
                 enabled: true,
                 side: Default::default(),
                 id: ToolpathId(1),
@@ -121,6 +122,7 @@ mod tests {
                 kind: Kind::Profile(ProfileParams { depth: 6.0, ..Default::default() }),
             },
             ToolpathDef {
+                copies: None,
                 enabled: true,
                 side: Default::default(),
                 id: ToolpathId(2),
@@ -130,6 +132,7 @@ mod tests {
                 kind: Kind::Pocket(PocketParams { depth: 4.0, ..Default::default() }),
             },
             ToolpathDef {
+                copies: None,
                 enabled: true,
                 side: Default::default(),
                 id: ToolpathId(3),
@@ -139,6 +142,7 @@ mod tests {
                 kind: Kind::Drill(DrillParams { depth: 8.0, ..Default::default() }),
             },
             ToolpathDef {
+                copies: None,
                 enabled: true,
                 side: Default::default(),
                 id: ToolpathId(4),
@@ -148,6 +152,7 @@ mod tests {
                 kind: Kind::Chamfer(ChamferParams { width: 2.0, ..Default::default() }),
             },
             ToolpathDef {
+                copies: None,
                 enabled: true,
                 side: Default::default(),
                 id: ToolpathId(5),
@@ -163,6 +168,7 @@ mod tests {
                 },
             },
             ToolpathDef {
+                copies: None,
                 enabled: true,
                 side: Default::default(),
                 id: ToolpathId(6),
@@ -172,6 +178,7 @@ mod tests {
                 kind: Kind::QuickEngrave(EngraveParams { depth: 0.2, ..Default::default() }),
             },
             ToolpathDef {
+                copies: None,
                 enabled: true,
                 side: Default::default(),
                 id: ToolpathId(7),
@@ -181,6 +188,7 @@ mod tests {
                 kind: Kind::Fluting(FluteParams { depth: 1.5, ..Default::default() }),
             },
             ToolpathDef {
+                copies: None,
                 enabled: true,
                 side: Default::default(),
                 id: ToolpathId(8),
@@ -200,6 +208,7 @@ mod tests {
                 kind: Kind::ThreadMill(ThreadParams::default()),
             },
             ToolpathDef {
+                copies: None,
                 enabled: true,
                 side: Default::default(),
                 id: ToolpathId(10),
@@ -209,6 +218,7 @@ mod tests {
                 kind: Kind::Vcarve { params: VCarveParams::default(), v_tool: Tool { diameter: 9.525, ..Default::default() }, clear_tool: None },
             },
             ToolpathDef {
+                copies: None,
                 enabled: true,
                 side: Default::default(),
                 id: ToolpathId(11),
@@ -238,6 +248,7 @@ mod tests {
                 kind: Kind::PhotoVcarve(PhotoParams::default()),
             },
             ToolpathDef {
+                copies: None,
                 enabled: true,
                 side: Default::default(),
                 id: ToolpathId(14),

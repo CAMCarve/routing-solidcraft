@@ -82,6 +82,7 @@ fn plate(doc: &mut Document) -> u64 {
 /// parameter or tool edit has something to change.
 fn profile_toolpath(sketch: u64) -> ToolpathDef {
     ToolpathDef {
+        copies: None,
         enabled: true,
         side: Default::default(),
         id: ToolpathId(1),
