@@ -228,8 +228,8 @@ pub fn moulding_map(
         (p.finish.stepover_base() / 16.0).max(0.02)
     };
     d = d.max((w * h / MAX_SAMPLES as f64).sqrt() * 1.01);
-    let nx = (w / d).ceil() as usize + 1;
-    let ny = (h / d).ceil() as usize + 1;
+    let nx = ((w / d).ceil() as usize).saturating_add(1);
+    let ny = ((h / d).ceil() as usize).saturating_add(1);
     // The segments by the cells of a grid as wide as the reach: a point's nearest segment within
     // the reach is in its own cell or one beside it.
     let cell = reach.max(d);
