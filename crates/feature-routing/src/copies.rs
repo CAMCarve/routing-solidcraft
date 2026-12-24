@@ -118,7 +118,7 @@ impl Copies {
 
 /// The box an operation cuts, seen from above, with the width its tool cuts at its depth.
 fn cut_box(op: &Op) -> Aabb2 {
-    let b = op.toolpath.cut_bounds();
+    let b = op.cut_bounds();
     if b.is_empty() {
         return b;
     }

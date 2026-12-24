@@ -45,6 +45,14 @@ pub struct Op {
     pub toolpath: Toolpath,
 }
 
+impl Op {
+    /// The box it cuts, seen from above, its tool's centre: a laser's without the runs it makes with
+    /// the laser off. Empty when nothing is cut.
+    pub fn cut_bounds(&self) -> cad_geom::Aabb2 {
+        if self.tool.is_laser() { self.toolpath.burn_bounds() } else { self.toolpath.cut_bounds() }
+    }
+}
+
 /// The operations a program's head lists: each once, with all of its pieces. A merge cut by the
 /// shortest travel comes back to a toolpath for each of them.
 fn once_each<'a>(ops: &[&'a Op]) -> Vec<(&'a Op, Vec<&'a Op>)> {
@@ -589,7 +597,7 @@ pub fn check_against(ops: &[Op], job: &JobSetup) -> Vec<Check> {
             let text = format!("{} cuts {past:.2} mm into the bed (the material is {:.2} mm thick)", o.name, job.thickness);
             notes.push(Check { serious: past > THROUGH_CUT + 1e-6, text });
         }
-        let cut = o.toolpath.cut_bounds();
+        let cut = o.cut_bounds();
         // With no size set there is no edge to pass: an outside cut runs round the part's box.
         if !cut.is_empty() && job.fit_to_part != Some(true) {
             let allowed = job.rectangle().inflated(1e-3);

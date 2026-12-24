@@ -109,6 +109,7 @@ impl Toolpath {
 
     /// The passes in `range` as a toolpath of their own, with all that belongs to each pass and to the
     /// cut (its dwell); its warnings and notes stay with the whole. Empty when there are none.
+    #[must_use]
     pub fn passes_in(&self, range: std::ops::Range<usize>) -> Toolpath {
         Toolpath {
             passes: self.passes.get(range.clone()).unwrap_or_default().to_vec(),
@@ -117,6 +118,17 @@ impl Toolpath {
             dwell_each_peck: self.dwell_each_peck,
             ..Toolpath::default()
         }
+    }
+
+    /// The box a laser burns, seen from above: both ends of every move with the laser on, without the
+    /// runs beside them with it off. Empty when nothing is burned.
+    pub fn burn_bounds(&self) -> Aabb2 {
+        let pairs = self.passes.iter().flat_map(|p| p.moves.windows(2));
+        let burned = pairs.filter_map(|w| match w {
+            [a, b] if !b.rapid && !crate::laser_dark(b) => Some([a.to, b.to]),
+            _ => None,
+        });
+        burned.flatten().map(|q| Vec2::new(q.x, q.y)).collect()
     }
 
     /// How far the tool runs past the edges of the sheet from `min` to `max`, mm, seen from above:
@@ -300,6 +312,26 @@ mod tests {
         lower.start_at(3.0);
         lower.shift(Vec3::new(1.0, 2.0, 18.0));
         assert_eq!(lower.powers, tp.powers);
+    }
+
+    /// 2 mm of overscan either side of a cut from 5 to 9 mm is not burned; the cut's start is, though
+    /// the move that ends there is off.
+    #[test]
+    fn a_laser_burns_only_between_its_overscans() {
+        let at = |x: f64, z: f64| Vec3::new(x, 1.0, z);
+        let off = crate::LASER_DARK_Z;
+        let tp = Toolpath {
+            passes: vec![Pass::cut([
+                at(3.0, off),
+                at(5.0, off),
+                at(9.0, 0.0),
+                at(11.0, off),
+            ])],
+            ..Toolpath::default()
+        };
+        let b = tp.burn_bounds();
+        assert_eq!([b.min.x, b.min.y, b.max.x, b.max.y], [5.0, 1.0, 9.0, 1.0]);
+        assert!(Toolpath::default().burn_bounds().is_empty());
     }
 
     #[test]

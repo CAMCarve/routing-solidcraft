@@ -180,7 +180,8 @@ impl Dots {
         let count = |extent: f64| (extent / size + 1e-6).floor().max(1.0);
         let n = count(w * c.abs() + h * s.abs());
         let lines = count(w * s.abs() + h * c.abs());
-        if !(n * lines <= MAX_PICTURE_DOTS as f64) {
+        // Not a number: a size too large to count.
+        if (n * lines).is_nan() || n * lines > MAX_PICTURE_DOTS as f64 {
             return Err(LaserPictureError::TooManyDots);
         }
         Ok(Dots {

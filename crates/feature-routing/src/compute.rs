@@ -2121,7 +2121,7 @@ mod image_tests {
                 laser: Some(crate::LaserSetup { dynamic_power, ..Default::default() }),
                 ..Setup::default()
             };
-            crate::checks::check_pictures(&burned(p, &half_black()), &setup).into_iter().map(|c| c.text).collect::<Vec<_>>()
+            crate::checks::check_lasers(&burned(p, &half_black()), &setup).into_iter().map(|c| c.text).collect::<Vec<_>>()
         };
         assert!(notes(PictureShading::Grayscale, true, 20.0).is_empty());
         assert!(notes(PictureShading::Dots, false, 20.0).is_empty());
