@@ -3259,7 +3259,7 @@ fn toolpath_sources_are_checked_before_anything_is_saved() {
             side: Default::default(),
             id: ToolpathId(78),
             name: "Ghost".into(),
-            sources: vec![SourceRef::Profiles { sketch: 999999, loops: vec![] }],
+            sources: vec![SourceRef::Profiles { sketch: 999999, loops: vec![], sides: vec![] }],
             inputs: None,
             kind: Kind::Profile(ProfileParams::default()),
         });
@@ -3279,7 +3279,7 @@ fn toolpath_sources_are_checked_before_anything_is_saved() {
             side: Default::default(),
             id: ToolpathId(77),
             name: "Rough".into(),
-            sources: vec![SourceRef::Profiles { sketch, loops: vec![] }],
+            sources: vec![SourceRef::Profiles { sketch, loops: vec![], sides: vec![] }],
             inputs: None,
             kind: Kind::Roughing3d(solidcraft_feature_routing::RoughParams {
                 image: Some(Default::default()),
@@ -4765,7 +4765,7 @@ fn regenerate_skips_a_toolpath_whose_source_needs_attention() {
             side: Default::default(),
             id: ToolpathId(78),
             name: "Ghost".into(),
-            sources: vec![SourceRef::Profiles { sketch: 999999, loops: vec![] }],
+            sources: vec![SourceRef::Profiles { sketch: 999999, loops: vec![], sides: vec![] }],
             inputs: None,
             kind: Kind::Profile(ProfileParams::default()),
         });
@@ -4792,7 +4792,7 @@ fn picking_sources_again_repairs_a_toolpath_that_needs_attention() {
             side: Default::default(),
             id: ToolpathId(78),
             name: "Ghost".into(),
-            sources: vec![SourceRef::Profiles { sketch: 999999, loops: vec![] }],
+            sources: vec![SourceRef::Profiles { sketch: 999999, loops: vec![], sides: vec![] }],
             inputs: None,
             kind: Kind::Profile(ProfileParams { depth: 4.5, ..ProfileParams::default() }),
         });
@@ -5964,8 +5964,8 @@ fn clear_of(op: &Value, centres: &[[f64; 2]]) -> (f64, usize) {
 
 /// The outside of a sketch whose lines cross: a new profile or laser cut goes once round the
 /// joined outline of the regions picked, though the three areas of two overlapping circles are
-/// bounded by the same two curves. One such area alone can't be told from the others, and is
-/// refused.
+/// bounded by the same two curves. One such area by its curves alone can't be told from the others,
+/// and is refused; with the sides `routing.toolpath.select` gives, it is cut alone.
 #[test]
 fn a_profile_cuts_round_the_outside_of_touching_shapes() {
     const R: f64 = 1.5875;
@@ -5988,6 +5988,33 @@ fn a_profile_cuts_round_the_outside_of_touching_shapes() {
         assert!(least > 10.0 + R - 0.02 && laps == 1, "{least} from a centre, {laps} laps");
     }
     refuse(&mut s, "routing.toolpath.profile", given(&json!([{"type": "profiles", "sketch": sketch, "loops": [profiles[0]]}]), json!({})));
+
+    // The circles cross at (6, 8) and (6, -8): the areas reach from x = -10, 2 and 6.
+    let found = run(&mut s, "routing.toolpath.select", json!({"shapes": "closed"}));
+    let (loops, sides) = (&found["sources"][0]["loops"], &found["sources"][0]["sides"]);
+    let mut cut: Vec<[f64; 4]> = Vec::new();
+    let mut digests = std::collections::BTreeSet::new();
+    for k in 0..3 {
+        let one = json!([{"type": "profiles", "sketch": sketch, "loops": [loops[k]], "sides": [sides[k]]}]);
+        let op = computed_op(&mut s, "routing.toolpath.profile", given(&one, json!({})));
+        let (x0, x1, y0, y1, ..) = extents(&op);
+        cut.push([x0, x1, y0, y1]);
+        let made = run(&mut s, "routing.list", json!({}))["toolpaths"].as_array().unwrap().last().unwrap()["id"].clone();
+        run(&mut s, "routing.toolpath.regenerate", json!({"toolpath": made, "wait": true}));
+        let saved: Value = serde_json::from_str(&s.doc.to_json()).unwrap();
+        let last = saved["routing"]["job"]["toolpaths"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!(last["sources"], one);
+        digests.insert(last["inputs"].as_str().unwrap().to_string());
+    }
+    cut.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    let want = [[-10.0, 6.0, -10.0, 10.0], [2.0, 10.0, -8.0, 8.0], [6.0, 22.0, -10.0, 10.0]];
+    for (got, want) in cut.iter().zip(want) {
+        for (k, (g, w)) in got.iter().zip(want).enumerate() {
+            let w = if k % 2 == 0 { w - R } else { w + R };
+            assert!((g - w).abs() < 0.02, "{got:?} for {want:?}");
+        }
+    }
+    assert_eq!(digests.len(), 3, "each area has its own fingerprint: {digests:?}");
 
     run(&mut s, "routing.tool.add", json!({"name": "Laser", "kind": "laser", "diameter": 0.2, "power_pct": 80.0}));
     let laser = |sources: &Value| json!({"tool": "Laser", "sources": sources});

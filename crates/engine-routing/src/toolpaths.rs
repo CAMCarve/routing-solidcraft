@@ -28,15 +28,16 @@ use solidcraft_doc::ModelState;
 use solidcraft_doc::canvas::{Canvas, canvas_object_id, object_canvas_id};
 use solidcraft_doc::routing::{MAX_TOOLPATHS, RoutingJob};
 use solidcraft_doc::routing_fingerprint::{ToolpathState, fingerprint, toolpath_state};
-use solidcraft_doc::routing_follow::{SourceStatus, profiles_of_loops, source_status};
+use solidcraft_doc::routing_follow::{SourceStatus, profile_sources, profiles_of_loops, source_status};
 use solidcraft_doc::routing_place::shown_setup;
 use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{
     ComputedMove, ComputedOp, ComputedPass, PlacesResult, RoutingBoundary, RoutingCanvasId, RoutingChamferLine, RoutingChamferSize,
-    RoutingCurvePoint, RoutingCutOrder, RoutingCuttingData, RoutingDepthOrder, RoutingDirection, RoutingEdgePass, RoutingFill, RoutingFinishPattern,
-    RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart, RoutingLaserFill, RoutingLead, RoutingLineDir, RoutingOpenSide, RoutingPassOrder,
-    RoutingPasses, RoutingPlace, RoutingPocketStyle, RoutingRampBy, RoutingRampStyle, RoutingRasterDir, RoutingRoughPattern, RoutingSide,
-    RoutingSourceRef, RoutingStartAt, RoutingTabShape, RoutingToolpathState, TemplateLoaded, ToolpathEntry, ToolpathPaths, ToolpathSaved,
+    RoutingCurvePoint, RoutingCurveSide, RoutingCutOrder, RoutingCuttingData, RoutingDepthOrder, RoutingDirection, RoutingEdgePass, RoutingFill,
+    RoutingFinishPattern, RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart, RoutingLaserFill, RoutingLead, RoutingLineDir, RoutingOpenSide,
+    RoutingPassOrder, RoutingPasses, RoutingPlace, RoutingPocketStyle, RoutingRampBy, RoutingRampStyle, RoutingRasterDir, RoutingRoughPattern,
+    RoutingSide, RoutingSidedCurve, RoutingSourceRef, RoutingStartAt, RoutingTabShape, RoutingToolpathState, TemplateLoaded, ToolpathEntry,
+    ToolpathPaths, ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{
@@ -46,9 +47,9 @@ use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
     Boundary, CanvasId, ChamferLine, ChamferSize, CurvePoint, CutOrder, CuttingFit, DepthOrder, Direction, EdgePass, Fill, FinishParams,
-    FinishPattern, FluteRamp, ImageRelief, InlayPart, Job, Kind, LaserFill, Lead, LineDir, MAX_CURVES_PER_LOOP, MAX_LOOPS, MAX_POINTS, Op, OpenSide,
-    PassOrder, PassesBy, PhotoParams, PocketStyle, ProfileParams, RampBy, RampStyle, RasterDir, ReliefSource, RoughParams, RoughPattern, Side,
-    SourceRef, StartAt, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId, what_changed,
+    FinishPattern, FluteRamp, ImageRelief, InlayPart, Job, Kind, LaserFill, Lead, LineDir, MAX_CURVES_PER_LOOP, MAX_POINTS, Op, OpenSide, PassOrder,
+    PassesBy, PhotoParams, PickedSide, PocketStyle, ProfileParams, RampBy, RampStyle, RasterDir, ReliefSource, RoughParams, RoughPattern, Side,
+    SidedPick, SourceRef, StartAt, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId, what_changed,
 };
 use solidcraft_kernel::{BoolOp, planar_regions_boolean};
 
@@ -1291,11 +1292,10 @@ pub(crate) fn run_select(s: &mut Session, p: &Value) -> Result<Value> {
             return Err(bad(SELECT, format!("sketch '{}' is not parallel to the material's top: a router cuts from above", ss.name)));
         };
         if closed {
-            let loops: Vec<Vec<String>> =
-                ss.profiles.iter().filter(|pr| fits(size_of(&top, &pr.region.outer.segs))).map(|pr| pr.outer_curves.clone()).collect();
-            shapes += loops.len();
-            // As many sources as it takes: one picks at most so many.
-            sources.extend(loops.chunks(MAX_LOOPS).map(|lot| json!({"type": "profiles", "sketch": ss.feature, "loops": lot})));
+            let picked: Vec<usize> =
+                ss.profiles.iter().enumerate().filter(|(_, pr)| fits(size_of(&top, &pr.region.outer.segs))).map(|(i, _)| i).collect();
+            shapes += picked.len();
+            sources.extend(profile_sources(ss, &picked).into_iter().map(|source| json!(source)));
         }
         if open {
             let bounding: BTreeSet<&str> =
@@ -2123,8 +2123,8 @@ fn regions_from(model: &ModelState, tp: &ToolpathDef, sources: &[&SourceRef], jo
     }
     let mut picks: Vec<(&solidcraft_doc::SolvedSketch, Vec<usize>)> = Vec::new();
     for source in sources.iter().copied() {
-        let (sketch, loops) = match source {
-            SourceRef::Profiles { sketch, loops } => (sketch, loops),
+        let (sketch, loops, sides) = match source {
+            SourceRef::Profiles { sketch, loops, sides } => (sketch, loops, sides),
             SourceRef::Curves { .. } => {
                 return Err(bad(cmd, format!("a {} cuts sketch profiles; this source is a curve pick", tp.kind.label())));
             }
@@ -2150,7 +2150,7 @@ fn regions_from(model: &ModelState, tp: &ToolpathDef, sources: &[&SourceRef], jo
             }
             inked
         } else {
-            profiles_of_loops(ss, loops)
+            profiles_of_loops(ss, loops, sides)
                 .map_err(|(curves, e)| bad(cmd, format!("no profile of sketch `{}` is bounded by exactly the curves {curves:?} ({e:?})", ss.name)))?
         };
         // Two sources may pick from one sketch: what they pick is joined together.
@@ -2390,11 +2390,25 @@ fn flute_ramp(v: RoutingFluteRamp) -> FluteRamp {
 /// field the model does not have rather than dropping it and cutting something else.
 fn source_model(r: &RoutingSourceRef) -> std::result::Result<SourceRef, String> {
     match r {
-        RoutingSourceRef::Profiles { sketch, loops } => Ok(SourceRef::Profiles { sketch: *sketch, loops: loops.clone() }),
+        RoutingSourceRef::Profiles { sketch, loops, sides } => {
+            let sides = sides.iter().map(|sided| sided.iter().map(sided_pick).collect()).collect();
+            Ok(SourceRef::Profiles { sketch: *sketch, loops: loops.clone(), sides })
+        }
         RoutingSourceRef::Curves { sketch, curves } => Ok(SourceRef::Curves { sketch: *sketch, curves: curves.clone() }),
         RoutingSourceRef::Body { name, seen_pieces } => Ok(SourceRef::Body { name: name.clone(), seen_pieces: seen_pieces.clone(), picked_as: None }),
         RoutingSourceRef::Canvas { canvas } => Ok(SourceRef::Canvas { canvas: canvas_model(canvas)? }),
     }
+}
+
+fn sided_pick(s: &RoutingSidedCurve) -> SidedPick {
+    let side = match s.side {
+        RoutingCurveSide::Inside => PickedSide::Inside,
+        RoutingCurveSide::Outside => PickedSide::Outside,
+        RoutingCurveSide::Left => PickedSide::Left,
+        RoutingCurveSide::Right => PickedSide::Right,
+        RoutingCurveSide::Both => PickedSide::Both,
+    };
+    SidedPick { curve: s.curve.clone(), side }
 }
 
 /// The contract's canvas id as the model holds it: the number and the characters each read as

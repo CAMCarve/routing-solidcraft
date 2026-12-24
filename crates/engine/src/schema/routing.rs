@@ -2239,6 +2239,32 @@ pub struct PlacesResult {
     pub places: Vec<RoutingPlace>,
 }
 
+/// The side of a sketch curve a profile lies on.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingCurveSide {
+    /// Inside a circle or an arc's circle.
+    Inside,
+    /// Outside it.
+    Outside,
+    /// Left of a line, seen from its start to its end.
+    Left,
+    /// Right of it.
+    Right,
+    /// On both sides: the profile's edge runs along the curve one way and back the other.
+    Both,
+}
+
+/// A curve round a picked profile and the side of it the profile lies on.
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RoutingSidedCurve {
+    /// The curve's id.
+    pub curve: String,
+    /// The side the profile lies on.
+    pub side: RoutingCurveSide,
+}
+
 /// One source a toolpath cuts, as `routing.toolpath.profile` and `.pocket` take them: the model's
 /// `SourceRef` repeated here the way this module repeats the model's other types (same field
 /// names, same `snake_case` tag). A profile or a pocket cuts `profiles` sources; the other
@@ -2256,6 +2282,12 @@ pub enum RoutingSourceRef {
         /// The picked profiles' bounding curve ids; empty: every closed profile of the sketch.
         #[serde(default)]
         loops: Vec<Vec<String>>,
+        /// For each of `loops`, in its order, the side of every curve the profile lies on: which one
+        /// is meant where several profiles are bounded by the same curves (the three areas of two
+        /// overlapping circles). An empty list for a loop whose curves name one profile; absent when
+        /// none needs it. `routing.toolpath.select` gives them.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sides: Vec<Vec<RoutingSidedCurve>>,
     },
     /// Specific sketch curves by id (open lines for Fluting and Quick Engrave).
     Curves {

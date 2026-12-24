@@ -987,7 +987,10 @@ const SIDE_TOL: f64 = 1e-9;
 /// region lies on both sides of (a line that cuts a ring open runs through its outline twice, once
 /// each way) is [`CurveSide::Both`]. `None` when a curve is not a line, an arc or a circle, or
 /// a piece lies on no curve of the loop or on several.
-fn curve_sides(sketch: &solidcraft_sketch::Sketch, profile: &solidcraft_sketch::Profile) -> Option<std::collections::BTreeMap<String, CurveSide>> {
+pub(crate) fn curve_sides(
+    sketch: &solidcraft_sketch::Sketch,
+    profile: &solidcraft_sketch::Profile,
+) -> Option<std::collections::BTreeMap<String, CurveSide>> {
     use cad_values::Seg2;
     use solidcraft_kernel::planar;
     use solidcraft_sketch::CurveKind;

@@ -24,9 +24,9 @@
 
 use serde_json::{Map, Value, json};
 use solidcraft_engine::Sel;
-use solidcraft_engine::doc::routing_follow::profiles_of_loops;
+use solidcraft_engine::doc::routing_follow::{profile_sources, profiles_of_loops};
 use solidcraft_engine::feature_routing::compute::MAX_MORE_TOOLS;
-use solidcraft_engine::feature_routing::{CanvasId, JobType, Kind, LaserParams, MAX_CURVES_PER_LOOP, MAX_LOOPS, ProfileParams, SourceRef, ToolKind};
+use solidcraft_engine::feature_routing::{CanvasId, JobType, Kind, LaserParams, MAX_CURVES_PER_LOOP, ProfileParams, SourceRef, ToolKind};
 use solidcraft_ui_text::tr;
 
 use crate::SolveApp;
@@ -1638,13 +1638,13 @@ fn held_picks(app: &SolveApp, sources: &[SourceRef]) -> Vec<Sel> {
     let mut out = Vec::new();
     for source in sources {
         match source {
-            SourceRef::Profiles { sketch, loops } => {
+            SourceRef::Profiles { sketch, loops, sides } => {
                 let Some(ss) = model.sketch(*sketch) else { return Vec::new() };
                 if loops.is_empty() {
                     out.extend((0..ss.profiles.len()).map(|index| Sel::Profile { sketch: *sketch, index }));
                     continue;
                 }
-                let Ok(picked) = profiles_of_loops(ss, loops) else { return Vec::new() };
+                let Ok(picked) = profiles_of_loops(ss, loops, sides) else { return Vec::new() };
                 out.extend(picked.into_iter().map(|index| Sel::Profile { sketch: *sketch, index }));
             }
             SourceRef::Curves { sketch, curves } => {
@@ -1661,22 +1661,15 @@ fn held_picks(app: &SolveApp, sources: &[SourceRef]) -> Vec<Sel> {
 /// curve pick its curve, grouped per sketch as `SourceRef` holds them. Picks of anything else, and
 /// picks the design can no longer resolve, are left out.
 pub(crate) fn view_sources(app: &SolveApp, picks: &[Sel]) -> Vec<Value> {
-    let model = app.session.model.state();
-    let mut loops: Vec<(u64, Vec<Vec<String>>)> = Vec::new();
+    let mut shapes: Vec<(u64, Vec<usize>)> = Vec::new();
     let mut curves: Vec<(u64, Vec<String>)> = Vec::new();
     let mut bodies: Vec<String> = Vec::new();
     for sel in picks {
         match sel {
-            Sel::Profile { sketch, index } => {
-                let Some(ids) = model.sketch(*sketch).and_then(|ss| ss.profiles.get(*index)).map(|pr| pr.outer_curves.clone()) else { continue };
-                if ids.is_empty() {
-                    continue;
-                }
-                match loops.iter_mut().find(|(s, _)| s == sketch) {
-                    Some((_, ls)) => ls.push(ids),
-                    None => loops.push((*sketch, vec![ids])),
-                }
-            }
+            Sel::Profile { sketch, index } => match shapes.iter_mut().find(|(s, _)| s == sketch) {
+                Some((_, of)) => of.push(*index),
+                None => shapes.push((*sketch, vec![*index])),
+            },
             Sel::SketchCurve { id, sketch } => {
                 let Some(sketch) = sketch.or(app.session.active_sketch) else { continue };
                 match curves.iter_mut().find(|(s, _)| *s == sketch) {
@@ -1690,15 +1683,17 @@ pub(crate) fn view_sources(app: &SolveApp, picks: &[Sel]) -> Vec<Value> {
         }
     }
     let bodies = bodies.into_iter().map(|name| json!({"type": "body", "name": name}));
-    shape_sources(loops, curves).into_iter().chain(bodies).collect()
+    shape_sources(app, shapes, curves).into_iter().chain(bodies).collect()
 }
 
 /// The sources for the closed shapes and the curves picked in each sketch: as many as it takes,
-/// as one source picks at most [`MAX_LOOPS`] shapes or [`MAX_CURVES_PER_LOOP`] curves.
-fn shape_sources(loops: Vec<(u64, Vec<Vec<String>>)>, curves: Vec<(u64, Vec<String>)>) -> Vec<Value> {
+/// as one source picks at most so many.
+fn shape_sources(app: &SolveApp, shapes: Vec<(u64, Vec<usize>)>, curves: Vec<(u64, Vec<String>)>) -> Vec<Value> {
+    let model = app.session.model.state();
     let mut out = Vec::new();
-    for (sketch, loops) in &loops {
-        out.extend(loops.chunks(MAX_LOOPS).map(|lot| json!({"type": "profiles", "sketch": sketch, "loops": lot})));
+    for (sketch, picked) in &shapes {
+        let Some(ss) = model.sketch(*sketch) else { continue };
+        out.extend(profile_sources(ss, picked).into_iter().map(|source| json!(source)));
     }
     for (sketch, curves) in &curves {
         out.extend(curves.chunks(MAX_CURVES_PER_LOOP).map(|lot| json!({"type": "curves", "sketch": sketch, "curves": lot})));
@@ -2223,15 +2218,10 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
             return out;
         }
     }
-    let mut loops: Vec<(u64, Vec<Vec<String>>)> = Vec::new();
+    let mut shapes: Vec<(u64, Vec<usize>)> = Vec::new();
     let mut curves: Vec<(u64, Vec<String>)> = Vec::new();
     // The body the cut is laid onto, after the sketch sources.
     let mut onto: Option<Value> = None;
-    let add_loop =
-        |by_sketch: &mut Vec<(u64, Vec<Vec<String>>)>, sketch: u64, ids: Vec<String>| match by_sketch.iter_mut().find(|(s, _)| *s == sketch) {
-            Some((_, ls)) => ls.push(ids),
-            None => by_sketch.push((sketch, vec![ids])),
-        };
     let add_curve = |by_sketch: &mut Vec<(u64, Vec<String>)>, sketch: u64, id: String| match by_sketch.iter_mut().find(|(s, _)| *s == sketch) {
         Some((_, cs)) => cs.push(id),
         None => by_sketch.push((sketch, vec![id])),
@@ -2239,11 +2229,9 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
     for sel in picks {
         match sel {
             Sel::Profile { sketch, index } if matches!(def.source, Source::Outlines | Source::Profiles | Source::Circles | Source::Body) => {
-                let ids = app.session.model.state().sketch(*sketch).and_then(|ss| ss.profiles.get(*index)).map(|pr| pr.outer_curves.clone());
-                if let Some(ids) = ids
-                    && !ids.is_empty()
-                {
-                    add_loop(&mut loops, *sketch, ids);
+                match shapes.iter_mut().find(|(s, _)| s == sketch) {
+                    Some((_, of)) => of.push(*index),
+                    None => shapes.push((*sketch, vec![*index])),
                 }
             }
             Sel::SketchCurve { id, sketch } if matches!(def.source, Source::Outlines | Source::Curves | Source::Circles | Source::Canvas) => {
@@ -2256,7 +2244,7 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
             _ => {}
         }
     }
-    out.extend(shape_sources(loops, curves));
+    out.extend(shape_sources(app, shapes, curves));
     out.extend(onto);
     out
 }
@@ -3110,6 +3098,19 @@ mod tests {
         assert!(least.fold(f64::INFINITY, f64::min) > 10.0, "no cut inside either circle");
         let Some((_, inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
         assert_eq!(inputs[0].items, picks);
+        // One of the three alone, though the same two curves are round each.
+        for (index, pick) in picks.iter().enumerate() {
+            h.app.start(PROFILE);
+            h.frames(3);
+            h.app.dialog.as_mut().unwrap().inputs[0].items = vec![pick.clone()];
+            h.frames(2);
+            h.step(&json!({"key": "Enter"})).unwrap();
+            h.settle();
+            assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+            let id = h.app.session.execute("routing.list", &json!({})).unwrap()["toolpaths"][index + 1]["id"].as_u64().unwrap();
+            let Some((_, inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
+            assert_eq!(inputs[0].items, std::slice::from_ref(pick));
+        }
     }
 
     /// A form says what the export would ask about, while it is still open: a cut deeper than the

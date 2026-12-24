@@ -428,7 +428,7 @@ mod tests {
     fn sources_round_trip_through_a_design() {
         let mut doc = routed(1000);
         let sources = vec![
-            SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".to_string(), "c2".into()], vec![]] },
+            SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".to_string(), "c2".into()], vec![]], sides: vec![] },
             SourceRef::Curves { sketch: 1, curves: vec!["l1".into()] },
             SourceRef::Body { name: "Body1".into(), seen_pieces: vec![], picked_as: None },
             SourceRef::Body { name: "Body2".into(), seen_pieces: vec!["Body2 (2)".into()], picked_as: None },
@@ -477,7 +477,7 @@ mod tests {
                     side: Default::default(),
                     id: ToolpathId(1),
                     name: "Profile 1".into(),
-                    sources: vec![SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into(); MAX_CURVES_PER_LOOP + 1]] }],
+                    sources: vec![SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into(); MAX_CURVES_PER_LOOP + 1]], sides: vec![] }],
                     inputs: None,
                     kind: Kind::Profile(ProfileParams::default()),
                 }],
@@ -489,7 +489,7 @@ mod tests {
         assert!(err.to_string().contains("curves"), "{err}");
         // Within the bounds it loads, every variant.
         doc.routing.as_mut().unwrap().job.toolpaths[0].sources = vec![
-            SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into(); MAX_CURVES_PER_LOOP]; MAX_LOOPS] },
+            SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into(); MAX_CURVES_PER_LOOP]; MAX_LOOPS], sides: vec![] },
             SourceRef::Curves { sketch: 1, curves: vec!["l1".into(); MAX_CURVES_PER_LOOP] },
             SourceRef::Body { name: "Body1".into(), seen_pieces: vec![], picked_as: None },
         ];

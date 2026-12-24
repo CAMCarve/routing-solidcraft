@@ -5,10 +5,10 @@
 
 use cad_values::{Plane, Vec2, Vec3};
 use serde_json::{Value, json};
-use solidcraft_feature_routing::{CanvasId, Kind, ProfileParams, SourceRef, ToolpathDef, ToolpathId};
+use solidcraft_feature_routing::{CanvasId, Kind, OnTop, PickedSide, ProfileParams, SourceRef, ToolpathDef, ToolpathId};
 use solidcraft_sketch::{CurveKind, Sketch};
 
-use super::{SourceStatus, source_status, source_statuses};
+use super::{SourceStatus, profile_sources, profiles_of_loops, source_status, source_statuses};
 use crate::{Document, FeatureKind, Model, PlaneRef};
 
 /// A design with two circles on the origin plane, each its own closed profile: `c1` at the
@@ -77,7 +77,7 @@ fn box_named(doc: &mut Document, name: &str, kind: Value) {
 #[test]
 fn a_profile_picked_by_curve_ids_is_found_after_the_sketch_is_edited() {
     let (mut doc, sketch) = two_circles();
-    let picked = SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]] };
+    let picked = SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]], sides: vec![] };
     let model = evaluated(&doc);
     assert_eq!(source_status(&doc, &model.state(), &picked), SourceStatus::Found);
     // The edit: the circle grows, keeping its id. Curve ids survive solves and parameter edits,
@@ -98,7 +98,7 @@ fn a_profile_picked_by_curve_ids_is_found_after_the_sketch_is_edited() {
 #[test]
 fn a_profile_whose_curve_was_deleted_is_lost_and_never_retargeted() {
     let (mut doc, sketch) = two_circles();
-    let picked = SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]] };
+    let picked = SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]], sides: vec![] };
     // The edit: c1 is deleted. The edit leaves c2's profile behind.
     delete_curve(&mut doc, sketch, "c1");
     let model = evaluated(&doc);
@@ -108,7 +108,7 @@ fn a_profile_whose_curve_was_deleted_is_lost_and_never_retargeted() {
     }
     // The profile the edit leaves behind is still found by its own pick: the lost pick did not
     // follow onto it.
-    let left = SourceRef::Profiles { sketch, loops: vec![vec!["c2".to_string()]] };
+    let left = SourceRef::Profiles { sketch, loops: vec![vec!["c2".to_string()]], sides: vec![] };
     assert_eq!(source_status(&doc, &model.state(), &left), SourceStatus::Found);
 }
 
@@ -120,7 +120,7 @@ fn a_profile_pick_survives_the_profiles_being_reordered() {
     let ss = state.sketch(sketch).unwrap();
     let order: Vec<Vec<String>> = ss.profiles.iter().map(|p| p.outer_curves.clone()).collect();
     // The pick names the second profile's curves, and resolves to it.
-    let picked = SourceRef::Profiles { sketch, loops: vec![vec![order[1].first().unwrap().clone()]] };
+    let picked = SourceRef::Profiles { sketch, loops: vec![vec![order[1].first().unwrap().clone()]], sides: vec![] };
     let before = solidcraft_sketch::profile_by_curves(&ss.profiles, &order[1]).unwrap();
     assert_eq!(source_status(&doc, &model.state(), &picked), SourceStatus::Found);
     // The edit: the first profile's curve is deleted and a circle drawn in its place, so the
@@ -144,7 +144,7 @@ fn an_empty_pick_stands_for_every_closed_profile() {
     let (doc, sketch) = two_circles();
     let model = evaluated(&doc);
     // Whether any profile exists at all is the compute's concern (P4).
-    let all = SourceRef::Profiles { sketch, loops: vec![] };
+    let all = SourceRef::Profiles { sketch, loops: vec![], sides: vec![] };
     assert_eq!(source_status(&doc, &model.state(), &all), SourceStatus::Found);
     // And so with the sketch gone down to nothing: the pick names nothing lost.
     let mut doc = doc.clone();
@@ -258,7 +258,7 @@ fn a_curve_pick_survives_an_edit_and_is_lost_when_the_curve_is_deleted() {
 #[test]
 fn a_source_made_by_a_suppressed_feature_is_suppressed() {
     let (mut doc, sketch) = two_circles();
-    let picked = SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]] };
+    let picked = SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]], sides: vec![] };
     doc.feature_mut(sketch).unwrap().suppressed = true;
     let model = evaluated(&doc);
     match source_status(&doc, &model.state(), &picked) {
@@ -306,7 +306,7 @@ fn a_pick_whose_curves_bound_several_profiles_is_ambiguous_never_taken() {
     // Both halves are profiles bounded by exactly the picked curves.
     let bounds: Vec<Vec<String>> = ss.profiles.iter().map(|p| p.outer_curves.clone()).collect();
     assert!(bounds.iter().filter(|b| b.len() == 2).count() >= 2, "the cut was meant to make twins: {bounds:?}");
-    let picked = SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string(), "l1".into()]] };
+    let picked = SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string(), "l1".into()]], sides: vec![] };
     match source_status(&doc, &model.state(), &picked) {
         SourceStatus::Ambiguous { candidates, why } => {
             assert_eq!(candidates, 2, "{why}");
@@ -316,10 +316,64 @@ fn a_pick_whose_curves_bound_several_profiles_is_ambiguous_never_taken() {
     }
 }
 
+/// The three areas of two overlapping circles are bounded by the same two curves: each picked alone
+/// is saved with its sides and is found again, itself and no other, after a circle grows and when the
+/// design is read back. Sides that fit none of them leave the pick ambiguous.
+#[test]
+fn one_of_several_profiles_round_the_same_curves_is_told_by_its_sides() {
+    let mut doc = Document::new("Twins");
+    let mut sk = Sketch::new();
+    sk.add_circle(Vec2::new(0.0, 0.0), 10.0, None, Some("c1")).unwrap();
+    sk.add_circle(Vec2::new(12.0, 0.0), 10.0, None, Some("c2")).unwrap();
+    sk.add_circle(Vec2::new(50.0, 0.0), 5.0, None, Some("c3")).unwrap();
+    let sketch = doc.add_feature(FeatureKind::Sketch { plane: PlaneRef::Origin { name: "XY".into() }, sketch: sk }, Some("Sketch1")).unwrap();
+    let model = evaluated(&doc);
+    let state = model.state();
+    let ss = state.sketch(sketch).unwrap();
+    assert_eq!(ss.profiles.len(), 4);
+    let top = OnTop::of(&ss.plane).unwrap();
+    let mut names = std::collections::BTreeSet::new();
+    let mut picks = Vec::new();
+    for (i, profile) in ss.profiles.iter().enumerate() {
+        let [source] = &profile_sources(ss, &[i])[..] else { panic!("one source for one pick") };
+        let SourceRef::Profiles { loops, sides, .. } = source else { panic!("{source:?}") };
+        assert_eq!(profiles_of_loops(ss, loops, sides), Ok(vec![i]));
+        // Only a pick its curves can't name has sides.
+        assert_eq!(sides.is_empty(), profile.outer_curves == ["c3"], "{source:?}");
+        names.insert(format!("{sides:?}"));
+        picks.push((source.clone(), top.bounds(&profile.region.outer.segs)));
+    }
+    assert_eq!(names.len(), 4, "{names:?}");
+    // All of them in one source name all of them.
+    let [SourceRef::Profiles { loops, sides, .. }] = &profile_sources(ss, &[0, 1, 2, 3])[..] else { panic!("one source") };
+    assert_eq!(profiles_of_loops(ss, loops, sides), Ok(vec![0, 1, 2, 3]));
+
+    edit_circle(&mut doc, sketch, "c2", 11.0);
+    let model = evaluated(&doc);
+    let state = model.state();
+    let ss = state.sketch(sketch).unwrap();
+    for (source, was) in &picks {
+        assert_eq!(source_status(&doc, &state, source), SourceStatus::Found);
+        let SourceRef::Profiles { loops, sides, .. } = source else { panic!("{source:?}") };
+        let [now] = profiles_of_loops(ss, loops, sides).unwrap()[..] else { panic!("one profile") };
+        let now = top.bounds(&ss.profiles[now].region.outer.segs);
+        // The second circle grew by 1 mm, so no side of an area moved further than that.
+        for (a, b) in [(now.min.x, was.min.x), (now.max.x, was.max.x)] {
+            assert!((a - b).abs() < 1.01, "{a} was {b}");
+        }
+    }
+
+    let (SourceRef::Profiles { loops, sides, .. }, _) = &picks[0] else { panic!("profiles") };
+    let mut none = sides.clone();
+    none[0].iter_mut().for_each(|s| s.side = PickedSide::Left);
+    let lost = SourceRef::Profiles { sketch, loops: loops.clone(), sides: none };
+    assert!(matches!(source_status(&doc, &state, &lost), SourceStatus::Ambiguous { candidates: 3, .. }));
+}
+
 #[test]
 fn a_source_on_a_deleted_sketch_is_lost() {
     let (mut doc, sketch) = two_circles();
-    let picked = SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]] };
+    let picked = SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]], sides: vec![] };
     doc.delete_feature(sketch).unwrap();
     let model = evaluated(&doc);
     match source_status(&doc, &model.state(), &picked) {
@@ -346,7 +400,7 @@ fn a_sketch_that_does_not_solve_makes_its_source_failed() {
         centred: false,
     };
     let sketch = doc.add_feature(FeatureKind::Sketch { plane, sketch: sk }, Some("Sketch1")).unwrap();
-    let picked = SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]] };
+    let picked = SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]], sides: vec![] };
     let doc = crate::format::read(&doc.to_json()).unwrap();
     let mut model = Model::new();
     model.evaluate(&doc);
@@ -367,7 +421,7 @@ fn a_toolpath_works_out_its_sources_in_order() {
         id: ToolpathId(1),
         name: "Profile 1".into(),
         sources: vec![
-            SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]] },
+            SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]], sides: vec![] },
             SourceRef::Body { name: "Body1".into(), seen_pieces: vec![], picked_as: None },
         ],
         inputs: None,

@@ -86,7 +86,7 @@ fn profile_toolpath(sketch: u64) -> ToolpathDef {
         side: Default::default(),
         id: ToolpathId(1),
         name: "Profile 1".into(),
-        sources: vec![SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]] }],
+        sources: vec![SourceRef::Profiles { sketch, loops: vec![vec!["c1".to_string()]], sides: vec![] }],
         inputs: None,
         kind: Kind::Profile(ProfileParams { depth: 6.0, tool: Tool { diameter: 6.0, ..Default::default() }, ..Default::default() }),
     }

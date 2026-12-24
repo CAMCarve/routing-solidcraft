@@ -53,6 +53,32 @@ impl fmt::Display for CanvasId {
     }
 }
 
+/// Which side of a sketch curve a region lies on: inside or outside a circle or an arc, left or right
+/// of a line seen from its start to its end, or both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PickedSide {
+    /// Inside the circle or the arc's circle.
+    Inside,
+    /// Outside it.
+    Outside,
+    /// Left of the line.
+    Left,
+    /// Right of it.
+    Right,
+    /// On both sides: the region's edge runs along the curve one way and back the other.
+    Both,
+}
+
+/// A curve round a picked profile and the side of it the profile lies on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SidedPick {
+    /// The curve's id.
+    pub curve: String,
+    /// The side the profile lies on.
+    pub side: PickedSide,
+}
+
 /// What one toolpath cuts, by persistent reference. A toolpath holds a list of them; which
 /// reference resolves to what now, and what happens when it does not, is `doc`'s
 /// (`crate::routing_follow`'s `SourceStatus`).
@@ -63,7 +89,15 @@ pub enum SourceRef {
     /// the curves bounding its outer loop. An empty pick list is every closed profile of the
     /// sketch. Content-based: it survives the sketch's reordering and edits, and a curve deleted
     /// from it is lost, never retargeted onto another profile.
-    Profiles { sketch: u64, loops: Vec<Vec<String>> },
+    Profiles {
+        sketch: u64,
+        loops: Vec<Vec<String>>,
+        /// For each of `loops`, in its order, the side of every curve the profile lies on, where the
+        /// curves alone name several profiles (where lines cross: the three areas of two overlapping
+        /// circles); empty for a loop whose curves name one. Skipped when no loop has any.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        sides: Vec<Vec<SidedPick>>,
+    },
     /// Specific sketch curves by id — open lines for Fluting and Quick Engrave. Curve ids survive
     /// solves, parameter edits and splits; deleting the curve loses the id for good.
     Curves { sketch: u64, curves: Vec<String> },
@@ -151,7 +185,7 @@ impl SourceRef {
     /// walk an unbounded list. Called from the design's load path (`doc`'s routing section).
     pub fn validate(&self) -> Result<(), RoutingError> {
         match self {
-            SourceRef::Profiles { loops, .. } => {
+            SourceRef::Profiles { loops, sides, .. } => {
                 if loops.len() > MAX_LOOPS {
                     return err(format!("a source picks {} profiles; the most is {MAX_LOOPS}", loops.len()));
                 }
@@ -159,6 +193,12 @@ impl SourceRef {
                     if curves.len() > MAX_CURVES_PER_LOOP {
                         return err(format!("a source's picked profile names {} curves; the most is {MAX_CURVES_PER_LOOP}", curves.len()));
                     }
+                }
+                if !sides.is_empty() && sides.len() != loops.len() {
+                    return err(format!("a source gives sides for {} of its {} picked profiles: one list each, or none", sides.len(), loops.len()));
+                }
+                if let Some(sided) = sides.iter().find(|s| s.len() > MAX_CURVES_PER_LOOP) {
+                    return err(format!("a source gives the sides of {} curves; the most is {MAX_CURVES_PER_LOOP}", sided.len()));
                 }
             }
             SourceRef::Curves { curves, .. } => {
@@ -190,7 +230,7 @@ mod tests {
     #[test]
     fn a_source_round_trips_through_its_type_tag() {
         let sources = vec![
-            SourceRef::Profiles { sketch: 7, loops: vec![vec!["c1".to_string(), "c2".into()], vec![]] },
+            SourceRef::Profiles { sketch: 7, loops: vec![vec!["c1".to_string(), "c2".into()], vec![]], sides: vec![] },
             SourceRef::Curves { sketch: 7, curves: vec!["l1".into()] },
             SourceRef::Body { name: "Body1".into(), seen_pieces: vec![], picked_as: None },
             SourceRef::Canvas { canvas: CanvasId::Numbered(7) },
@@ -237,11 +277,19 @@ mod tests {
 
     #[test]
     fn a_source_past_its_bounds_is_refused() {
-        let ok = SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into(); MAX_CURVES_PER_LOOP]; MAX_LOOPS] };
+        let ok = SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into(); MAX_CURVES_PER_LOOP]; MAX_LOOPS], sides: vec![] };
         ok.validate().unwrap();
-        let too_many_loops = SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into()]; MAX_LOOPS + 1] };
+        let too_many_loops = SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into()]; MAX_LOOPS + 1], sides: vec![] };
         assert!(too_many_loops.validate().unwrap_err().to_string().contains("profiles"));
-        let too_many_curves = SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into(); MAX_CURVES_PER_LOOP + 1]] };
+        let sided = |n: usize, curves: usize| SourceRef::Profiles {
+            sketch: 1,
+            loops: vec![vec!["c1".into()]; 2],
+            sides: vec![vec![SidedPick { curve: "c1".into(), side: PickedSide::Left }; curves]; n],
+        };
+        assert!(sided(2, 1).validate().is_ok());
+        assert!(sided(1, 1).validate().unwrap_err().to_string().contains("sides"));
+        assert!(sided(2, MAX_CURVES_PER_LOOP + 1).validate().unwrap_err().to_string().contains("sides"));
+        let too_many_curves = SourceRef::Profiles { sketch: 1, loops: vec![vec!["c1".into(); MAX_CURVES_PER_LOOP + 1]], sides: vec![] };
         assert!(too_many_curves.validate().unwrap_err().to_string().contains("curves"));
         let too_many_curve_picks = SourceRef::Curves { sketch: 1, curves: vec!["l1".into(); MAX_CURVES_PER_LOOP + 1] };
         assert!(too_many_curve_picks.validate().unwrap_err().to_string().contains("curves"));

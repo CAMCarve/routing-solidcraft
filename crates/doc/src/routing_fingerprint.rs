@@ -186,11 +186,18 @@ fn source_input(state: &ModelState, canvases: &[Canvas], source: &SourceRef, see
             }
             Ok(input)
         }
-        SourceRef::Profiles { sketch, loops } => Ok(json!({
-            "type": "profiles",
-            "sketch": sketch_input(state, *sketch, seen)?,
-            "loops": loops,
-        })),
+        SourceRef::Profiles { sketch, loops, sides } => {
+            let mut input = json!({
+                "type": "profiles",
+                "sketch": sketch_input(state, *sketch, seen)?,
+                "loops": loops,
+            });
+            // Only when there are any, so a toolpath without them keeps its fingerprint.
+            if !sides.is_empty() {
+                input["sides"] = json!(sides);
+            }
+            Ok(input)
+        }
         SourceRef::Curves { sketch, curves } => Ok(json!({
             "type": "curves",
             "sketch": sketch_input(state, *sketch, seen)?,
