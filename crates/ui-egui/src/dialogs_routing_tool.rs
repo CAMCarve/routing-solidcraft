@@ -62,6 +62,9 @@ impl Numbers {
             p.insert("power_pct".into(), json!(self.power_pct));
             p.insert("passes".into(), json!(self.passes));
             p.insert("air_assist".into(), json!(self.air_assist));
+        } else if kind == ToolKind::DragKnife {
+            // The spindle is off and the blade goes in once: no speed, pass depth or stepover.
+            p.insert("plunge_feed".into(), json!(self.plunge_feed * units.mm()));
         } else {
             p.insert("plunge_feed".into(), json!(self.plunge_feed * units.mm()));
             p.insert("rpm".into(), json!(self.rpm));
@@ -561,6 +564,11 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
             Field::numeric(keys[18], Numeric::Unsigned(tr!("routing_tool.passes"), &mut s.passes, 1..=100, 1.0, "")).target(&targets[18]),
             Field::toggle(keys[19], tr!("routing_tool.air_assist"), &mut s.air_assist).target(&targets[19]),
         ]);
+    } else if s.kind == ToolKind::DragKnife {
+        fields.push(
+            Field::numeric(keys[12], Numeric::Number(tr!("routing_tool.plunge_feed"), &mut s.plunge_feed, 0.001..=1e6, 10.0, &per_minute))
+                .target(&targets[12]),
+        );
     } else {
         fields.extend([
             Field::numeric(keys[12], Numeric::Number(tr!("routing_tool.plunge_feed"), &mut s.plunge_feed, 0.001..=1e6, 10.0, &per_minute))
@@ -841,6 +849,26 @@ mod tests {
                 assert_eq!((shown, sent.get(key).is_some()), (own.contains(&key), own.contains(&key)), "{kind:?}: {key}");
             }
         }
+    }
+
+    /// A drag knife's form asks for its feeds alone, and OK adds it with them and the spindle off.
+    #[test]
+    fn a_drag_knife_takes_its_feeds_without_a_speed() {
+        let mut h = tooled();
+        open_create(&mut h.app, Some(ToolKind::DragKnife));
+        h.frames(3);
+        for key in ["rpm", "pass_depth", "stepover"] {
+            assert!(crate::scenario::handle_at(&format!("dialog:routing_tool:{key}")).is_none(), "{key} is shown");
+        }
+        assert!(crate::scenario::handle_at("dialog:routing_tool:plunge_feed").is_some());
+        let sent = form(&h).params().unwrap();
+        assert!(sent.get("rpm").is_none() && sent.get("pass_depth").is_none(), "{sent:?}");
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let tool = tool_by_name(&mut h, "New tool");
+        assert_eq!(tool["kind"], "drag_knife", "{tool}");
+        assert!(tool["cutting"].as_array().unwrap().iter().all(|c| c["rpm"] == 0.0), "{tool}");
     }
 
     /// Create mode's Kind row is a picker over the engine's kinds (New Tool could only make an end

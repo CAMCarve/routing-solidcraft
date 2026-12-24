@@ -5059,6 +5059,17 @@ fn a_drag_knife_runs_ahead_of_its_cut() {
     refuse(&mut s, "routing.toolpath.drag_knife", with(json!({"tool": "Drill3"})));
     refuse(&mut s, "routing.tool.add", json!({"name": "Knife2", "kind": "drag_knife", "diameter": 6.35}));
     refuse(&mut s, "routing.tool.add", json!({"name": "Knife3", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.5, "rpm": 12000.0}));
+
+    // Cutting data with its feeds alone: no speed or pass depth is asked for, and the speed is 0.
+    let knife = json!({"name": "Knife4", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.5, "feed": 1500.0, "plunge_feed": 600.0});
+    let r = run(&mut s, "routing.tool.add", knife);
+    let t = r["tools"].as_array().unwrap().iter().find(|t| t["name"] == "Knife4").unwrap();
+    assert_eq!((t["cutting"][0]["feed"].as_f64(), t["cutting"][0]["rpm"].as_f64()), (Some(1500.0), Some(0.0)), "{t}");
+    run(
+        &mut s,
+        "routing.tool.add",
+        json!({"name": "Knife5", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.5, "feed": 900.0, "plunge_feed": 300.0, "rpm": 0.0}),
+    );
 }
 
 /// A straight inlay: the rectangle pocketed with an end mill, and its mirrored plug left standing

@@ -286,7 +286,16 @@ fn apply_fields(t: &mut LibTool, p: &Value, tools: &ToolSnapshot, pair: &JobPair
         }
         v => v,
     };
-    let rpm = positive("rpm")?;
+    // A drag knife runs with the spindle off: its speed is 0, or left out.
+    let drag = t.geometry.kind == ToolKind::DragKnife;
+    let rpm = if drag {
+        match opt_num(p, "rpm", cmd)? {
+            Some(v) if v != 0.0 => return Err(bad(cmd, "a drag knife cuts with the spindle off: its `rpm` is 0")),
+            v => v,
+        }
+    } else {
+        positive("rpm")?
+    };
     let feed = positive("feed")?;
     let plunge_feed = positive("plunge_feed")?;
     let power_pct = match opt_num(p, "power_pct", cmd)? {
@@ -301,6 +310,9 @@ fn apply_fields(t: &mut LibTool, p: &Value, tools: &ToolSnapshot, pair: &JobPair
         // What a material's first data must hold: what the cut's load and heat depend on.
         let whole: &[(&str, bool)] = if t.geometry.kind == ToolKind::Laser {
             &[("feed", feed.is_some()), ("power_pct", power_pct.is_some()), ("passes", passes.is_some())]
+        } else if drag {
+            // No speed, and no pass depth: the blade goes in once, to the toolpath's depth.
+            &[("feed", feed.is_some()), ("plunge_feed", plunge_feed.is_some())]
         } else {
             &[("pass_depth", pass_depth.is_some()), ("rpm", rpm.is_some()), ("feed", feed.is_some()), ("plunge_feed", plunge_feed.is_some())]
         };
@@ -313,6 +325,9 @@ fn apply_fields(t: &mut LibTool, p: &Value, tools: &ToolSnapshot, pair: &JobPair
         set(&mut c.pass_depth, pass_depth);
         set(&mut c.stepover, stepover);
         set(&mut c.rpm, rpm);
+        if drag {
+            c.rpm = 0.0;
+        }
         set(&mut c.feed, feed);
         set(&mut c.plunge_feed, plunge_feed);
         set(&mut c.power_pct, power_pct);

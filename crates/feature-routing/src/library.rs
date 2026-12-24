@@ -587,6 +587,15 @@ pub fn check_tool(t: &LibTool) -> Result<(), RoutingError> {
         }
         return Ok(());
     }
+    if g.kind == ToolKind::DragKnife {
+        // The spindle is off and the blade goes in once: only the feeds count.
+        for c in &t.cutting {
+            if !(c.feed > 0.0 && c.plunge_feed > 0.0 && c.rpm == 0.0) {
+                return err(format!("{} ({}, {}): a drag knife needs feeds above 0 and a spindle speed of 0", t.name, c.material, c.machine));
+            }
+        }
+        return Ok(());
+    }
     if g.flutes == 0 {
         return err(format!("{}: it needs at least one flute", t.name));
     }
