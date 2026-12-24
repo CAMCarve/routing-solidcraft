@@ -9,8 +9,9 @@ use cad_values::{Vec2, Vec3};
 use solidcore_toolpath::{
     BallChamferSpec, Bounds, ChamferSpec, Clearing, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, LaserSpec, LeadSpec, LineAt, Pass, Passes, Path,
     PocketSpec, PrismSpec, ProfileSpec, Region, StraightInlaySpec, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec, ball_chamfer,
-    chamfer, chamfer_depth, depths_of, drill, flute, inlay, inlay_plug_shift, inlay_sheet_gap, laser_profile, layer_step, order_circles, order_paths,
-    order_regions, outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, straight_inlay, thread_mill, vcarve_regions,
+    chamfer, chamfer_depth, depths_of, drill, drill_bank, flute, inlay, inlay_plug_shift, inlay_sheet_gap, laser_profile, layer_step, order_circles,
+    order_paths, order_regions, outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, straight_inlay, thread_mill,
+    vcarve_regions,
 };
 
 use solidcore_toolpath::{
@@ -139,7 +140,7 @@ pub fn needs(kind: &Kind) -> Needs {
         Kind::Pocket(_) | Kind::Chamfer(_) | Kind::Prism(_) | Kind::Inlay { .. } | Kind::StraightInlay { .. } | Kind::LaserProfile(_) => {
             Needs::Regions
         }
-        Kind::Drill(_) | Kind::ThreadMill(_) => Needs::Circles,
+        Kind::Drill(_) | Kind::DrillBank(_) | Kind::ThreadMill(_) => Needs::Circles,
         Kind::QuickEngrave(_) | Kind::Fluting(_) => Needs::Lines,
         // A 3D toolpath made from an image reads the image, not a body.
         Kind::Roughing3d(RoughParams { image: None, .. }) | Kind::Finishing3d(FinishParams { image: None, .. }) => Needs::Model,
@@ -300,15 +301,10 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
                 bounded(p.depth, t.pass_depth, p.ramp_angle_deg, p.allowance)?;
             }
         }
-        Kind::Drill(p) => {
-            p.tool.validate("drilling")?;
-            spec_drill(p).validate().map_err(|e| RoutingError(e.to_string()))?;
-            not_negative(&[("min_diameter", p.min_diameter), ("max_diameter", p.max_diameter)])?;
-            distances(&[("start_depth", p.start_depth)])?;
-            // Each hole is drilled in pecks: the depth over the peck (0: one go).
-            if p.peck > 0.0 {
-                passes_within(pass_count(p.depth, p.peck), "pecks", "drill deeper pecks or shallower")?;
-            }
+        Kind::Drill(p) => check_drilling(p)?,
+        Kind::DrillBank(p) => {
+            check_drilling(&p.drilling())?;
+            p.spec(spec_drill(&p.drilling())).validate().map_err(|e| RoutingError(e.to_string()))?;
         }
         Kind::Chamfer(p) => {
             p.tool.validate("chamfer")?;
@@ -1047,6 +1043,11 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
             let ops = single(name, &p.tool, drill(circles, &spec_drill(p)).map_err(|e| RoutingError(e.to_string()))?)?;
             from_depth(ops, p.start_depth)
         }
+        Kind::DrillBank(p) => {
+            let circles = geometry.circles(kind.label())?;
+            let drilled = drill_bank(circles, &p.spec(spec_drill(&p.drilling())));
+            from_depth(single(name, &p.tool, drilled.map_err(|e| RoutingError(e.to_string()))?)?, p.start_depth)
+        }
         Kind::ThreadMill(p) => {
             let circles = in_order(geometry.circles(kind.label())?, p.order, order_circles);
             let ops = single(name, &p.tool, thread_mill(&circles, &spec_thread(p)).map_err(|e| RoutingError(e.to_string()))?)?;
@@ -1719,6 +1720,19 @@ fn direction_spec(direction: Direction) -> solidcore_toolpath::Direction {
         Direction::Climb => solidcore_toolpath::Direction::Climb,
         Direction::Conventional => solidcore_toolpath::Direction::Conventional,
     }
+}
+
+/// What a drilling's settings must hold to.
+fn check_drilling(p: &DrillParams) -> Result<(), RoutingError> {
+    p.tool.validate("drilling")?;
+    spec_drill(p).validate().map_err(|e| RoutingError(e.to_string()))?;
+    not_negative(&[("min_diameter", p.min_diameter), ("max_diameter", p.max_diameter)])?;
+    distances(&[("start_depth", p.start_depth)])?;
+    // Each hole is drilled in pecks: the depth over the peck (0: one go).
+    if p.peck > 0.0 {
+        passes_within(pass_count(p.depth, p.peck), "pecks", "drill deeper pecks or shallower")?;
+    }
+    Ok(())
 }
 
 /// The drilling parameters as the operation's spec.

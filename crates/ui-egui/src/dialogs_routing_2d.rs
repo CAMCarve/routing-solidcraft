@@ -26,7 +26,9 @@ use serde_json::{Map, Value, json};
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::routing_follow::{profile_sources, profiles_of_loops};
 use solidcraft_engine::feature_routing::compute::MAX_MORE_TOOLS;
-use solidcraft_engine::feature_routing::{CanvasId, InlayPart, JobType, Kind, LaserParams, MAX_CURVES_PER_LOOP, ProfileParams, SourceRef, ToolKind};
+use solidcraft_engine::feature_routing::{
+    BANK_SPINDLES, CanvasId, InlayPart, JobType, Kind, LaserParams, MAX_CURVES_PER_LOOP, ProfileParams, SourceRef, ToolKind,
+};
 use solidcraft_ui_text::tr;
 
 use crate::SolveApp;
@@ -41,6 +43,7 @@ pub const PROFILE: &str = "routing.toolpath.profile";
 pub const POCKET: &str = "routing.toolpath.pocket";
 pub const STRAIGHT_INLAY: &str = "routing.toolpath.straight_inlay";
 pub const DRILL: &str = "routing.toolpath.drill";
+pub const DRILL_BANK: &str = "routing.toolpath.drill_bank";
 pub const CHAMFER: &str = "routing.toolpath.chamfer";
 pub const QUICK_ENGRAVE: &str = "routing.toolpath.quick_engrave";
 pub const FLUTING: &str = "routing.toolpath.fluting";
@@ -245,6 +248,7 @@ const FOLDED: &[(&str, &str)] = &[
     (COPIES, "routing_2d:copies_in_use"),
 ];
 const HOLES: &str = "routing_2d:holes";
+const HEAD: &str = "routing_2d:head";
 const SIDE: &str = "routing_2d:side";
 const COPIES: &str = "routing_2d:copies";
 
@@ -511,24 +515,46 @@ const STRAIGHT_INLAY_SECTIONS: &[Section] = &[
     copies_section(),
 ];
 
+/// How a hole is drilled, by one spindle or by a head of several.
+const DRILL_CUT: Section = cut(&[
+    row("depth", "ui.depth", Input::Length(0.0, MOST)),
+    START_DEPTH_ROW,
+    row("peck", "routing.2d.peck", Input::Length(0.0, MOST)),
+    row("full_retract", "routing.2d.full_retract", Input::Toggle),
+    // The short retract's lift and the re-entry gap: only pecks have them.
+    Row { shown: Shown::WhenAbove("peck"), ..row("retract_gap", "routing.2d.retract_gap", Input::Length(0.01, 10.0)) },
+    row("dwell_s", "routing.2d.dwell", Input::Seconds),
+    Row { shown: Shown::WhenAbove("dwell_s"), ..row("dwell_each_peck", "routing.2d.dwell_each_peck", Input::Toggle) },
+    ORDER_ROW,
+]);
+
 const DRILL_SECTIONS: &[Section] = &[
-    cut(&[
-        row("depth", "ui.depth", Input::Length(0.0, MOST)),
-        START_DEPTH_ROW,
-        row("peck", "routing.2d.peck", Input::Length(0.0, MOST)),
-        row("full_retract", "routing.2d.full_retract", Input::Toggle),
-        // The short retract's lift and the re-entry gap: only pecks have them.
-        Row { shown: Shown::WhenAbove("peck"), ..row("retract_gap", "routing.2d.retract_gap", Input::Length(0.01, 10.0)) },
-        row("dwell_s", "routing.2d.dwell", Input::Seconds),
-        Row { shown: Shown::WhenAbove("dwell_s"), ..row("dwell_each_peck", "routing.2d.dwell_each_peck", Input::Toggle) },
-        ORDER_ROW,
-    ]),
+    DRILL_CUT,
     section(
         HOLES,
         "routing.2d.holes",
         &[
             row("min_diameter", "routing.2d.min_diameter", Input::Length(0.0, MOST)),
             row("max_diameter", "routing.2d.max_diameter", Input::Length(0.0, MOST)),
+        ],
+    ),
+    side_section(),
+    copies_section(),
+];
+
+/// Which way a drill head's other spindles stand from its first, the engine's `HeadDirection`.
+pub(crate) const HEAD_DIRECTIONS: &[(&str, &str)] =
+    &[("x_plus", "routing.head.x_plus"), ("x_minus", "routing.head.x_minus"), ("y_plus", "routing.head.y_plus"), ("y_minus", "routing.head.y_minus")];
+
+const DRILL_BANK_SECTIONS: &[Section] = &[
+    DRILL_CUT,
+    section(
+        HEAD,
+        "routing.head.section",
+        &[
+            row("spindles", "routing.head.spindles", Input::Count(*BANK_SPINDLES.start(), *BANK_SPINDLES.end())),
+            row("spacing", "routing.head.spacing", Input::Length(0.01, 1000.0)),
+            Row { help: Some("routing.head.direction_help"), ..row("direction", "routing.head.direction", Input::Choice(HEAD_DIRECTIONS)) },
         ],
     ),
     side_section(),
@@ -746,6 +772,18 @@ const KINDS: &[KindDef] = &[
         default: || Kind::Drill(Default::default()),
     },
     KindDef {
+        command: DRILL_BANK,
+        title: "cmd.routing.toolpath.drill_bank",
+        sections: DRILL_BANK_SECTIONS,
+        source: Source::Circles,
+        clear: false,
+        preview_toggle: false,
+        more: None,
+        starts: false,
+        tabs: false,
+        default: || Kind::DrillBank(Default::default()),
+    },
+    KindDef {
         command: CHAMFER,
         title: "cmd.routing.toolpath.chamfer",
         sections: CHAMFER_SECTIONS,
@@ -833,6 +871,7 @@ pub(crate) fn def_of_kind(kind: &Kind) -> Option<&'static KindDef> {
         Kind::Pocket(_) => POCKET,
         Kind::StraightInlay { .. } => STRAIGHT_INLAY,
         Kind::Drill(_) => DRILL,
+        Kind::DrillBank(_) => DRILL_BANK,
         Kind::Chamfer(_) => CHAMFER,
         Kind::QuickEngrave(_) => QUICK_ENGRAVE,
         Kind::Fluting(_) => FLUTING,
@@ -1611,6 +1650,17 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(DialogKind, Vec<SelInput>)> {
     // An inlay's plug can't be cut without a clearing tool: it opens on the design's first.
     if matches!((def.default)(), solidcraft_engine::feature_routing::Kind::Inlay { .. }) && !clear_tool_options(app).is_empty() {
         s.clear = 1;
+    }
+    // A drill bank is for the head of the job's machine, as the engine makes one.
+    let machine = app.session.doc.routing.as_ref().and_then(|r| r.setup.machine_entry.as_ref());
+    if def.command == DRILL_BANK
+        && let Some(head) = machine.and_then(|m| m.drill_bank).and_then(|b| serde_json::to_value(b.head).ok())
+    {
+        for (r, at) in flat_rows(def).zip(&mut s.slots) {
+            if let Some(v) = head.get(r.key) {
+                *at = slot(r, Some(v), job_units(app));
+            }
+        }
     }
     s.opened = s.sends(app, &inputs);
     Some((DialogKind::RoutingToolpath(s), inputs))

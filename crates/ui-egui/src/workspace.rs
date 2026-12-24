@@ -1165,6 +1165,7 @@ pub const SECTIONS: &[Section] = &[
             "routing.toolpath.fluting",
             "routing.toolpath.prism",
             "routing.toolpath.thread_mill",
+            "routing.toolpath.drill_bank",
             "routing.toolpath.roughing_3d",
             "routing.toolpath.finishing_3d",
             "routing.toolpath.photo_vcarve",
@@ -3223,7 +3224,7 @@ mod tests {
         );
         assert_eq!(
             toolpaths.len(),
-            17,
+            18,
             "the panel's button, every 2D kind, the V-carve, the two inlays, the two 3D kinds, Photo V-carve and the laser's two"
         );
         let (output, _) = layout("ROUTING", "OUTPUT", &specs).unwrap();

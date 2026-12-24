@@ -341,6 +341,7 @@ rollback	false
 rotate_member	false
 routing_chamfer	false
 routing_drill	false
+routing_drill_bank	false
 routing_export_gcode	false
 routing_finishing_3d	false
 routing_fluting	false

@@ -51,6 +51,11 @@ impl Op {
     pub fn cut_bounds(&self) -> cad_geom::Aabb2 {
         if self.tool.is_laser() { self.toolpath.burn_bounds() } else { self.toolpath.cut_bounds() }
     }
+
+    /// Whether a head of several drills cuts it, not the router's spindle.
+    pub(crate) fn by_head(&self) -> bool {
+        !self.toolpath.also_at.is_empty()
+    }
 }
 
 /// The operations a program's head lists: each once, with all of its pieces. A merge cut by the

@@ -4641,6 +4641,100 @@ fn merged_toolpaths_are_cut_in_one_go() {
     assert_eq!(exported(&mut s, json!({})).0, ["1 B.nc", "2 C.nc"]);
 }
 
+/// A row of twelve 5 mm holes and one of three, 32 mm apart, and one of 8 mm that would lengthen
+/// the first, drilled by a machine's head of five: three plunges, the last going back into three
+/// holes, and the rest left out and counted. A new toolpath takes the machine's head; the export
+/// moves the router's spindle, and refuses a machine whose head has changed until the toolpath is
+/// set to it. On side 2 the head stands as it did.
+#[test]
+fn a_drill_bank_drills_rows_with_the_machines_head() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    let head = json!({"spindles": 5, "spacing": 32.0, "direction": "x_plus", "offset_x": -100.0, "offset_y": 0.0});
+    let edit = |p: Value| solidcraft_engine_app::routing_machine_edit_in(&mut crate::session(), &p, dir.path());
+    let router = starter_machine::GENERIC_GRBL_ROUTER;
+    let r = edit(json!({"machine": router, "drill_bank": {"offset_x": -100.0}})).unwrap();
+    assert_eq!(r["machines"][0]["drill_bank"], head, "the 32 mm system's, with the field given");
+    for bad in [json!({"spindles": 1}), json!({"spindles": 33}), json!({"spacing": 0.0}), json!({"offset_x": 1e9}), json!({"pitch": 32})] {
+        assert!(edit(json!({"machine": router, "drill_bank": bad})).is_err(), "{bad}");
+    }
+    assert!(edit(json!({"machine": starter_machine::XTOOL_D1_PRO, "drill_bank": {}})).unwrap_err().to_string().contains("spindle"));
+
+    setup_in(&mut s, json!({"machine": router}), dir.path());
+    run(&mut s, "routing.job_setup", json!({"width": 500.0, "height": 200.0, "thickness": 18.0, "job_type": "double_sided"}));
+    run(&mut s, "routing.tool.add", json!({"name": "Pins", "kind": "drill", "diameter": 5.0}));
+    let sketch = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Holes"}))["sketch"].as_u64().unwrap();
+    let mut hole = |x: f64, y: f64, r: f64| run(&mut s, "sketch.circle.center", json!({"center": [x, y], "radius": r}));
+    for k in 0..12 {
+        hole(20.0 + 32.0 * f64::from(k), 40.0, 2.5);
+    }
+    for k in 0..3 {
+        hole(20.0 + 32.0 * f64::from(k), 120.0, 2.5);
+    }
+    hole(404.0, 40.0, 4.0);
+    run(&mut s, "sketch.finish", json!({}));
+
+    let cmd = "routing.toolpath.drill_bank";
+    let made = run(&mut s, cmd, json!({"tool": "Pins", "sources": all_profiles(sketch), "depth": 10.0, "peck": 0.0}));
+    let kind = &made["toolpath"]["kind"];
+    assert_eq!((&kind["spindles"], &kind["spacing"], &kind["direction"]), (&json!(5), &json!(32.0), &json!("x_plus")));
+    let id = made["toolpath"]["id"].clone();
+    let paths = |s: &mut Session| run(s, "routing.toolpath.paths", json!({"toolpath": id.to_string()}));
+    let shown = paths(&mut s);
+    let xs = |shown: &Value| -> Vec<i64> {
+        let passes = shown["ops"][0]["passes"].as_array().unwrap();
+        let mut xs: Vec<i64> = passes.iter().map(|p| p["moves"][0]["to"][0].as_f64().unwrap().round() as i64).collect();
+        xs.sort_unstable();
+        xs
+    };
+    assert_eq!(xs(&shown), [20, 180, 244], "{shown}");
+    let said = shown.to_string();
+    assert!(
+        said.contains("3 of the 16 picked holes are not in a row") && said.contains("1 of the 16 picked holes are not the drills' 5 mm"),
+        "{said}"
+    );
+
+    // The spindle is 100 mm to the right of the first drill; X0 is the material's corner.
+    let program = run(&mut s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    for x in [120, 280, 344] {
+        assert!(program.contains(&format!("G0 X{x}.0000 Y40.0000")), "{x}: {program}");
+    }
+
+    // On side 2 the 500 mm sheet is turned over: the first row runs from 128 to 480 there, and the
+    // head still stands towards X+.
+    run(&mut s, cmd, json!({"id": id, "material_side": 2}));
+    let program = run(&mut s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    for x in [228, 388, 452] {
+        assert!(program.contains(&format!("G0 X{x}.0000 Y40.0000")), "{x}: {program}");
+    }
+    run(&mut s, cmd, json!({"id": id, "material_side": 1}));
+
+    // The machine's head changes: the job says so, and takes it with an update. The toolpath stays
+    // as it was made, and the export refuses until it is set to the new head.
+    edit(json!({"machine": router, "drill_bank": {"spindles": 6}})).unwrap();
+    assert_eq!(setup_in(&mut s, json!({}), dir.path())["machine_link"]["changed"], true);
+    let r = setup_in(&mut s, json!({"update": true}), dir.path());
+    assert_eq!(r["machine_link"]["changed"], false);
+    assert!(refuse(&mut s, "routing.export_gcode", json!({})).contains("it is for a head of 5 spindles 32 mm apart towards X+"));
+    run(&mut s, cmd, json!({"id": id, "spindles": 6}));
+    run(&mut s, "routing.export_gcode", json!({}));
+    assert_eq!(xs(&paths(&mut s)), [20, 212]);
+
+    // Nothing the head can't drill, and no drill wider than the spacing.
+    for (bad, why) in [
+        (json!({"spindles": 1}), "spindles"),
+        (json!({"spindles": 33}), "spindles"),
+        (json!({"spacing": 4.0}), "spacing"),
+        (json!({"depth": -1.0}), "depth"),
+        (json!({"direction": "up"}), "direction"),
+    ] {
+        let mut p = json!({"id": id});
+        p.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+        let said = refuse(&mut s, cmd, p);
+        assert!(said.contains(why), "{said}");
+    }
+}
+
 /// The state `routing.list` reports for toolpath `id`.
 fn state_of(s: &mut Session, id: u64) -> String {
     let listed = run(s, "routing.list", json!({}));

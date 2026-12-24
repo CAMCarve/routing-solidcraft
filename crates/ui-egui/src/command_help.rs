@@ -214,6 +214,7 @@ pub const DOCUMENTED: &[&str] = &[
     "routing.material.list",
     "routing.toolpath.chamfer",
     "routing.toolpath.drill",
+    "routing.toolpath.drill_bank",
     "routing.toolpath.finishing_3d",
     "routing.toolpath.fluting",
     "routing.toolpath.inlay",

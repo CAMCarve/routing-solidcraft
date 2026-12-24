@@ -184,6 +184,30 @@ fn apply_fields(m: &mut Machine, p: &Value, cmd: &str) -> Result<()> {
     if let Some(v) = clearable_num(p, "max_feed", cmd)? {
         m.max_feed = v;
     }
+    match p.get("drill_bank") {
+        None => {}
+        Some(Value::Null) => m.drill_bank = None,
+        Some(v) => {
+            let given = serde_json::from_value::<solidcraft_engine::schema::routing::RoutingDrillHeadParams>(v.clone())
+                .map_err(|e| bad(cmd, format!("`drill_bank`: {e}")))?;
+            let bank = m.drill_bank.get_or_insert_with(Default::default);
+            if let Some(x) = given.spindles {
+                bank.head.spindles = x;
+            }
+            if let Some(x) = given.spacing {
+                bank.head.spacing = x;
+            }
+            if let Some(x) = given.direction {
+                bank.head.direction = crate::head_direction(x);
+            }
+            if let Some(x) = given.offset_x {
+                bank.offset_x = x;
+            }
+            if let Some(x) = given.offset_y {
+                bank.offset_y = x;
+            }
+        }
+    }
     if let Some(key) = opt_str(p, "library", cmd)? {
         m.library = if key.trim().is_empty() { None } else { Some(key.trim().to_string()) };
     }
@@ -551,6 +575,13 @@ pub(crate) fn state(m: &Machine) -> MachineState {
         travel_z: m.travel_z,
         max_rpm: m.max_rpm,
         max_feed: m.max_feed,
+        drill_bank: m.drill_bank.map(|b| solidcraft_engine::schema::routing::RoutingDrillHeadState {
+            spindles: b.head.spindles,
+            spacing: b.head.spacing,
+            direction: crate::head_direction_out(b.head.direction),
+            offset_x: b.offset_x,
+            offset_y: b.offset_y,
+        }),
         library: m.library.clone(),
     }
 }

@@ -17,6 +17,7 @@ mod checks;
 pub mod compute;
 mod copies;
 pub mod display;
+mod drill_bank;
 mod export;
 mod fingerprint;
 mod gcode;
@@ -37,6 +38,7 @@ mod tool;
 
 pub use checks::{Check, toolpath_checks, what_changed};
 pub use copies::{Copies, MAX_COPIES};
+pub use drill_bank::{DrillBankParams, DrillHead, HeadDirection, MachineHead};
 pub use export::{ExportFile, Split, export_files, export_merged, file_plan, place, require_job};
 pub use fingerprint::{FINGERPRINT_HEX_LEN, Fingerprint, is_fingerprint};
 pub use gcode::{Op, check_against, check_tools, estimate_ops, job_gcode, job_gcode_notes, job_gcode_post, laser_gcode};
@@ -70,8 +72,8 @@ pub use tool::{MAX_STEPOVER, MIN_STEPOVER, Tool, ToolKind};
 // estimate_ops an Estimate) and the duration's wording, for a caller that shows an estimate's time
 // without naming solidcore; the side-2 turn-over, for a caller that keeps what it drew by it.
 pub use solidcore_toolpath::{
-    DwellWord, Estimate, Move, OnTop, Pass, Segment, Stroke, Tick, Toolpath, TurnOver, boxes_overlap, duration_text, nearest_place, place_at,
-    polyline, ticks_along,
+    BANK_SPINDLES, DwellWord, Estimate, Move, OnTop, Pass, Segment, Stroke, Tick, Toolpath, TurnOver, boxes_overlap, duration_text, nearest_place,
+    place_at, polyline, ticks_along,
 };
 
 /// Why the model refused a value.
