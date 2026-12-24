@@ -262,13 +262,7 @@ pub fn texture(regions: &[Region], p: &TextureSpec) -> Result<Toolpath, TextureE
             p.depth
         ));
     }
-    Ok(Toolpath {
-        passes,
-        dwell_s: 0.0,
-        dwell_each_peck: false,
-        warnings,
-        notes: Vec::new(),
-    })
+    Ok(Toolpath { passes, warnings, ..Toolpath::default() })
 }
 
 #[cfg(test)]
