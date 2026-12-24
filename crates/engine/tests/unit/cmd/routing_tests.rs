@@ -481,7 +481,8 @@ fn a_new_tool_takes_defaults_a_free_name_and_the_next_number() {
     let r = run(&mut s, "routing.tool.add", json!({}));
     // A new tool's id is a hidden GUID, not made from its name.
     let first = r["tool"].as_str().unwrap().to_string();
-    assert!(first.len() == 26 && !first.contains("new"), "{first}");
+    // "tool" can't turn up by chance: the GUIDs' letters leave out o and l.
+    assert!(first.len() == 26 && !first.contains("tool"), "{first}");
     let t = &r["tools"][0];
     assert_eq!(t["id"], first.as_str());
     assert_eq!(t["name"], "New tool");
