@@ -100,14 +100,15 @@ impl Turning {
         }
     }
 
-    /// How long move `k` of pass `i`, from `a` to `b`, takes in minutes: the tool at `feed` over the
-    /// material's surface, and the axis no faster than `fastest` degrees a minute.
+    /// How long move `k` of pass `i`, from `a` to `b`, takes in minutes: the tool at the first of
+    /// `feeds` over the material's surface and down at no more than the second, and the axis no
+    /// faster than `fastest` degrees a minute.
     pub fn minutes(
         &self,
         i: usize,
         k: usize,
         [a, b]: [Vec3; 2],
-        feed: f64,
+        [feed, plunge]: [f64; 2],
         fastest: Option<f64>,
     ) -> f64 {
         let degrees = self.degrees.get(i);
@@ -116,7 +117,9 @@ impl Turning {
         let round = turned.to_radians() * self.radius.get(i).copied().unwrap_or(0.0);
         let along = det::hypot(det::hypot(b.x - a.x, b.y - a.y), b.z - a.z);
         let limited = fastest.filter(|f| *f > 0.0).map_or(0.0, |f| turned / f);
-        (det::hypot(round, along) / feed).max(limited)
+        (det::hypot(round, along) / feed)
+            .max(limited)
+            .max((a.z - b.z) / plunge)
     }
 
     /// A point over the axis as it lies on the work when that has turned `degrees`.
@@ -305,13 +308,19 @@ mod tests {
         let t = rounding(&spec()).unwrap();
         let turning = t.turning.as_ref().unwrap();
         let ends = [t.passes[0].moves[1].to, t.passes[0].moves[2].to];
-        let free = turning.minutes(0, 2, ends, 1000.0, None);
+        let free = turning.minutes(0, 2, ends, [1000.0, 500.0], None);
         assert!((free - 0.22214).abs() < 1e-4, "{free}");
-        assert!((turning.minutes(0, 2, ends, 1000.0, Some(900.0)) - 0.4).abs() < 1e-12);
+        assert!((turning.minutes(0, 2, ends, [1000.0, 500.0], Some(900.0)) - 0.4).abs() < 1e-12);
+        // Down a 3.839 mm level at 5 mm a minute: 0.7678 minutes.
+        let down = [
+            t.passes[0].moves[0].to + Vec3::new(0.0, 0.0, -1.0),
+            t.passes[0].moves[1].to,
+        ];
+        assert!((turning.minutes(0, 1, down, [1000.0, 5.0], None) - 0.7678).abs() < 1e-3);
         // Along as well as round: a little longer.
         let ends = [t.passes[0].moves[2].to, t.passes[0].moves[3].to];
         let along = det::hypot(222.144, 90.0 / 23.0) / 1000.0;
-        assert!((turning.minutes(0, 3, ends, 1000.0, None) - along).abs() < 1e-6);
+        assert!((turning.minutes(0, 3, ends, [1000.0, 500.0], None) - along).abs() < 1e-6);
     }
 
     /// The axis moves with the points, a piece keeps its own turns, and the picture winds round the

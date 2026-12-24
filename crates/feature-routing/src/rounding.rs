@@ -81,8 +81,8 @@ impl RoundingParams {
     /// For a new toolpath: the largest that fits the job's blank, both ends left square.
     pub fn for_blank(job: Option<&JobSetup>) -> Self {
         let own = Self::default();
-        let Some((job, (min, max))) = job.and_then(|j| Some((j, j.sheet()?))) else { return own };
-        let (long, side) = (max.x - min.x, job.thickness.min(max.y - min.y));
+        let Some(job) = job.filter(|j| j.sheet().is_some()) else { return own };
+        let (long, side) = (job.width, job.thickness.min(job.height));
         RoundingParams {
             diameter: if side > 0.0 { side } else { own.diameter },
             length: if long > 2.0 * END_LEFT { long - 2.0 * END_LEFT } else { own.length },
@@ -117,13 +117,13 @@ impl RoundingParams {
 
     /// The cut in the job's blank, which must be square.
     pub(crate) fn in_blank(&self, job: Option<&JobSetup>) -> Result<RoundingSpec, RoutingError> {
-        let Some((job, (min, max))) = job.and_then(|j| Some((j, j.sheet()?))) else {
+        let Some(job) = job.filter(|j| j.sheet().is_some()) else {
             return err("rounding cuts the job's material: set the blank's size in the Job Setup");
         };
         if job.double_sided() {
             return err("rounding turns the blank all the way round: make the Job Setup's job type single sided");
         }
-        let (across, thick) = (max.y - min.y, job.thickness);
+        let (across, thick) = (job.height, job.thickness);
         if !((across - thick).abs() <= SQUARE_WITHIN) {
             return err(format!(
                 "rounding needs a square blank: the material is {} mm in Y and {} mm thick. Correct the Job Setup",
@@ -131,11 +131,11 @@ impl RoundingParams {
                 fmt_num(thick)
             ));
         }
-        if self.start_x + self.length > max.x - min.x + 1e-6 {
-            return err(format!("the stretch to round runs past the blank's end: the blank is {} mm long in X", fmt_num(max.x - min.x)));
+        if self.start_x + self.length > job.width + 1e-6 {
+            return err(format!("the stretch to round runs past the blank's end: the blank is {} mm long in X", fmt_num(job.width)));
         }
         // The larger, so the corners are never higher than the first level expects.
-        Ok(self.spec(across.max(thick), (min.y + max.y) / 2.0, min.x))
+        Ok(self.spec(across.max(thick), job.y + across / 2.0, job.x))
     }
 }
 
@@ -212,7 +212,7 @@ pub(crate) fn turned_pass(turning: &Turning, i: usize, pass: &Pass, tool: &Tool,
                 if out.last().is_none_or(|l: &String| l.starts_with("G0")) {
                     out.push("G93".to_string());
                 }
-                let minutes = turning.minutes(i, k, [a, q], tool.feed, axis.max_speed).max((a.z - q.z) / tool.plunge_feed);
+                let minutes = turning.minutes(i, k, [a, q], [tool.feed, tool.plunge_feed], axis.max_speed);
                 let degrees = turning.degrees.get(i).and_then(|d| d.get(k)).copied().unwrap_or(0.0);
                 out.push(format!("G1 {place} {word}{degrees:.3} F{:.4}", (1.0 / minutes).clamp(1e-4, 1e6)));
             }
