@@ -34,8 +34,6 @@ pub(crate) const DELETE: &str = "routing.material.delete";
 pub(crate) const IMPORT: &str = "routing.material.import";
 pub(crate) const RESTORE: &str = "routing.material.restore_starters";
 
-const FIELD_KEYS: &[&str] = &["name", "category", "other_names", "thicknesses", "notes", "warning", "laser", "cuts_like"];
-
 /// The folder the database is kept in, or `None` where the system has no per-user data folder.
 fn folder() -> Option<PathBuf> {
     solidcraft_engine::recovery::data_dir()
@@ -158,7 +156,7 @@ pub(crate) fn run_list(s: &mut Session, p: &Value) -> Result<Value> {
 /// `routing.material.list` of the database in `dir`, made with the starter materials when there is
 /// none yet.
 pub fn list_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, LIST, &[])?;
+    reject_unknown_fields(p, LIST)?;
     let db = read(dir, LIST)?;
     // A folder that can't be written still lists the starter materials, with the reason.
     let starter_error = if vfs::exists(&file_in(dir)) { None } else { write(dir, &db, LIST).err().map(|e| e.to_string()) };
@@ -173,7 +171,7 @@ pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// `routing.material.add` to the database in `dir`.
 pub fn add_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, ADD, FIELD_KEYS)?;
+    reject_unknown_fields(p, ADD)?;
     let mut db = read(dir, ADD)?;
     // The name is required; `apply_fields` writes it.
     opt_str(p, "name", ADD)?.filter(|n| !n.trim().is_empty()).ok_or_else(|| bad(ADD, "`name` is required: the new material's name"))?;
@@ -200,8 +198,7 @@ pub fn edit_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
 /// material no longer goes by is given, as its id, to the design's cutting rows that went by that
 /// name alone; tool libraries holding such rows are left alone and named in a warning.
 pub fn edit_at(s: &mut Session, p: &Value, dir: &Path, tools: Option<&Path>) -> Result<Value> {
-    let keys: Vec<&str> = std::iter::once("material").chain(FIELD_KEYS.iter().copied()).collect();
-    reject_unknown_fields(p, EDIT, &keys)?;
+    reject_unknown_fields(p, EDIT)?;
     let held = read(dir, EDIT)?;
     let at = index_of(&held, p, EDIT)?;
     let mut db = held.clone();
@@ -259,7 +256,7 @@ pub(crate) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
 /// `routing.material.copy` in the database in `dir`. The copy has none of the original's other
 /// names: a name finds one material.
 pub fn copy_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, COPY, &["material", "name"])?;
+    reject_unknown_fields(p, COPY)?;
     let mut db = read(dir, COPY)?;
     let at = index_of(&db, p, COPY)?;
     let Some(from) = db.materials.get(at) else { return Err(missing(COPY)) };
@@ -285,7 +282,7 @@ pub(crate) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// `routing.material.delete` from the database in `dir`.
 pub fn delete_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, DELETE, &["material"])?;
+    reject_unknown_fields(p, DELETE)?;
     let mut db = read(dir, DELETE)?;
     let at = index_of(&db, p, DELETE)?;
     let Some(id) = db.materials.get(at).map(|m| m.id.clone()) else { return Err(missing(DELETE)) };
@@ -301,7 +298,7 @@ pub(crate) fn run_restore(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// `routing.material.restore_starters` in the database in `dir`.
 pub fn restore_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, RESTORE, &[])?;
+    reject_unknown_fields(p, RESTORE)?;
     let mut db = read(dir, RESTORE)?;
     let (added, skipped) = db.restore_starters();
     if !added.is_empty() || !vfs::exists(&file_in(dir)) {
@@ -322,7 +319,7 @@ pub(crate) fn run_import(s: &mut Session, p: &Value) -> Result<Value> {
 /// `routing.material.import` into the database in `dir`. There is one database per user, so the
 /// file's materials are merged into it, and the file is neither kept nor changed.
 pub fn import_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, IMPORT, &["path"])?;
+    reject_unknown_fields(p, IMPORT)?;
     let path =
         store::json_path(p, "the material database file to import", "isn't a material database: import a .json material database file", IMPORT)?;
     let bytes = store::read(&path, &path, IMPORT)?;

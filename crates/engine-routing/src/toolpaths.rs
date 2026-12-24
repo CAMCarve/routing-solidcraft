@@ -91,214 +91,6 @@ const MAX_BRIDGES: u32 = 10_000;
 /// below it.
 const MAX_REPORTED_MOVES: usize = solidcraft_feature_routing::compute::MAX_MOVES;
 
-/// Every key `routing.toolpath.profile` knows.
-const PROFILE_KEYS: &[&str] = &[
-    "id",
-    "name",
-    "tool",
-    "sources",
-    "material_side",
-    "depth",
-    "side",
-    "direction",
-    "allowance",
-    "ramp_angle_deg",
-    "tabs",
-    "tab_spacing",
-    "tab_shape",
-    "tab_avoid_corners",
-    "tab_length",
-    "tab_thickness",
-    "final_pass",
-    "passes",
-    "pass_count",
-    "last_pass",
-    "pass_depths",
-    "step",
-    "start_depth",
-    "order",
-    "start_at",
-    "start_points",
-    "lead",
-    "lead_length",
-    "lead_angle_deg",
-    "lead_radius",
-    "lead_out",
-    "overcut",
-    "final_pass_reversed",
-    "sharp_outside_corners",
-    "sharp_inside_corners",
-    "ramp",
-    "ramp_distance",
-    "ramp_on_lead",
-    "tab_points",
-    "open_side",
-];
-/// Every key `routing.toolpath.laser_profile` knows.
-const LASER_KEYS: &[&str] = &[
-    "id",
-    "name",
-    "tool",
-    "sources",
-    "material_side",
-    "side",
-    "allowance",
-    "order",
-    "bridges",
-    "bridge_spacing",
-    "bridge_length",
-    "bridge_avoid_corners",
-    "step",
-    "lead",
-    "lead_length",
-    "lead_angle_deg",
-    "lead_radius",
-    "lead_out",
-    "overcut",
-    "power_pct",
-    "feed",
-    "fill",
-    "fill_spacing",
-    "fill_angle_deg",
-    "fill_only",
-    "overscan",
-    "repeats",
-    "start_at",
-];
-/// Every key `routing.toolpath.pocket` knows.
-const POCKET_KEYS: &[&str] = &[
-    "id",
-    "name",
-    "tool",
-    "sources",
-    "material_side",
-    "depth",
-    "style",
-    "direction",
-    "raster_angle_deg",
-    "allowance",
-    "ramp_angle_deg",
-    "final_pass",
-    "passes",
-    "pass_count",
-    "last_pass",
-    "pass_depths",
-    "step",
-    "start_depth",
-    "more_tools",
-    "edge_pass",
-    "ramp_distance",
-    "order",
-];
-/// Every key `routing.toolpath.places` knows.
-const PLACES_KEYS: &[&str] = &["sources", "near", "count", "spacing", "crossing"];
-/// Every key `routing.toolpath.paths` knows.
-const PATHS_KEYS: &[&str] = &["toolpath"];
-/// The keys every create-or-update command knows, before its kind's own.
-const COMMON_KEYS: &[&str] = &["id", "name", "tool", "sources", "material_side"];
-/// Each kind's own keys.
-const DRILL_KEYS: &[&str] =
-    &["depth", "peck", "full_retract", "retract_gap", "dwell_s", "dwell_each_peck", "min_diameter", "max_diameter", "start_depth", "order"];
-const THREAD_MILL_KEYS: &[&str] = &[
-    "pitch",
-    "length",
-    "internal",
-    "right_hand",
-    "major_diameter",
-    "thread_depth",
-    "radial_passes",
-    "min_diameter",
-    "max_diameter",
-    "start_depth",
-    "order",
-    "fit_allowance",
-    "direction",
-    "tool_points",
-    "clear_first",
-];
-const CHAMFER_KEYS: &[&str] = &["width", "size_by", "depth", "overcut", "line_at", "angle_deg", "side", "direction", "step", "start_depth", "order"];
-/// The V-carve's own keys; an inlay's are these without the start depth, which is its plug's.
-const VCARVE_KEYS: &[&str] = &["max_depth", "start_depth", "start_at", "start_points"];
-const INLAY_KEYS: &[&str] = &["pocket_depth", "pocket_start_depth", "start_depth", "male_depth", "margin", "plug_to_edge", "part"];
-/// The keys a V-carve and an inlay share: the carve's and its clearing's.
-const CARVE_KEYS: &[&str] = &[
-    "clear_tool",
-    "more_clear_tools",
-    "clear_style",
-    "clear_angle_deg",
-    "clear_direction",
-    "stepover",
-    "stepdown",
-    "floor_ridge",
-    "sharpen_corners",
-    "ramp_angle_deg",
-    "ramp_distance",
-    "order",
-    "step",
-];
-const PRISM_KEYS: &[&str] = &["height", "direction", "step", "start_depth", "order"];
-const QUICK_ENGRAVE_KEYS: &[&str] = &[
-    "depth",
-    "fill",
-    "fill_stepover",
-    "raster_angle_deg",
-    "pass_count",
-    "nose_cone",
-    "diamond_drag",
-    "drag_pressure",
-    "step",
-    "start_depth",
-    "order",
-];
-const FLUTING_KEYS: &[&str] = &["depth", "ramp", "ramp_length", "ramp_by", "ramp_pct", "smooth", "step", "start_depth", "order"];
-const ROUGHING_3D_KEYS: &[&str] = &[
-    "image",
-    "allowance",
-    "ramp_angle_deg",
-    "scale",
-    "z_scale",
-    "top_offset",
-    "resolution",
-    "boundary",
-    "boundary_offset",
-    "pattern",
-    "raster_angle_deg",
-    "edge_pass",
-    "depth_order",
-];
-const FINISHING_3D_KEYS: &[&str] = &[
-    "image",
-    "direction",
-    "allowance",
-    "tolerance",
-    "scale",
-    "z_scale",
-    "top_offset",
-    "resolution",
-    "boundary",
-    "boundary_offset",
-    "pattern",
-    "raster_angle_deg",
-    "cut_direction",
-    "retract",
-    "more_tools",
-    "least_detail",
-    "rest_offset",
-];
-const PHOTO_VCARVE_KEYS: &[&str] = &[
-    "width",
-    "x",
-    "y",
-    "invert",
-    "line_spacing",
-    "max_depth",
-    "min_depth",
-    "direction",
-    "lift_length",
-    "start_depth",
-    "line_angle_deg",
-    "cross_hatch",
-];
 /// Above the body's top, each sampling ray starts this far up, mm: clear of the body.
 const RAY_START_MM: f64 = 1.0;
 
@@ -310,51 +102,45 @@ const MAX_RADIAL_PASSES: u32 = 100;
 const MAX_TOOL_POINTS: u32 = 100;
 
 pub(crate) fn run_profile(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown_fields(p, PROFILE, PROFILE_KEYS)?;
+    reject_unknown_fields(p, PROFILE)?;
     toolpath_write(s, p, PROFILE, Kind::Profile(ProfileParams::fresh()), profile_fields)
 }
 
 pub(crate) fn run_laser_profile(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown_fields(p, LASER_PROFILE, LASER_KEYS)?;
+    reject_unknown_fields(p, LASER_PROFILE)?;
     toolpath_write(s, p, LASER_PROFILE, Kind::LaserProfile(Default::default()), laser_profile_fields)
 }
 
 pub(crate) fn run_pocket(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown_fields(p, POCKET, POCKET_KEYS)?;
+    reject_unknown_fields(p, POCKET)?;
     let more = more_tools_given(s, p, "more_tools", POCKET, CLEARING_TOOLS)?;
     toolpath_write(s, p, POCKET, Kind::Pocket(Default::default()), |kind, p, cmd| pocket_fields(kind, p, cmd, more))
 }
 
-/// A kind's keys: the common ones and its own, refused past them.
-fn reject_unknown(p: &Value, cmd: &str, own: &[&str]) -> Result<()> {
-    let keys: Vec<&str> = COMMON_KEYS.iter().chain(own).copied().collect();
-    reject_unknown_fields(p, cmd, &keys)
-}
-
 pub(crate) fn run_drill(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown(p, DRILL, DRILL_KEYS)?;
+    reject_unknown_fields(p, DRILL)?;
     toolpath_write(s, p, DRILL, Kind::Drill(Default::default()), drill_fields)
 }
 
 pub(crate) fn run_thread_mill(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown(p, THREAD_MILL, THREAD_MILL_KEYS)?;
+    reject_unknown_fields(p, THREAD_MILL)?;
     toolpath_write(s, p, THREAD_MILL, Kind::ThreadMill(Default::default()), thread_mill_fields)
 }
 
 pub(crate) fn run_chamfer(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown(p, CHAMFER, CHAMFER_KEYS)?;
+    reject_unknown_fields(p, CHAMFER)?;
     toolpath_write(s, p, CHAMFER, Kind::Chamfer(Default::default()), chamfer_fields)
 }
 
 pub(crate) fn run_vcarve(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown(p, VCARVE, &[VCARVE_KEYS, CARVE_KEYS].concat())?;
+    reject_unknown_fields(p, VCARVE)?;
     let clear = clearing_given(s, p, VCARVE)?;
     let fresh = Kind::Vcarve { params: Default::default(), v_tool: Tool::default(), clear_tool: None };
     toolpath_write(s, p, VCARVE, fresh, |kind, p, cmd| vcarve_fields(kind, p, cmd, clear))
 }
 
 pub(crate) fn run_inlay(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown(p, INLAY, &[INLAY_KEYS, CARVE_KEYS].concat())?;
+    reject_unknown_fields(p, INLAY)?;
     let clear = clearing_given(s, p, INLAY)?;
     let fresh =
         Kind::Inlay { inlay: Default::default(), params: Default::default(), v_tool: Tool::default(), clear_tool: None, part: InlayPart::default() };
@@ -433,17 +219,17 @@ fn clear_tool_given(s: &Session, p: &Value, cmd: &str) -> Result<Option<Option<T
 }
 
 pub(crate) fn run_prism(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown(p, PRISM, PRISM_KEYS)?;
+    reject_unknown_fields(p, PRISM)?;
     toolpath_write(s, p, PRISM, Kind::Prism(Default::default()), prism_fields)
 }
 
 pub(crate) fn run_quick_engrave(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown(p, QUICK_ENGRAVE, QUICK_ENGRAVE_KEYS)?;
+    reject_unknown_fields(p, QUICK_ENGRAVE)?;
     toolpath_write(s, p, QUICK_ENGRAVE, Kind::QuickEngrave(Default::default()), quick_engrave_fields)
 }
 
 pub(crate) fn run_fluting(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown(p, FLUTING, FLUTING_KEYS)?;
+    reject_unknown_fields(p, FLUTING)?;
     toolpath_write(s, p, FLUTING, Kind::Fluting(Default::default()), fluting_fields)
 }
 
@@ -505,19 +291,19 @@ fn wrong_kind(cmd: &str) -> EngineError {
 }
 
 pub(crate) fn run_roughing_3d(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown(p, ROUGHING_3D, ROUGHING_3D_KEYS)?;
+    reject_unknown_fields(p, ROUGHING_3D)?;
     toolpath_write(s, p, ROUGHING_3D, Kind::Roughing3d(RoughParams::default()), roughing_3d_fields)
 }
 
 pub(crate) fn run_finishing_3d(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown(p, FINISHING_3D, FINISHING_3D_KEYS)?;
+    reject_unknown_fields(p, FINISHING_3D)?;
     let fresh = Kind::Finishing3d(FinishParams::default());
     let more = more_tools_given(s, p, "more_tools", FINISHING_3D, fresh.accepts())?;
     toolpath_write(s, p, FINISHING_3D, fresh, |kind, p, cmd| finishing_3d_fields(kind, p, cmd, more))
 }
 
 pub(crate) fn run_photo_vcarve(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown(p, PHOTO_VCARVE, PHOTO_VCARVE_KEYS)?;
+    reject_unknown_fields(p, PHOTO_VCARVE)?;
     toolpath_write(s, p, PHOTO_VCARVE, Kind::PhotoVcarve(PhotoParams::default()), photo_vcarve_fields)
 }
 
@@ -1242,9 +1028,6 @@ pub(crate) const SELECT: &str = "routing.toolpath.select";
 pub(crate) const TEMPLATE_SAVE: &str = "routing.template.save";
 /// `routing.template.load`: a template's toolpaths made in this design.
 pub(crate) const TEMPLATE_LOAD: &str = "routing.template.load";
-const SELECT_KEYS: &[&str] = &["sketches", "shapes", "min_size", "max_size"];
-const TEMPLATE_SAVE_KEYS: &[&str] = &["toolpaths"];
-const TEMPLATE_LOAD_KEYS: &[&str] = &["template", "sources"];
 /// What a template says it is, and the one version there is.
 const TEMPLATE_FORMAT: &str = "solidcraft-routing-template";
 const TEMPLATE_VERSION: u64 = 1;
@@ -1256,7 +1039,7 @@ const TEMPLATE_VERSION: u64 = 1;
 /// bounding no closed shape) as a `curves` source, and more of either past what one may pick.
 /// Read-only.
 pub(crate) fn run_select(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown_fields(p, SELECT, SELECT_KEYS)?;
+    reject_unknown_fields(p, SELECT)?;
     let (closed, open) = match opt_str(p, "shapes", SELECT)?.as_deref() {
         None | Some("any") => (true, true),
         Some("closed") => (true, false),
@@ -1320,7 +1103,7 @@ pub(crate) fn run_select(s: &mut Session, p: &Value) -> Result<Value> {
 /// a template: each one's name, side and settings with its tools, and nothing of this design's
 /// own: no sources, and no places picked on its curves. Read-only.
 pub(crate) fn run_template_save(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown_fields(p, TEMPLATE_SAVE, TEMPLATE_SAVE_KEYS)?;
+    reject_unknown_fields(p, TEMPLATE_SAVE)?;
     let Some(routing) = s.doc.routing.as_ref() else {
         return Err(bad(TEMPLATE_SAVE, "the design has no routing job yet: no toolpaths to save"));
     };
@@ -1350,7 +1133,7 @@ pub(crate) fn run_template_save(s: &mut Session, p: &Value) -> Result<Value> {
 /// design lacks is refused with the tools to add. A name the job has already is made fresh.
 pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
     let cmd = TEMPLATE_LOAD;
-    reject_unknown_fields(p, cmd, TEMPLATE_LOAD_KEYS)?;
+    reject_unknown_fields(p, cmd)?;
     let template = p.get("template").ok_or_else(|| bad(cmd, "`template` is required: what routing.template.save gave"))?;
     if template.get("format").and_then(Value::as_str) != Some(TEMPLATE_FORMAT) {
         return Err(bad(cmd, "`template` is not a toolpath template: routing.template.save makes one"));
@@ -1450,7 +1233,7 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
 /// `routing.toolpath.paths`: the toolpath's operations computed now from its sources as the
 /// design holds them. Read-only: nothing is saved, the design is unchanged after the call.
 pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown_fields(p, PATHS, PATHS_KEYS)?;
+    reject_unknown_fields(p, PATHS)?;
     let Some(routing) = s.doc.routing.as_ref() else {
         return Err(bad(PATHS, "the design has no routing job yet: no toolpath to compute"));
     };
@@ -1833,7 +1616,7 @@ fn outlines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<R
 /// the part by: the nearest to a point, so many evenly round each outline, or where drawn lines
 /// cross. Read-only.
 pub(crate) fn run_places(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown_fields(p, PLACES, PLACES_KEYS)?;
+    reject_unknown_fields(p, PLACES)?;
     let given: Vec<RoutingSourceRef> =
         serde_json::from_value(p.get("sources").cloned().unwrap_or_default()).map_err(|e| bad(PLACES, format!("`sources`: {e}")))?;
     let sources: Vec<SourceRef> =

@@ -37,32 +37,6 @@ pub(crate) const RESTORE: &str = "routing.machine.restore_starters";
 pub(crate) const IMPORT: &str = "routing.machine.import";
 pub(crate) const EXPORT: &str = "routing.machine.export";
 
-/// Every key `routing.machine.add` and `.edit` knows besides the machine itself.
-const FIELD_KEYS: &[&str] = &[
-    "name",
-    "notes",
-    "spindle",
-    "laser",
-    "dialect",
-    "units",
-    "tool_change",
-    "spindle_start",
-    "spindle_delay_s",
-    "safe_z",
-    "plunge_gap",
-    "home_x",
-    "home_y",
-    "home_z",
-    "return_home",
-    "laser_setup",
-    "travel_x",
-    "travel_y",
-    "travel_z",
-    "max_rpm",
-    "max_feed",
-    "library",
-];
-
 /// The folder the library is kept in, or `None` where the system has no per-user data folder.
 pub(crate) fn folder() -> Option<PathBuf> {
     solidcraft_engine::recovery::data_dir()
@@ -224,7 +198,7 @@ pub(crate) fn run_list(s: &mut Session, p: &Value) -> Result<Value> {
 /// `routing.machine.list` of the library in `dir`, made with the starter machines when there is
 /// none yet.
 pub fn list_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, LIST, &[])?;
+    reject_unknown_fields(p, LIST)?;
     let db = read(dir, LIST)?;
     // A folder that can't be written still lists the starter machines, with the reason.
     let starter_error = if vfs::exists(&file_in(dir)) { None } else { write(dir, &db, LIST).err().map(|e| e.to_string()) };
@@ -239,8 +213,7 @@ pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// `routing.machine.add` to the library in `dir`.
 pub fn add_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    let keys: Vec<&str> = std::iter::once("id").chain(FIELD_KEYS.iter().copied()).collect();
-    reject_unknown_fields(p, ADD, &keys)?;
+    reject_unknown_fields(p, ADD)?;
     let mut db = read(dir, ADD)?;
     // The name is required; `apply_fields` writes it.
     opt_str(p, "name", ADD)?.filter(|n| !n.trim().is_empty()).ok_or_else(|| bad(ADD, "`name` is required: the new machine's name"))?;
@@ -294,8 +267,7 @@ pub fn edit_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
 /// step (the library file can't be undone): an undo of an earlier step takes the design back whole,
 /// its machine's name and the rows with it, which still agree.
 pub fn edit_at(s: &mut Session, p: &Value, dir: &Path, tools: Option<&Path>) -> Result<Value> {
-    let keys: Vec<&str> = std::iter::once("machine").chain(FIELD_KEYS.iter().copied()).collect();
-    reject_unknown_fields(p, EDIT, &keys)?;
+    reject_unknown_fields(p, EDIT)?;
     let held = read(dir, EDIT)?;
     let at = index_of(&held, p, EDIT)?;
     let mut db = held.clone();
@@ -369,7 +341,7 @@ pub(crate) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
 /// `routing.machine.copy` in the library in `dir`. The copy keeps the tool library it points at:
 /// several machines may share one.
 pub fn copy_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, COPY, &["machine", "name"])?;
+    reject_unknown_fields(p, COPY)?;
     let mut db = read(dir, COPY)?;
     let at = index_of(&db, p, COPY)?;
     let Some(from) = db.machines.get(at) else { return Err(missing(COPY)) };
@@ -411,7 +383,7 @@ fn json_path(p: &Value, cmd: &str, what: &str) -> Result<String> {
 /// newer or broken file is refused, and so is an import that would leave the library failing its
 /// checks: nothing is written.
 pub fn import_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, IMPORT, &["path", "replace"])?;
+    reject_unknown_fields(p, IMPORT)?;
     let replace = crate::ids_to_replace(p, IMPORT)?;
     let path = json_path(p, IMPORT, "the machines file to import")?;
     let bytes = store::read(&path, &path, IMPORT)?;
@@ -457,7 +429,7 @@ pub(crate) fn run_export(s: &mut Session, p: &Value) -> Result<Value> {
 /// `routing.machine.export` from the library in `dir`: the machines named (all, when none are)
 /// written to `path` as a machines file `routing.machine.import` reads back.
 pub fn export_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, EXPORT, &["path", "machines"])?;
+    reject_unknown_fields(p, EXPORT)?;
     let path = json_path(p, EXPORT, "the .json file to write the machines to")?;
     // The writer below serves the app's own folders too: a caller's path is judged here.
     vfs::check(&path).map_err(|e| bad(EXPORT, format!("{path} can't be written: {e}")))?;
@@ -507,7 +479,7 @@ pub(crate) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// `routing.machine.delete` from the library in `dir`.
 pub fn delete_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, DELETE, &["machine"])?;
+    reject_unknown_fields(p, DELETE)?;
     let mut db = read(dir, DELETE)?;
     let at = index_of(&db, p, DELETE)?;
     let Some(id) = db.machines.get(at).map(|m| m.id.clone()) else { return Err(missing(DELETE)) };
@@ -523,7 +495,7 @@ pub(crate) fn run_restore(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// `routing.machine.restore_starters` in the library in `dir`.
 pub fn restore_in(_s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, RESTORE, &[])?;
+    reject_unknown_fields(p, RESTORE)?;
     let mut db = read(dir, RESTORE)?;
     let (added, skipped) = db.restore_starters();
     if !added.is_empty() || !vfs::exists(&file_in(dir)) {

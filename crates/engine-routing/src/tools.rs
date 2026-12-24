@@ -39,34 +39,8 @@ const MAX_NAME: usize = 100;
 /// The longest notes, in characters.
 const MAX_NOTES: usize = 4_000;
 
-/// The fields `routing.tool.add` takes; `.edit` takes these and `tool`.
-const FIELD_KEYS: &[&str] = &[
-    "name",
-    "notes",
-    "kind",
-    "units",
-    "diameter",
-    "angle_deg",
-    "tip_diameter",
-    "tip_radius",
-    "corner_radius",
-    "flutes",
-    "flute_length",
-    "number",
-    "material",
-    "pass_depth",
-    "stepover",
-    "rpm",
-    "feed",
-    "plunge_feed",
-    "power_pct",
-    "passes",
-    "air_assist",
-];
-/// The cutting data among [`FIELD_KEYS`]: one material's on one machine.
+/// The cutting data among a tool's fields: one material's on one machine.
 const CUTTING_KEYS: &[&str] = &["pass_depth", "stepover", "rpm", "feed", "plunge_feed", "power_pct", "passes", "air_assist"];
-const COPY_KEYS: &[&str] = &["tool", "name"];
-const DELETE_KEYS: &[&str] = &["tool"];
 
 /// The job's material and machine names, as the setup holds them.
 pub(crate) struct JobPair {
@@ -383,7 +357,7 @@ fn material_needs_data(p: &Value, cmd: &str) -> Result<()> {
 }
 
 pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown_fields(p, ADD, FIELD_KEYS)?;
+    reject_unknown_fields(p, ADD)?;
     let tools = snapshot(s);
     if tools.tools.len() >= MAX_TOOLS {
         return Err(bad(ADD, format!("the design already has {MAX_TOOLS} tools, the most it keeps")));
@@ -425,8 +399,7 @@ pub(crate) fn run_add(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 pub(crate) fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
-    let keys: Vec<&str> = std::iter::once("tool").chain(FIELD_KEYS.iter().copied()).collect();
-    reject_unknown_fields(p, EDIT, &keys)?;
+    reject_unknown_fields(p, EDIT)?;
     let key = tool_key(p, EDIT)?;
     let tools = snapshot(s);
     let pair = JobPair::for_call(s, p, EDIT)?;
@@ -446,7 +419,7 @@ pub(crate) fn run_edit(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 pub(crate) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown_fields(p, COPY, COPY_KEYS)?;
+    reject_unknown_fields(p, COPY)?;
     let key = tool_key(p, COPY)?;
     let tools = snapshot(s);
     if tools.tools.len() >= MAX_TOOLS {
@@ -476,7 +449,7 @@ pub(crate) fn run_copy(s: &mut Session, p: &Value) -> Result<Value> {
 }
 
 pub(crate) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
-    reject_unknown_fields(p, DELETE, DELETE_KEYS)?;
+    reject_unknown_fields(p, DELETE)?;
     let key = tool_key(p, DELETE)?;
     let tools = snapshot(s);
     let pair = JobPair::of(s);

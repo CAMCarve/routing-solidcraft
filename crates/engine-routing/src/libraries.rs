@@ -401,7 +401,7 @@ pub(crate) fn run_open(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// `routing.library.open` on the libraries in `dir`.
 pub fn open_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, OPEN, &["name"])?;
+    reject_unknown_fields(p, OPEN)?;
     seed_quietly(dir, OPEN);
     let name = match opt_str(p, "name", OPEN)? {
         Some(n) => spelled(dir, &checked_name(&n, OPEN)?, OPEN)?,
@@ -433,7 +433,7 @@ pub(crate) fn run_new(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// `routing.library.new` in `dir`.
 pub fn new_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, NEW, &["name", "starter"])?;
+    reject_unknown_fields(p, NEW)?;
     seed_quietly(dir, NEW);
     let name = opt_str(p, "name", NEW)?.ok_or_else(|| bad(NEW, "`name` is required: the new tool library's name"))?;
     let name = checked_name(&name, NEW)?;
@@ -453,7 +453,7 @@ pub(crate) fn run_import(s: &mut Session, p: &Value) -> Result<Value> {
 
 /// `routing.library.import` into `dir`.
 pub fn import_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, IMPORT, &["path", "name"])?;
+    reject_unknown_fields(p, IMPORT)?;
     seed_quietly(dir, IMPORT);
     let path = store::json_path(p, "the tool library file to import", "isn't a tool library: import a .json tool library file", IMPORT)?;
     let name = match opt_str(p, "name", IMPORT)? {
@@ -508,7 +508,7 @@ fn parts_that_differ(held: &LibTool, t: &LibTool) -> Vec<RoutingToolPart> {
 /// `routing.library.save` into `dir`. The design is not changed. A tool the library has otherwise
 /// is left as the library has it and named in the reply, unless the call's `replace` lists it.
 pub fn save_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, SAVE, &["name", "replace"])?;
+    reject_unknown_fields(p, SAVE)?;
     let replace = crate::ids_to_replace(p, SAVE)?;
     seed_quietly(dir, SAVE);
     let name = match opt_str(p, "name", SAVE)? {
@@ -560,7 +560,7 @@ pub(crate) fn run_list(s: &mut Session, p: &Value) -> Result<Value> {
 /// `routing.library.list` of the libraries in `dir`: each with its tool count, or why it can't be
 /// read.
 pub fn list_in(s: &mut Session, p: &Value, dir: &Path) -> Result<Value> {
-    reject_unknown_fields(p, LIST, &["library"])?;
+    reject_unknown_fields(p, LIST)?;
     let wanted = opt_str(p, "library", LIST)?;
     let starter_error = seed(dir, LIST).err().map(|e| e.to_string());
     let names = names_in(dir, LIST)?;
