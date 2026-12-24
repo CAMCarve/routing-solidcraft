@@ -1044,7 +1044,7 @@ mod tests {
         both.push(one);
         assert!(refused(both, &|_| ()).contains("a tool of their own"));
 
-        let narrow = JobSetup { width: 200.0, ..setup.job.clone().unwrap() };
+        let narrow = JobSetup { width: 200.0, ..setup.job.unwrap() };
         let checks = check_against(&[ops[0].1.clone()], &narrow);
         assert!(!checks.is_empty(), "the last holes are at 308 mm");
         assert!(check_against(&[ops[0].1.clone()], setup.job.as_ref().unwrap()).is_empty());

@@ -114,7 +114,7 @@ impl MachineHead {
 
     /// What a file drilled by the head says of its X and Y.
     pub(crate) fn said(&self) -> String {
-        let place = if self.offset_x.hypot(self.offset_y) > 1e-9 {
+        let place = if self.offset_x.abs().max(self.offset_y.abs()) > 1e-9 {
             format!("the router spindle's, with the first drill X{} Y{} from it", fmt_num(self.offset_x), fmt_num(self.offset_y))
         } else {
             "the first drill's".to_string()

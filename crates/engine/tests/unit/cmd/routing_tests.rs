@@ -4651,7 +4651,7 @@ fn a_drill_bank_drills_rows_with_the_machines_head() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
     let head = json!({"spindles": 5, "spacing": 32.0, "direction": "x_plus", "offset_x": -100.0, "offset_y": 0.0});
-    let edit = |p: Value| solidcraft_engine_app::routing_machine_edit_in(&mut crate::session(), &p, dir.path());
+    let edit = |p: Value| machines::edit_in(&mut crate::session(), &p, dir.path());
     let router = starter_machine::GENERIC_GRBL_ROUTER;
     let r = edit(json!({"machine": router, "drill_bank": {"offset_x": -100.0}})).unwrap();
     assert_eq!(r["machines"][0]["drill_bank"], head, "the 32 mm system's, with the field given");
