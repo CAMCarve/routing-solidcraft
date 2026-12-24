@@ -75,6 +75,7 @@ routing_drill_bank = "hole"
 routing_export_gcode = "export"
 routing_laser = "cut"
 routing_regenerate = "update"
+routing_rounding = "revolve"
 routing_thread_mill = "thread"
 
 # Routing commands off the ribbon (palette, menus): the shapes of the general list, tool and

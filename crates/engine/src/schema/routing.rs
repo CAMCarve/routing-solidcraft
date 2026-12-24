@@ -190,6 +190,47 @@ fn optional_spindles_schema(_: &mut SchemaGenerator) -> Schema {
     })
 }
 
+/// The letter a program turns a rotary axis by.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingRotaryWord {
+    /// `A`, an axis along X on most machines.
+    A,
+    /// `B`.
+    B,
+}
+
+/// A machine's rotary axis as `routing.machine.add` and `.edit` take it: each field optional.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub struct RoutingRotaryParams {
+    /// The letter the program turns it by (`a` for a new axis). It lies along X.
+    #[serde(default)]
+    pub word: Option<RoutingRotaryWord>,
+    /// The fastest it turns, degrees a minute; 0: not known, so the tool's feed is always kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_turning_speed_schema")]
+    pub max_speed: Option<f64>,
+}
+
+/// A machine's rotary axis, along X.
+#[derive(Clone, PartialEq, Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RoutingRotaryState {
+    /// The letter the program turns it by.
+    pub word: RoutingRotaryWord,
+    /// The fastest it turns, degrees a minute, or `null` when not known.
+    pub max_speed: Option<f64>,
+}
+
+fn optional_turning_speed_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "Degrees a minute, 0 or more (0: not known).",
+        "type": ["number", "null"],
+        "minimum": 0
+    })
+}
+
 /// The controller the G-code is written for.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -1573,6 +1614,10 @@ pub struct MachineAddParams {
     /// the fields given go over what the machine has; `null`: it has none.
     #[serde(default)]
     pub drill_bank: Option<RoutingDrillHeadParams>,
+    /// The rotary axis the work can be turned on, for `routing.toolpath.rounding`: the fields given
+    /// go over what the machine has; `null`: it has none.
+    #[serde(default)]
+    pub rotary: Option<RoutingRotaryParams>,
     /// The default tool library: its file name in the tool library folder, without
     /// `.json`, which several machines may share; an empty string clears it.
     #[serde(default)]
@@ -1682,6 +1727,10 @@ pub struct MachineEditParams {
     /// the fields given go over what the machine has; `null`: it has none.
     #[serde(default)]
     pub drill_bank: Option<RoutingDrillHeadParams>,
+    /// The rotary axis the work can be turned on, for `routing.toolpath.rounding`: the fields given
+    /// go over what the machine has; `null`: it has none.
+    #[serde(default)]
+    pub rotary: Option<RoutingRotaryParams>,
     /// The default tool library: its file name in the tool library folder, without
     /// `.json`, which several machines may share; an empty string clears it.
     #[serde(default)]
@@ -1758,6 +1807,9 @@ pub struct MachineState {
     /// The head of several drills beside the router's spindle, or `null`.
     #[serde(default)]
     pub drill_bank: Option<RoutingDrillHeadState>,
+    /// The rotary axis the work can be turned on, or `null`.
+    #[serde(default)]
+    pub rotary: Option<RoutingRotaryState>,
     /// The default tool library: its file name, or `null` for the design's own.
     pub library: Option<String>,
 }
@@ -3003,6 +3055,42 @@ pub struct ToolpathDrillParams {
     /// The order the shapes are cut in; a shape inside another is always cut before it.
     #[serde(default)]
     pub order: Option<RoutingCutOrder>,
+}
+
+/// Parameters for `routing.toolpath.rounding`: a rounding toolpath created or updated, as
+/// `routing.toolpath.profile` takes its own (the same create-or-update shape). It cuts the job's
+/// material, so it takes no sources.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathRoundingParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Rounding N"; taken on update: must
+    /// be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The flat end mill it cuts with: a design tool's id, name or number on the job's machine.
+    /// Required on create; absent on update: the toolpath keeps its tool.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// The finished diameter, mm: at most the blank's side, which is what a create without it takes.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub diameter: Option<f64>,
+    /// Where the stretch turned round starts, from the blank's lower X end, mm (a create: 10).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_x: Option<f64>,
+    /// How long that stretch is, mm: at least the tool's diameter (a create: to 10 mm from the
+    /// blank's other end).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub length: Option<f64>,
+    /// Left on all round, mm, 0 or more.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub allowance: Option<f64>,
 }
 
 /// Parameters for `routing.toolpath.drill_bank`: a drill bank toolpath created or updated, as

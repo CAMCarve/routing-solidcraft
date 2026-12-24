@@ -6,7 +6,8 @@ the design (there is no separate routing document), and every step is a command,
 script can drive the same flow the tabs do.
 
 New to it? Start with [your first router job](routing-first-router-job.md) or [your first laser
-job](routing-first-laser-job.md). Then see [pictures with a laser](routing-laser-pictures.md), [rows of holes with a drill head](routing-drill-bank.md), [tabs](routing-tabs.md),
+job](routing-first-laser-job.md). Then see [pictures with a laser](routing-laser-pictures.md), [rows of holes with a drill head](routing-drill-bank.md),
+[a square blank turned round](routing-rounding.md), [tabs](routing-tabs.md),
 [templates](routing-templates.md), [copies of a part](routing-copies.md),
 [merged toolpaths](routing-merged-toolpaths.md),
 [inlays](routing-inlays.md), [two-sided jobs](routing-two-sided-jobs.md) and [the CAMCarve Vault](routing-vault.md).

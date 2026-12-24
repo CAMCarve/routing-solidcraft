@@ -31,6 +31,7 @@ carries every field.
    `.pocket` empties a region, `.vcarve` engraves, `.drill` makes holes, `.drill_bank`
    drills rows of them with a machine's head of several drills (`drill_bank` in `routing.machine.edit`), `.prism` and `.chamfer`
    cut prismatic features, `.roughing_3d` and `.finishing_3d` cut the model's surfaces,
+   `.rounding` turns the job's square blank round on a rotary axis (no `sources`; `rotary` in `routing.machine.edit`),
    `.laser_picture` burns one `canvas`'s picture with a laser. Rows are
    managed with `.enable`, `.move`, `.duplicate`, `.rename` and `.delete`, in cutting order.
    Several of one part: draw it once and give each of its toolpaths `copies`

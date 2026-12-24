@@ -208,6 +208,21 @@ fn apply_fields(m: &mut Machine, p: &Value, cmd: &str) -> Result<()> {
             }
         }
     }
+    match p.get("rotary") {
+        None => {}
+        Some(Value::Null) => m.rotary = None,
+        Some(v) => {
+            let given = serde_json::from_value::<solidcraft_engine::schema::routing::RoutingRotaryParams>(v.clone())
+                .map_err(|e| bad(cmd, format!("`rotary`: {e}")))?;
+            let rotary = m.rotary.get_or_insert_with(Default::default);
+            if let Some(x) = given.word {
+                rotary.word = crate::rotary_word(x);
+            }
+            if let Some(x) = given.max_speed {
+                rotary.max_speed = (x != 0.0).then_some(x);
+            }
+        }
+    }
     if let Some(key) = opt_str(p, "library", cmd)? {
         m.library = if key.trim().is_empty() { None } else { Some(key.trim().to_string()) };
     }
@@ -582,6 +597,9 @@ pub(crate) fn state(m: &Machine) -> MachineState {
             offset_x: b.offset_x,
             offset_y: b.offset_y,
         }),
+        rotary: m
+            .rotary
+            .map(|r| solidcraft_engine::schema::routing::RoutingRotaryState { word: crate::rotary_word_out(r.word), max_speed: r.max_speed }),
         library: m.library.clone(),
     }
 }

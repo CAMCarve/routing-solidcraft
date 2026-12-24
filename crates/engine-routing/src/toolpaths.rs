@@ -64,6 +64,7 @@ pub(crate) const PLACES: &str = "routing.toolpath.places";
 pub(crate) const PATHS: &str = "routing.toolpath.paths";
 pub(crate) const DRILL: &str = "routing.toolpath.drill";
 pub(crate) const DRILL_BANK: &str = "routing.toolpath.drill_bank";
+pub(crate) const ROUNDING: &str = "routing.toolpath.rounding";
 pub(crate) const THREAD_MILL: &str = "routing.toolpath.thread_mill";
 pub(crate) const CHAMFER: &str = "routing.toolpath.chamfer";
 pub(crate) const ROUGHING_3D: &str = "routing.toolpath.roughing_3d";
@@ -502,7 +503,8 @@ fn sources_fit(kind: &Kind, sources: &[SourceRef], cmd: &str) -> Result<()> {
         Needs::Image if canvases != 1 || sources.len() != 1 => {
             Err(bad(cmd, format!("a {} made from a picture cuts one canvas: give one `canvas` source, by the canvas's id", kind.label())))
         }
-        Needs::Model | Needs::Image => Ok(()),
+        Needs::Blank if !sources.is_empty() => Err(bad(cmd, format!("a {} cuts the job's material: it takes no `sources`", kind.label()))),
+        Needs::Model | Needs::Image | Needs::Blank => Ok(()),
         // One body beside a 2D or V-carve toolpath's sketch: the surface it is laid onto.
         _ if bodies == 1 && projects(kind) && sources.len() > 1 => Ok(()),
         _ if bodies > 0 && projects(kind) => {
@@ -512,6 +514,22 @@ fn sources_fit(kind: &Kind, sources: &[SourceRef], cmd: &str) -> Result<()> {
         _ if canvases > 0 => Err(bad(cmd, format!("a {} cuts sketch geometry; a `canvas` source is for the picture toolpaths", kind.label()))),
         _ => Ok(()),
     }
+}
+
+/// A new one takes the largest round that fits the job's blank.
+pub(crate) fn run_rounding(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, ROUNDING)?;
+    let job = s.doc.routing.as_ref().and_then(|r| r.setup.job.as_ref());
+    let fresh = solidcraft_feature_routing::RoundingParams::for_blank(job);
+    toolpath_write(s, p, ROUNDING, Kind::Rounding(fresh), rounding_fields)
+}
+
+fn rounding_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::Rounding(params) = kind else { return Err(wrong_kind(cmd)) };
+    set_num(p, "diameter", cmd, &mut params.diameter)?;
+    set_num(p, "start_x", cmd, &mut params.start_x)?;
+    set_num(p, "length", cmd, &mut params.length)?;
+    set_num(p, "allowance", cmd, &mut params.allowance)
 }
 
 /// A new one is for the drill head of the job's machine, when it has one.
@@ -932,6 +950,7 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
 
     // The sources: given, they replace the toolpath's; required on create.
     let sources: Option<Vec<SourceRef>> = match p.get("sources") {
+        None | Some(Value::Null) if needs(&fresh) == Needs::Blank => Some(Vec::new()),
         None | Some(Value::Null) => {
             if !updating {
                 return Err(bad(cmd, "`sources` is required: what the toolpath cuts, by persistent reference"));
@@ -1259,11 +1278,8 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
             .iter()
             .map(|r| source_model(r).map_err(|why| bad(cmd, format!("`sources`: {why}"))))
             .collect::<Result<Vec<_>>>()?,
-        None => return Err(bad(cmd, "`sources` is required: what the template's toolpaths cut")),
+        None => Vec::new(),
     };
-    if sources.is_empty() {
-        return Err(bad(cmd, "`sources` must name at least one source"));
-    }
     for source in &sources {
         source.validate().map_err(|e| bad(cmd, format!("`sources`: {}", e.0)))?;
     }
@@ -1307,6 +1323,11 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
             continue;
         }
         tools_fit(&kind).map_err(|e| bad(cmd, format!("the template's toolpath `{name}`: {e}")))?;
+        // One that cuts the job's material takes none of the picks.
+        let sources = if needs(&kind) == Needs::Blank { Vec::new() } else { sources.clone() };
+        if sources.is_empty() && needs(&kind) != Needs::Blank {
+            return Err(bad(cmd, "`sources` is required: name at least one source for the template's toolpaths to cut"));
+        }
         sources_fit(&kind, &sources, cmd)?;
         let side = match entry.get("material_side").and_then(Value::as_u64) {
             None | Some(1) => JobSide::One,
@@ -1327,7 +1348,7 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
         };
         let id = ToolpathId(next);
         next = next.checked_add(1).ok_or_else(|| bad(cmd, "the design's identifier space is exhausted"))?;
-        let def = ToolpathDef { enabled: true, side, copies, id, name, sources: sources.clone(), inputs: None, kind };
+        let def = ToolpathDef { enabled: true, side, copies, id, name, sources, inputs: None, kind };
         job.upsert(def.clone());
         made.push(def);
     }
@@ -1617,6 +1638,7 @@ fn computed_flat(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &To
             }
             compute(&tp.kind, &tp.name, &Geometry::Circles(&circles)).map_err(|e| bad(cmd, e.0))
         }
+        Needs::Blank => compute(&tp.kind, &tp.name, &Geometry::Blank(setup.job.as_ref())).map_err(|e| bad(cmd, e.0)),
         Needs::Lines => {
             let (mut paths, mut regions) = lines_of(model, tp, cmd)?;
             if let Some(t) = turn {

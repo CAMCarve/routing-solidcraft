@@ -639,6 +639,7 @@ routing.toolpath.quick_engrave    routing's CAM commands: toolpaths, G-code and 
 routing.toolpath.regenerate       routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.toolpath.rename           routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.toolpath.roughing_3d      routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
+routing.toolpath.rounding         routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.toolpath.thread_mill      routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.toolpath.unmerge          routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.toolpath.update_tools     routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
