@@ -224,7 +224,7 @@ fn axis_route(route: &[Vec2], heading: Vec2, r: f64, swivel: f64) -> (Vec<Vec2>,
 /// The axis's way from heading `from` to `to` at the corner `at`: nothing for no turn, straight on
 /// for a turn up to the swivel angle (the blade follows it round), else a swivel.
 fn turn(out: &mut Vec<Vec2>, at: Vec2, from: Vec2, to: Vec2, r: f64, swivel: f64) {
-    let angle = from.cross(to).atan2(from.dot(to)).abs();
+    let angle = det::atan2(from.cross(to), from.dot(to)).abs();
     if angle <= TINY {
         return;
     }
@@ -237,7 +237,7 @@ fn turn(out: &mut Vec<Vec2>, at: Vec2, from: Vec2, to: Vec2, r: f64, swivel: f64
 
 /// The axis swung round `at` at radius `r`, from heading `from` to `to` the short way, in steps.
 fn swing(out: &mut Vec<Vec2>, at: Vec2, from: Vec2, to: Vec2, r: f64) {
-    let angle = from.cross(to).atan2(from.dot(to));
+    let angle = det::atan2(from.cross(to), from.dot(to));
     if angle.abs() <= TINY {
         return;
     }
