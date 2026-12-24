@@ -1159,6 +1159,7 @@ pub const SECTIONS: &[Section] = &[
             "routing.toolpath.drill",
             "routing.toolpath.vcarve",
             "routing.toolpath.inlay",
+            "routing.toolpath.straight_inlay",
             "routing.toolpath.chamfer",
             "routing.toolpath.quick_engrave",
             "routing.toolpath.fluting",
@@ -3219,7 +3220,11 @@ mod tests {
             toolpaths.iter().take(n).map(|c| c.id).collect::<Vec<_>>(),
             ["routing.list", "routing.toolpath.profile", "routing.toolpath.pocket", "routing.toolpath.drill", "routing.toolpath.vcarve"]
         );
-        assert_eq!(toolpaths.len(), 15, "the panel's button, every 2D kind, the V-carves, the two 3D kinds, Photo V-carve and the laser");
+        assert_eq!(
+            toolpaths.len(),
+            16,
+            "the panel's button, every 2D kind, the V-carve, the two inlays, the two 3D kinds, Photo V-carve and the laser"
+        );
         let (output, _) = layout("ROUTING", "OUTPUT", &specs).unwrap();
         assert_eq!(output.iter().map(|c| c.id).collect::<Vec<_>>(), ["routing.toolpath.regenerate", "routing.export_gcode"]);
         for c in setup.iter().chain(&toolpaths).chain(&output) {

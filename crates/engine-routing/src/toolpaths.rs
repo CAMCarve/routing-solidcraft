@@ -69,6 +69,7 @@ pub(crate) const FINISHING_3D: &str = "routing.toolpath.finishing_3d";
 pub(crate) const PHOTO_VCARVE: &str = "routing.toolpath.photo_vcarve";
 pub(crate) const VCARVE: &str = "routing.toolpath.vcarve";
 pub(crate) const INLAY: &str = "routing.toolpath.inlay";
+pub(crate) const STRAIGHT_INLAY: &str = "routing.toolpath.straight_inlay";
 pub(crate) const PRISM: &str = "routing.toolpath.prism";
 pub(crate) const QUICK_ENGRAVE: &str = "routing.toolpath.quick_engrave";
 pub(crate) const FLUTING: &str = "routing.toolpath.fluting";
@@ -145,6 +146,13 @@ pub(crate) fn run_inlay(s: &mut Session, p: &Value) -> Result<Value> {
     let fresh =
         Kind::Inlay { inlay: Default::default(), params: Default::default(), v_tool: Tool::default(), clear_tool: None, part: InlayPart::default() };
     toolpath_write(s, p, INLAY, fresh, |kind, p, cmd| vcarve_fields(kind, p, cmd, clear))
+}
+
+pub(crate) fn run_straight_inlay(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, STRAIGHT_INLAY)?;
+    let more = more_tools_given(s, p, "more_tools", STRAIGHT_INLAY, &[ToolKind::EndMill])?;
+    let fresh = Kind::StraightInlay { inlay: Default::default(), pocket: Default::default(), part: InlayPart::default() };
+    toolpath_write(s, p, STRAIGHT_INLAY, fresh, |kind, p, cmd| straight_inlay_fields(kind, p, cmd, more))
 }
 
 /// Whether `kind` can be cut with the tools it has: each of a type it takes (the tools that clear
@@ -787,7 +795,7 @@ const MAX_LASER_REPEATS: u32 = 100;
 
 /// The pocket parameters a call gives, written over the kind's.
 fn pocket_fields(kind: &mut Kind, p: &Value, cmd: &str, more: Option<Vec<Tool>>) -> Result<()> {
-    let Kind::Pocket(params) = kind else {
+    let (Kind::Pocket(params) | Kind::StraightInlay { pocket: params, .. }) = kind else {
         return Err(EngineError::Internal(cmd.to_string(), "the kind is not a pocket".into()));
     };
     if let Some(more) = more {
@@ -826,6 +834,20 @@ fn pocket_fields(kind: &mut Kind, p: &Value, cmd: &str, more: Option<Vec<Tool>>)
     set_lengths(p, "pass_depths", cmd, &mut params.pass_depths)?;
     if let Some(v) = opt_num(p, "step", cmd)? {
         params.step = v;
+    }
+    Ok(())
+}
+
+/// A straight inlay's fields: its pocket's, as a pocket takes them, then the inlay's own.
+fn straight_inlay_fields(kind: &mut Kind, p: &Value, cmd: &str, more: Option<Vec<Tool>>) -> Result<()> {
+    pocket_fields(kind, p, cmd, more)?;
+    let Kind::StraightInlay { inlay, part, .. } = kind else { return Err(wrong_kind(cmd)) };
+    set_num(p, "clearance", cmd, &mut inlay.clearance)?;
+    set_num(p, "plug_height", cmd, &mut inlay.plug_height)?;
+    set_num(p, "margin", cmd, &mut inlay.margin)?;
+    set_bool(p, "plug_to_edge", cmd, &mut inlay.plug_to_edge)?;
+    if let Some(v) = opt_enum::<RoutingInlayPart>(p, "part", cmd)? {
+        *part = inlay_part(v);
     }
     Ok(())
 }
@@ -1447,10 +1469,12 @@ fn computed_flat(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &To
             if let Some(t) = turn {
                 regions = regions.iter().map(|r| t.region(r)).collect();
             }
-            // An inlay is given the material too: its plug's background may run out to its edges.
+            // An inlay, of either kind, is given the material too: its plug's background may run out to its edges.
             // Side 2's turn is across the material, which it leaves where it is.
             let geometry = match tp.kind {
-                Kind::Inlay { .. } => Geometry::OnSheet { regions: &regions, sheet: setup.job.as_ref().and_then(|j| j.sheet()) },
+                Kind::Inlay { .. } | Kind::StraightInlay { .. } => {
+                    Geometry::OnSheet { regions: &regions, sheet: setup.job.as_ref().and_then(|j| j.sheet()) }
+                }
                 _ => Geometry::Regions(&regions),
             };
             compute(&tp.kind, &tp.name, &geometry).map_err(|e| bad(cmd, e.0))

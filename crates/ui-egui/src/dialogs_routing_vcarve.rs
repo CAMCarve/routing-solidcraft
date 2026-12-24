@@ -25,7 +25,7 @@ pub const INLAY: &str = "routing.toolpath.inlay";
 const CLEARING: &str = "routing_vcarve:clearing";
 
 /// An inlay's part: the engine's `InlayPart`, its default (both) first.
-const PARTS: &[(&str, &str)] =
+pub(crate) const PARTS: &[(&str, &str)] =
     &[("both", "routing.vcarve.part_both"), ("female", "routing.vcarve.part_female"), ("male", "routing.vcarve.part_male")];
 
 const fn clearing(rows: &'static [Row]) -> Section {

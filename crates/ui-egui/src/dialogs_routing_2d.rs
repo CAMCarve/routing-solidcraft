@@ -16,7 +16,7 @@
 //!
 //! The form and its state ([`RoutingToolpath`]) are shared with the V-carve family
 //! (`dialogs_routing_vcarve`), whose kinds add a second picker — the clearing tool — and whose
-//! engine kinds hold their rows nested (`params`, `inlay`), which [`flatten_held`] lifts, and with
+//! engine kinds hold their rows nested (`params`, `pocket`, `inlay`), which [`flatten_held`] lifts, and with
 //! the 3D and picture kinds (`dialogs_routing_3d`), whose sources are one body or one canvas (a
 //! picture's drop-down, never a view pick for the canvas), whose picture rows nest under the
 //! engine's `image` object (`flatten_held` lifts it, [`insert_at`] writes it back), and whose slow
@@ -26,7 +26,7 @@ use serde_json::{Map, Value, json};
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::routing_follow::{profile_sources, profiles_of_loops};
 use solidcraft_engine::feature_routing::compute::MAX_MORE_TOOLS;
-use solidcraft_engine::feature_routing::{CanvasId, JobType, Kind, LaserParams, MAX_CURVES_PER_LOOP, ProfileParams, SourceRef, ToolKind};
+use solidcraft_engine::feature_routing::{CanvasId, InlayPart, JobType, Kind, LaserParams, MAX_CURVES_PER_LOOP, ProfileParams, SourceRef, ToolKind};
 use solidcraft_ui_text::tr;
 
 use crate::SolveApp;
@@ -39,6 +39,7 @@ use crate::tool_form::{Control, Field, Numeric};
 
 pub const PROFILE: &str = "routing.toolpath.profile";
 pub const POCKET: &str = "routing.toolpath.pocket";
+pub const STRAIGHT_INLAY: &str = "routing.toolpath.straight_inlay";
 pub const DRILL: &str = "routing.toolpath.drill";
 pub const CHAMFER: &str = "routing.toolpath.chamfer";
 pub const QUICK_ENGRAVE: &str = "routing.toolpath.quick_engrave";
@@ -437,6 +438,35 @@ const POCKET_SECTIONS: &[Section] = &[
     side_section(),
 ];
 
+/// A straight inlay: its parts and their fit, then a pocket's rows without the allowance, which
+/// would spoil the fit.
+const STRAIGHT_INLAY_SECTIONS: &[Section] = &[
+    cut(&[
+        row("part", "routing.vcarve.part", Input::Choice(crate::dialogs_routing_vcarve::PARTS)),
+        row("depth", "routing.vcarve.pocket_depth", Input::Length(0.0, MOST)),
+        START_DEPTH_ROW,
+        Row {
+            help: Some("routing.straight_inlay.plug_height_help"),
+            ..row("plug_height", "routing.straight_inlay.plug_height", Input::Length(0.0, MOST))
+        },
+        Row { help: Some("routing.straight_inlay.clearance_help"), ..row("clearance", "routing.straight_inlay.clearance", Input::Length(0.0, 10.0)) },
+        row("margin", "routing.vcarve.margin", Input::Length(0.0, MOST)),
+        Row { shown: Shown::WhenIs("part", "male"), ..row("plug_to_edge", "routing.vcarve.plug_to_edge", Input::Toggle) },
+        row("style", "routing.2d.style", Input::Choice(POCKET_STYLES)),
+        row("direction", "ui.direction", Input::Choice(DIRECTIONS)),
+        Row { shown: Shown::WhenIs("style", "raster"), ..row("raster_angle_deg", "routing.2d.raster_angle", Input::Angle(0.0, 360.0)) },
+        Row { shown: Shown::WhenIs("style", "raster"), ..row("edge_pass", "routing.2d.edge_pass", Input::Choice(EDGE_PASSES)) },
+        row("final_pass", "routing.2d.final_pass", Input::Length(0.0, MOST)),
+        PASSES_ROW,
+        PASS_COUNT_ROW,
+        LAST_PASS_ROW,
+        PASS_DEPTHS_ROW,
+        ORDER_ROW,
+    ]),
+    entry(&[row("ramp_angle_deg", "routing.2d.ramp_angle", Input::Angle(0.0, 90.0)), RAMP_DISTANCE_ROW]),
+    side_section(),
+];
+
 const DRILL_SECTIONS: &[Section] = &[
     cut(&[
         row("depth", "ui.depth", Input::Length(0.0, MOST)),
@@ -641,6 +671,18 @@ const KINDS: &[KindDef] = &[
         default: || Kind::Pocket(Default::default()),
     },
     KindDef {
+        command: STRAIGHT_INLAY,
+        title: "cmd.routing.toolpath.straight_inlay",
+        sections: STRAIGHT_INLAY_SECTIONS,
+        source: Source::Profiles,
+        clear: false,
+        preview_toggle: false,
+        more: Some(MoreTools { key: "more_tools", label: "routing.2d.more_clearing_tool", clears: true }),
+        starts: false,
+        tabs: false,
+        default: || Kind::StraightInlay { inlay: Default::default(), pocket: Default::default(), part: InlayPart::default() },
+    },
+    KindDef {
         command: DRILL,
         title: "cmd.routing.toolpath.drill",
         sections: DRILL_SECTIONS,
@@ -738,6 +780,7 @@ pub(crate) fn def_of_kind(kind: &Kind) -> Option<&'static KindDef> {
     let command = match kind {
         Kind::Profile(_) => PROFILE,
         Kind::Pocket(_) => POCKET,
+        Kind::StraightInlay { .. } => STRAIGHT_INLAY,
         Kind::Drill(_) => DRILL,
         Kind::Chamfer(_) => CHAMFER,
         Kind::QuickEngrave(_) => QUICK_ENGRAVE,
@@ -1131,14 +1174,15 @@ fn double_sided(app: &SolveApp) -> bool {
 }
 
 /// A held kind's rows at the top level: the 2D kinds serialize flat, the V-carve family's hold
-/// the carve's rows under `params` and an inlay's own under `inlay` (the engine's `Kind`'s shape).
+/// the carve's rows under `params`, a straight inlay its pocket's under `pocket`, and an inlay's
+/// own under `inlay` (the engine's `Kind`'s shape).
 /// The 3D kinds' picture rides as an `image` object, lifted into `image.`-prefixed keys the way
 /// [`insert_at`] writes them back. The other keys (`type`, the tools, `part`, `clear_tool`) are
 /// already where they belong.
 fn flatten_held(mut held: Value) -> Value {
     let Some(obj) = held.as_object_mut() else { return held };
     // The inlay's own come last: its plug's start depth has the name a V-carve has for its own.
-    for key in ["params", "inlay"] {
+    for key in ["params", "pocket", "inlay"] {
         if let Some(Value::Object(nested)) = obj.get(key).cloned() {
             obj.extend(nested);
         }
@@ -1575,7 +1619,12 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
     s.held_canvas = s.canvas;
     // The further tools open the same way, each kept when the design no longer has it.
     if let Some(m) = def.more {
-        let list = held.get(m.key).or_else(|| held.get("params").and_then(|p| p.get(m.key))).and_then(Value::as_array).cloned().unwrap_or_default();
+        let list = held
+            .get(m.key)
+            .or_else(|| ["params", "pocket"].iter().find_map(|k| held.get(*k)?.get(m.key)))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         // Each further tool by its id when it has one, else its name.
         let held: Vec<(Option<String>, String)> = list
             .iter()
@@ -2367,7 +2416,8 @@ mod tests {
             let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
             let made =
                 h.app.session.execute(def.command, &json!({"tool": tool, "sources": sources})).unwrap_or_else(|e| panic!("{}: {e}", def.command));
-            let held = made["toolpath"]["kind"].clone();
+            // A straight inlay holds its pocket's rows nested, as its form reads them.
+            let held = flatten_held(made["toolpath"]["kind"].clone());
             let opened = RoutingToolpath::fresh(def, job_units(&h.app)).params(&h.app).unwrap();
             for (key, value) in &opened {
                 if matches!(key.as_str(), "tool" | "name" | "id" | "type" | "material_side") {
@@ -2707,6 +2757,36 @@ mod tests {
         p.insert("sources".into(), json!([{"type": "profiles", "sketch": sketch, "loops": []}]));
         let made = h.app.session.execute(POCKET, &Value::Object(p)).unwrap();
         assert_eq!(made["toolpath"]["kind"]["direction"], "conventional");
+    }
+
+    /// A straight inlay's form has the fit's rows and a pocket's without the allowance; OK makes
+    /// it, and its form opens again on every value it holds, its pocket's nested ones too.
+    #[test]
+    fn a_straight_inlay_form_makes_the_inlay_and_opens_on_it() {
+        let (mut h, sketch) = routed();
+        h.app.start(STRAIGHT_INLAY);
+        h.frames(3);
+        let s = form(&h);
+        assert_eq!(
+            (s.value_of("plug_height"), s.value_of("clearance"), s.value_of("part")),
+            (Some(json!(4.0)), Some(json!(0.1)), Some(json!("both")))
+        );
+        assert!(
+            handle_at("dialog:routing_2d:plug_height").is_some() && handle_at("dialog:routing_2d:clearance").is_some(),
+            "the fit's rows are drawn"
+        );
+        assert!(flat_rows(s.def).all(|r| r.key != "allowance"), "no allowance: it would spoil the fit");
+        h.app.dialog.as_mut().unwrap().inputs[0].items.push(Sel::Profile { sketch, index: 0 });
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let kind = h.app.session.execute("routing.list", &json!({})).unwrap()["toolpaths"][0]["kind"].clone();
+        assert_eq!((kind["type"].clone(), kind["pocket"]["depth"].clone()), (json!("straight_inlay"), json!(3.0)), "{kind}");
+        let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
+        let params = json!({"tool": "Bit", "sources": sources, "name": "Star", "part": "male", "depth": 2.5, "start_depth": 0.5,
+            "plug_height": 5.0, "clearance": 0.2, "margin": 12.0, "style": "raster", "raster_angle_deg": 30.0, "final_pass": 0.3});
+        crate::dialogs_routing_2d::reopens_unchanged(&mut h, STRAIGHT_INLAY, &params);
     }
 
     /// More shapes than one source may pick (64) make a toolpath all the same, and its form opens
