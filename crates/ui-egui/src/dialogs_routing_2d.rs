@@ -2556,9 +2556,12 @@ mod tests {
         for def in KINDS {
             let (mut h, sketch) = routed();
             let tool = tool_for(def);
-            let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
-            let made =
-                h.app.session.execute(def.command, &json!({"tool": tool, "sources": sources})).unwrap_or_else(|e| panic!("{}: {e}", def.command));
+            // A kind that cuts the job's blank picks nothing, and refuses sources.
+            let params = match def.source {
+                Source::Blank => json!({"tool": tool}),
+                _ => json!({"tool": tool, "sources": [{"type": "profiles", "sketch": sketch, "loops": []}]}),
+            };
+            let made = h.app.session.execute(def.command, &params).unwrap_or_else(|e| panic!("{}: {e}", def.command));
             // A straight inlay holds its pocket's rows nested, as its form reads them.
             let held = flatten_held(made["toolpath"]["kind"].clone());
             let opened = RoutingToolpath::fresh(def, job_units(&h.app)).params(&h.app).unwrap();
