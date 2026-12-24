@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <title>Sketch carving toolpath</title>
-  <path d="M6 44C14 34 22 30 32 31" fill="none" stroke="#236ead" stroke-width="3.6" stroke-linecap="round"/>
-  <path d="M10 47C18 38 27 33 36 34" fill="none" stroke="#236ead" stroke-width="2.4" stroke-linecap="round"/>
-  <path d="M28 33C36 31 44 34 54 42" fill="none" stroke="#236ead" stroke-width="3.6" stroke-linecap="round"/>
-  <path d="M16 48L21 41M23 46L28 39M30 45L35 38" fill="none" stroke="#236ead" stroke-width="1.8" stroke-linecap="round"/>
-  <path d="M42 6L52 6L52 16L42 16Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round"/>
-  <path d="M41 16L53 16L47 28Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round"/>
+  <path d="M6 44C14 34 22 30 32 31" fill="none" stroke="#236ead" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M10 47C18 38 27 33 36 34" fill="none" stroke="#236ead" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M28 33C36 31 44 34 54 42" fill="none" stroke="#236ead" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M16 48L21 41M23 46L28 39M30 45L35 38" fill="none" stroke="#236ead" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M42 6L52 6L52 16L42 16Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M41 16L53 16L47 28Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
 </svg>
