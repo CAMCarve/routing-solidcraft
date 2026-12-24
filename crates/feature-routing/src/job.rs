@@ -18,6 +18,7 @@ use crate::copies::Copies;
 use crate::fingerprint::Fingerprint;
 use crate::image::{ImagePlace, PhotoParams};
 use crate::laser::LaserParams;
+use crate::merge::Merge;
 use crate::ops::{
     ChamferParams, ChamferSize, DrillParams, EngraveParams, FluteParams, InlayParams, PassesBy, PocketParams, PrismParams, ProfileParams, StartAt,
     StraightInlayParams, TextureParams, ThreadParams, VCarveParams,
@@ -569,6 +570,9 @@ fn is_on(enabled: &bool) -> bool {
 pub struct Job {
     #[serde(default)]
     pub toolpaths: Vec<ToolpathDef>,
+    /// Those cut together; each toolpath in one at most.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub merges: Vec<Merge>,
 }
 
 impl Job {
@@ -582,6 +586,7 @@ impl Job {
     pub fn remove(&mut self, id: ToolpathId) -> bool {
         let n = self.toolpaths.len();
         self.toolpaths.retain(|t| t.id != id);
+        self.leave_merges(|t| t == id);
         n != self.toolpaths.len()
     }
     /// Move a toolpath to a 0-based position in the list.
@@ -598,7 +603,7 @@ impl Job {
     }
     /// A name not yet used: "Profile 1", "Profile 2", ...
     pub fn fresh_name(&self, base: &str) -> String {
-        let taken: BTreeSet<&str> = self.toolpaths.iter().map(|t| t.name.as_str()).collect();
+        let taken: BTreeSet<&str> = self.toolpaths.iter().map(|t| t.name.as_str()).chain(self.merges.iter().map(|m| m.name.as_str())).collect();
         let mut i = 1usize;
         loop {
             let n = format!("{base} {i}");

@@ -626,6 +626,7 @@ routing.toolpath.finishing_3d     routing's CAM commands: toolpaths, G-code and 
 routing.toolpath.fluting          routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.toolpath.inlay            routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.toolpath.laser_profile    routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
+routing.toolpath.merge            routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.toolpath.move             routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.toolpath.paths            routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.toolpath.photo_vcarve     routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
@@ -637,6 +638,7 @@ routing.toolpath.regenerate       routing's CAM commands: toolpaths, G-code and 
 routing.toolpath.rename           routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.toolpath.roughing_3d      routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.toolpath.thread_mill      routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
+routing.toolpath.unmerge          routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.toolpath.update_tools     routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.toolpath.vcarve           routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 scan.align                        rigid 3-2-1 scan placement; tested in crates/feature-mesh-fit/src/scan_frame.rs, crates/feature-mesh-fit/src/ops/scan_align.rs, crates/engine/src/cmd/scan_align.rs and crates/ui-egui/src/dialogs_scan_align.rs

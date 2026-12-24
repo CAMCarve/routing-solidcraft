@@ -68,6 +68,15 @@ pub(crate) fn on_load(d: &mut Document) -> Result<()> {
             return Err(DocError::Invalid("damaged design: a toolpath's fingerprint is not 64 hex digits".into()));
         }
     }
+    if job.job.merges.len() > MAX_TOOLPATHS {
+        return Err(DocError::Invalid(format!(
+            "damaged design: a routing job has too many merges: {} (the most is {MAX_TOOLPATHS})",
+            job.job.merges.len()
+        )));
+    }
+    if job.job.repair_merges() {
+        d.load_warnings.push("routing: merged toolpaths named a toolpath the job lacks or one twice; it was taken out of the merge".into());
+    }
     let mut seen = std::collections::BTreeSet::new();
     for toolpath in &mut job.job.toolpaths {
         if seen.insert(toolpath.id.0) {
@@ -92,8 +101,8 @@ mod tests {
     use serde_json::{Value, json};
     use solidcraft_feature_routing::{
         CanvasId, ChamferParams, DrillParams, EngraveParams, FINGERPRINT_HEX_LEN, Fingerprint, FinishParams, FluteParams, InlayParams, InlayPart,
-        JobSetup, Kind, LaserParams, LibTool, MAX_CURVES_PER_LOOP, MAX_LOOPS, MachineSetup, PhotoParams, PocketParams, PrismParams, ProfileParams,
-        RoughParams, SourceRef, ThreadParams, Tool, ToolpathDef, ToolpathId, VCarveParams,
+        JobSetup, Kind, LaserParams, LibTool, MAX_CURVES_PER_LOOP, MAX_LOOPS, MachineSetup, Merge, MergeOrder, PhotoParams, PocketParams,
+        PrismParams, ProfileParams, RoughParams, SourceRef, ThreadParams, Tool, ToolpathDef, ToolpathId, VCarveParams,
     };
 
     use super::*;
@@ -272,7 +281,7 @@ mod tests {
                     LibTool { id: "t2".into(), name: "60 degree v-bit".into(), ..Default::default() },
                 ],
             },
-            job: Job { toolpaths: every_kind() },
+            job: Job { toolpaths: every_kind(), ..Job::default() },
         });
         doc
     }
@@ -338,6 +347,7 @@ mod tests {
                         kind: Kind::Drill(DrillParams::default()),
                     },
                 ],
+                ..Job::default()
             },
             ..Default::default()
         });
@@ -388,6 +398,7 @@ mod tests {
                         kind: Kind::Profile(ProfileParams::default()),
                     })
                     .collect(),
+                ..Job::default()
             },
             ..Default::default()
         });
@@ -500,6 +511,7 @@ mod tests {
                     inputs: None,
                     kind: Kind::Profile(ProfileParams::default()),
                 }],
+                ..Job::default()
             },
             ..Default::default()
         });
@@ -595,6 +607,7 @@ mod tests {
                         kind: Kind::Drill(DrillParams::default()),
                     },
                 ],
+                ..Job::default()
             },
             ..Default::default()
         });
@@ -607,5 +620,24 @@ mod tests {
         assert_ne!(renumbered.id, ToolpathId(7), "the repeat is renumbered");
         assert_eq!(renumbered.name, "Third");
         assert_eq!(renumbered.inputs, Some(third), "the renumbered toolpath keeps its own fingerprint");
+    }
+
+    /// A design keeps its merges; a file's merge that names a toolpath the job lacks loses it, and
+    /// says so. The merge's id is one of the design's: the next new thing gets another.
+    #[test]
+    fn merged_toolpaths_come_back_and_a_wrong_one_is_put_right() {
+        let mut doc = Document::new("Routed");
+        let merge =
+            |ids: &[u64]| Merge { id: 90, name: "Both".into(), toolpaths: ids.iter().map(|i| ToolpathId(*i)).collect(), order: MergeOrder::Shortest };
+        doc.routing = Some(RoutingJob { job: Job { toolpaths: every_kind(), merges: vec![merge(&[2, 1])] }, ..Default::default() });
+        let mut back = Document::from_json(&doc.to_json()).unwrap();
+        assert_eq!(back.routing.as_ref().unwrap().job.merges, [merge(&[2, 1])]);
+        assert!(back.load_warnings.is_empty(), "{:?}", back.load_warnings);
+        assert_eq!(back.allocate_id().unwrap(), 91);
+
+        doc.routing.as_mut().unwrap().job.merges = vec![merge(&[2, 1, 5_000])];
+        let back = Document::from_json(&doc.to_json()).unwrap();
+        assert_eq!(back.routing.unwrap().job.merges, [merge(&[2, 1])]);
+        assert!(back.load_warnings.iter().any(|w| w.contains("merge")), "{:?}", back.load_warnings);
     }
 }

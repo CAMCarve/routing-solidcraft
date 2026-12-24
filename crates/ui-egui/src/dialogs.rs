@@ -724,6 +724,8 @@ crate::dialog_descriptor::dialog_descriptors! {
             RoutingToolEdit(crate::dialogs_routing_tool::EditTool),
             /// New and Edit Material (`dialogs_routing_material`).
             RoutingMaterial(crate::dialogs_routing_material::MaterialForm),
+            /// Merge Toolpaths (`dialogs_routing_merge`): which are cut in one go.
+            RoutingMerge(crate::dialogs_routing_merge::MergeForm),
             /// New and Edit Machine (`dialogs_routing_machine`): the Machines panel's form.
             RoutingMachine(crate::dialogs_routing_machine::MachineForm),
             /// The tool-library name forms (`dialogs_routing_tool`): Open and New.
@@ -2603,7 +2605,9 @@ impl Dialog {
             Kind::RoutingSetup(_) => return false,
             // Edit Tool and the library name forms are written by OK alone, like a setup: the rows
             // are the tool's own values, and there is nothing to build before the write.
-            Kind::RoutingToolEdit(_) | Kind::RoutingToolLibrary(_) | Kind::RoutingMaterial(_) | Kind::RoutingMachine(_) => return false,
+            Kind::RoutingToolEdit(_) | Kind::RoutingToolLibrary(_) | Kind::RoutingMaterial(_) | Kind::RoutingMerge(_) | Kind::RoutingMachine(_) => {
+                return false;
+            }
             // Export writes its files through its own command after the folder picker; nothing
             // to build before it.
             Kind::RoutingExport(_) => return false,
@@ -5142,6 +5146,7 @@ fn title(k: &Kind) -> &'static str {
         Kind::RoutingToolEdit(s) => crate::dialogs_routing_tool::title(s),
         Kind::RoutingToolLibrary(s) => crate::dialogs_routing_tool::title_lib(s),
         Kind::RoutingMaterial(s) => crate::dialogs_routing_material::title(s),
+        Kind::RoutingMerge(s) => crate::dialogs_routing_merge::title(s),
         Kind::RoutingMachine(s) => crate::dialogs_routing_machine::title(s),
         Kind::RoutingExport(s) => crate::dialogs_routing_export::title(s),
         Kind::ShaftSpline(_) => crate::dialogs_shaft_spline::title(),
@@ -8140,6 +8145,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                     | Kind::RoutingToolEdit(_)
                     | Kind::RoutingMachine(_)
                     | Kind::RoutingMaterial(_)
+                    | Kind::RoutingMerge(_)
             ),
     );
     // A Press Pull's extrude shows the Press Pull command, not Extrude (#11705).
@@ -12663,6 +12669,7 @@ fn feature_commands(app: &SolveApp, d: &Dialog, preview: bool) -> Result<Vec<(St
         Kind::RoutingToolEdit(s) => return crate::dialogs_routing_tool::commands(s),
         Kind::RoutingToolLibrary(s) => return crate::dialogs_routing_tool::commands_lib(s),
         Kind::RoutingMaterial(s) => return crate::dialogs_routing_material::commands(s),
+        Kind::RoutingMerge(s) => return crate::dialogs_routing_merge::commands(s),
         Kind::RoutingMachine(s) => return crate::dialogs_routing_machine::commands(s),
         Kind::ShaftSpline(k) => return crate::dialogs_shaft_spline::commands_with(app, k, &d.inputs),
         Kind::Plastic(k) => return crate::dialogs_plastic::commands(app, k, &d.inputs, &d.extra),
