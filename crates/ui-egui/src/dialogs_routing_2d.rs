@@ -3022,6 +3022,31 @@ mod tests {
         assert!(err.to_string().contains("tool"), "the engine says why: {err}");
     }
 
+    /// Rounding cuts the job's blank: its form opens on the blank's sizes, has nothing to pick, and
+    /// makes a toolpath that opens again as it was.
+    #[test]
+    fn a_rounding_form_opens_on_the_jobs_blank() {
+        let mut h = Harness::new();
+        h.app.session.execute("routing.job_setup", &json!({"width": 120.0, "height": 50.0, "thickness": 50.0})).unwrap();
+        let mill = json!({"name": "Mill", "kind": "end_mill", "diameter": 10.0, "pass_depth": 5.0});
+        h.app.session.execute("routing.tool.add", &mill).unwrap();
+        h.app.start(ROUNDING);
+        h.frames(3);
+        assert!(handle_at("dialog:routing_2d:diameter").is_some(), "the form is drawn");
+        assert!(handle_at("dialog:routing_2d:filter_shapes").is_none(), "nothing to select");
+        let s = form(&h);
+        let sizes = |s: &RoutingToolpath| ["diameter", "start_x", "length", "allowance"].map(|k| s.value_of(k).unwrap());
+        assert_eq!(sizes(&s), [json!(50.0), json!(10.0), json!(100.0), json!(0.0)]);
+        assert!(h.app.dialog.as_ref().unwrap().inputs.is_empty());
+        let (command, params) = commands(&h.app, &s, &[]).unwrap().remove(0);
+        assert!(params.get("sources").is_none() && params.get("copies").is_none(), "{params}");
+        let made = h.app.session.execute(&command, &params).unwrap();
+        let (kind, inputs) = edit(&h.app, made["toolpath"]["id"].as_u64().unwrap()).unwrap();
+        let DialogKind::RoutingToolpath(again) = kind else { panic!("the toolpath's own form") };
+        assert_eq!(sizes(&again), sizes(&s));
+        assert!(!again.changed(&h.app, &inputs));
+    }
+
     /// The words a form shows for what it still needs name no command and no parameter.
     #[test]
     fn a_form_says_what_to_pick_in_plain_words() {
