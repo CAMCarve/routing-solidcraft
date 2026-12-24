@@ -52,6 +52,8 @@ mod popup_owner_capture;
 mod popup_regressions;
 #[path = "projection_preselection.rs"]
 mod projection_preselection;
+#[path = "routing_forms_render.rs"]
+mod routing_forms_render;
 #[path = "stand_up_offer.rs"]
 mod stand_up_offer;
 #[path = "ui_layout.rs"]
