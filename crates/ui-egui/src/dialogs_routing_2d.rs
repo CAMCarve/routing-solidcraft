@@ -2481,6 +2481,11 @@ mod tests {
             let held = flatten_held(made["toolpath"]["kind"].clone());
             let opened = RoutingToolpath::fresh(def, job_units(&h.app)).params(&h.app).unwrap();
             for (key, value) in &opened {
+                // The toolpath's own, not its kind's: held as none, shown as one by one.
+                if key == "copies" {
+                    assert_eq!((&made["toolpath"][key], value), (&Value::Null, &json!({"columns": 1, "rows": 1})), "{}", def.command);
+                    continue;
+                }
                 if matches!(key.as_str(), "tool" | "name" | "id" | "type" | "material_side") {
                     continue;
                 }
