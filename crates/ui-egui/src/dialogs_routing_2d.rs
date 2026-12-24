@@ -604,6 +604,7 @@ const TEXTURE_SECTIONS: &[Section] = &[
         Row { help: Some("routing.texture.seed_help"), ..row("seed", "routing.texture.seed", Input::Count(0, 999_999)) },
     ]),
     side_section(),
+    copies_section(),
 ];
 
 const THREAD_MILL_SECTIONS: &[Section] = &[

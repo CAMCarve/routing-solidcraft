@@ -74,6 +74,7 @@ mod region;
 mod relief;
 mod rest;
 mod straight_inlay;
+mod strokes;
 mod tabs;
 mod texture;
 mod thread;

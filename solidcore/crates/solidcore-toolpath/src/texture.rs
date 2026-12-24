@@ -11,6 +11,7 @@ use super::cutter::{Cutter, CutterShape};
 use super::offset::inset;
 use super::pocket::scan_spans;
 use super::region::Region;
+use super::strokes::{dip, stroke_points, Random};
 use super::{Pass, Toolpath};
 
 /// The most scoops one texture may have.
@@ -67,6 +68,8 @@ pub enum TextureError {
     TooMany,
     /// No shapes, or none with room for the bit inside them.
     NoArea,
+    /// Room for the bit, but no scoop lands in it.
+    NoScoops,
 }
 
 impl std::fmt::Display for TextureError {
@@ -87,6 +90,9 @@ impl std::fmt::Display for TextureError {
             ),
             TextureError::NoArea => f.write_str(
                 "texture: no closed shape with room for the bit inside it, at the depth asked for",
+            ),
+            TextureError::NoScoops => f.write_str(
+                "texture: no scoop lands in the shapes: make the scoops shorter or shallower, or the spacing smaller",
             ),
         }
     }
@@ -146,29 +152,6 @@ pub fn cut_half_width(tool: &Cutter, depth: f64) -> f64 {
     lo
 }
 
-/// A small deterministic generator (splitmix64): the same seed gives the same numbers everywhere,
-/// integer steps and one division.
-struct Random(u64);
-
-impl Random {
-    fn new(seed: u32) -> Random {
-        Random(u64::from(seed) ^ 0x5DEE_CE66_D1CE_4E5B)
-    }
-
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    /// A number from 0 up to, not including, 1.
-    fn unit(&mut self) -> f64 {
-        (self.next() >> 11) as f64 / (1u64 << 53) as f64
-    }
-}
-
 /// The scoops over `regions`: rows `spacing` apart at the angle, alternate rows offset by half a
 /// scoop's step, each scoop one pass. A scoop is cut only inside the shapes inset by the width the
 /// bit cuts at the full depth, so nothing is cut outside them; one cut off at an edge starts below
@@ -195,8 +178,12 @@ pub fn texture(regions: &[Region], p: &TextureSpec) -> Result<Toolpath, TextureE
         (x0, x1, y0, y1) = (x0.min(q.x), x1.max(q.x), y0.min(q.y), y1.max(q.y));
     }
     let pitch = PITCH * p.length;
-    let rows = ((y1 - y0) / p.spacing).floor() as usize + 1;
-    let per_row = ((x1 - x0 + p.length) / pitch).ceil() as usize + 2;
+    // The rows stand centred in the area, the first and last inside it: one on its edge would find
+    // nothing to cut. Counted as floats first, so a tiny spacing can't overflow.
+    let height = y1 - y0;
+    let rows = ((height / p.spacing).ceil().max(1.0) as usize).max(1);
+    let first_row = y0 + (height - p.spacing * (rows - 1) as f64) / 2.0;
+    let per_row = (((x1 - x0 + p.length) / pitch).ceil() as usize).saturating_add(2);
     if rows.saturating_mul(per_row) > MAX_TEXTURE_STROKES.saturating_mul(4) {
         return Err(TextureError::TooMany);
     }
@@ -204,7 +191,7 @@ pub fn texture(regions: &[Region], p: &TextureSpec) -> Result<Toolpath, TextureE
     let mut passes: Vec<Pass> = Vec::new();
     let (mut scoops, mut moves) = (0usize, 0usize);
     for row in 0..rows {
-        let y = y0 + p.spacing * (row as f64 + 0.5).min((y1 - y0) / p.spacing);
+        let y = first_row + p.spacing * row as f64;
         let phase = if row % 2 == 1 { pitch / 2.0 } else { 0.0 };
         let mut cuts: Vec<Pass> = Vec::new();
         for k in 0..per_row {
@@ -217,10 +204,14 @@ pub fn texture(regions: &[Region], p: &TextureSpec) -> Result<Toolpath, TextureE
             let depth = p.depth * (1.0 - p.spread * u_depth);
             let start =
                 x0 - p.length + phase + pitch * k as f64 + p.spread * p.length * (u_along - 0.5);
-            let at = y + p.spread * p.spacing * (u_across - 0.5);
+            // Moved at random, but kept off the area's edges, where nothing would be found.
+            let inner = (height / 100.0).min(0.01);
+            let at = (y + p.spread * p.spacing * (u_across - 0.5)).clamp(y0 + inner, y1 - inner);
             let end = start + length;
+            // A later scoop may start before this one at a spread past 0.75: only the rest of the
+            // row is skipped by its place, not by this scoop's.
             if start > x1 {
-                break;
+                continue;
             }
             for (a, b) in scan_spans(&rl, at) {
                 let (from, to) = (a.max(start), b.min(end));
@@ -231,17 +222,14 @@ pub fn texture(regions: &[Region], p: &TextureSpec) -> Result<Toolpath, TextureE
                 if scoops > MAX_TEXTURE_STROKES {
                     return Err(TextureError::TooMany);
                 }
-                let n = ((to - from) / SAMPLE_STEP).ceil().max(1.0) as usize;
-                moves += n + 1;
+                let xs = stroke_points(start, length, [from, to], SAMPLE_STEP);
+                moves = moves.saturating_add(xs.len());
                 if moves > MAX_TEXTURE_MOVES {
                     return Err(TextureError::TooMany);
                 }
-                let points = (0..=n).map(|i| {
-                    let x = from + (to - from) * i as f64 / n as f64;
-                    let t = ((x - start) / length).clamp(0.0, 1.0);
-                    let z = -depth * det::sin(std::f64::consts::PI * t).max(0.0);
+                let points = xs.into_iter().map(|x| {
                     let q = unrot(Vec2::new(x, at));
-                    Vec3::new(q.x, q.y, z)
+                    Vec3::new(q.x, q.y, dip(depth, (x - start) / length))
                 });
                 cuts.push(Pass::cut(points));
             }
@@ -254,6 +242,9 @@ pub fn texture(regions: &[Region], p: &TextureSpec) -> Result<Toolpath, TextureE
             }
         }
         passes.extend(cuts);
+    }
+    if passes.is_empty() {
+        return Err(TextureError::NoScoops);
     }
     let mut warnings = Vec::new();
     if p.depth > p.tool.profile_height(p.tool.radius()) + 1e-9 {
@@ -457,5 +448,86 @@ mod tests {
         )
         .unwrap();
         assert_eq!(deep.warnings.len(), 1, "{:?}", deep.warnings);
+    }
+
+    fn strip(width: f64, height: f64) -> Region {
+        Region {
+            outer: Ring::new(vec![
+                Vec2::new(0.0, 0.0),
+                Vec2::new(width, 0.0),
+                Vec2::new(width, height),
+                Vec2::new(0.0, height),
+            ]),
+            holes: Vec::new(),
+        }
+    }
+
+    /// The rows stand centred: a shape under half a spacing tall still gets its row, and a taller
+    /// one keeps as much room above its top row as below its bottom one.
+    #[test]
+    fn the_rows_stand_centred_in_the_area() {
+        let even = TextureSpec {
+            spread: 0.0,
+            ..spec()
+        };
+        for height in [6.0, 7.0, 8.0] {
+            let t = texture(&[strip(200.0, height)], &even).unwrap();
+            assert!(t.passes.len() > 5, "{height}: {}", t.passes.len());
+        }
+        let t = texture(&[strip(200.0, 20.0)], &even).unwrap();
+        let ys: Vec<f64> = t.passes.iter().map(|p| p.moves[0].to.y).collect();
+        let (low, high) = ys
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(a, b), &y| (a.min(y), b.max(y)));
+        assert!(((low - 3.0) - (17.0 - high)).abs() < 1e-6, "{low} {high}");
+        // Too narrow for the bit at all: refused, not an empty toolpath.
+        assert_eq!(
+            texture(&[strip(200.0, 5.0)], &even),
+            Err(TextureError::NoArea)
+        );
+    }
+
+    /// A tiny spacing or length is refused as too many scoops, never an overflow.
+    #[test]
+    fn a_tiny_spacing_or_length_is_too_many() {
+        let area = [square(100.0)];
+        for p in [
+            TextureSpec {
+                spacing: 1e-300,
+                ..spec()
+            },
+            TextureSpec {
+                length: 1e-300,
+                ..spec()
+            },
+        ] {
+            assert_eq!(texture(&area, &p), Err(TextureError::TooMany));
+        }
+    }
+
+    /// A scoop 1 mm long still reaches its depth at its middle.
+    #[test]
+    fn a_short_scoop_reaches_its_depth() {
+        let t = texture(
+            &[square(30.0)],
+            &TextureSpec {
+                length: 1.0,
+                spread: 0.0,
+                spacing: 10.0,
+                ..spec()
+            },
+        )
+        .unwrap();
+        // The whole ones, in and out at the surface; those cut off at an edge stop short.
+        let whole = |p: &&Pass| {
+            [p.moves.first(), p.moves.last()]
+                .iter()
+                .all(|m| m.is_some_and(|m| m.to.z.abs() < 1e-9))
+        };
+        assert!(t.passes.iter().filter(whole).count() > 10);
+        for pass in t.passes.iter().filter(whole) {
+            let deepest = pass.moves.iter().map(|m| m.to.z).fold(0.0, f64::min);
+            assert!((deepest + 1.5).abs() < 1e-9, "{deepest}");
+        }
     }
 }
