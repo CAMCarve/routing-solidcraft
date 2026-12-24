@@ -25,9 +25,10 @@ section makes, if you give it a roughing tool, then finishes it with a ball nose
 ## What it cuts
 
 The finish runs passes parallel to the rail, out across the section's width. Past the section's
-foot, the cut reaches as far again as the finishing tool's radius, at the foot's depth, so the
-tool can finish the foot cleanly. The material's box must leave room for that, and the material
-fit counts it.
+foot, the cut goes on at the foot's depth for the finishing tool's diameter and a little more, so
+the tool can finish the foot cleanly. An open line's moulding stops square, the tool's radius and
+a little more past each end. The toolpath's note gives both distances. The material's box must
+leave room for them, and the material fit counts them.
 
 A moulding is cut on side 1. A section with a deep undercut, where it goes back under itself, is
 refused: a router bit can't reach under it from above.

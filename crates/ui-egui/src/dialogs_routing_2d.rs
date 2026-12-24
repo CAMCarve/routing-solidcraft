@@ -1575,8 +1575,6 @@ pub(crate) fn section_options(app: &SolveApp) -> Vec<(u64, String)> {
     app.session.model.state().sketches.iter().map(|ss| (ss.feature, ss.name.clone())).collect()
 }
 
-/// The second tool picker's key and label: a V-carve's or an inlay's clearing tool, or a
-/// moulding's roughing tool.
 /// The second picker's key, label and handle: a moulding's roughing tool, else a V-carve's
 /// clearing tool.
 fn second_tool(def: &KindDef) -> (&'static str, &'static str, &'static str) {

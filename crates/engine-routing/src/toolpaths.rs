@@ -342,6 +342,10 @@ fn moulding_fields(kind: &mut Kind, p: &Value, cmd: &str, rough: Option<Option<T
     if section.is_some() {
         params.section_sketch = section;
     }
+    // Made or changed here, it needs its section; only a template's comes without one.
+    if params.section_sketch.is_none() {
+        return Err(bad(cmd, "the moulding has no section: pick the sketch its cross-section is drawn in (`section_sketch`)"));
+    }
     set_enum(p, "side", cmd, &mut params.side, |v: RoutingMouldingSide| match v {
         RoutingMouldingSide::Outside => MouldingSide::Outside,
         RoutingMouldingSide::Inside => MouldingSide::Inside,

@@ -452,9 +452,8 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
                     return err("a moulding is roughed with a flat end mill or a ball nose");
                 }
             }
-            if p.section_sketch.is_none() {
-                return err("the moulding has no section: pick the sketch its cross-section is drawn in");
-            }
+            // No section is no fault in the settings: a template's moulding has none until one is
+            // picked, and computing it asks for one.
             if !(p.stepover > 0.0 && p.stepover <= 1.0) {
                 return err("the finishing stepover must be above 0 and at most 1 (a share of the tool's diameter)");
             }
@@ -824,7 +823,14 @@ fn moulding_ops(p: &MouldingParams, name: &str, geometry: &Geometry, stop: &dyn 
         passes_within(pass_count(map.model_depth(), rough.pass_depth), "levels", "give the roughing tool a deeper pass")?;
         let rs =
             RoughSpec { tool: cutter(rough), stepover: rough.stepover, stepdown: rough.pass_depth, allowance: p.allowance, ..RoughSpec::default() };
-        let toolpath = roughing_until(&map, &rs, stop).map_err(|e| RoutingError(e.to_string()))?;
+        let toolpath = roughing_until(&map, &rs, stop).map_err(|e| match e {
+            // Too wide for the band between the section and the stock: say what to change.
+            ReliefOpError::NothingBelowTop | ReliefOpError::NothingFits => RoutingError(format!(
+                "the roughing tool, {}, fits nowhere in the moulding's band: pick a narrower roughing tool, or none",
+                rough.name()
+            )),
+            e => RoutingError(e.to_string()),
+        })?;
         result_within(&toolpath)?;
         ops.push(Op { name: format!("{name} (roughing)"), tool: rough.clone(), toolpath });
     }
@@ -835,9 +841,13 @@ fn moulding_ops(p: &MouldingParams, name: &str, geometry: &Geometry, stop: &dyn 
             "the moulding's finish is {moves} moves, more than the {MAX_MOVES} a toolpath may ask for: widen the finishing stepover or shorten the rail"
         ));
     }
+    // The ball's centre stands past the foot by its radius and a sample of the map, and cuts a
+    // radius beyond; past an open line's end it cuts a radius on, and the roughing a sample more.
+    let r = p.tool.diameter / 2.0;
+    let past = solidcore_toolpath::past_foot(r, map.d) + r;
+    let ends = if lines.is_empty() { String::new() } else { format!(", and {:.2} mm past an open line's ends", r + map.d) };
     toolpath.notes.push(format!(
-        "the cut reaches {:.2} mm past the section's foot, the finishing tool's radius, at the foot's depth, so the tool can finish it",
-        p.tool.diameter / 2.0
+        "the cut reaches {past:.2} mm past the section's foot, the finishing tool's diameter and a little more, at the foot's depth, so the tool can finish it{ends}"
     ));
     ops.push(Op { name: format!("{name} (finishing)"), tool: p.tool.clone(), toolpath });
     if ops.len() == 1
@@ -2703,7 +2713,8 @@ mod moulding_tests {
         let ops = cut(&moulding(None), &panel).unwrap();
         assert_eq!(ops.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["Edge"]);
         let r = MouldingParams::default().tool.diameter / 2.0;
-        let reach = 6.0 + r + 0.05;
+        // The ball's centre stands a radius and a sample of the map past the foot.
+        let reach = 6.0 + r * 1.25 + 0.05;
         let moves: Vec<Vec3> = ops[0].toolpath.passes.iter().flat_map(|p| p.moves.iter().filter(|m| !m.rapid).map(|m| m.to)).collect();
         assert!(!moves.is_empty());
         let deepest = moves.iter().map(|m| m.z).fold(f64::INFINITY, f64::min);
@@ -2726,11 +2737,13 @@ mod moulding_tests {
         assert_eq!(ops[0].tool.kind, ToolKind::EndMill);
     }
 
-    /// No section, a flat finishing tool and a stepover out of range are refused, each saying why.
+    /// A flat finishing tool and a stepover out of range are refused, each saying why; no section
+    /// is left for computing to ask for.
     #[test]
     fn a_moulding_refuses_what_it_cannot_cut() {
         let no_section = Kind::Moulding(MouldingParams::default());
-        assert!(check(&no_section).unwrap_err().0.contains("no section"));
+        // No section passes the settings' check, as a template's does; computing it asks for one.
+        assert!(check(&no_section).is_ok());
         let flat = Kind::Moulding(MouldingParams {
             section_sketch: Some(1),
             tool: Tool { kind: ToolKind::EndMill, ..MouldingParams::default().tool },

@@ -5004,7 +5004,7 @@ fn an_inlay_plug_clears_out_to_the_sheet_edge_when_asked() {
 }
 
 /// A moulding: a cove drawn in a sketch of its own, run round the rectangle with the ball. The
-/// finish goes as deep as the cove and no farther out than its width and the ball's radius; a
+/// finish goes as deep as the cove and little farther out than its width and the ball's radius; a
 /// section sketch the design doesn't have, a missing section and a flat finishing tool are
 /// refused.
 #[test]
@@ -5016,7 +5016,8 @@ fn a_moulding_runs_its_section_round_the_shape() {
     let moulding = json!({"tool": "Ball", "sources": all_profiles(rect), "section_sketch": cove, "stepover": 0.25, "name": "Edge"});
     let ops = computed_ops(&mut s, "routing.toolpath.moulding", moulding.clone());
     assert_eq!(ops.len(), 1);
-    let reach = 6.0 + 6.35 / 2.0 + 0.05;
+    // The section, the ball's radius and a sample of the map past its foot, at most.
+    let reach = 6.0 + 6.35 * 0.5 * 1.25 + 0.05;
     let (x0, x1, y0, y1, z0, _) = extents(&ops[0]);
     assert!(x0 >= -reach && x1 <= 20.0 + reach, "{x0}..{x1}");
     assert!(y0 >= -reach && y1 <= 10.0 + reach, "{y0}..{y1}");
@@ -5034,6 +5035,58 @@ fn a_moulding_runs_its_section_round_the_shape() {
     assert!(why.contains("no section"), "{why}");
     run(&mut s, "routing.tool.add", json!({"name": "Flat", "kind": "end_mill", "diameter": 6.0}));
     refuse(&mut s, "routing.toolpath.moulding", with(json!({"tool": "Flat"})));
+}
+
+/// A moulding follows its section's sketch: editing it makes the toolpath stale, deleting it asks
+/// for attention, and a template brings no section. It is cut on side 1 only, and a material that
+/// fits the part leaves room for the section and the ball past its foot.
+#[test]
+fn a_moulding_follows_its_section_sketch() {
+    let (mut s, _, rect, _) = shapes_session();
+    let cove = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Cove"}))["sketch"].as_u64().expect("a sketch id");
+    run(&mut s, "sketch.line", json!({"points": [[100, 0], [102, -0.5], [104, -2], [106, -6]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let made = run(
+        &mut s,
+        "routing.toolpath.moulding",
+        json!({"tool": "Ball", "sources": all_profiles(rect), "section_sketch": cove, "stepover": 0.25, "name": "Edge"}),
+    );
+    let id = made["toolpath"]["id"].as_u64().unwrap();
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!(state_of(&mut s, id), "up_to_date");
+
+    // Room for the 6 mm section and the 6.35 mm ball past its foot, round the 20 x 10 rectangle.
+    let j = run(&mut s, "routing.job_setup", json!({"fit_to_part": true}))["job"].clone();
+    let (w, h) = (j["width"].as_f64().unwrap(), j["height"].as_f64().unwrap());
+    assert!(w >= 20.0 + 2.0 * (6.0 + 6.35) && h >= 10.0 + 2.0 * (6.0 + 6.35), "{w} x {h}");
+
+    // On side 2 of a two-sided job it is refused when computed, saying why.
+    run(&mut s, "routing.job_setup", json!({"job_type": "double_sided", "flip": "side_over_side"}));
+    run(&mut s, "routing.toolpath.moulding", json!({"id": id, "material_side": 2}));
+    let why = s.execute("routing.toolpath.paths", &json!({"toolpath": id})).unwrap_err().to_string();
+    assert!(why.contains("cut on side 1"), "{why}");
+    run(&mut s, "routing.toolpath.moulding", json!({"id": id, "material_side": 1}));
+    run(&mut s, "routing.job_setup", json!({"job_type": "single_sided"}));
+
+    // A template keeps the settings but not the section: the loaded one asks for it.
+    let template = run(&mut s, "routing.template.save", json!({"toolpaths": ["Edge"]}))["template"].clone();
+    assert!(template["toolpaths"][0]["section_sketch"].is_null(), "{template}");
+    let loaded = run(&mut s, "routing.template.load", json!({"template": template, "sources": all_profiles(rect)}));
+    let from_template = loaded["toolpaths"][0]["id"].as_u64().unwrap();
+    assert_eq!(state_of(&mut s, from_template), "needs_attention");
+
+    // Editing the section makes the toolpath stale.
+    run(&mut s, "sketch.edit", json!({"sketch": "Cove"}));
+    run(&mut s, "sketch.line", json!({"points": [[106, -6], [108, -6]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    assert_eq!(state_of(&mut s, id), "stale");
+
+    // Deleting it asks for attention, saying what is gone.
+    run(&mut s, "timeline.delete", json!({"feature": "Cove"}));
+    assert_eq!(state_of(&mut s, id), "needs_attention");
+    let listed = run(&mut s, "routing.list", json!({}));
+    let why = listed["toolpaths"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap()["why"].clone();
+    assert!(why.as_str().is_some_and(|w| w.contains("section sketch")), "{why}");
 }
 
 /// A straight inlay: the rectangle pocketed with an end mill, and its mirrored plug left standing

@@ -164,21 +164,48 @@ pub fn moulding_section(points: &[Vec2]) -> Result<Section, MouldingError> {
     })
 }
 
-/// The segments of the rails, each with the rail's index.
-fn segments(rails: &[Rail]) -> Vec<(Vec2, Vec2)> {
+/// How far past the section's foot the finishing ball's centre goes, for a map `d` apart: its
+/// radius and one sample. The cut reaches a radius further, and so does the map's foot.
+pub fn past_foot(radius: f64, d: f64) -> f64 {
+    radius + d
+}
+
+/// One segment of a rail, and whether it starts or ends an open rail: past such an end the
+/// moulding stops square.
+#[derive(Clone, Copy)]
+struct Seg {
+    a: Vec2,
+    b: Vec2,
+    open_start: bool,
+    open_end: bool,
+}
+
+/// The segments of the rails.
+fn segments(rails: &[Rail]) -> Vec<Seg> {
     let mut out = Vec::new();
     for r in rails {
-        out.extend(r.points.windows(2).filter_map(|w| match w {
-            [a, b] => Some((*a, *b)),
-            _ => None,
-        }));
+        let mut own: Vec<(Vec2, Vec2)> = r
+            .points
+            .windows(2)
+            .filter_map(|w| match w {
+                [a, b] => Some((*a, *b)),
+                _ => None,
+            })
+            .collect();
         if r.closed {
             if let (Some(&a), Some(&b)) = (r.points.last(), r.points.first()) {
-                out.push((a, b));
+                own.push((a, b));
             }
         }
+        own.retain(|(a, b)| a.dist(*b) > 1e-12);
+        let last = own.len().saturating_sub(1);
+        out.extend(own.into_iter().enumerate().map(|(k, (a, b))| Seg {
+            a,
+            b,
+            open_start: !r.closed && k == 0,
+            open_end: !r.closed && k == last,
+        }));
     }
-    out.retain(|(a, b)| a.dist(*b) > 1e-12);
     out
 }
 
@@ -208,31 +235,31 @@ pub fn moulding_map(
     if segs.is_empty() {
         return Err(MouldingError::NoRail);
     }
-    // How far the map's section reaches: its width, and the tool's radius past it so the tool can
-    // reach the foot.
-    let reach = section.width() + p.finish.radius();
-    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-    for (a, _) in &segs {
-        (x0, y0, x1, y1) = (x0.min(a.x), y0.min(a.y), x1.max(a.x), y1.max(a.y));
-    }
-    for (_, b) in &segs {
-        (x0, y0, x1, y1) = (x0.min(b.x), y0.min(b.y), x1.max(b.x), y1.max(b.y));
-    }
-    let margin = reach + p.finish.diameter;
-    (x0, y0, x1, y1) = (x0 - margin, y0 - margin, x1 + margin, y1 + margin);
-    let (w, h) = (x1 - x0, y1 - y0);
     // Fine enough for the tool, coarse enough to stay within the samples a map may have.
-    let mut d = if p.resolution > 0.0 {
+    let fine = if p.resolution > 0.0 {
         p.resolution
     } else {
         (p.finish.stepover_base() / 16.0).max(0.02)
     };
-    d = d.max((w * h / MAX_SAMPLES as f64).sqrt() * 1.01);
+    let radius = p.finish.radius();
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for q in segs.iter().flat_map(|s| [s.a, s.b]) {
+        (x0, y0, x1, y1) = (x0.min(q.x), y0.min(q.y), x1.max(q.x), y1.max(q.y));
+    }
+    let margin = section.width() + p.finish.diameter + 4.0 * fine;
+    (x0, y0, x1, y1) = (x0 - margin, y0 - margin, x1 + margin, y1 + margin);
+    let (w, h) = (x1 - x0, y1 - y0);
+    let d = fine.max((w * h / MAX_SAMPLES as f64).sqrt() * 1.01);
     let nx = ((w / d).ceil() as usize).saturating_add(1);
     let ny = ((h / d).ceil() as usize).saturating_add(1);
-    // The segments by the cells of a grid as wide as the reach: a point's nearest segment within
-    // the reach is in its own cell or one beside it.
-    let cell = reach.max(d);
+    // The finish's last pass stands a radius and a sample past the foot, clear of where the map
+    // blends the section into the foot, and the foot runs on a radius and a sample beyond that, so
+    // the ball reaches its depth there. Past an open rail's end it runs as far, square.
+    let reach = section.width() + past_foot(radius, d);
+    let kept = reach + radius + d;
+    // The segments by the cells of a grid as wide as the furthest distance kept: a point's nearest
+    // segment within it is in its own cell or one beside it.
+    let cell = kept.max(d);
     let key = |q: Vec2| {
         (
             ((q.x - x0) / cell).floor() as i64,
@@ -240,8 +267,8 @@ pub fn moulding_map(
         )
     };
     let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
-    for (k, (a, b)) in segs.iter().enumerate() {
-        let (ka, kb) = (key(*a), key(*b));
+    for (k, seg) in segs.iter().enumerate() {
+        let (ka, kb) = (key(seg.a), key(seg.b));
         for i in ka.0.min(kb.0)..=ka.0.max(kb.0) {
             for j in ka.1.min(kb.1)..=ka.1.max(kb.1) {
                 grid.entry((i, j)).or_default().push(k);
@@ -260,32 +287,43 @@ pub fn moulding_map(
             let (ci, cj) = key(q);
             // The nearest segment, and on which side of it the point is: where two are as near (at
             // a corner they share), the one the point is furthest to the side of.
-            let mut best = (f64::MAX, 0.0f64);
+            let mut best = (f64::MAX, 0.0f64, 0.0f64);
             for di in -1..=1 {
                 for dj in -1..=1 {
                     let Some(ks) = grid.get(&(ci + di, cj + dj)) else {
                         continue;
                     };
-                    for (a, b) in ks.iter().filter_map(|&k| segs.get(k).copied()) {
+                    for seg in ks.iter().filter_map(|&k| segs.get(k).copied()) {
+                        let (a, b) = (seg.a, seg.b);
                         let ab = b - a;
                         let l2 = ab.x * ab.x + ab.y * ab.y;
-                        let t = (((q.x - a.x) * ab.x + (q.y - a.y) * ab.y) / l2).clamp(0.0, 1.0);
+                        let along = ((q.x - a.x) * ab.x + (q.y - a.y) * ab.y) / l2;
+                        let t = along.clamp(0.0, 1.0);
+                        // How far past an open end of the rail, along it.
+                        let past = if seg.open_start && along < 0.0 {
+                            -along * l2.sqrt()
+                        } else if seg.open_end && along > 1.0 {
+                            (along - 1.0) * l2.sqrt()
+                        } else {
+                            0.0
+                        };
                         let dist = q.dist(Vec2::new(a.x + t * ab.x, a.y + t * ab.y));
                         let side = (ab.x * (q.y - a.y) - ab.y * (q.x - a.x)) / l2.sqrt();
                         if dist < best.0 - 1e-9
                             || (dist < best.0 + 1e-9 && side.abs() > best.1.abs())
                         {
-                            best = (dist, side);
+                            best = (dist, side, past);
                         }
                     }
                 }
             }
-            let (dist, side) = best;
+            let (dist, side, past) = best;
             let ours = if want_left { side > 0.0 } else { side < 0.0 };
-            // Past the reach the foot runs on a radius more, so the ball can stand clear past the
-            // foot and reach its depth; beyond that is the stock's top.
-            z.push(if ours && dist <= reach + p.finish.radius() {
-                section.height(dist.min(reach))
+            // Past an open end the section goes on square, by the rail's side distance, as far as
+            // the ball reaches past the end's last pass.
+            let from_rail = if past > 0.0 { side.abs() } else { dist };
+            z.push(if ours && from_rail <= kept && past <= radius + d {
+                section.height(from_rail.min(reach))
             } else {
                 0.0
             });
@@ -316,8 +354,8 @@ pub fn moulding_finish(
     if !(p.stepover > 0.0 && p.stepover.is_finite()) {
         return Err(MouldingError::Invalid);
     }
-    // The section's width and the tool's radius past it, so the ball reaches down to the foot.
-    let width = section.width() + p.finish.radius();
+    // The section's width and as far past it as the ball must stand to reach down to the foot.
+    let width = section.width() + past_foot(p.finish.radius(), map.d);
     let n = (width / p.stepover).ceil().max(1.0);
     if n > MAX_MOULDING_PASSES as f64 {
         return Err(MouldingError::TooMany);
@@ -536,5 +574,97 @@ mod tests {
             moulding_map(&[square(40.0)], &p, &|| false).map(|_| ()),
             Err(MouldingError::NotRound)
         );
+    }
+
+    /// A large ball round a square drawn as short segments: the foot runs on all the way round
+    /// past the reach, and the last finishing pass is at the foot's depth everywhere.
+    #[test]
+    fn a_large_ball_finds_the_foot_on_a_rail_of_short_segments() {
+        let mut points = Vec::new();
+        for side in 0..4 {
+            for k in 0..80 {
+                let t = f64::from(k);
+                points.push(match side {
+                    0 => Vec2::new(t, 0.0),
+                    1 => Vec2::new(80.0, t),
+                    2 => Vec2::new(80.0 - t, 80.0),
+                    _ => Vec2::new(0.0, 80.0 - t),
+                });
+            }
+        }
+        let rails = [Rail {
+            points,
+            closed: true,
+        }];
+        let p = MouldingSpec {
+            finish: Cutter {
+                diameter: 12.7,
+                shape: CutterShape::Ball,
+            },
+            resolution: 0.25,
+            stepover: 1.0,
+            ..spec(MouldingSide::Outside)
+        };
+        let (map, section) = moulding_map(&rails, &p, &|| false).unwrap();
+        let foot = section.height(section.width());
+        // Between the reach and a radius past it, on every side.
+        for k in 0..80 {
+            let t = f64::from(k) + 0.5;
+            let out = 6.0 + 6.35 + 3.0;
+            for (x, y) in [(t, -out), (80.0 + out, t), (t, 80.0 + out), (-out, t)] {
+                assert!(
+                    (map.sample(x, y) - foot).abs() < 1e-6,
+                    "({x}, {y}): {}",
+                    map.sample(x, y)
+                );
+            }
+        }
+        let t = moulding_finish(&rails, &p, &map, &section, &|| false).unwrap();
+        let last = t.passes.last().unwrap();
+        for m in &last.moves {
+            assert!((m.to.z - foot).abs() < 0.05, "{:?}", m.to);
+        }
+    }
+
+    /// Past an open line's ends the moulding stops square, a finishing tool's radius on.
+    #[test]
+    fn an_open_rail_ends_square_a_radius_past_its_end() {
+        let line = Rail {
+            points: vec![Vec2::new(0.0, 0.0), Vec2::new(50.0, 0.0)],
+            closed: false,
+        };
+        let p = spec(MouldingSide::Outside);
+        let (map, section) = moulding_map(std::slice::from_ref(&line), &p, &|| false).unwrap();
+        let r = p.finish.radius();
+        // Right of the line is below it; 3 mm out the section is partway down.
+        let at3 = section.height(3.0);
+        assert!(at3 < -0.5);
+        for x in [-r + 0.2, 25.0, 50.0 + r - 0.2] {
+            assert!(
+                (map.sample(x, -3.0) - at3).abs() < 0.05,
+                "{x}: {}",
+                map.sample(x, -3.0)
+            );
+        }
+        for x in [-r - 0.3, 50.0 + r + 0.3] {
+            assert!(
+                map.sample(x, -3.0).abs() < 1e-9,
+                "{x}: {}",
+                map.sample(x, -3.0)
+            );
+        }
+        // The last finishing pass is at the foot's depth right to the line's two ends.
+        let t = moulding_finish(&[line], &p, &map, &section, &|| false).unwrap();
+        let foot = section.height(section.width());
+        let last = t.passes.last().unwrap();
+        let ends = [
+            last.moves.first().unwrap().to,
+            last.moves.last().unwrap().to,
+        ];
+        for q in ends {
+            assert!((q.z - foot).abs() < 0.05, "{q:?}");
+        }
+        let xs = [ends[0].x.min(ends[1].x), ends[0].x.max(ends[1].x)];
+        assert!(xs[0].abs() < 1e-6 && (xs[1] - 50.0).abs() < 1e-6, "{xs:?}");
     }
 }
