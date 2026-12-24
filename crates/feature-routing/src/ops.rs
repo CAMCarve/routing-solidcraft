@@ -723,6 +723,32 @@ impl Default for InlayParams {
 /// Room between the pocket and the plug when one toolpath cuts both, mm.
 pub const INLAY_PLUG_GAP: f64 = 10.0;
 
+/// A straight-sided inlay: a pocket and a plug, both cut with the pocket's end mill. Both are cut
+/// from one shape whose every corner is rounded to the tool's radius, the plug shrunk by the
+/// clearance, so the plug seats in the pocket with that gap all round.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct StraightInlayParams {
+    /// The gap between the plug and the pocket's walls, on each side, mm.
+    pub clearance: f64,
+    /// How tall the plug stands: how deep its background is cleared, mm. At least the pocket's
+    /// depth, so the plug reaches the pocket's floor.
+    pub plug_height: f64,
+    /// Background cleared around the plug, mm.
+    pub margin: f64,
+    /// The plug's background runs out to the edges of the job's material, in place of the margin:
+    /// the plug is then cut on its own sheet.
+    pub plug_to_edge: bool,
+}
+
+/// A tenth of a millimetre all round, the plug 1 mm taller than a pocket's default 3 mm depth to
+/// plane off, and room round the plug for a 1/4 in end mill to clear it.
+impl Default for StraightInlayParams {
+    fn default() -> Self {
+        StraightInlayParams { clearance: 0.1, plug_height: 4.0, margin: 10.0, plug_to_edge: false }
+    }
+}
+
 /// The V-carve itself: the bit's angle and how deep it may go, the boundary sampling, and the flat
 /// end mill that clears the floor where `max_depth` caps the bit.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]

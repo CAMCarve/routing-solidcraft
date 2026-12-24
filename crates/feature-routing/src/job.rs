@@ -19,7 +19,7 @@ use crate::image::{ImagePlace, PhotoParams};
 use crate::laser::LaserParams;
 use crate::ops::{
     ChamferParams, ChamferSize, DrillParams, EngraveParams, FluteParams, InlayParams, PassesBy, PocketParams, PrismParams, ProfileParams, StartAt,
-    ThreadParams, VCarveParams,
+    StraightInlayParams, ThreadParams, VCarveParams,
 };
 use crate::relief::{Boundary, FinishParams, ReliefSource, RoughParams};
 use crate::setup::Side;
@@ -47,12 +47,22 @@ pub enum InlayPart {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Kind {
-    Vcarve { params: VCarveParams, v_tool: Tool, clear_tool: Option<Tool> },
+    Vcarve {
+        params: VCarveParams,
+        v_tool: Tool,
+        clear_tool: Option<Tool>,
+    },
     Profile(ProfileParams),
     Pocket(PocketParams),
     Drill(DrillParams),
     Chamfer(ChamferParams),
-    Inlay { inlay: InlayParams, params: VCarveParams, v_tool: Tool, clear_tool: Option<Tool>, part: InlayPart },
+    Inlay {
+        inlay: InlayParams,
+        params: VCarveParams,
+        v_tool: Tool,
+        clear_tool: Option<Tool>,
+        part: InlayPart,
+    },
     QuickEngrave(EngraveParams),
     Fluting(FluteParams),
     Prism(PrismParams),
@@ -61,6 +71,13 @@ pub enum Kind {
     Finishing3d(FinishParams),
     PhotoVcarve(PhotoParams),
     LaserProfile(LaserParams),
+    /// A straight-sided inlay: a pocket and its plug, both pocketed with `pocket`'s end mill.
+    /// `pocket.depth` is the pocket's depth.
+    StraightInlay {
+        inlay: StraightInlayParams,
+        pocket: PocketParams,
+        part: InlayPart,
+    },
 }
 
 /// What a setting was before there was a choice.
@@ -161,6 +178,7 @@ impl Kind {
             Kind::Finishing3d(p) => &p.tool,
             Kind::PhotoVcarve(p) => &p.tool,
             Kind::LaserProfile(p) => &p.tool,
+            Kind::StraightInlay { pocket, .. } => &pocket.tool,
         }
     }
     /// Every tool the toolpath cuts with: its main tool, then a V-carve's or inlay's clearing
@@ -168,7 +186,7 @@ impl Kind {
     pub fn tools(&self) -> Vec<&Tool> {
         let (clearing, more): (Option<&Tool>, &[Tool]) = match self {
             Kind::Vcarve { clear_tool, params, .. } | Kind::Inlay { clear_tool, params, .. } => (clear_tool.as_ref(), &params.more_clear_tools),
-            Kind::Pocket(p) => (None, &p.more_tools),
+            Kind::Pocket(p) | Kind::StraightInlay { pocket: p, .. } => (None, &p.more_tools),
             Kind::Finishing3d(p) => (None, &p.more_tools),
             _ => (None, &[]),
         };
@@ -180,7 +198,7 @@ impl Kind {
             Kind::Vcarve { v_tool, clear_tool, params } | Kind::Inlay { v_tool, clear_tool, params, .. } => {
                 std::iter::once(v_tool).chain(clear_tool).chain(&mut params.more_clear_tools).collect()
             }
-            Kind::Pocket(p) => std::iter::once(&mut p.tool).chain(&mut p.more_tools).collect(),
+            Kind::Pocket(p) | Kind::StraightInlay { pocket: p, .. } => std::iter::once(&mut p.tool).chain(&mut p.more_tools).collect(),
             Kind::Finishing3d(p) => std::iter::once(&mut p.tool).chain(&mut p.more_tools).collect(),
             other => vec![other.tool_mut()],
         }
@@ -201,6 +219,7 @@ impl Kind {
             Kind::Finishing3d(p) => &mut p.tool,
             Kind::PhotoVcarve(p) => &mut p.tool,
             Kind::LaserProfile(p) => &mut p.tool,
+            Kind::StraightInlay { pocket, .. } => &mut pocket.tool,
         }
     }
     /// The depth the toolpath is set to cut, mm, for the kinds that have one setting for it
@@ -209,7 +228,7 @@ impl Kind {
         match self {
             Kind::Vcarve { params, .. } => Some(params.max_depth),
             Kind::Profile(p) => Some(p.depth),
-            Kind::Pocket(p) => Some(p.depth),
+            Kind::Pocket(p) | Kind::StraightInlay { pocket: p, .. } => Some(p.depth),
             Kind::Drill(p) => Some(p.depth),
             Kind::QuickEngrave(p) => Some(p.depth),
             Kind::Fluting(p) => Some(p.depth),
@@ -226,6 +245,9 @@ impl Kind {
             Kind::Chamfer(_) => &[VBit, BallNose],
             Kind::Profile(_) => &[EndMill, BullNose, VBit],
             Kind::Pocket(_) => &[EndMill, BullNose],
+            // A bull nose's rounded bottom edge would leave a fillet in the pocket's floor that
+            // keeps the plug's square edge from seating.
+            Kind::StraightInlay { .. } => &[EndMill],
             Kind::Drill(_) => &[Drill, EndMill],
             Kind::QuickEngrave(_) => &[VBit, EndMill],
             Kind::Fluting(_) => &[BallNose, VBit, EndMill],
@@ -250,6 +272,7 @@ impl Kind {
             Kind::Finishing3d(_) => "3D Finishing",
             Kind::PhotoVcarve(_) => "Photo V-carve",
             Kind::LaserProfile(_) => "Laser Profile",
+            Kind::StraightInlay { .. } => "Straight inlay",
         }
     }
     /// For 3D toolpaths: how the model is placed, and the finest tool
@@ -267,7 +290,7 @@ impl Kind {
             Kind::Vcarve { params, .. } => params.start_depth,
             Kind::Inlay { inlay, .. } => inlay.pocket_start_depth,
             Kind::Profile(p) => p.start_depth,
-            Kind::Pocket(p) => p.start_depth,
+            Kind::Pocket(p) | Kind::StraightInlay { pocket: p, .. } => p.start_depth,
             Kind::Drill(p) => p.start_depth,
             Kind::Chamfer(p) => p.start_depth,
             Kind::QuickEngrave(p) => p.start_depth,
@@ -401,6 +424,20 @@ impl Kind {
             _ => &[],
         };
         if let Some(fields) = all.as_object_mut() {
+            for key in unread {
+                fields.remove(*key);
+            }
+        }
+        // A straight inlay's pocket settings are its own, read as a pocket's are.
+        if let Kind::StraightInlay { pocket, .. } = self
+            && let Some(fields) = all.get_mut("pocket").and_then(serde_json::Value::as_object_mut)
+        {
+            let unread: &[&str] = match pocket.passes {
+                PassesBy::Tool => &["pass_count", "last_pass", "pass_depths"],
+                PassesBy::Count => &["last_pass", "pass_depths"],
+                PassesBy::Last => &["pass_count", "pass_depths"],
+                PassesBy::Each => &["pass_count", "last_pass"],
+            };
             for key in unread {
                 fields.remove(*key);
             }
@@ -634,6 +671,27 @@ mod tests {
         assert_eq!(Kind::ThreadMill(ThreadParams::default()).accepts(), &[ThreadMill]);
         assert_eq!(Kind::Roughing3d(RoughParams::default()).accepts(), &[EndMill, BallNose, BullNose, TaperedBallNose]);
         assert_eq!(Kind::Vcarve { params: VCarveParams::default(), v_tool: Tool::default(), clear_tool: None }.accepts(), &[VBit]);
+    }
+
+    /// A straight inlay is its pocket's tools, depth and start, cut with flat end mills alone; the
+    /// pass choices its pocket doesn't read leave its inputs alone, as a pocket's do.
+    #[test]
+    fn a_straight_inlay_is_its_pockets_tools_and_depth() {
+        let end_mill = |d: f64| Tool { diameter: d, ..Tool::default() };
+        let pocket = PocketParams { tool: end_mill(6.0), more_tools: vec![end_mill(3.0)], depth: 5.0, start_depth: 1.0, ..PocketParams::default() };
+        let kind = Kind::StraightInlay { inlay: StraightInlayParams::default(), pocket, part: InlayPart::Both };
+        assert_eq!(kind.accepts(), &[ToolKind::EndMill]);
+        assert_eq!(kind.label(), "Straight inlay");
+        assert_eq!(kind.tools().iter().map(|t| t.diameter).collect::<Vec<_>>(), [6.0, 3.0]);
+        assert_eq!((kind.depth(), kind.start_depth()), (Some(5.0), 1.0));
+        let mut by_count = kind.clone();
+        let Kind::StraightInlay { pocket, .. } = &mut by_count else { panic!("a straight inlay") };
+        pocket.last_pass = 0.7;
+        assert_eq!(by_count.inputs().unwrap(), kind.inputs().unwrap(), "the last pass is read only by passes set by it");
+        assert!(kind.inputs().unwrap()["pocket"].get("pass_count").is_none());
+        let back: Kind = serde_json::from_value(serde_json::to_value(&kind).unwrap()).unwrap();
+        assert_eq!(back, kind);
+        assert_eq!(serde_json::to_value(&kind).unwrap()["type"], "straight_inlay");
     }
 
     #[test]

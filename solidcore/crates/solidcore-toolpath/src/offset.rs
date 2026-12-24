@@ -231,6 +231,67 @@ pub fn inset(outer: &[Vec2], holes: &[Ring<Vec2>], d: f64, step: f64) -> Vec<Rin
         .collect()
 }
 
+/// A region as filled loops (outer + holes) with every corner rounded to at least `r`, and the same
+/// shrunk by `c`: closed and opened by `r` (concave corners filled, convex ones cut), again until
+/// its area settles or `rounds` are done, then offset inward by `c`. The offsets all run on
+/// cavalier's exact lines and arcs and are flattened once at the end, as [`inset`]'s loops: offset
+/// again after flattening, a corner of radius `r` collapses into a point and its chords into a
+/// knot of self-intersections. Non-finite sizes give no loops.
+pub(crate) fn rounded_and_shrunk(
+    outer: &[Vec2],
+    holes: &[Ring<Vec2>],
+    r: f64,
+    c: f64,
+    rounds: usize,
+    step: f64,
+) -> (Vec<Ring<Vec2>>, Vec<Ring<Vec2>>) {
+    if !(r.is_finite() && c.is_finite()) {
+        return (Vec::new(), Vec::new());
+    }
+    let mut plines = vec![pline(outer, true)];
+    plines.extend(holes.iter().map(|h| pline(h, false)));
+    let mut shape = Shape::from_plines(plines);
+    let options = ShapeOffsetOptions::default();
+    let area = |s: &Shape<f64>| -> f64 {
+        s.ccw_plines
+            .iter()
+            .map(|p| p.polyline.area().abs())
+            .sum::<f64>()
+            - s.cw_plines
+                .iter()
+                .map(|p| p.polyline.area().abs())
+                .sum::<f64>()
+    };
+    let mut was = area(&shape);
+    for _ in 0..rounds {
+        let next = shape
+            .parallel_offset(-r, &options)
+            .parallel_offset(2.0 * r, &options)
+            .parallel_offset(-r, &options);
+        let now = area(&next);
+        let settled = (now - was).abs() <= 1e-6 * was.abs().max(1.0);
+        shape = next;
+        was = now;
+        if settled {
+            break;
+        }
+    }
+    let flat = |s: &Shape<f64>| -> Vec<Ring<Vec2>> {
+        s.ccw_plines
+            .iter()
+            .chain(s.cw_plines.iter())
+            .map(|ip| Ring::new(flatten_pline(&ip.polyline, step)))
+            .filter(|l| l.len() >= 3)
+            .collect()
+    };
+    let shrunk = if c.abs() < 1e-12 {
+        flat(&shape)
+    } else {
+        flat(&shape.parallel_offset(c, &options))
+    };
+    (flat(&shape), shrunk)
+}
+
 /// Concentric pocketing loops for a flat end mill of radius `r`, starting at `start` inside the
 /// region (the floor's edge) and stepping `stepover` inward until nothing is left. Innermost
 /// loops come first (cut from the middle out).

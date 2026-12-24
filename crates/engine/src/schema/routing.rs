@@ -2695,6 +2695,119 @@ pub struct ToolpathPocketParams {
     pub order: Option<RoutingCutOrder>,
 }
 
+/// Parameters for `routing.toolpath.straight_inlay`: a straight-sided inlay toolpath, created or
+/// updated: a pocket and its plug, both pocketed with a flat end mill. The pocket's own fields, as
+/// `routing.toolpath.pocket` takes them, but for the allowance, which a straight inlay leaves at 0.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathStraightInlayParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Straight inlay N"; taken on update: must
+    /// be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The flat end mill it cuts with: a design tool's id, name or number on the job's machine. Required
+    /// on create; absent on update: the toolpath keeps its tool.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// What it cuts, by persistent reference. Required on create (at least one); absent on
+    /// update: the toolpath keeps its sources. A straight inlay cuts `profiles` sources.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2 (side 2 is drawn as seen
+    /// from above with side 1 up, and turned over to be cut). Absent on create: 1; on update:
+    /// kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
+    /// The pocket's depth, mm, more than 0. The tool's pass depth splits it into passes: a toolpath may
+    /// not ask for more than 1,000.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub depth: Option<f64>,
+    /// How the floor is cleared.
+    #[serde(default)]
+    pub style: Option<RoutingPocketStyle>,
+    /// Which way round its loops and walls the tool travels; a raster's lines run both ways.
+    /// Absent on create: climb.
+    #[serde(default)]
+    pub direction: Option<RoutingDirection>,
+    /// The raster's angle, degrees.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_degrees_schema")]
+    pub raster_angle_deg: Option<f64>,
+    /// Ramp-in angle along the path, degrees; 0: plunge, or 0.5 to 90: a ramp. A ramp too shallow
+    /// to reach the depth is refused when the toolpath computes.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_degrees_schema")]
+    pub ramp_angle_deg: Option<f64>,
+    /// Material left on the walls by the clearing, then cut away by one last lap of each wall
+    /// at full depth, mm, 0 or more; less than the tool's radius.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub final_pass: Option<f64>,
+    /// How the depth is split into passes; absent on create: by the tool's pass depth.
+    #[serde(default)]
+    pub passes: Option<RoutingPasses>,
+    /// For `passes` count: how many equal passes, 1 or more.
+    #[serde(default)]
+    pub pass_count: Option<u32>,
+    /// For `passes` last: the last pass's thickness, mm, more than 0 and less than the depth.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub last_pass: Option<f64>,
+    /// For `passes` each: each pass's depth from the start depth, mm, each deeper than the one
+    /// before and none below the depth; a last pass at the depth is added when the list ends above
+    /// it.
+    #[serde(default)]
+    pub pass_depths: Option<Vec<f64>>,
+    /// The offset's flattening step, mm, more than 0.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub step: Option<f64>,
+    /// How far below the material's top the cut starts, mm: its depths are measured from there.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_depth: Option<f64>,
+    /// Smaller flat end mills that clear, in turn, what the one before could not reach: design tools' ids, names or numbers on the job's machine; an empty list: none. Each is its own operation with its tool change.
+    #[serde(default)]
+    pub more_tools: Option<Vec<String>>,
+    /// When a raster goes round the edge.
+    #[serde(default)]
+    pub edge_pass: Option<RoutingEdgePass>,
+    /// Ramp down over this distance, mm, in place of the ramp's angle; 0: by the angle.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub ramp_distance: Option<f64>,
+    /// The order the shapes are cut in; a shape inside another is always cut before it.
+    #[serde(default)]
+    pub order: Option<RoutingCutOrder>,
+    /// The gap between the plug and the pocket's walls, on each side, mm, 0 or more.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub clearance: Option<f64>,
+    /// How tall the plug stands, mm: how deep its background is cleared. At least the pocket's
+    /// depth.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub plug_height: Option<f64>,
+    /// The block around the plug, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub margin: Option<f64>,
+    /// The plug's background runs out to the edges of the job's material in place of the margin
+    /// (default false): the plug is cut on its own sheet, so not with `part` both, and the
+    /// material needs a size of its own.
+    #[serde(default)]
+    pub plug_to_edge: Option<bool>,
+    /// Which part it cuts: both (the plug beside the pocket), the pocket (female) or the plug
+    /// (male).
+    #[serde(default)]
+    pub part: Option<RoutingInlayPart>,
+}
+
 /// Parameters for `routing.toolpath.drill`: a drilling toolpath created or updated, as
 /// `routing.toolpath.profile` takes its own (the same create-or-update shape).
 #[derive(Debug, Deserialize, JsonSchema, Default)]
