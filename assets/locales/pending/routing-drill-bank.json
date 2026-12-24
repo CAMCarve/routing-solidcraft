@@ -2,7 +2,7 @@
   "en": {
     "cmd.routing.toolpath.drill_bank": "Drill Bank",
     "help.routing.toolpath.drill_bank": "Drills rows of circles with a head of several drills that go down together. Use it for shelf-pin holes on a machine with a drill head.",
-    "routing.head.direction": "Other drills stand towards",
+    "routing.head.direction": "Other drills stand toward",
     "routing.head.direction_help": "As the machine sees them, from the first drill.",
     "routing.head.section": "Drill head",
     "routing.head.spacing": "Drill spacing",
@@ -15,6 +15,9 @@
     "routing_machine.head_hint": "The first drill, from the spindle. Leave both at 0 if the controller keeps the head's own tool offset.",
     "routing_machine.head_offset_x": "First drill, X",
     "routing_machine.head_offset_y": "First drill, Y"
+  },
+  "en-GB": {
+    "routing.head.direction": "Other drills stand towards"
   },
   "ar": {
     "cmd.routing.toolpath.drill_bank": "مجموعة مثاقب",

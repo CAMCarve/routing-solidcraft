@@ -32,7 +32,7 @@
   - [Inlays](guide/routing-inlays.md)
   - [Keyhole slots](guide/routing-keyhole-slots.md)
   - [Textures](guide/routing-textures.md)
-  - [Mouldings](guide/routing-mouldings.md)
+  - [Moldings](guide/routing-mouldings.md)
   - [Drag knife](guide/routing-drag-knife.md)
   - [Sketch carving](guide/routing-sketch-carving.md)
   - [Two-sided jobs](guide/routing-two-sided-jobs.md)

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <title>Moulding toolpath</title>
+  <title>Molding toolpath</title>
   <path d="M5 30L33 30C40 30 41 37 46 39C51 41 56 40 59 45L59 58L5 58Z" fill="#b8c3cf" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>
   <path d="M33 30C40 30 41 37 46 39C51 41 56 40 59 45" fill="none" stroke="#236ead" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
   <path d="M43 5L51 5L51 24A4 4 0 0 1 43 24Z" fill="#e2e8ef" stroke="#34465b" stroke-width="2.55" stroke-linejoin="round" stroke-linecap="round"/>

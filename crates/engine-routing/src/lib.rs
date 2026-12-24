@@ -835,12 +835,12 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<MachinesRestored>)
         .params("no parameters -> added, skipped: [{name, held_by}] (another machine has its name), machines; adds the starter machines the library lacks and changes none it has")
         .noundo(),
-    CommandSpec::new(toolpaths::MOULDING, "Moulding", solidcraft_engine::checked!("routing.toolpath.moulding", toolpaths::run_moulding))
+    CommandSpec::new(toolpaths::MOULDING, "Molding", solidcraft_engine::checked!("routing.toolpath.moulding", toolpaths::run_moulding))
         .icon("routing_moulding")
         .contract(&TOOLPATH_MOULDING_CONTRACT)
         .output(output_schema_for::<ToolpathSaved>)
         .params(
-            "a moulding, created or updated -> toolpath (as routing.toolpath.profile returns); `profiles` and/or `curves` sources: \
+            "a molding, created or updated -> toolpath (as routing.toolpath.profile returns); `profiles` and/or `curves` sources: \
              the rails the section runs along; a ball nose or tapered ball nose finishes; kind fields: section_sketch (a sketch \
              feature's id: its one open line is the section, x away from the rail, y up, its top the material's top; required to \
              compute), rough_tool? (an end mill or ball nose; null: none), side? (outside|inside: of a closed rail; right|left of \
