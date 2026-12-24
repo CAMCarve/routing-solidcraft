@@ -19,6 +19,8 @@ pub struct Spec {
     pub angle_deg: f64,
     pub tip_diameter: f64,
     pub tip_radius: f64,
+    /// A keyhole bit's neck above its head; 0 for other tools.
+    pub neck_diameter: f64,
     pub corner_radius: f64,
     /// Cutting length; 0 when not known, and the figure draws a schematic body instead.
     pub flute_length: f64,
@@ -66,9 +68,11 @@ pub fn show(ui: &mut egui::Ui, spec: &Spec) {
     ));
     let fill = t.control_fill;
     let ink = t.form_ink;
-    // The shank.
-    let shank = egui::Rect::from_min_max(egui::pos2(axis - shank_w / 2.0, shank_top), egui::pos2(axis + shank_w / 2.0, body_top));
-    painter.rect(shank, t.radius_sm as f32, fill, egui::Stroke::new(1.5, ink), egui::StrokeKind::Inside);
+    // The shank; a keyhole bit's stands on its neck, drawn with its head below.
+    if spec.kind != ToolKind::Keyhole {
+        let shank = egui::Rect::from_min_max(egui::pos2(axis - shank_w / 2.0, shank_top), egui::pos2(axis + shank_w / 2.0, body_top));
+        painter.rect(shank, t.radius_sm as f32, fill, egui::Stroke::new(1.5, ink), egui::StrokeKind::Inside);
+    }
     // The body, per kind: a straight-sided cutter with its tip, or the laser's nozzle and beam.
     match spec.kind {
         ToolKind::EndMill => {
@@ -159,6 +163,17 @@ pub fn show(ui: &mut egui::Ui, spec: &Spec) {
                 painter.line_segment([egui::pos2(axis - body_w / 2.0 + 3.5, y), egui::pos2(axis - body_w / 2.0, y + 2.5)], stroke);
             }
         }
+        ToolKind::Keyhole => {
+            // The shank's top half, the narrow neck below it, and the head at the bottom.
+            let neck_w = ((spec.neck_diameter as f32) * scale).clamp(2.0, body_w);
+            let neck_top = shank_top + shank_h / 2.0;
+            let shank = egui::Rect::from_min_max(egui::pos2(axis - shank_w / 2.0, shank_top), egui::pos2(axis + shank_w / 2.0, neck_top));
+            painter.rect(shank, t.radius_sm as f32, fill, egui::Stroke::new(1.5, ink), egui::StrokeKind::Inside);
+            let neck = egui::Rect::from_min_max(egui::pos2(axis - neck_w / 2.0, neck_top), egui::pos2(axis + neck_w / 2.0, body_top));
+            painter.rect(neck, 0.0, fill, egui::Stroke::new(1.5, ink), egui::StrokeKind::Inside);
+            let head = egui::Rect::from_min_max(egui::pos2(axis - body_w / 2.0, body_top), egui::pos2(axis + body_w / 2.0, baseline));
+            painter.rect(head, t.radius_sm as f32, fill, egui::Stroke::new(1.5, ink), egui::StrokeKind::Inside);
+        }
         ToolKind::Laser => {
             // The nozzle, the beam down to the work, and the work's surface.
             let nozzle_w = diameter * 0.8 * scale;
@@ -185,7 +200,13 @@ pub fn show(ui: &mut egui::Ui, spec: &Spec) {
         let x = axis + body_w / 2.0 + 12.0;
         painter.line_segment([egui::pos2(x, body_top), egui::pos2(x, baseline)], egui::Stroke::new(1.0, t.form_dim));
         let length = number(spec.flute_length, spec.decimals);
-        let galley = painter.layout_no_wrap(tr!("routing_tools_panel.flute", length = &length), egui::FontId::monospace(t.font_small), t.form_dim);
+        // A keyhole bit's cutting length is its head's height.
+        let label = if spec.kind == ToolKind::Keyhole {
+            tr!("routing_tools_panel.head", length = &length)
+        } else {
+            tr!("routing_tools_panel.flute", length = &length)
+        };
+        let galley = painter.layout_no_wrap(label, egui::FontId::monospace(t.font_small), t.form_dim);
         painter.galley(egui::pos2(x + 6.0, (body_top + baseline) / 2.0 - galley.size().y / 2.0), galley, t.form_dim);
     }
 }

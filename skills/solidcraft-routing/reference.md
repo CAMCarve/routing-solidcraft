@@ -12,6 +12,8 @@ One command per toolpath, all under `routing.toolpath.`; `engine.describe` carri
 - `.rounding` turns the job's square blank round on a rotary axis (no `sources`; `rotary` in
   `routing.machine.edit`).
 - `.laser_picture` burns one `canvas`'s picture with a laser.
+- `.keyhole` cuts a hanging slot from each circle's centre with a keyhole bit (`kind: keyhole`,
+  its `neck_diameter` set): `depth` more than the head's height, `length` and `angle_deg`.
 
 ## Several parts, or several toolpaths at once
 

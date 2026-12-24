@@ -58,6 +58,7 @@ mod flute;
 mod heightmap;
 mod image;
 mod inlay;
+mod keyhole;
 mod laser;
 mod laser_picture;
 mod lead;
@@ -116,6 +117,7 @@ pub use inlay::{
     inlay, inlay_male_regions, inlay_male_regions_to, inlay_plug_shift, inlay_sheet_gap,
     InlayError, InlaySpec, INLAY_PLUG_GAP,
 };
+pub use keyhole::{keyhole, KeyholeError, KeyholeSpec, MAX_SLOT_LENGTH};
 pub use laser::{
     laser_dark, laser_profile, LaserError, LaserFill, LaserSpec, PassOrder, LASER_DARK_Z,
     MAX_REPEATS,

@@ -852,6 +852,8 @@ pub enum RoutingToolKind {
     ThreadMill,
     /// Laser: `diameter` is its kerf; it cuts with `power_pct` in `passes` at `feed`.
     Laser,
+    /// Keyhole bit: a head of `diameter`, `flute_length` tall, on a narrower `neck_diameter`.
+    Keyhole,
 }
 
 /// Parameters for `routing.tool.add`: a new tool in the design's tools, every field optional. The
@@ -891,6 +893,10 @@ pub struct ToolAddParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub tip_radius: Option<f64>,
+    /// Keyhole bit: the neck's diameter above the head (mm, more than 0, less than the diameter).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub neck_diameter: Option<f64>,
     /// Bull nose: the corner radius (mm, 0 or more, at most half the diameter).
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
@@ -984,6 +990,10 @@ pub struct ToolEditParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub tip_radius: Option<f64>,
+    /// Keyhole bit: the neck's diameter above the head (mm, more than 0, less than the diameter).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub neck_diameter: Option<f64>,
     /// Bull nose: the corner radius (mm, 0 or more, at most half the diameter).
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
@@ -1128,6 +1138,8 @@ pub struct ToolState {
     pub tip_diameter: f64,
     /// Tip radius (mm; tapered ball nose).
     pub tip_radius: f64,
+    /// Neck diameter (mm; keyhole bit; 0 for other tools).
+    pub neck_diameter: f64,
     /// Corner radius (mm; bull nose).
     pub corner_radius: f64,
     /// Number of flutes.
@@ -3165,6 +3177,58 @@ pub struct ToolpathDrillBankParams {
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub start_depth: Option<f64>,
     /// The order of the plunges.
+    #[serde(default)]
+    pub order: Option<RoutingCutOrder>,
+}
+
+/// Parameters for `routing.toolpath.keyhole`: keyhole slots for hanging, created or updated, as
+/// `routing.toolpath.profile` takes its own (the same create-or-update shape).
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathKeyholeParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Keyhole slot N"; taken on update:
+    /// must be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The keyhole bit it cuts with: a design tool's id, name or number on the job's machine.
+    /// Required on create; absent on update: the toolpath keeps its tool.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// What it cuts, by persistent reference. Required on create (at least one); absent on
+    /// update: the toolpath keeps its sources. A slot starts at the centre of each circle its
+    /// sources pick (a `profiles` source with no loops: every circle of the sketch).
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2. Absent on create: 1; on
+    /// update: kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
+    /// Depth of the slot's floor below the top, mm: more than the bit's head height, so a lip is left
+    /// over the head.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub depth: Option<f64>,
+    /// The slot's length, from the circle's centre to the far end's, mm: above 0, at most 1,000.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub length: Option<f64>,
+    /// The slot's direction, degrees anticlockwise from +X (90: up).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_degrees_schema")]
+    pub angle_deg: Option<f64>,
+    /// How far below the material's top the cut starts, mm: its depths are measured from there.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_depth: Option<f64>,
+    /// The order the slots are cut in.
     #[serde(default)]
     pub order: Option<RoutingCutOrder>,
 }

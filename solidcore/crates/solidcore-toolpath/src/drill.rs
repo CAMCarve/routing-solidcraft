@@ -145,30 +145,7 @@ pub fn drill(circles: &[(Vec2, f64)], p: &DrillSpec) -> Result<Toolpath, DrillEr
     if picked.is_empty() {
         return Err(DrillError::NoCircles);
     }
-    // Nearest-neighbour order from the origin.
-    let mut left = picked;
-    let mut order = Vec::new();
-    let mut at = Vec2::ZERO;
-    if p.order != CutOrder::Optimized {
-        let stops: Vec<Stop> = left.iter().filter_map(|q| Stop::around([q])).collect();
-        order = cutting_order(&stops, p.order, |_, _| false)
-            .into_iter()
-            .filter_map(|i| left.get(i).copied())
-            .collect();
-        left.clear();
-    }
-    while !left.is_empty() {
-        let (i, _) = left.iter().enumerate().fold((0, f64::MAX), |b, (i, q)| {
-            let d = at.dist(*q);
-            if d < b.1 {
-                (i, d)
-            } else {
-                b
-            }
-        });
-        at = left.swap_remove(i);
-        order.push(at);
-    }
+    let order = in_order(picked, p.order);
     let depths = if p.peck > 0.0 {
         pass_depths(p.depth, p.peck)
     } else {
@@ -220,6 +197,34 @@ pub fn drill(circles: &[(Vec2, f64)], p: &DrillSpec) -> Result<Toolpath, DrillEr
         also_at: Vec::new(),
         turning: None,
     })
+}
+
+/// The holes' centres in cutting order: nearest neighbour from the origin, or as `order` says.
+pub(crate) fn in_order(picked: Vec<Vec2>, order: CutOrder) -> Vec<Vec2> {
+    let mut left = picked;
+    let mut out = Vec::new();
+    let mut at = Vec2::ZERO;
+    if order != CutOrder::Optimized {
+        let stops: Vec<Stop> = left.iter().filter_map(|q| Stop::around([q])).collect();
+        out = cutting_order(&stops, order, |_, _| false)
+            .into_iter()
+            .filter_map(|i| left.get(i).copied())
+            .collect();
+        left.clear();
+    }
+    while !left.is_empty() {
+        let (i, _) = left.iter().enumerate().fold((0, f64::MAX), |b, (i, q)| {
+            let d = at.dist(*q);
+            if d < b.1 {
+                (i, d)
+            } else {
+                b
+            }
+        });
+        at = left.swap_remove(i);
+        out.push(at);
+    }
+    out
 }
 
 #[cfg(test)]

@@ -7,11 +7,11 @@
 
 use cad_values::{Vec2, Vec3};
 use solidcore_toolpath::{
-    BallChamferSpec, Bounds, ChamferSpec, Clearing, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, LaserSpec, LeadSpec, LineAt, Pass, Passes, Path,
-    PocketSpec, PrismSpec, ProfileSpec, Region, StraightInlaySpec, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec, ball_chamfer,
-    chamfer, chamfer_depth, depths_of, drill, drill_bank, flute, inlay, inlay_plug_shift, inlay_sheet_gap, laser_profile, layer_step, order_circles,
-    order_paths, order_regions, outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, rounding, straight_inlay, thread_mill,
-    vcarve_regions,
+    BallChamferSpec, Bounds, ChamferSpec, Clearing, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, KeyholeSpec, LaserSpec, LeadSpec, LineAt, Pass,
+    Passes, Path, PocketSpec, PrismSpec, ProfileSpec, Region, StraightInlaySpec, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec,
+    ball_chamfer, chamfer, chamfer_depth, depths_of, drill, drill_bank, flute, inlay, inlay_plug_shift, inlay_sheet_gap, keyhole, laser_profile,
+    layer_step, order_circles, order_paths, order_regions, outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, rounding,
+    straight_inlay, thread_mill, vcarve_regions,
 };
 
 use solidcore_toolpath::{
@@ -25,8 +25,8 @@ use crate::job::InlayPart;
 use crate::laser::{LaserFill, LaserParams, PassOrder};
 use crate::ops::{
     ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, InlayParams,
-    Lead, OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, StraightInlayParams, TabShape, ThreadParams,
-    VCarveParams,
+    KeyholeParams, Lead, OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, StraightInlayParams, TabShape,
+    ThreadParams, VCarveParams,
 };
 use crate::relief::{Boundary, DepthOrder, FinishParams, FinishPattern, RasterDir, ReliefSource, RoughParams, RoughPattern};
 use crate::setup::Setup;
@@ -144,7 +144,7 @@ pub fn needs(kind: &Kind) -> Needs {
         Kind::Pocket(_) | Kind::Chamfer(_) | Kind::Prism(_) | Kind::Inlay { .. } | Kind::StraightInlay { .. } | Kind::LaserProfile(_) => {
             Needs::Regions
         }
-        Kind::Drill(_) | Kind::DrillBank(_) | Kind::ThreadMill(_) => Needs::Circles,
+        Kind::Drill(_) | Kind::DrillBank(_) | Kind::ThreadMill(_) | Kind::KeyholeSlot(_) => Needs::Circles,
         Kind::QuickEngrave(_) | Kind::Fluting(_) => Needs::Lines,
         Kind::Rounding(_) => Needs::Blank,
         // A 3D toolpath made from an image reads the image, not a body.
@@ -312,6 +312,14 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
             p.spec(spec_drill(&p.drilling())).validate().map_err(|e| RoutingError(e.to_string()))?;
         }
         Kind::Rounding(p) => p.check()?,
+        Kind::KeyholeSlot(p) => {
+            p.tool.validate("keyhole slot")?;
+            if p.tool.kind != ToolKind::Keyhole {
+                return err("a keyhole slot is cut with a keyhole bit: its head undercuts the slot a screw head hangs in");
+            }
+            spec_keyhole(p).validate().map_err(|e| RoutingError(e.to_string()))?;
+            distances(&[("start_depth", p.start_depth)])?;
+        }
         Kind::Chamfer(p) => {
             p.tool.validate("chamfer")?;
             distances(&[("start_depth", p.start_depth)])?;
@@ -1058,6 +1066,11 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
             let Geometry::Blank(job) = geometry else { return err("rounding cuts the job's material") };
             single(name, &p.tool, rounding(&p.in_blank(*job)?).map_err(|e| RoutingError(e.to_string()))?)
         }
+        Kind::KeyholeSlot(p) => {
+            let circles = geometry.circles(kind.label())?;
+            let ops = single(name, &p.tool, keyhole(circles, &spec_keyhole(p)).map_err(|e| RoutingError(e.to_string()))?)?;
+            from_depth(ops, p.start_depth)
+        }
         Kind::ThreadMill(p) => {
             let circles = in_order(geometry.circles(kind.label())?, p.order, order_circles);
             let ops = single(name, &p.tool, thread_mill(&circles, &spec_thread(p)).map_err(|e| RoutingError(e.to_string()))?)?;
@@ -1757,6 +1770,19 @@ fn spec_drill(p: &DrillParams) -> DrillSpec {
         dwell_each_peck: p.dwell_each_peck,
         min_diameter: p.min_diameter,
         max_diameter: p.max_diameter,
+        order: order_spec(p.order),
+    }
+}
+
+/// The keyhole slot's parameters as the operation's spec: the head's height is the bit's cutting
+/// length.
+fn spec_keyhole(p: &KeyholeParams) -> KeyholeSpec {
+    KeyholeSpec {
+        tool: tool_spec(&p.tool),
+        head_height: p.tool.flute_length,
+        depth: p.depth,
+        length: p.length,
+        angle_deg: p.angle_deg,
         order: order_spec(p.order),
     }
 }
@@ -2502,6 +2528,42 @@ mod setup_tests {
             assert_eq!(narrow.len(), 1);
             assert!(narrow[0].toolpath.warnings[0].contains("does not fit"), "{:?}", narrow[0].toolpath.warnings);
         }
+    }
+
+    /// Keyhole slots: one pass a circle, plunged at its centre, run out and back; the start depth
+    /// lowers it all. A tool that isn't a keyhole bit, or a slot shallower than its head, is
+    /// refused.
+    #[test]
+    fn keyhole_slots_plunge_run_and_return() {
+        let circles = [(Vec2::new(10.0, 10.0), 2.0), (Vec2::new(40.0, 10.0), 2.0)];
+        let kind = |p: KeyholeParams| Kind::KeyholeSlot(p);
+        let ops = compute(&kind(KeyholeParams::default()), "Hang", &Geometry::Circles(&circles)).unwrap();
+        assert_eq!(ops.len(), 1);
+        let passes = &ops[0].toolpath.passes;
+        assert_eq!(passes.len(), 2);
+        for p in passes {
+            let (first, last) = (p.moves[1].to, p.moves.last().unwrap().to);
+            assert!((first.x - last.x).abs() < 1e-9 && (first.y - last.y).abs() < 1e-9, "it ends where it plunged");
+            let far = p.moves[2].to;
+            assert!((far.y - first.y - 12.0).abs() < 1e-9 && (far.z + 8.0).abs() < 1e-9, "{far:?}");
+        }
+        let lowered = compute(&kind(KeyholeParams { start_depth: 1.0, ..KeyholeParams::default() }), "Hang", &Geometry::Circles(&circles)).unwrap();
+        let floor = lowered[0].toolpath.passes.iter().flat_map(|p| &p.moves).map(|m| m.to.z).fold(0.0, f64::min);
+        assert!((floor + 9.0).abs() < 1e-9, "{floor}");
+        let refused = |p: KeyholeParams, says: &str| {
+            let e = check(&kind(p)).unwrap_err();
+            assert!(e.0.contains(says), "{}", e.0);
+        };
+        refused(KeyholeParams { tool: Tool { diameter: 6.0, ..Tool::default() }, ..KeyholeParams::default() }, "keyhole bit");
+        refused(KeyholeParams { depth: 2.0, ..KeyholeParams::default() }, "no lip");
+        // Exactly as deep as the head is tall leaves no lip either.
+        let head = KeyholeParams::default().tool.flute_length;
+        refused(KeyholeParams { depth: head, ..KeyholeParams::default() }, "no lip");
+        // A slot deeper than the head, as every one is, is no cut too deep for the bit.
+        assert!(crate::check_tools(&ops).is_empty(), "{:?}", crate::check_tools(&ops));
+        let mut wide_neck = KeyholeParams::default();
+        wide_neck.tool.neck_diameter = wide_neck.tool.diameter;
+        refused(wide_neck, "neck narrower");
     }
 
     /// A shape standing in another's hole keeps its plug: the hole's clearing goes round it. An

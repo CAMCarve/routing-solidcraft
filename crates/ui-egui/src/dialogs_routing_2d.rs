@@ -45,6 +45,7 @@ pub const STRAIGHT_INLAY: &str = "routing.toolpath.straight_inlay";
 pub const DRILL: &str = "routing.toolpath.drill";
 pub const DRILL_BANK: &str = "routing.toolpath.drill_bank";
 pub const ROUNDING: &str = "routing.toolpath.rounding";
+pub const KEYHOLE: &str = "routing.toolpath.keyhole";
 pub const CHAMFER: &str = "routing.toolpath.chamfer";
 pub const QUICK_ENGRAVE: &str = "routing.toolpath.quick_engrave";
 pub const FLUTING: &str = "routing.toolpath.fluting";
@@ -534,6 +535,19 @@ const DRILL_CUT: Section = cut(&[
     ORDER_ROW,
 ]);
 
+/// A keyhole slot: how deep, how long and which way, from each circle's centre.
+const KEYHOLE_SECTIONS: &[Section] = &[
+    cut(&[
+        Row { help: Some("routing.keyhole.depth_help"), ..row("depth", "ui.depth", Input::Length(0.0, MOST)) },
+        START_DEPTH_ROW,
+        row("length", "routing.keyhole.length", Input::Length(0.0, 1000.0)),
+        Row { help: Some("routing.keyhole.angle_help"), ..row("angle_deg", "routing.keyhole.angle", Input::Angle(-360.0, 360.0)) },
+        ORDER_ROW,
+    ]),
+    side_section(),
+    copies_section(),
+];
+
 const DRILL_SECTIONS: &[Section] = &[
     DRILL_CUT,
     section(
@@ -810,6 +824,18 @@ const KINDS: &[KindDef] = &[
         default: || Kind::Rounding(Default::default()),
     },
     KindDef {
+        command: KEYHOLE,
+        title: "cmd.routing.toolpath.keyhole",
+        sections: KEYHOLE_SECTIONS,
+        source: Source::Circles,
+        clear: false,
+        preview_toggle: false,
+        more: None,
+        starts: false,
+        tabs: false,
+        default: || Kind::KeyholeSlot(Default::default()),
+    },
+    KindDef {
         command: CHAMFER,
         title: "cmd.routing.toolpath.chamfer",
         sections: CHAMFER_SECTIONS,
@@ -899,6 +925,7 @@ pub(crate) fn def_of_kind(kind: &Kind) -> Option<&'static KindDef> {
         Kind::Drill(_) => DRILL,
         Kind::DrillBank(_) => DRILL_BANK,
         Kind::Rounding(_) => ROUNDING,
+        Kind::KeyholeSlot(_) => KEYHOLE,
         Kind::Chamfer(_) => CHAMFER,
         Kind::QuickEngrave(_) => QUICK_ENGRAVE,
         Kind::Fluting(_) => FLUTING,
@@ -2468,6 +2495,10 @@ mod tests {
         h.app.session.execute("routing.tool.add", &json!({"name": "TM", "kind": "thread_mill", "diameter": 6.35})).unwrap();
         h.app
             .session
+            .execute("routing.tool.add", &json!({"name": "KH", "kind": "keyhole", "diameter": 9.525, "neck_diameter": 4.7625, "flute_length": 3.175}))
+            .unwrap();
+        h.app
+            .session
             .execute("routing.tool.add", &json!({"name": "Laser", "kind": "laser", "diameter": 0.1, "feed": 600.0, "power_pct": 100.0, "passes": 1}))
             .unwrap();
         let sketch = h.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Part"})).unwrap()["sketch"].as_u64().unwrap();
@@ -2525,12 +2556,13 @@ mod tests {
     /// A design tool's name that suits the kind, the first of the design's the engine accepts.
     fn tool_for(def: &KindDef) -> &'static str {
         let accepts = def.accepts();
-        for name in ["Bit", "V", "Drill", "TM", "Laser"] {
+        for name in ["Bit", "V", "Drill", "TM", "Laser", "KH"] {
             let kind = match name {
                 "Bit" => ToolKind::EndMill,
                 "V" => ToolKind::VBit,
                 "Drill" => ToolKind::Drill,
                 "Laser" => ToolKind::Laser,
+                "KH" => ToolKind::Keyhole,
                 _ => ToolKind::ThreadMill,
             };
             if accepts.contains(&kind) {
@@ -2940,6 +2972,28 @@ mod tests {
         let params = json!({"tool": "Bit", "sources": sources, "name": "Star", "part": "male", "depth": 2.5, "start_depth": 0.5,
             "plug_height": 5.0, "clearance": 0.2, "margin": 12.0, "style": "raster", "raster_angle_deg": 30.0, "final_pass": 0.3});
         crate::dialogs_routing_2d::reopens_unchanged(&mut h, STRAIGHT_INLAY, &params);
+    }
+
+    /// A keyhole slot's form has its own rows, offers only keyhole bits, and opens again on every
+    /// value its toolpath holds.
+    #[test]
+    fn a_keyhole_form_makes_slots_and_opens_on_them() {
+        let (mut h, _) = routed();
+        let holes = h.app.session.execute("sketch.create", &json!({"plane": "XY", "name": "Hangers"})).unwrap()["sketch"].as_u64().unwrap();
+        h.app.session.execute("sketch.circle.center", &json!({"center": [20, 30], "radius": 2})).unwrap();
+        h.app.session.execute("sketch.circle.center", &json!({"center": [80, 30], "radius": 2})).unwrap();
+        h.app.session.execute("sketch.finish", &json!({})).unwrap();
+        h.app.start(KEYHOLE);
+        h.frames(3);
+        let s = form(&h);
+        assert_eq!((s.value_of("length"), s.value_of("angle_deg")), (Some(json!(12.0)), Some(json!(90.0))));
+        assert!(handle_at("dialog:routing_2d:length").is_some() && handle_at("dialog:routing_2d:angle_deg").is_some());
+        let offered: Vec<String> = tool_options(&h.app, s.def).into_iter().map(|t| t.name).collect();
+        assert_eq!(offered, ["KH"], "only the keyhole bit");
+        let sources = json!([{"type": "profiles", "sketch": holes, "loops": []}]);
+        let params = json!({"tool": "KH", "sources": sources, "name": "Hangers", "depth": 6.0, "length": 15.0, "angle_deg": 45.0, "start_depth": 0.5,
+            "order": "left_to_right"});
+        crate::dialogs_routing_2d::reopens_unchanged(&mut h, KEYHOLE, &params);
     }
 
     /// More shapes than one source may pick (64) make a toolpath all the same, and its form opens
