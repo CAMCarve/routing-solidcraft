@@ -8,9 +8,9 @@
 use cad_values::{Vec2, Vec3};
 use solidcore_toolpath::{
     BallChamferSpec, Bounds, ChamferSpec, Clearing, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, LaserSpec, LeadSpec, LineAt, Pass, Passes, Path,
-    PocketSpec, PrismSpec, ProfileSpec, Region, StraightInlaySpec, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec, ball_chamfer,
-    chamfer, chamfer_depth, depths_of, drill, flute, inlay, inlay_plug_shift, laser_profile, layer_step, order_circles, order_paths, order_regions,
-    outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, straight_inlay, thread_mill, vcarve_regions,
+    PocketSpec, PrismSpec, ProfileSpec, Region, StraightInlaySpec, TextureSpec, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec,
+    ball_chamfer, chamfer, chamfer_depth, depths_of, drill, flute, inlay, inlay_plug_shift, laser_profile, layer_step, order_circles, order_paths,
+    order_regions, outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, straight_inlay, texture, thread_mill, vcarve_regions,
 };
 
 use solidcore_toolpath::{
@@ -24,8 +24,8 @@ use crate::job::InlayPart;
 use crate::laser::{LaserFill, LaserParams, PassOrder};
 use crate::ops::{
     ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, InlayParams,
-    Lead, OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, StraightInlayParams, TabShape, ThreadParams,
-    VCarveParams,
+    Lead, OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, StraightInlayParams, TabShape, TextureParams,
+    ThreadParams, VCarveParams,
 };
 use crate::relief::{Boundary, DepthOrder, FinishParams, FinishPattern, RasterDir, ReliefSource, RoughParams, RoughPattern};
 use crate::setup::Setup;
@@ -138,6 +138,7 @@ pub fn needs(kind: &Kind) -> Needs {
         Kind::Pocket(_) | Kind::Chamfer(_) | Kind::Prism(_) | Kind::Inlay { .. } | Kind::StraightInlay { .. } | Kind::LaserProfile(_) => {
             Needs::Regions
         }
+        Kind::Texture(_) => Needs::Regions,
         Kind::Drill(_) | Kind::ThreadMill(_) => Needs::Circles,
         Kind::QuickEngrave(_) | Kind::Fluting(_) => Needs::Lines,
         // A 3D toolpath made from an image reads the image, not a body.
@@ -417,6 +418,12 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
                 );
             }
             check_vcarve(params, v_tool, clear_tool.as_ref(), ip.pocket_depth.max(ip.male_depth))?;
+        }
+        Kind::Texture(p) => {
+            p.tool.validate("texture")?;
+            spec_texture(p).validate().map_err(|e| RoutingError(e.to_string()))?;
+            distances(&[("start_depth", p.start_depth)])?;
+            step_within(p.step)?;
         }
         Kind::StraightInlay { inlay: ip, pocket: p, part } => {
             if p.tool.kind != ToolKind::EndMill || p.more_tools.iter().any(|t| t.kind != ToolKind::EndMill) {
@@ -739,6 +746,20 @@ pub fn projected(ops: Vec<Op>, m: &ModelSamples) -> Result<Vec<Op>, RoutingError
 fn spec_source(s: &ReliefSource, setup: &Setup) -> SpecSource {
     let detail = setup.job.map_or(1.0, |j| j.resolution.detail());
     SpecSource { scale: s.scale, z_scale: s.z_scale, top_offset: s.top_offset, resolution: s.resolution, detail }
+}
+
+/// The texture's parameters as the operation's spec.
+fn spec_texture(p: &TextureParams) -> TextureSpec {
+    TextureSpec {
+        tool: cutter(&p.tool),
+        depth: p.depth,
+        length: p.length,
+        spacing: p.spacing,
+        spread: p.spread,
+        angle_deg: p.angle_deg,
+        seed: p.seed,
+        step: p.step,
+    }
 }
 
 /// The tool as the 3D maths reads it: its diameter and the shape of its end.
@@ -1126,6 +1147,11 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
                 }
                 ops
             })
+        }
+        Kind::Texture(p) => {
+            let regions = geometry.regions(kind.label())?;
+            let ops = single(name, &p.tool, texture(regions, &spec_texture(p)).map_err(|e| RoutingError(e.to_string()))?)?;
+            from_depth(ops, p.start_depth)
         }
         Kind::StraightInlay { inlay: ip, pocket: p, part } => {
             let regions = geometry.regions(kind.label())?;
@@ -2308,6 +2334,26 @@ mod setup_tests {
             assert_eq!(narrow.len(), 1);
             assert!(narrow[0].toolpath.warnings[0].contains("does not fit"), "{:?}", narrow[0].toolpath.warnings);
         }
+    }
+
+    /// A texture: one operation of scoops, the start depth lowering it all; a flat end mill and a
+    /// spread past 1 refused.
+    #[test]
+    fn a_texture_scoops_inside_its_shape() {
+        let shape = [rectangle(0.0, 0.0, 60.0, 40.0)];
+        let kind = |p: TextureParams| Kind::Texture(p);
+        let ops = compute(&kind(TextureParams::default()), "Panel", &Geometry::Regions(&shape)).unwrap();
+        assert_eq!(ops.len(), 1);
+        let deepest = |ops: &[Op]| ops[0].toolpath.passes.iter().flat_map(|p| &p.moves).map(|m| m.to.z).fold(0.0, f64::min);
+        assert!(deepest(&ops) >= -1.5 - 1e-9 && deepest(&ops) < -1.0, "{}", deepest(&ops));
+        let lowered = compute(&kind(TextureParams { start_depth: 1.0, ..TextureParams::default() }), "Panel", &Geometry::Regions(&shape)).unwrap();
+        assert!((deepest(&lowered) - deepest(&ops) + 1.0).abs() < 1e-9);
+        let refused = |p: TextureParams, says: &str| {
+            let e = check(&kind(p)).unwrap_err();
+            assert!(e.0.contains(says), "{}", e.0);
+        };
+        refused(TextureParams { tool: Tool { diameter: 6.0, ..Tool::default() }, ..TextureParams::default() }, "round-nosed");
+        refused(TextureParams { spread: 1.5, ..TextureParams::default() }, "spread");
     }
 
     /// The work budget counts each pass once, however the passes are set: 100 passes asked for by

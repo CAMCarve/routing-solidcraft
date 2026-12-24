@@ -1766,6 +1766,15 @@ fn optional_angle_schema(_: &mut SchemaGenerator) -> Schema {
     })
 }
 
+fn optional_spread_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "A fraction from 0 to 1.",
+        "type": ["number", "null"],
+        "minimum": 0,
+        "maximum": 1
+    })
+}
+
 fn optional_fraction_schema(_: &mut SchemaGenerator) -> Schema {
     json_schema!({
         "description": "A fraction, more than 0 and at most 1.",
@@ -2693,6 +2702,65 @@ pub struct ToolpathPocketParams {
     /// The order the shapes are cut in; a shape inside another is always cut before it.
     #[serde(default)]
     pub order: Option<RoutingCutOrder>,
+}
+
+/// Parameters for `routing.toolpath.texture`: a texture toolpath, created or updated, as
+/// `routing.toolpath.profile` takes its own (the same create-or-update shape).
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathTextureParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Texture N"; taken on update: must be
+    /// no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The round-nosed bit it cuts with: a design tool's id, name or number on the job's machine.
+    /// Required on create; absent on update: the toolpath keeps its tool.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// The closed shapes it covers, by persistent reference. Required on create (at least one);
+    /// absent on update: the toolpath keeps its sources.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2. Absent on create: 1; on
+    /// update: kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
+    /// The deepest any scoop goes below the top, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub depth: Option<f64>,
+    /// A scoop's length, mm: above 0, at most 1,000.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub length: Option<f64>,
+    /// Between the rows, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub spacing: Option<f64>,
+    /// How much each scoop varies, 0 to 1: its length and place either way, its depth only
+    /// shallower.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_spread_schema")]
+    pub spread: Option<f64>,
+    /// The strokes' direction, degrees anticlockwise from +X.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_degrees_schema")]
+    pub angle_deg: Option<f64>,
+    /// Another seed, another pattern from the same settings.
+    #[serde(default)]
+    pub seed: Option<u32>,
+    /// The shapes' flattening step, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub step: Option<f64>,
+    /// How far below the material's top the cut starts, mm: its depths are measured from there.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_depth: Option<f64>,
 }
 
 /// Parameters for `routing.toolpath.straight_inlay`: a straight-sided inlay toolpath, created or

@@ -424,6 +424,26 @@ pub fn region_loops_contain(loops: &[Ring<Vec2>], q: Vec2) -> bool {
             .any(|l| l.edges().any(|(a, b)| seg_dist(q, *a, *b) <= 1e-3))
 }
 
+/// Where the horizontal line at `y` is inside the area of `loops` (even-odd): its spans, from left
+/// to right, each longer than 1e-6 mm.
+pub(crate) fn scan_spans(loops: &[Ring<Vec2>], y: f64) -> Vec<(f64, f64)> {
+    let mut xs = Vec::new();
+    for l in loops {
+        for (a, b) in l.edges() {
+            if (a.y > y) != (b.y > y) {
+                xs.push(a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x));
+            }
+        }
+    }
+    xs.sort_by(f64::total_cmp);
+    xs.chunks(2)
+        .filter_map(|c| {
+            let [x0, x1] = c else { return None };
+            (x1 - x0 > 1e-6).then_some((*x0, *x1))
+        })
+        .collect()
+}
+
 /// Raster lines over the area inside `loops` (an offset shape's loops), at `angle_deg`,
 /// `spacing` apart, joined into zig-zags where the link between line ends stays inside the area.
 /// A spacing that is not positive or not finite gives no lines.
@@ -458,23 +478,7 @@ pub fn raster_paths(loops: &[Ring<Vec2>], angle_deg: f64, spacing: f64) -> Vec<V
     // Segments per scanline (sorted by x), paired into the segments of the area.
     let mut rows: Vec<Vec<(f64, f64)>> = Vec::new();
     for &y in &ys {
-        let mut xs = Vec::new();
-        for l in &rl {
-            for (a, b) in l.edges() {
-                if (a.y > y) != (b.y > y) {
-                    xs.push(a.x + (y - a.y) / (b.y - a.y) * (b.x - a.x));
-                }
-            }
-        }
-        xs.sort_by(f64::total_cmp);
-        rows.push(
-            xs.chunks(2)
-                .filter_map(|c| {
-                    let [x0, x1] = c else { return None };
-                    (x1 - x0 > 1e-6).then_some((*x0, *x1))
-                })
-                .collect(),
-        );
+        rows.push(scan_spans(&rl, y));
     }
     // Greedy zig-zag: start a path at the first unused segment of the lowest row; extend to an
     // overlapping segment on the next row if the link is inside.

@@ -851,6 +851,47 @@ impl VCarveParams {
     }
 }
 
+/// A texture: short scoops of a round-nosed bit in rows across the picked shapes, for a
+/// hand-tooled look.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct TextureParams {
+    /// A ball nose, bull nose or tapered ball nose.
+    pub tool: Tool,
+    /// The deepest any scoop goes, mm.
+    pub depth: f64,
+    /// A scoop's length, mm.
+    pub length: f64,
+    /// Between the rows, mm.
+    pub spacing: f64,
+    /// How much each scoop varies, 0 to 1: its length, its place, and its depth only shallower.
+    pub spread: f64,
+    /// The strokes' direction, degrees anticlockwise from +X.
+    pub angle_deg: f64,
+    /// Another seed, another pattern from the same settings.
+    pub seed: u32,
+    /// The shapes' flattening step, mm.
+    pub step: f64,
+    /// How far below the material's top the cut starts, mm; its depth is measured from there.
+    pub start_depth: f64,
+}
+
+impl Default for TextureParams {
+    fn default() -> Self {
+        TextureParams {
+            tool: Tool { kind: ToolKind::BallNose, diameter: 6.35, pass_depth: 3.0, ..Tool::default() },
+            depth: 1.5,
+            length: 25.0,
+            spacing: 6.0,
+            spread: 0.3,
+            angle_deg: 0.0,
+            seed: 1,
+            step: 0.15,
+            start_depth: 0.0,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::float_cmp)]

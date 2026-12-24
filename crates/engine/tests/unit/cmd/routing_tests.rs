@@ -4921,6 +4921,35 @@ fn an_inlay_plug_clears_out_to_the_sheet_edge_when_asked() {
     assert!(why.contains("own sheet"), "{why}");
 }
 
+/// A texture: scoops over the rectangle, none deeper than the depth and none outside the
+/// rectangle inset by the width the ball cuts at that depth; the same seed the same scoops, another
+/// seed others; a spread past 1 and a flat end mill refused.
+#[test]
+fn texture_scoops_stay_inside_and_follow_the_seed() {
+    let (mut s, _, rect, _) = shapes_session();
+    let texture = json!({"tool": "Ball", "sources": all_profiles(rect), "depth": 1.5, "length": 6.0, "spacing": 2.0, "spread": 0.5, "name": "Panel"});
+    let ops = computed_ops(&mut s, "routing.toolpath.texture", texture.clone());
+    assert_eq!(ops.len(), 1);
+    // A 6.35 mm ball 1.5 mm deep cuts 2.70 mm either side of its axis.
+    let half = (1.5f64 * (6.35 - 1.5)).sqrt();
+    let (x0, x1, y0, y1, z0, _) = extents(&ops[0]);
+    assert!(x0 >= half - 0.05 && x1 <= 20.0 - half + 0.05, "{x0}..{x1}");
+    assert!(y0 >= half - 0.05 && y1 <= 10.0 - half + 0.05, "{y0}..{y1}");
+    assert!(z0 >= -1.5 - 1e-9, "{z0}");
+    let with = |extra: Value| {
+        let mut p = texture.clone();
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        p
+    };
+    let again = computed_ops(&mut s, "routing.toolpath.texture", with(json!({"name": "Again"})));
+    assert_eq!(again[0]["passes"], ops[0]["passes"]);
+    let other = computed_ops(&mut s, "routing.toolpath.texture", with(json!({"name": "Other", "seed": 9})));
+    assert_ne!(other[0]["passes"], ops[0]["passes"]);
+    refuse(&mut s, "routing.toolpath.texture", with(json!({"spread": 2.0})));
+    run(&mut s, "routing.tool.add", json!({"name": "Flat", "kind": "end_mill", "diameter": 6.0}));
+    refuse(&mut s, "routing.toolpath.texture", with(json!({"tool": "Flat"})));
+}
+
 /// A straight inlay: the rectangle pocketed with an end mill, and its mirrored plug left standing
 /// beside it, its background cleared as deep as the plug is tall. What would spoil the fit is
 /// refused.

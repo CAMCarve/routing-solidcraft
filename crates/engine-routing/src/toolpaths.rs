@@ -73,6 +73,7 @@ pub(crate) const STRAIGHT_INLAY: &str = "routing.toolpath.straight_inlay";
 pub(crate) const PRISM: &str = "routing.toolpath.prism";
 pub(crate) const QUICK_ENGRAVE: &str = "routing.toolpath.quick_engrave";
 pub(crate) const FLUTING: &str = "routing.toolpath.fluting";
+pub(crate) const TEXTURE: &str = "routing.toolpath.texture";
 
 /// The flattening step the sources are chained at, mm.
 const SOURCE_STEP: f64 = 0.15;
@@ -153,6 +154,25 @@ pub(crate) fn run_straight_inlay(s: &mut Session, p: &Value) -> Result<Value> {
     let more = more_tools_given(s, p, "more_tools", STRAIGHT_INLAY, &[ToolKind::EndMill])?;
     let fresh = Kind::StraightInlay { inlay: Default::default(), pocket: Default::default(), part: InlayPart::default() };
     toolpath_write(s, p, STRAIGHT_INLAY, fresh, |kind, p, cmd| straight_inlay_fields(kind, p, cmd, more))
+}
+
+pub(crate) fn run_texture(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, TEXTURE)?;
+    toolpath_write(s, p, TEXTURE, Kind::Texture(Default::default()), texture_fields)
+}
+
+fn texture_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::Texture(params) = kind else { return Err(wrong_kind(cmd)) };
+    set_num(p, "depth", cmd, &mut params.depth)?;
+    set_num(p, "length", cmd, &mut params.length)?;
+    set_num(p, "spacing", cmd, &mut params.spacing)?;
+    set_num(p, "spread", cmd, &mut params.spread)?;
+    set_num(p, "angle_deg", cmd, &mut params.angle_deg)?;
+    if let Some(seed) = opt_count(p, "seed", cmd, 0, u32::MAX)? {
+        params.seed = seed;
+    }
+    set_num(p, "step", cmd, &mut params.step)?;
+    set_num(p, "start_depth", cmd, &mut params.start_depth)
 }
 
 /// Whether `kind` can be cut with the tools it has: each of a type it takes (the tools that clear

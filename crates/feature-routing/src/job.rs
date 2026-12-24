@@ -19,7 +19,7 @@ use crate::image::{ImagePlace, PhotoParams};
 use crate::laser::LaserParams;
 use crate::ops::{
     ChamferParams, ChamferSize, DrillParams, EngraveParams, FluteParams, InlayParams, PassesBy, PocketParams, PrismParams, ProfileParams, StartAt,
-    StraightInlayParams, ThreadParams, VCarveParams,
+    StraightInlayParams, TextureParams, ThreadParams, VCarveParams,
 };
 use crate::relief::{Boundary, FinishParams, ReliefSource, RoughParams};
 use crate::setup::Side;
@@ -78,6 +78,8 @@ pub enum Kind {
         pocket: PocketParams,
         part: InlayPart,
     },
+    /// Short scoops of a round-nosed bit in rows across the picked shapes.
+    Texture(TextureParams),
 }
 
 /// What a setting was before there was a choice.
@@ -179,6 +181,7 @@ impl Kind {
             Kind::PhotoVcarve(p) => &p.tool,
             Kind::LaserProfile(p) => &p.tool,
             Kind::StraightInlay { pocket, .. } => &pocket.tool,
+            Kind::Texture(p) => &p.tool,
         }
     }
     /// Every tool the toolpath cuts with: its main tool, then a V-carve's or inlay's clearing
@@ -220,6 +223,7 @@ impl Kind {
             Kind::PhotoVcarve(p) => &mut p.tool,
             Kind::LaserProfile(p) => &mut p.tool,
             Kind::StraightInlay { pocket, .. } => &mut pocket.tool,
+            Kind::Texture(p) => &mut p.tool,
         }
     }
     /// The depth the toolpath is set to cut, mm, for the kinds that have one setting for it
@@ -233,6 +237,7 @@ impl Kind {
             Kind::QuickEngrave(p) => Some(p.depth),
             Kind::Fluting(p) => Some(p.depth),
             Kind::PhotoVcarve(p) => Some(p.max_depth),
+            Kind::Texture(p) => Some(p.depth),
             _ => None,
         }
     }
@@ -254,6 +259,7 @@ impl Kind {
             Kind::ThreadMill(_) => &[ThreadMill],
             Kind::Roughing3d(_) | Kind::Finishing3d(_) => &[EndMill, BallNose, BullNose, TaperedBallNose],
             Kind::LaserProfile(_) => &[Laser],
+            Kind::Texture(_) => &[BallNose, BullNose, TaperedBallNose],
         }
     }
     pub fn label(&self) -> &'static str {
@@ -273,6 +279,7 @@ impl Kind {
             Kind::PhotoVcarve(_) => "Photo V-carve",
             Kind::LaserProfile(_) => "Laser Profile",
             Kind::StraightInlay { .. } => "Straight inlay",
+            Kind::Texture(_) => "Texture",
         }
     }
     /// For 3D toolpaths: how the model is placed, and the finest tool
@@ -298,6 +305,7 @@ impl Kind {
             Kind::Prism(p) => p.start_depth,
             Kind::ThreadMill(p) => p.start_depth,
             Kind::PhotoVcarve(p) => p.start_depth,
+            Kind::Texture(p) => p.start_depth,
             Kind::Roughing3d(_) | Kind::Finishing3d(_) | Kind::LaserProfile(_) => 0.0,
         }
     }
@@ -671,6 +679,20 @@ mod tests {
         assert_eq!(Kind::ThreadMill(ThreadParams::default()).accepts(), &[ThreadMill]);
         assert_eq!(Kind::Roughing3d(RoughParams::default()).accepts(), &[EndMill, BallNose, BullNose, TaperedBallNose]);
         assert_eq!(Kind::Vcarve { params: VCarveParams::default(), v_tool: Tool::default(), clear_tool: None }.accepts(), &[VBit]);
+    }
+
+    /// A texture is cut with round-nosed bits alone, to its depth from its start, and saves as its
+    /// own type.
+    #[test]
+    fn a_texture_is_cut_with_a_round_nosed_bit() {
+        let kind = Kind::Texture(TextureParams { depth: 2.0, start_depth: 0.5, seed: 42, ..TextureParams::default() });
+        assert_eq!(kind.accepts(), &[ToolKind::BallNose, ToolKind::BullNose, ToolKind::TaperedBallNose]);
+        assert_eq!(kind.label(), "Texture");
+        assert_eq!((kind.depth(), kind.start_depth()), (Some(2.0), 0.5));
+        let saved = serde_json::to_value(&kind).unwrap();
+        assert_eq!((saved["type"].as_str(), saved["seed"].as_u64()), (Some("texture"), Some(42)));
+        let back: Kind = serde_json::from_value(saved).unwrap();
+        assert_eq!(back, kind);
     }
 
     /// A straight inlay is its pocket's tools, depth and start, cut with flat end mills alone; the

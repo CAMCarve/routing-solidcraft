@@ -48,7 +48,7 @@ use solidcraft_engine::schema::routing::{
     RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams,
     ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams,
     ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams, ToolpathPrismParams,
-    ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathStraightInlayParams,
+    ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathStraightInlayParams, ToolpathTextureParams,
     ToolpathThreadMillParams, ToolpathVcarveParams,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
@@ -110,6 +110,7 @@ const TOOLPATH_CHAMFER_CONTRACT: TypedContract<ToolpathChamferParams> = TypedCon
 const TOOLPATH_VCARVE_CONTRACT: TypedContract<ToolpathVcarveParams> = TypedContract::new();
 const TOOLPATH_INLAY_CONTRACT: TypedContract<ToolpathInlayParams> = TypedContract::new();
 const TOOLPATH_STRAIGHT_INLAY_CONTRACT: TypedContract<ToolpathStraightInlayParams> = TypedContract::new();
+const TOOLPATH_TEXTURE_CONTRACT: TypedContract<ToolpathTextureParams> = TypedContract::new();
 const TOOLPATH_PRISM_CONTRACT: TypedContract<ToolpathPrismParams> = TypedContract::new();
 const TOOLPATH_ROUGHING_3D_CONTRACT: TypedContract<ToolpathRoughing3dParams> = TypedContract::new();
 const TOOLPATH_FINISHING_3D_CONTRACT: TypedContract<ToolpathFinishing3dParams> = TypedContract::new();
@@ -320,6 +321,19 @@ pub static COMMANDS: &[CommandSpec] = &[
          depth: how deep the plug's background is cleared), margin? (mm >= 0), plug_to_edge? (bool: the plug's background \
          out to the material's edges; not with part both, and the material needs a size), part? (both|female|male)",
     ),
+    CommandSpec::new(toolpaths::TEXTURE, "Texture", solidcraft_engine::checked!("routing.toolpath.texture", toolpaths::run_texture))
+        .icon("routing_texture")
+        .contract(&TOOLPATH_TEXTURE_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "a texture toolpath, created or updated -> toolpath (as routing.toolpath.profile returns): short scoops of a round-nosed \
+             bit in rows across the picked closed shapes, for a hand-tooled look; `profiles` sources, a ball nose, bull nose or \
+             tapered ball nose; kind fields: depth? (mm > 0: the deepest any scoop goes), length? (mm > 0, at most 1,000: a scoop's \
+             length), spacing? (mm > 0: between the rows), spread? (0..1: how much each scoop's length and place vary, and its \
+             depth only shallower), angle_deg? (the strokes' direction, degrees anticlockwise from +X), seed? (whole number: \
+             another pattern from the same settings), step? (mm), start_depth? (mm >= 0). Nothing is cut outside the shapes: the \
+             scoops stay in from their edges by the width the bit cuts at the depth",
+        ),
     CommandSpec::new(toolpaths::ROUGHING_3D, "3D Roughing", solidcraft_engine::checked!("routing.toolpath.roughing_3d", toolpaths::run_roughing_3d))
         .icon("routing_roughing_3d")
         .contract(&TOOLPATH_ROUGHING_3D_CONTRACT)
