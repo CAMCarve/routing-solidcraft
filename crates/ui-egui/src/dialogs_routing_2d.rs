@@ -1661,44 +1661,61 @@ fn held_picks(app: &SolveApp, sources: &[SourceRef]) -> Vec<Sel> {
 /// curve pick its curve, grouped per sketch as `SourceRef` holds them. Picks of anything else, and
 /// picks the design can no longer resolve, are left out.
 pub(crate) fn view_sources(app: &SolveApp, picks: &[Sel]) -> Vec<Value> {
-    let mut shapes: Vec<(u64, Vec<usize>)> = Vec::new();
-    let mut curves: Vec<(u64, Vec<String>)> = Vec::new();
+    let mut sketch_picks = SketchPicks::default();
     let mut bodies: Vec<String> = Vec::new();
     for sel in picks {
         match sel {
-            Sel::Profile { sketch, index } => match shapes.iter_mut().find(|(s, _)| s == sketch) {
-                Some((_, of)) => of.push(*index),
-                None => shapes.push((*sketch, vec![*index])),
-            },
-            Sel::SketchCurve { id, sketch } => {
-                let Some(sketch) = sketch.or(app.session.active_sketch) else { continue };
-                match curves.iter_mut().find(|(s, _)| *s == sketch) {
-                    Some((_, cs)) => cs.push(id.clone()),
-                    None => curves.push((sketch, vec![id.clone()])),
-                }
-            }
             // A 3D toolpath's model, for a template that holds one.
             Sel::Body { name } => bodies.push(name.clone()),
-            _ => {}
+            _ => sketch_picks.add(app, sel, true, true),
         }
     }
     let bodies = bodies.into_iter().map(|name| json!({"type": "body", "name": name}));
-    shape_sources(app, shapes, curves).into_iter().chain(bodies).collect()
+    sketch_picks.sources(app).into_iter().chain(bodies).collect()
 }
 
-/// The sources for the closed shapes and the curves picked in each sketch: as many as it takes,
-/// as one source picks at most so many.
-fn shape_sources(app: &SolveApp, shapes: Vec<(u64, Vec<usize>)>, curves: Vec<(u64, Vec<String>)>) -> Vec<Value> {
-    let model = app.session.model.state();
-    let mut out = Vec::new();
-    for (sketch, picked) in &shapes {
-        let Some(ss) = model.sketch(*sketch) else { continue };
-        out.extend(profile_sources(ss, picked).into_iter().map(|source| json!(source)));
+/// The closed shapes and the curves picked, grouped per sketch in the order first picked: the
+/// one way a pick becomes a sketch source, from the view or from a form's pick boxes.
+#[derive(Default)]
+struct SketchPicks {
+    shapes: Vec<(u64, Vec<usize>)>,
+    curves: Vec<(u64, Vec<String>)>,
+}
+
+impl SketchPicks {
+    /// Take `sel` if it is a profile pick and `profiles`, or a curve pick and `curves`. A curve
+    /// picked with no sketch named is the open sketch's; with none open it is left out.
+    fn add(&mut self, app: &SolveApp, sel: &Sel, profiles: bool, curves: bool) {
+        match sel {
+            Sel::Profile { sketch, index } if profiles => match self.shapes.iter_mut().find(|(s, _)| s == sketch) {
+                Some((_, of)) => of.push(*index),
+                None => self.shapes.push((*sketch, vec![*index])),
+            },
+            Sel::SketchCurve { id, sketch } if curves => {
+                let Some(sketch) = sketch.or(app.session.active_sketch) else { return };
+                match self.curves.iter_mut().find(|(s, _)| *s == sketch) {
+                    Some((_, cs)) => cs.push(id.clone()),
+                    None => self.curves.push((sketch, vec![id.clone()])),
+                }
+            }
+            _ => {}
+        }
     }
-    for (sketch, curves) in &curves {
-        out.extend(curves.chunks(MAX_CURVES_PER_LOOP).map(|lot| json!({"type": "curves", "sketch": sketch, "curves": lot})));
+
+    /// The sources for the closed shapes and the curves picked in each sketch: as many as it
+    /// takes, as one source picks at most so many.
+    fn sources(&self, app: &SolveApp) -> Vec<Value> {
+        let model = app.session.model.state();
+        let mut out = Vec::new();
+        for (sketch, picked) in &self.shapes {
+            let Some(ss) = model.sketch(*sketch) else { continue };
+            out.extend(profile_sources(ss, picked).into_iter().map(|source| json!(source)));
+        }
+        for (sketch, curves) in &self.curves {
+            out.extend(curves.chunks(MAX_CURVES_PER_LOOP).map(|lot| json!({"type": "curves", "sketch": sketch, "curves": lot})));
+        }
+        out
     }
-    out
 }
 
 /// Answers the form's Select by filter ([`SourceFilter`]): `routing.toolpath.select` with the
@@ -2218,33 +2235,20 @@ fn sources_json(app: &SolveApp, s: &RoutingToolpath, picks: &[Sel]) -> Vec<Value
             return out;
         }
     }
-    let mut shapes: Vec<(u64, Vec<usize>)> = Vec::new();
-    let mut curves: Vec<(u64, Vec<String>)> = Vec::new();
+    let profiles = matches!(def.source, Source::Outlines | Source::Profiles | Source::Circles | Source::Body);
+    let curves = matches!(def.source, Source::Outlines | Source::Curves | Source::Circles | Source::Canvas);
+    let mut sketch_picks = SketchPicks::default();
     // The body the cut is laid onto, after the sketch sources.
     let mut onto: Option<Value> = None;
-    let add_curve = |by_sketch: &mut Vec<(u64, Vec<String>)>, sketch: u64, id: String| match by_sketch.iter_mut().find(|(s, _)| *s == sketch) {
-        Some((_, cs)) => cs.push(id),
-        None => by_sketch.push((sketch, vec![id])),
-    };
     for sel in picks {
         match sel {
-            Sel::Profile { sketch, index } if matches!(def.source, Source::Outlines | Source::Profiles | Source::Circles | Source::Body) => {
-                match shapes.iter_mut().find(|(s, _)| s == sketch) {
-                    Some((_, of)) => of.push(*index),
-                    None => shapes.push((*sketch, vec![*index])),
-                }
-            }
-            Sel::SketchCurve { id, sketch } if matches!(def.source, Source::Outlines | Source::Curves | Source::Circles | Source::Canvas) => {
-                let Some(sketch) = sketch.or(app.session.active_sketch) else { continue };
-                add_curve(&mut curves, sketch, id.clone());
-            }
             Sel::Body { name } if lays_onto(def) && !matches!(def.source, Source::Body | Source::Canvas) => {
                 onto = Some(json!({"type": "body", "name": name}));
             }
-            _ => {}
+            _ => sketch_picks.add(app, sel, profiles, curves),
         }
     }
-    out.extend(shape_sources(app, shapes, curves));
+    out.extend(sketch_picks.sources(app));
     out.extend(onto);
     out
 }
