@@ -14,9 +14,9 @@
 use std::ops::Range;
 
 use cad_values::{Vec2, Vec3};
-use solidcore_toolpath::{Toolpath, merged_order};
+use solidcore_toolpath::merged_order;
 
-use crate::checks::Check;
+use crate::checks::{Check, check_pictures};
 
 use crate::gcode::{Op, check_against, check_tools, job_gcode_notes, laser_gcode};
 use crate::setup::{JobSetup, MachineSetup, Post, Setup, Side, ToolChange};
@@ -237,6 +237,7 @@ pub fn export_merged(
         let (mut names, mut mine): (Vec<String>, Vec<Op>) = on_side().map(|(_, (n, o, _))| (n.clone(), o.clone())).unzip();
         let mut these = check_tools(&mine);
         these.extend(check_against(&mine, job));
+        these.extend(check_pictures(&mine, setup));
         place_side(&mut mine, job, side);
         // After the checks, which look at whole operations.
         if !shortest.is_empty() {
@@ -333,14 +334,7 @@ fn by_shortest_travel(
             Some(order) => {
                 for piece in order {
                     let Some(whole) = group.get(piece.toolpath) else { continue };
-                    let powers = whole.toolpath.powers.get(piece.passes.clone()).unwrap_or_default().to_vec();
-                    let toolpath = Toolpath {
-                        passes: whole.toolpath.passes.get(piece.passes).unwrap_or_default().to_vec(),
-                        powers,
-                        dwell_s: whole.toolpath.dwell_s,
-                        dwell_each_peck: whole.toolpath.dwell_each_peck,
-                        ..Toolpath::default()
-                    };
+                    let toolpath = whole.toolpath.passes_in(piece.passes);
                     out_names.push(name.clone());
                     out.push(Op { name: whole.name.clone(), tool: whole.tool.clone(), toolpath });
                 }

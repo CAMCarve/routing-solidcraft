@@ -107,6 +107,29 @@ impl Toolpath {
         cuts.map(|m| Vec2::new(m.to.x, m.to.y)).collect()
     }
 
+    /// The passes in `range` as a toolpath of their own, with all that belongs to each pass and to the
+    /// cut (its dwell); its warnings and notes stay with the whole. Empty when there are none.
+    pub fn passes_in(&self, range: std::ops::Range<usize>) -> Toolpath {
+        Toolpath {
+            passes: self.passes.get(range.clone()).unwrap_or_default().to_vec(),
+            powers: self.powers.get(range).unwrap_or_default().to_vec(),
+            dwell_s: self.dwell_s,
+            dwell_each_peck: self.dwell_each_peck,
+            ..Toolpath::default()
+        }
+    }
+
+    /// How far the tool runs past the edges of the sheet from `min` to `max`, mm, seen from above:
+    /// the most any move, cutting or not, is outside it.
+    pub fn runs_past(&self, min: Vec2, max: Vec2) -> f64 {
+        let past = |q: &Vec3| {
+            let across = (min.x - q.x).max(q.x - max.x);
+            across.max(min.y - q.y).max(q.y - max.y)
+        };
+        let points = self.passes.iter().flat_map(Pass::points);
+        points.map(past).fold(0.0, f64::max)
+    }
+
     /// The length the tool cuts, mm: every feed move within a pass, rapids excluded.
     pub fn cut_length(&self) -> f64 {
         self.passes
@@ -245,5 +268,49 @@ mod tests {
             !straight_down(v(1.0, 2.0, -3.0), v(1.0, 2.0, -1.0)),
             "up is not down"
         );
+    }
+
+    /// A piece of a toolpath, copies of one and one turned over keep each move's power with it.
+    #[test]
+    fn powers_go_with_their_passes() {
+        let pass = |x: f64| Pass::cut([Vec3::new(x, 0.0, 0.0), Vec3::new(x, 5.0, 0.0)]);
+        let tp = Toolpath {
+            passes: vec![pass(0.0), pass(1.0), pass(2.0)],
+            powers: vec![vec![0, 10], vec![0, 20], vec![0, 30]],
+            dwell_s: 0.5,
+            ..Toolpath::default()
+        };
+        let piece = tp.passes_in(1..3);
+        assert_eq!(piece.passes, tp.passes[1..3]);
+        assert_eq!(piece.powers, tp.powers[1..3]);
+        assert_eq!(piece.dwell_s.to_bits(), 0.5_f64.to_bits());
+        assert!(tp.passes_in(2..9).passes.is_empty());
+        let grid = crate::CopyGrid {
+            columns: 2,
+            rows: 1,
+            spacing: Vec2::new(9.0, 0.0),
+        };
+        assert_eq!(
+            grid.repeat(&tp).powers,
+            [tp.powers.clone(), tp.powers.clone()].concat()
+        );
+        let turned = crate::TurnOver::SideOverSide { mid: 5.0 }.toolpath(&tp);
+        assert_eq!(turned.powers, tp.powers);
+        let mut lower = tp.clone();
+        lower.start_at(3.0);
+        lower.shift(Vec3::new(1.0, 2.0, 18.0));
+        assert_eq!(lower.powers, tp.powers);
+    }
+
+    #[test]
+    fn a_run_past_the_sheet_is_the_farthest_move_outside_it() {
+        let to = |x: f64, y: f64| Toolpath {
+            passes: vec![Pass::cut([Vec3::new(5.0, 5.0, 0.0), Vec3::new(x, y, 1.0)])],
+            ..Toolpath::default()
+        };
+        let past = |x, y| to(x, y).runs_past(Vec2::new(0.0, 0.0), Vec2::new(10.0, 20.0));
+        assert!(past(10.0, 20.0).abs() < 1e-12);
+        assert!((past(12.0, 3.0) - 2.0).abs() < 1e-12);
+        assert!((past(-1.0, 24.0) - 4.0).abs() < 1e-12);
     }
 }

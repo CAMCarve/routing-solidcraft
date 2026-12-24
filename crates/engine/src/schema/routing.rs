@@ -4228,3 +4228,95 @@ pub struct ToolpathPhotoVcarveParams {
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub start_depth: Option<f64>,
 }
+
+/// How a laser picture's shades are burned.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingPictureShading {
+    /// The power follows the shade.
+    Grayscale,
+    /// Dots at one power, scattered: the closer, the darker.
+    Dots,
+    /// Dots at one power in a regular pattern.
+    Pattern,
+}
+
+/// Parameters for `routing.toolpath.laser_picture`: a laser picture toolpath created or updated, the
+/// same create-or-update shape as `routing.toolpath.profile`. A canvas's picture burned by a laser,
+/// line by line.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathLaserPictureParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Laser Picture N"; taken on update:
+    /// must be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The laser it burns with: a design tool's id, name or number on the job's machine. Required
+    /// on create; absent on update: kept.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// What it cuts: one `canvas` source. Required on create; absent on update: kept.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2 (side 2 is drawn as seen
+    /// from above with side 1 up, and turned over to be cut). Absent on create: 1; on update:
+    /// kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
+    /// The picture's width on the stock, mm (more than 0); the height follows its proportions.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub width: Option<f64>,
+    /// The picture's lower-left corner's X on the stock, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_mm_schema")]
+    pub x: Option<f64>,
+    /// The picture's lower-left corner's Y on the stock, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_mm_schema")]
+    pub y: Option<f64>,
+    /// Swap black and white.
+    #[serde(default)]
+    pub invert: Option<bool>,
+    /// The distance between lines, and the size of a dot, mm (at least 0.02; default 0.1).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub line_spacing: Option<f64>,
+    /// The lines' angle from X, degrees, counter-clockwise (default 0).
+    #[serde(default)]
+    pub line_angle_deg: Option<f64>,
+    /// How shades are burned (default `grayscale`).
+    #[serde(default)]
+    pub shading: Option<RoutingPictureShading>,
+    /// The power for black, and for every dot, percent (0: the tool's own).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_override_percent_schema")]
+    pub power_pct: Option<f64>,
+    /// The power for the lightest shade that burns, percent, with `grayscale` (default 0; at most
+    /// the power for black).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_override_percent_schema")]
+    pub min_power_pct: Option<f64>,
+    /// The feed, mm/min (0: the tool's own).
+    #[serde(default)]
+    pub feed: Option<f64>,
+    /// The head runs on this far, the laser off, before and after each stretch, mm (at most 100;
+    /// default 2).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub overscan: Option<f64>,
+    /// Burn every other line running back (default true).
+    #[serde(default)]
+    pub both_ways: Option<bool>,
+    /// Cross long runs of white at full speed (default true).
+    #[serde(default)]
+    pub skip_white: Option<bool>,
+}

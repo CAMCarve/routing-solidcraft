@@ -1169,6 +1169,7 @@ pub const SECTIONS: &[Section] = &[
             "routing.toolpath.finishing_3d",
             "routing.toolpath.photo_vcarve",
             "routing.toolpath.laser_profile",
+            "routing.toolpath.laser_picture",
         ],
     },
     Section { tab: "ROUTING", panel: "OUTPUT", promoted: 2, ids: &["routing.toolpath.regenerate", "routing.export_gcode"] },

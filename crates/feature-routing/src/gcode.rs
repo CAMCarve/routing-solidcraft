@@ -468,9 +468,13 @@ pub fn laser_gcode(ops: &[Op], title: &str, ls: &LaserSetup, notes: &[String]) -
             air = want_air;
         }
         let s = (t.power_pct.clamp(0.0, 100.0) / 100.0 * ls.s_max).round();
-        for pass in &o.toolpath.passes {
+        for (i, pass) in o.toolpath.passes.iter().enumerate() {
             let Some(first) = pass.start() else { continue };
             out.line(&format!("G0 X{} Y{}", n4(first.x), n4(first.y)));
+            if let Some(powers) = o.toolpath.powers.get(i) {
+                shaded_pass(&mut out, pass, powers, s, t.feed);
+                continue;
+            }
             let mut at = Vec3 { x: first.x, y: first.y, z: 0.0 };
             let mut set = false;
             // Whether the power was last set to 0 for an overscan's run: the next burning move sets
@@ -541,6 +545,23 @@ pub fn laser_gcode(ops: &[Op], title: &str, ls: &LaserSetup, notes: &[String]) -
     note.comment(&e.text());
     out.g.insert_str(estimate_at, &note.g);
     Ok(out.g)
+}
+
+/// A laser's pass whose moves have powers of their own ([`Toolpath::powers`]), after the travel to its
+/// start: straight moves, the power written where it changes. `full` is the tool's own S.
+fn shaded_pass(out: &mut Out, pass: &solidcore_toolpath::Pass, powers: &[u8], full: f64, feed: f64) {
+    let mut last = None;
+    for (m, power) in pass.moves.iter().zip(powers).skip(1) {
+        let mut line = format!("G1 X{} Y{}", n4(m.to.x), n4(m.to.y));
+        if last != Some(power) {
+            line.push_str(&format!(" S{:.0}", full * f64::from(*power) / 255.0));
+        }
+        if last.is_none() {
+            line.push_str(&format!(" F{}", n4(feed)));
+        }
+        out.line(&line);
+        last = Some(power);
+    }
 }
 
 /// How long `ops` take as a G-code program of their own, as the exporter writes it with this setup.
