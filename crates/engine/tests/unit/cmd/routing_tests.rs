@@ -4921,6 +4921,38 @@ fn an_inlay_plug_clears_out_to_the_sheet_edge_when_asked() {
     assert!(why.contains("own sheet"), "{why}");
 }
 
+/// A straight inlay: the rectangle pocketed with an end mill, and its mirrored plug left standing
+/// beside it, its background cleared as deep as the plug is tall. What would spoil the fit is
+/// refused.
+#[test]
+fn a_straight_inlay_cuts_the_pocket_and_the_plug_beside_it() {
+    let (mut s, _, rect, _) = shapes_session();
+    run(&mut s, "routing.tool.add", json!({"name": "Flat3", "kind": "end_mill", "diameter": 3.0, "pass_depth": 10.0}));
+    let shape = json!({"tool": "Flat3", "sources": all_profiles(rect), "depth": 2.0, "plug_height": 3.0, "clearance": 0.1, "margin": 10.0});
+    let with = |extra: Value| {
+        let mut p = shape.clone();
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        p
+    };
+    let ops = computed_ops(&mut s, "routing.toolpath.straight_inlay", with(json!({"part": "female", "name": "Star"})));
+    assert_eq!(ops.len(), 1);
+    assert_eq!(ops[0]["name"], "Star - pocket");
+    let (x0, x1, _, _, z0, _) = extents(&ops[0]);
+    assert!((z0 + 2.0).abs() < 1e-6, "the pocket's depth: {z0}");
+    assert!(x0 >= -1e-6 && x1 <= 20.0 + 1e-6, "{x0}..{x1}");
+    let ops = computed_ops(&mut s, "routing.toolpath.straight_inlay", with(json!({"part": "both", "name": "Both"})));
+    assert_eq!(ops.iter().map(|o| o["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Both - pocket", "Both - plug"]);
+    let (x0, _, _, _, z0, _) = extents(&ops[1]);
+    assert!(x0 > 20.0 && (z0 + 3.0).abs() < 1e-6, "the plug beside the pocket, 3 mm tall: {x0}, {z0}");
+    // No allowance: it would spoil the fit.
+    refuse(&mut s, "routing.toolpath.straight_inlay", with(json!({"allowance": 0.1})));
+    // A plug shorter than the pocket is deep would not reach its floor.
+    refuse(&mut s, "routing.toolpath.straight_inlay", with(json!({"plug_height": 1.0})));
+    // Flat end mills only.
+    refuse(&mut s, "routing.toolpath.straight_inlay", with(json!({"tool": "Ball"})));
+    refuse(&mut s, "routing.toolpath.straight_inlay", with(json!({"more_tools": ["Ball"]})));
+}
+
 #[test]
 fn an_inlay_cuts_the_pocket_and_the_mirrored_plug_beside_it() {
     let (mut s, _, rect, _) = shapes_session();

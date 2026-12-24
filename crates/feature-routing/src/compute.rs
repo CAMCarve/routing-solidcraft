@@ -8,9 +8,9 @@
 use cad_values::{Vec2, Vec3};
 use solidcore_toolpath::{
     BallChamferSpec, Bounds, ChamferSpec, Clearing, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, LaserSpec, LeadSpec, LineAt, Pass, Passes, Path,
-    PocketSpec, PrismSpec, ProfileSpec, Region, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec, ball_chamfer, chamfer,
-    chamfer_depth, depths_of, drill, flute, inlay, inlay_plug_shift, inlay_sheet_gap, laser_profile, layer_step, order_circles, order_paths,
-    order_regions, outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, thread_mill, vcarve_regions,
+    PocketSpec, PrismSpec, ProfileSpec, Region, StraightInlaySpec, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec, ball_chamfer,
+    chamfer, chamfer_depth, depths_of, drill, flute, inlay, inlay_plug_shift, inlay_sheet_gap, laser_profile, layer_step, order_circles, order_paths,
+    order_regions, outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, straight_inlay, thread_mill, vcarve_regions,
 };
 
 use solidcore_toolpath::{
@@ -24,7 +24,8 @@ use crate::job::InlayPart;
 use crate::laser::{LaserFill, LaserParams, PassOrder};
 use crate::ops::{
     ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, InlayParams,
-    Lead, OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, TabShape, ThreadParams, VCarveParams,
+    Lead, OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, StraightInlayParams, TabShape, ThreadParams,
+    VCarveParams,
 };
 use crate::relief::{Boundary, DepthOrder, FinishParams, FinishPattern, RasterDir, ReliefSource, RoughParams, RoughPattern};
 use crate::setup::Setup;
@@ -134,7 +135,9 @@ pub enum Needs {
 pub fn needs(kind: &Kind) -> Needs {
     match kind {
         Kind::Profile(_) | Kind::Vcarve { .. } => Needs::Outlines,
-        Kind::Pocket(_) | Kind::Chamfer(_) | Kind::Prism(_) | Kind::Inlay { .. } | Kind::LaserProfile(_) => Needs::Regions,
+        Kind::Pocket(_) | Kind::Chamfer(_) | Kind::Prism(_) | Kind::Inlay { .. } | Kind::StraightInlay { .. } | Kind::LaserProfile(_) => {
+            Needs::Regions
+        }
         Kind::Drill(_) | Kind::ThreadMill(_) => Needs::Circles,
         Kind::QuickEngrave(_) | Kind::Fluting(_) => Needs::Lines,
         // A 3D toolpath made from an image reads the image, not a body.
@@ -422,6 +425,42 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
             }
             check_vcarve(params, v_tool, clear_tool.as_ref(), ip.pocket_depth.max(ip.male_depth))?;
         }
+        Kind::StraightInlay { inlay: ip, pocket: p, part } => {
+            if p.tool.kind != ToolKind::EndMill || p.more_tools.iter().any(|t| t.kind != ToolKind::EndMill) {
+                return err(
+                    "a straight inlay is cut with flat end mills: a rounded bottom edge would keep the plug from seating on the pocket's floor",
+                );
+            }
+            // The pocket, and the plug's background, which is a pocket as deep as the plug is tall.
+            check(&Kind::Pocket(p.clone()))?;
+            check(&Kind::Pocket(plug_pocket(ip, p)))?;
+            if p.allowance != 0.0 {
+                return err(format!(
+                    "the allowance is {} mm: a straight inlay leaves none, as it would leave the pocket that much smaller and the plug that much bigger",
+                    p.allowance
+                ));
+            }
+            distances(&[("clearance", ip.clearance), ("plug_height", ip.plug_height), ("margin", ip.margin)])?;
+            if !(ip.plug_height >= p.depth) {
+                return err(format!(
+                    "the plug is {} mm tall and the pocket {} mm deep: the plug must be at least as tall, to reach the pocket's floor",
+                    ip.plug_height, p.depth
+                ));
+            }
+            // The tool goes round the plug in its margin: one no wider than the tool can't be cleared.
+            let tool = kind.tools().iter().map(|t| t.diameter).fold(f64::INFINITY, f64::min);
+            if *part != InlayPart::Female && !ip.plug_to_edge && !(ip.margin > tool) {
+                return err(format!(
+                    "the {} mm margin round the plug is not wider than the {tool} mm tool, which could not go round the plug: give it a wider margin",
+                    ip.margin
+                ));
+            }
+            if ip.plug_to_edge && *part == InlayPart::Both {
+                return err(
+                    "the plug's background can run to the sheet's edges only when the plug is cut on its own sheet: set the part to the plug (male), or turn off running it to the edges",
+                );
+            }
+        }
         Kind::Roughing3d(p) => {
             p.tool.validate("3D roughing")?;
             cutter(&p.tool).validate("3D roughing").map_err(|e| RoutingError(e.to_string()))?;
@@ -643,7 +682,11 @@ pub fn model_grid(kind: &Kind, min: [f64; 3], max: [f64; 3], setup: &Setup) -> R
 /// toolpath alone, an inlay's after it and its part.
 pub fn renamed(kind: &Kind, ops: &[Op], name: &str) -> Vec<Op> {
     let last = ops.last().map_or("", |op| op.name.as_str());
-    let part = if matches!(kind, Kind::Inlay { .. }) { last.strip_suffix(" - plug").or_else(|| last.strip_suffix(" - pocket")) } else { None };
+    let part = if matches!(kind, Kind::Inlay { .. } | Kind::StraightInlay { .. }) {
+        last.strip_suffix(" - plug").or_else(|| last.strip_suffix(" - pocket"))
+    } else {
+        None
+    };
     let was = part.unwrap_or(last);
     let named = |op: &Op| match op.name.strip_prefix(was) {
         Some(rest) => Op { name: format!("{name}{rest}"), ..op.clone() },
@@ -759,6 +802,11 @@ fn spec_finish(p: &FinishParams, bounds: Option<Bounds>) -> FinishSpec {
         least_detail: p.least_detail,
         rest_margin: p.rest_offset,
     }
+}
+
+/// The plug's background as a pocket: as deep as the plug is tall, from the plug stock's top.
+fn plug_pocket(ip: &StraightInlayParams, p: &PocketParams) -> PocketParams {
+    PocketParams { depth: ip.plug_height, start_depth: 0.0, ..p.clone() }
 }
 
 /// Distances and depths that are 0 or more, and no larger than something physical.
@@ -1096,6 +1144,60 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
                 }
                 ops
             })
+        }
+        Kind::StraightInlay { inlay: ip, pocket: p, part } => {
+            let regions = geometry.regions(kind.label())?;
+            let sheet = match (ip.plug_to_edge, geometry) {
+                (false, _) => None,
+                (true, Geometry::OnSheet { sheet: Some(sheet), .. }) => Some(*sheet),
+                (true, _) => {
+                    return err(
+                        "the plug's background runs to the sheet's edges, but the job's material has no size of its own (it fits the part): set its size and position in Job Setup",
+                    );
+                }
+            };
+            // The walls' corners are as round as the smallest tool cuts them.
+            let radius = kind.tools().iter().map(|t| t.diameter).fold(f64::INFINITY, f64::min) / 2.0;
+            let with_plug = *part != InlayPart::Female;
+            let spec = StraightInlaySpec { tool_radius: radius, clearance: ip.clearance, margin: ip.margin, sheet, with_plug, step: p.step };
+            let cut = straight_inlay(regions, &spec).map_err(|e| RoutingError(e.to_string()))?;
+            let pocket = || compute(&Kind::Pocket(p.clone()), &format!("{name} - pocket"), &Geometry::Regions(&cut.pocket));
+            let plug = || -> Result<Vec<Op>, RoutingError> {
+                let mut ops = compute(&Kind::Pocket(plug_pocket(ip, p)), &format!("{name} - plug"), &Geometry::Regions(&cut.background))?;
+                if let (Some(gap), Some(last)) = (cut.narrow_gap, ops.last_mut()) {
+                    last.toolpath.warnings.push(format!(
+                        "two pieces of the plug stand {gap:.2} mm apart, closer than the {:.2} mm tool is wide: the background between them is left standing, and the plug cannot seat; move the shapes apart or use a smaller tool",
+                        2.0 * radius
+                    ));
+                }
+                if *part == InlayPart::Both {
+                    // Cut in one place, the plug would cut away its own pocket: it goes beside it.
+                    let dx = inlay_plug_shift(&cut.pocket, ip.margin);
+                    for op in &mut ops {
+                        op.toolpath.shift(Vec3::new(dx, 0.0, 0.0));
+                    }
+                }
+                Ok(ops)
+            };
+            let mut ops = match part {
+                InlayPart::Female => pocket()?,
+                InlayPart::Male => plug()?,
+                InlayPart::Both => {
+                    let mut ops = pocket()?;
+                    ops.extend(plug()?);
+                    ops
+                }
+            };
+            // What rounding took away from the drawing: both halves still fit, without it.
+            if let (Some(first), true) = (ops.first_mut(), cut.dropped_shapes + cut.dropped_holes > 0) {
+                first.toolpath.warnings.push(format!(
+                    "shapes left out of the inlay: {}, and holes filled: {}, each narrower everywhere than the {:.2} mm tool: use a smaller tool to keep them",
+                    cut.dropped_shapes,
+                    cut.dropped_holes,
+                    2.0 * radius
+                ));
+            }
+            within(ops)
         }
         Kind::Roughing3d(p) => {
             let (map, bounds) = relief_of(kind, geometry)?;
@@ -2152,7 +2254,7 @@ mod laser_tests {
 /// Setups that can't cut what was asked say so.
 #[cfg(test)]
 mod setup_tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::unwrap_used, clippy::panic)]
     use super::*;
     use crate::ops::PassesBy;
 
@@ -2310,5 +2412,165 @@ mod setup_tests {
             let p = PocketParams { tool: tool.clone(), depth: 10.0, passes, pass_count: 100, ..PocketParams::default() };
             assert!(compute(&Kind::Pocket(p), "Cut", &Geometry::Regions(&shapes)).is_ok(), "{passes:?}");
         }
+    }
+
+    fn straight_inlay(part: InlayPart, inlay: StraightInlayParams) -> Kind {
+        let tool = Tool { diameter: 6.0, pass_depth: 3.0, ..Tool::default() };
+        Kind::StraightInlay { inlay, pocket: PocketParams { tool, depth: 3.0, ..PocketParams::default() }, part }
+    }
+
+    /// The x the cut's moves span, and its deepest z.
+    fn reach(op: &Op) -> (f64, f64, f64) {
+        let moves = op.toolpath.passes.iter().flat_map(|p| &p.moves);
+        moves.fold((f64::INFINITY, f64::NEG_INFINITY, 0.0), |(lo, hi, z), m| (lo.min(m.to.x), hi.max(m.to.x), f64::min(z, m.to.z)))
+    }
+
+    /// Both parts: the pocket, then the plug beside it, the plug's background cleared as deep as
+    /// the plug is tall. Each part alone is cut where it is drawn.
+    #[test]
+    fn a_straight_inlay_cuts_its_pocket_then_its_plug_beside_it() {
+        let shape = [square(0.0, 40.0)];
+        let ops = compute(&straight_inlay(InlayPart::Both, StraightInlayParams::default()), "Star", &Geometry::Regions(&shape)).unwrap();
+        assert_eq!(ops.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["Star - pocket", "Star - plug"]);
+        assert!(ops.iter().all(|o| o.toolpath.warnings.is_empty()), "{:?}", ops.iter().map(|o| &o.toolpath.warnings).collect::<Vec<_>>());
+        let (lo, hi, floor) = reach(&ops[0]);
+        assert!(lo > 0.0 && hi < 40.0 && (floor + 3.0).abs() < 1e-9, "the pocket: {lo} {hi} {floor}");
+        let (lo, _, floor) = reach(&ops[1]);
+        assert!(lo > 40.0, "the plug is cut beside the pocket: {lo}");
+        assert!((floor + 4.0).abs() < 1e-9, "the plug stands 4 mm: {floor}");
+        let alone = |part| compute(&straight_inlay(part, StraightInlayParams::default()), "Star", &Geometry::Regions(&shape)).unwrap();
+        let female = alone(InlayPart::Female);
+        assert_eq!(female.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["Star - pocket"]);
+        let male = alone(InlayPart::Male);
+        assert_eq!(male.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["Star - plug"]);
+        let (lo, hi, _) = reach(&male[0]);
+        assert!(lo < 0.0 && hi > 40.0 && hi < 60.0, "the plug alone, where it is drawn, its margin round it: {lo} {hi}");
+        // The names follow a rename, part and all.
+        let renamed = renamed(&straight_inlay(InlayPart::Both, StraightInlayParams::default()), &ops, "Moon");
+        assert_eq!(renamed.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["Moon - pocket", "Moon - plug"]);
+    }
+
+    /// Plug pieces closer than the tool is wide can't be cleared between: the plug can't seat, and
+    /// the toolpath says so.
+    #[test]
+    fn a_straight_inlay_says_when_its_plug_pieces_are_too_close() {
+        let shapes = [square(0.0, 20.0), square(24.0, 20.0)];
+        let ops = compute(&straight_inlay(InlayPart::Male, StraightInlayParams::default()), "Cut", &Geometry::Regions(&shapes)).unwrap();
+        let warned = &ops.last().unwrap().toolpath.warnings;
+        assert!(warned.len() == 1 && warned[0].contains("4.20 mm apart") && warned[0].contains("6.00 mm tool"), "{warned:?}");
+        let apart = [square(0.0, 20.0), square(30.0, 20.0)];
+        let ops = compute(&straight_inlay(InlayPart::Male, StraightInlayParams::default()), "Cut", &Geometry::Regions(&apart)).unwrap();
+        assert!(ops.iter().all(|o| o.toolpath.warnings.is_empty()));
+    }
+
+    #[test]
+    fn a_straight_inlay_refuses_what_would_spoil_the_fit() {
+        let fine = straight_inlay(InlayPart::Both, StraightInlayParams::default());
+        assert!(check(&fine).is_ok());
+        let with = |f: &dyn Fn(&mut StraightInlayParams, &mut PocketParams, &mut InlayPart)| {
+            let mut kind = fine.clone();
+            let Kind::StraightInlay { inlay, pocket, part } = &mut kind else { panic!("a straight inlay") };
+            f(inlay, pocket, part);
+            check(&kind).map_err(|e| e.0)
+        };
+        let refused = |f: &dyn Fn(&mut StraightInlayParams, &mut PocketParams, &mut InlayPart), says: &str| {
+            let e = with(f).unwrap_err();
+            assert!(e.contains(says), "{e}");
+        };
+        refused(&|_, p, _| p.allowance = 0.2, "allowance");
+        refused(&|i, _, _| i.plug_height = 2.0, "at least as tall");
+        refused(&|i, _, _| i.clearance = -0.1, "`clearance`");
+        refused(&|i, _, _| i.margin = f64::NAN, "`margin`");
+        refused(
+            &|i, _, part| {
+                i.plug_to_edge = true;
+                *part = InlayPart::Both
+            },
+            "own sheet",
+        );
+        refused(&|_, p, _| p.tool.kind = ToolKind::BullNose, "flat end mills");
+        refused(&|_, p, _| p.more_tools = vec![Tool { kind: ToolKind::BallNose, diameter: 3.0, ..Tool::default() }], "flat end mills");
+        // The plug's background is a pocket too, and its passes are bounded as a pocket's are.
+        refused(
+            &|i, p, _| {
+                p.tool.pass_depth = 0.001;
+                i.plug_height = 10.0
+            },
+            "passes",
+        );
+        assert!(
+            with(&|i, _, part| {
+                i.plug_to_edge = true;
+                *part = InlayPart::Male
+            })
+            .is_ok()
+        );
+        // Run out to the edges, the plug needs a sheet to run out to.
+        let mut kind = fine.clone();
+        if let Kind::StraightInlay { inlay, part, .. } = &mut kind {
+            inlay.plug_to_edge = true;
+            *part = InlayPart::Male;
+        }
+        let shape = [square(0.0, 40.0)];
+        let e = compute(&kind, "Cut", &Geometry::Regions(&shape)).unwrap_err();
+        assert!(e.0.contains("no size of its own"), "{}", e.0);
+    }
+
+    fn ring(x: f64, y: f64, side: f64, clockwise: bool) -> cad_geom::ring::Ring<Vec2> {
+        let mut points = vec![Vec2::new(x, y), Vec2::new(x + side, y), Vec2::new(x + side, y + side), Vec2::new(x, y + side)];
+        if clockwise {
+            points.reverse();
+        }
+        cad_geom::ring::Ring::new(points)
+    }
+
+    /// A shape standing in another's hole keeps its plug: no cutting move goes inside it.
+    #[test]
+    fn a_straight_inlay_keeps_the_plug_of_a_shape_in_a_hole() {
+        let frame = Region { outer: ring(0.0, 0.0, 80.0, false), holes: vec![ring(10.0, 10.0, 60.0, true)] };
+        let island = Region { outer: ring(30.0, 30.0, 20.0, false), holes: Vec::new() };
+        let ops = compute(&straight_inlay(InlayPart::Male, StraightInlayParams::default()), "Cut", &Geometry::Regions(&[frame, island])).unwrap();
+        let moves = ops.iter().flat_map(|o| &o.toolpath.passes).flat_map(|p| &p.moves);
+        let inside = moves.filter(|m| m.to.z < -1e-9 && (32.0..48.0).contains(&m.to.x) && (32.0..48.0).contains(&m.to.y)).count();
+        assert_eq!(inside, 0, "the island's plug is left standing");
+    }
+
+    /// The tool must go round the plug: a margin no wider than it is refused, unless only the
+    /// pocket is cut.
+    #[test]
+    fn a_straight_inlay_refuses_a_margin_the_tool_cannot_go_round() {
+        for margin in [0.0, 4.0, 6.0] {
+            let e = check(&straight_inlay(InlayPart::Male, StraightInlayParams { margin, ..StraightInlayParams::default() })).unwrap_err();
+            assert!(e.0.contains("not wider than the 6 mm tool"), "{}", e.0);
+            assert!(check(&straight_inlay(InlayPart::Female, StraightInlayParams { margin, ..StraightInlayParams::default() })).is_ok());
+        }
+        let shape = [square(0.0, 40.0)];
+        let ops = compute(
+            &straight_inlay(InlayPart::Female, StraightInlayParams { margin: 0.0, ..StraightInlayParams::default() }),
+            "Cut",
+            &Geometry::Regions(&shape),
+        )
+        .unwrap();
+        assert_eq!(ops.len(), 1);
+    }
+
+    /// A shape the tool fits nowhere is refused as a pocket's is, the plug's part too.
+    #[test]
+    fn a_straight_inlay_refuses_shapes_the_tool_fits_nowhere() {
+        let small = [Region { outer: ring(2.0, 2.0, 4.05, false), holes: Vec::new() }];
+        for part in [InlayPart::Female, InlayPart::Male, InlayPart::Both] {
+            let e = compute(&straight_inlay(part, StraightInlayParams::default()), "Cut", &Geometry::Regions(&small)).unwrap_err();
+            assert!(e.0.contains("too large for every selected area"), "{part:?}: {}", e.0);
+        }
+    }
+
+    /// Shapes and holes rounding takes away are said.
+    #[test]
+    fn a_straight_inlay_says_what_rounding_left_out() {
+        let big = Region { outer: ring(0.0, 0.0, 50.0, false), holes: vec![ring(10.0, 10.0, 5.0, true)] };
+        let tiny = Region { outer: ring(60.0, 0.0, 5.0, false), holes: Vec::new() };
+        let ops = compute(&straight_inlay(InlayPart::Both, StraightInlayParams::default()), "Cut", &Geometry::Regions(&[big, tiny])).unwrap();
+        let warned = &ops[0].toolpath.warnings;
+        assert!(warned.iter().any(|w| w.contains("shapes left out of the inlay: 1, and holes filled: 1")), "{warned:?}");
     }
 }

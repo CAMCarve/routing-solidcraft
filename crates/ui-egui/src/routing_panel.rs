@@ -516,6 +516,7 @@ fn new_menu(ui: &mut egui::Ui, action: &mut Option<Action>) {
         for (cmd, label) in [
             ("routing.toolpath.profile", tr!("cmd.routing.toolpath.profile")),
             ("routing.toolpath.pocket", tr!("cmd.routing.toolpath.pocket")),
+            ("routing.toolpath.straight_inlay", tr!("cmd.routing.toolpath.straight_inlay")),
             ("routing.toolpath.drill", tr!("cmd.routing.toolpath.drill")),
             ("routing.toolpath.chamfer", tr!("cmd.routing.toolpath.chamfer")),
             ("routing.toolpath.quick_engrave", tr!("cmd.routing.toolpath.quick_engrave")),
@@ -915,6 +916,7 @@ fn kind_word(kind: &Kind) -> &'static str {
         Kind::Chamfer(_) => tr!("cmd.routing.toolpath.chamfer"),
         Kind::Vcarve { .. } => tr!("cmd.routing.toolpath.vcarve"),
         Kind::Inlay { .. } => tr!("cmd.routing.toolpath.inlay"),
+        Kind::StraightInlay { .. } => tr!("cmd.routing.toolpath.straight_inlay"),
         Kind::QuickEngrave(_) => tr!("cmd.routing.toolpath.quick_engrave"),
         Kind::Fluting(_) => tr!("cmd.routing.toolpath.fluting"),
         Kind::Prism(_) => tr!("cmd.routing.toolpath.prism"),

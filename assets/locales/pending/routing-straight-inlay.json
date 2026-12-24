@@ -1,0 +1,50 @@
+{
+  "en": {
+    "cmd.routing.toolpath.straight_inlay": "Straight Inlay",
+    "help.routing.toolpath.straight_inlay": "Pockets a shape with an end mill and cuts its matching plug, with straight walls and rounded corners, so the plug fits the pocket. Use it to inlay one wood into another.",
+    "routing.straight_inlay.plug_height": "Plug height",
+    "routing.straight_inlay.plug_height_help": "At least the pocket depth.",
+    "routing.straight_inlay.clearance": "Clearance",
+    "routing.straight_inlay.clearance_help": "The gap round the plug in the pocket."
+  },
+  "ar": {
+    "cmd.routing.toolpath.straight_inlay": "تطعيم مستقيم",
+    "help.routing.toolpath.straight_inlay": "يفرّغ شكلًا بقاطع طرفي ويقطع القطعة المطابقة له، بجدران مستقيمة وزوايا مستديرة، لتدخل القطعة في الجيب. استخدمه لتطعيم خشب في خشب آخر.",
+    "routing.straight_inlay.plug_height": "ارتفاع القطعة",
+    "routing.straight_inlay.plug_height_help": "لا يقل عن عمق الجيب.",
+    "routing.straight_inlay.clearance": "الخلوص",
+    "routing.straight_inlay.clearance_help": "الفراغ حول القطعة داخل الجيب."
+  },
+  "he": {
+    "cmd.routing.toolpath.straight_inlay": "שיבוץ ישר",
+    "help.routing.toolpath.straight_inlay": "מכרסם כיס בצורה בעזרת כרסום קצה וחותך את התותב התואם, בדפנות ישרות ובפינות מעוגלות, כך שהתותב נכנס לכיס. השתמשו בו כדי לשבץ עץ אחד באחר.",
+    "routing.straight_inlay.plug_height": "גובה התותב",
+    "routing.straight_inlay.plug_height_help": "לפחות עומק הכיס.",
+    "routing.straight_inlay.clearance": "מרווח",
+    "routing.straight_inlay.clearance_help": "הרווח סביב התותב בתוך הכיס."
+  },
+  "ja": {
+    "cmd.routing.toolpath.straight_inlay": "ストレート象嵌",
+    "help.routing.toolpath.straight_inlay": "エンドミルで形状をポケット加工し、対になるプラグを切り出します。壁は垂直、角は丸められ、プラグがポケットにはまります。木材に別の木材を象嵌するときに使います。",
+    "routing.straight_inlay.plug_height": "プラグの高さ",
+    "routing.straight_inlay.plug_height_help": "ポケット深度以上。",
+    "routing.straight_inlay.clearance": "クリアランス",
+    "routing.straight_inlay.clearance_help": "ポケット内のプラグ周囲の隙間。"
+  },
+  "vi": {
+    "cmd.routing.toolpath.straight_inlay": "Khảm thẳng",
+    "help.routing.toolpath.straight_inlay": "Khoét một hình bằng dao phay ngón và cắt miếng khảm khớp với nó, thành thẳng và góc bo tròn, để miếng khảm vừa với hốc. Dùng để khảm một loại gỗ vào loại gỗ khác.",
+    "routing.straight_inlay.plug_height": "Chiều cao miếng khảm",
+    "routing.straight_inlay.plug_height_help": "Ít nhất bằng độ sâu khoét.",
+    "routing.straight_inlay.clearance": "Khe hở",
+    "routing.straight_inlay.clearance_help": "Khe hở quanh miếng khảm trong hốc."
+  },
+  "zh": {
+    "cmd.routing.toolpath.straight_inlay": "直壁镶嵌",
+    "help.routing.toolpath.straight_inlay": "用平底立铣刀铣出形状的凹腔，并切出与之匹配的镶块，侧壁垂直、转角倒圆，使镶块嵌入凹腔。用于把一种木材镶入另一种木材。",
+    "routing.straight_inlay.plug_height": "镶块高度",
+    "routing.straight_inlay.plug_height_help": "不小于凹腔深度。",
+    "routing.straight_inlay.clearance": "间隙",
+    "routing.straight_inlay.clearance_help": "镶块在凹腔内四周的间隙。"
+  }
+}

@@ -48,7 +48,8 @@ use solidcraft_engine::schema::routing::{
     RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams,
     ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams,
     ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams, ToolpathPrismParams,
-    ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathThreadMillParams, ToolpathVcarveParams,
+    ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathStraightInlayParams,
+    ToolpathThreadMillParams, ToolpathVcarveParams,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
 use solidcraft_engine::{EngineError, Result, Session};
@@ -108,6 +109,7 @@ const TOOLPATH_THREAD_MILL_CONTRACT: TypedContract<ToolpathThreadMillParams> = T
 const TOOLPATH_CHAMFER_CONTRACT: TypedContract<ToolpathChamferParams> = TypedContract::new();
 const TOOLPATH_VCARVE_CONTRACT: TypedContract<ToolpathVcarveParams> = TypedContract::new();
 const TOOLPATH_INLAY_CONTRACT: TypedContract<ToolpathInlayParams> = TypedContract::new();
+const TOOLPATH_STRAIGHT_INLAY_CONTRACT: TypedContract<ToolpathStraightInlayParams> = TypedContract::new();
 const TOOLPATH_PRISM_CONTRACT: TypedContract<ToolpathPrismParams> = TypedContract::new();
 const TOOLPATH_ROUGHING_3D_CONTRACT: TypedContract<ToolpathRoughing3dParams> = TypedContract::new();
 const TOOLPATH_FINISHING_3D_CONTRACT: TypedContract<ToolpathFinishing3dParams> = TypedContract::new();
@@ -302,6 +304,22 @@ pub static COMMANDS: &[CommandSpec] = &[
              both, and the material needs a size), part? (both|female|male; a plug needs clear_tool), and the V-carve's clear_tool?, stepover?, stepdown?, \
              floor_ridge?, sharpen_corners?, ramp_angle_deg?, ramp_distance?, more_clear_tools?, clear_style?, clear_angle_deg?, clear_direction?, order?, step?",
         ),
+    CommandSpec::new(
+        toolpaths::STRAIGHT_INLAY,
+        "Straight Inlay",
+        solidcraft_engine::checked!("routing.toolpath.straight_inlay", toolpaths::run_straight_inlay),
+    )
+    .icon("routing_straight_inlay")
+    .contract(&TOOLPATH_STRAIGHT_INLAY_CONTRACT)
+    .output(output_schema_for::<ToolpathSaved>)
+    .params(
+        "a straight-sided inlay toolpath, created or updated -> toolpath (as routing.toolpath.profile returns): a pocket and \
+         its mirrored plug, both pocketed with flat end mills, every corner rounded to the smallest tool's radius so the plug \
+         seats; `profiles` sources, an end mill; kind fields: the pocket's (depth? is the pocket's depth, and every field \
+         of routing.toolpath.pocket but allowance), clearance? (mm >= 0, each side; default 0.1), plug_height? (mm >= \
+         depth: how deep the plug's background is cleared), margin? (mm >= 0), plug_to_edge? (bool: the plug's background \
+         out to the material's edges; not with part both, and the material needs a size), part? (both|female|male)",
+    ),
     CommandSpec::new(toolpaths::ROUGHING_3D, "3D Roughing", solidcraft_engine::checked!("routing.toolpath.roughing_3d", toolpaths::run_roughing_3d))
         .icon("routing_roughing_3d")
         .contract(&TOOLPATH_ROUGHING_3D_CONTRACT)

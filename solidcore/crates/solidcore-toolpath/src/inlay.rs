@@ -571,8 +571,7 @@ mod tests {
         }
     }
 
-    /// Run out to the sheet's edges, a shape touching an edge is refused: nothing could be
-    /// cleared round it there.
+    /// The gap to the sheet is the nearest of its four edges; of no shapes it is infinite.
     #[test]
     fn the_sheet_gap_is_the_nearest_edge() {
         use crate::region::Region;
@@ -589,6 +588,8 @@ mod tests {
         );
     }
 
+    /// Run out to the sheet's edges, a shape touching an edge is refused: nothing could be
+    /// cleared round it there.
     #[test]
     fn a_shape_touching_the_sheets_edge_is_refused() {
         use crate::region::Region;
