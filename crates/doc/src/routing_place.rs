@@ -58,7 +58,7 @@ pub fn shown_setup(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: 
 /// told.
 pub fn part_outside_material(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) -> bool {
     let Some(j) = setup.job.as_ref().filter(|j| !j.fitted()) else { return false };
-    let on = Job { toolpaths: job.toolpaths.iter().filter(|tp| tp.enabled).cloned().collect() };
+    let on = Job { toolpaths: job.toolpaths.iter().filter(|tp| tp.enabled).cloned().collect(), ..Job::default() };
     let Ok(cut) = cut_box(model, canvases, setup, &on) else { return false };
     let tol = 1e-3;
     !cut.is_empty() && (cut.min.x < j.x - tol || cut.min.y < j.y - tol || cut.max.x > j.x + j.width + tol || cut.max.y > j.y + j.height + tol)

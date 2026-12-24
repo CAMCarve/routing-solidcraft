@@ -61,6 +61,7 @@ mod laser;
 mod lead;
 mod medial;
 mod moulding;
+mod merged;
 mod offset;
 mod on_curve;
 mod on_top;
@@ -116,6 +117,7 @@ pub use moulding::{
     moulding_finish, moulding_map, moulding_section, MouldingError, MouldingSide, MouldingSpec,
     Rail, Section, MAX_MOULDING_PASSES,
 };
+pub use merged::{merged_order, MergedPiece, MAX_ORDERED_PIECES};
 pub use offset::{concentric_loops, inset, side_loops, Side, ToolSpec};
 pub use on_curve::{crossings, evenly_placed, nearest_place, place_at, polyline, Place};
 pub use on_top::{boxes_overlap, OnTop};

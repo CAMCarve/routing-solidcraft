@@ -207,6 +207,7 @@ pub(super) fn fields(d: &mut Dialog) -> Option<Vec<Field<'_>>> {
         | Kind::RoutingToolEdit(_)
         | Kind::RoutingToolLibrary(_)
         | Kind::RoutingMaterial(_)
+        | Kind::RoutingMerge(_)
         | Kind::RoutingMachine(_)
         | Kind::RoutingExport(_)
         | Kind::Generator(_)

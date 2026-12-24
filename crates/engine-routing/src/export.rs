@@ -3,7 +3,7 @@
 //! The command reads the toolpaths, computes each from its sources as they are now (the same
 //! computation `routing.toolpath.paths` reports; a result the session keeps for those very inputs
 //! answers without computing), gives each Tool Library tool the job material's feeds (a tool with
-//! none for it is refused), and hands the operations to the model's export (`export_files`: checks,
+//! none for it is refused), and hands the operations to the model's export (`export_merged`: checks,
 //! placement on the machine, files and programs). It writes the files into a folder or a `.zip`,
 //! or returns their text when no path is given. It never changes the design.
 
@@ -15,7 +15,9 @@ use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{GcodeExport, GcodeFile, RoutingExportSplit};
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::renamed;
-use solidcraft_feature_routing::{Check, CuttingFit, ExportFile, JobSetup, Op, Split, ToolpathDef, export_files, require_job};
+use solidcraft_feature_routing::{
+    Check, CuttingFit, ExportFile, JobSetup, MergeOrder, Op, Split, ToolpathDef, cannot_merge, export_merged, require_job,
+};
 
 use crate::toolpaths::{check_found, computed, find_toolpath, like_note};
 use crate::tools::NAMED_IN_ERRORS;
@@ -23,7 +25,7 @@ use crate::{opt_bool, opt_enum, opt_str, reject_unknown_fields};
 
 pub(crate) const EXPORT_GCODE: &str = "routing.export_gcode";
 /// The most toolpaths one call may name.
-const MAX_NAMED: usize = 1_000;
+pub(crate) const MAX_NAMED: usize = 1_000;
 /// The most copies of one export a folder takes.
 const MAX_COPIES: u32 = 10_000;
 /// The job's name when neither the call nor the design gives one.
@@ -60,25 +62,39 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
     // another's feeds, so nothing is written.
     check_cutting_data(&routing, &chosen, cmd)?;
     let mut changed: Vec<Check> = Vec::new();
-    for def in chosen {
-        if let Some(how) = routing.tools.changed_tool(def, &routing.setup) {
-            changed.push(Check::serious(format!(
-                "{}: {how}, and the toolpath still cuts with the old shape: update it (Update Tools on the toolpath, or routing.toolpath.update_tools)",
-                def.name
-            )));
+    // Where each merge cut by the shortest travel lies among the operations.
+    let mut shortest = Vec::new();
+    for run in routing.job.runs(&chosen) {
+        // A toolpath can have changed since it was merged.
+        if let Some(m) = run.merge
+            && let Some(why) = cannot_merge(&run.toolpaths)
+        {
+            return Err(bad(cmd, format!("{} can't be cut in one go: {why}. Put that right, or take it apart (routing.toolpath.unmerge)", m.name)));
         }
-        let def = &routing.tools.for_job(def, &routing.setup);
-        check_found(s, &def.sources, cmd)?;
-        for mut op in kept_or_computed(s, &model, &routing, def, cmd)? {
-            routing.tools.name_and_number(&mut op.tool, &routing.setup);
-            if let CuttingFit::Like(like) = routing.tools.feeds_for_job(&mut op.tool, &routing.setup) {
-                let material = routing.setup.material_name.as_deref().unwrap_or_default();
-                op.toolpath.notes.push(like_note(&op.tool.name(), material, &like));
+        let first = ops.len();
+        for def in &run.toolpaths {
+            if let Some(how) = routing.tools.changed_tool(def, &routing.setup) {
+                changed.push(Check::serious(format!(
+                    "{}: {how}, and the toolpath still cuts with the old shape: update it (Update Tools on the toolpath, or routing.toolpath.update_tools)",
+                    def.name
+                )));
             }
-            ops.push((def.name.clone(), op, def.side));
+            let def = &routing.tools.for_job(def, &routing.setup);
+            check_found(s, &def.sources, cmd)?;
+            for mut op in kept_or_computed(s, &model, &routing, def, cmd)? {
+                routing.tools.name_and_number(&mut op.tool, &routing.setup);
+                if let CuttingFit::Like(like) = routing.tools.feeds_for_job(&mut op.tool, &routing.setup) {
+                    let material = routing.setup.material_name.as_deref().unwrap_or_default();
+                    op.toolpath.notes.push(like_note(&op.tool.name(), material, &like));
+                }
+                ops.push((run.merge.map_or(&def.name, |m| &m.name).clone(), op, def.side));
+            }
+        }
+        if run.merge.is_some_and(|m| m.order == MergeOrder::Shortest) {
+            shortest.push(first..ops.len());
         }
     }
-    let (mut files, mut warnings) = export_files(ops, &routing.setup, split, &job_name, numbered).map_err(|e| bad(cmd, e.0))?;
+    let (mut files, mut warnings) = export_merged(ops, &shortest, &routing.setup, split, &job_name, numbered).map_err(|e| bad(cmd, e.0))?;
     warnings.splice(0..0, changed);
     if moved && let Some(j) = &routing.setup.job {
         warnings.push(Check::serious(format!(

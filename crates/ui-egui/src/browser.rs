@@ -4060,7 +4060,17 @@ pub fn toolpath_items(app: &SolveApp, id: u64) -> Vec<Item> {
     let tp = &routing.job.toolpaths[pos];
     let at_end = pos + 1 == routing.job.toolpaths.len();
     let same = routing.tools.changed_tool(tp, &routing.setup).is_none();
-    vec![
+    let merge = routing.job.merge_of(tp.id);
+    let merging = Item::action(
+        "ui.toolpathMerge",
+        if merge.is_some() { tr!("browser.toolpath_edit_merge") } else { tr!("browser.toolpath_merge") },
+        "merge_lines",
+    )
+    .with(json!({ "toolpath": id }))
+    .off_because(crate::dialogs_routing_merge::off_because(&routing.job, tp));
+    let apart =
+        merge.map(|m| Item::action("routing.toolpath.unmerge", tr!("browser.toolpath_take_apart"), "split_body").with(json!({ "merge": m.id })));
+    let mut items = vec![
         Item::action("ui.toolpathEdit", "Edit", "edit").with(json!({ "toolpath": id })),
         Item::action("routing.toolpath.update_tools", "Update Tools", "update")
             .with(json!({ "toolpath": id }))
@@ -4082,7 +4092,11 @@ pub fn toolpath_items(app: &SolveApp, id: u64) -> Vec<Item> {
         Item::action("routing.toolpath.regenerate", "Regenerate", "update").with(json!({ "toolpath": id })),
         Item::sep(),
         Item::action("ui.toolpathDelete", "Delete", "delete").with(json!({ "toolpath": id })),
-    ]
+    ];
+    // After the order's own items, before Regenerate.
+    let place = items.iter().position(|i| i.id == "routing.toolpath.regenerate").unwrap_or(items.len());
+    items.splice(place..place, std::iter::once(merging).chain(apart).chain([Item::sep()]));
+    items
 }
 
 /// The menu of a tool in the Tool Library panel: the engine's own commands, each in the design's
