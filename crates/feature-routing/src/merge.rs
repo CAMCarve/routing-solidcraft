@@ -89,7 +89,7 @@ impl Job {
 /// Why `toolpaths` cannot be cut in one go: each has one tool, the same one, and they are on one
 /// side. Names the toolpath at fault.
 pub fn cannot_merge(toolpaths: &[&ToolpathDef]) -> Option<String> {
-    let Some((first, rest)) = toolpaths.split_first() else { return None };
+    let (first, rest) = toolpaths.split_first()?;
     if let Some(tp) = toolpaths.iter().find(|tp| tp.kind.tools().len() > 1) {
         return Some(format!("{} cuts with more than one tool, and merged toolpaths share one", tp.name));
     }
