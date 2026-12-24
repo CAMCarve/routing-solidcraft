@@ -4741,7 +4741,6 @@ fn a_drill_bank_drills_rows_with_the_machines_head() {
     }
 }
 
-<<<<<<< HEAD
 /// A square blank turned round: no sources, the job's material its default, and the file only for a
 /// machine that can turn it.
 #[test]
@@ -4795,7 +4794,8 @@ fn rounding_turns_the_jobs_blank_on_the_machines_axis() {
     let picked = json!({"tool": "Mill", "sources": [{"type": "body", "name": "Block"}]});
     assert!(refuse(&mut s, cmd, picked).contains("sources"));
     assert!(refuse(&mut s, cmd, json!({"id": id, "copies": {"columns": 2}})).contains("copies"));
-=======
+}
+
 /// The flip that mirrors Y turns a head's rows round, never the head: ten holes along Y from 20 to
 /// 308 on a 400 mm sheet run from 92 to 380 turned over, and the head still stands towards Y+ from
 /// its first drill.
@@ -4823,7 +4823,6 @@ fn a_drill_head_along_y_keeps_its_direction_on_a_sheet_turned_end_over_end() {
     let mut at: Vec<&str> = program.lines().filter(|l| l.starts_with("G0 X40.0000")).collect();
     at.sort_unstable();
     assert_eq!(at, ["G0 X40.0000 Y142.0000", "G0 X40.0000 Y302.0000"], "{program}");
->>>>>>> wp/drill-bank
 }
 
 /// The state `routing.list` reports for toolpath `id`.
