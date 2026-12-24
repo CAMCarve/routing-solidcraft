@@ -35,9 +35,9 @@ use solidcraft_engine::schema::routing::{
     ComputedMove, ComputedOp, ComputedPass, PlacesResult, RoutingBoundary, RoutingCanvasId, RoutingChamferLine, RoutingChamferSize, RoutingCopies,
     RoutingCopiesParams, RoutingCurvePoint, RoutingCurveSide, RoutingCutOrder, RoutingCuttingData, RoutingDepthOrder, RoutingDirection,
     RoutingEdgePass, RoutingFill, RoutingFinishPattern, RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart, RoutingLaserFill, RoutingLead,
-    RoutingLineDir, RoutingOpenSide, RoutingPassOrder, RoutingPasses, RoutingPlace, RoutingPocketStyle, RoutingRampBy, RoutingRampStyle,
-    RoutingRasterDir, RoutingRoughPattern, RoutingSide, RoutingSidedCurve, RoutingSourceRef, RoutingStartAt, RoutingTabShape, RoutingToolpathState,
-    TemplateLoaded, ToolpathEntry, ToolpathPaths, ToolpathSaved,
+    RoutingLineDir, RoutingOpenSide, RoutingPassOrder, RoutingPasses, RoutingPictureShading, RoutingPlace, RoutingPocketStyle, RoutingRampBy,
+    RoutingRampStyle, RoutingRasterDir, RoutingRoughPattern, RoutingSide, RoutingSidedCurve, RoutingSourceRef, RoutingStartAt, RoutingTabShape,
+    RoutingToolpathState, TemplateLoaded, ToolpathEntry, ToolpathPaths, ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{
@@ -46,10 +46,11 @@ use solidcraft_feature_routing::compute::{
 use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
-    Boundary, CanvasId, ChamferLine, ChamferSize, Copies, CurvePoint, CutOrder, CuttingFit, DepthOrder, Direction, EdgePass, Fill, FinishParams,
-    FinishPattern, FluteRamp, ImageRelief, InlayPart, Job, Kind, LaserFill, Lead, LineDir, MAX_CURVES_PER_LOOP, MAX_POINTS, Op, OpenSide, PassOrder,
-    PassesBy, PhotoParams, PickedSide, PocketStyle, ProfileParams, RampBy, RampStyle, RasterDir, ReliefSource, RoughParams, RoughPattern, Side,
-    SidedPick, SourceRef, StartAt, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId, what_changed,
+    Boundary, CanvasId, ChamferLine, ChamferSize, Copies, CurvePoint, CutOrder, CuttingFit, DepthOrder, Direction, DrillBankParams, EdgePass, Fill,
+    FinishParams, FinishPattern, FluteRamp, ImagePlace, ImageRelief, InlayPart, Job, Kind, LaserFill, Lead, LineDir, MAX_CURVES_PER_LOOP, MAX_POINTS,
+    Op, OpenSide, PassOrder, PassesBy, PhotoParams, PickedSide, PictureShading, PocketStyle, ProfileParams, RampBy, RampStyle, RasterDir,
+    ReliefSource, RoughParams, RoughPattern, Side, SidedPick, SourceRef, StartAt, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
+    what_changed,
 };
 use solidcraft_kernel::{BoolOp, planar_regions_boolean};
 
@@ -62,10 +63,14 @@ pub(crate) const POCKET: &str = "routing.toolpath.pocket";
 pub(crate) const PLACES: &str = "routing.toolpath.places";
 pub(crate) const PATHS: &str = "routing.toolpath.paths";
 pub(crate) const DRILL: &str = "routing.toolpath.drill";
+pub(crate) const DRILL_BANK: &str = "routing.toolpath.drill_bank";
+pub(crate) const ROUNDING: &str = "routing.toolpath.rounding";
+pub(crate) const KEYHOLE: &str = "routing.toolpath.keyhole";
 pub(crate) const THREAD_MILL: &str = "routing.toolpath.thread_mill";
 pub(crate) const CHAMFER: &str = "routing.toolpath.chamfer";
 pub(crate) const ROUGHING_3D: &str = "routing.toolpath.roughing_3d";
 pub(crate) const FINISHING_3D: &str = "routing.toolpath.finishing_3d";
+pub(crate) const LASER_PICTURE: &str = "routing.toolpath.laser_picture";
 pub(crate) const PHOTO_VCARVE: &str = "routing.toolpath.photo_vcarve";
 pub(crate) const VCARVE: &str = "routing.toolpath.vcarve";
 pub(crate) const INLAY: &str = "routing.toolpath.inlay";
@@ -335,12 +340,40 @@ pub(crate) fn run_photo_vcarve(s: &mut Session, p: &Value) -> Result<Value> {
     toolpath_write(s, p, PHOTO_VCARVE, Kind::PhotoVcarve(PhotoParams::default()), photo_vcarve_fields)
 }
 
+pub(crate) fn run_laser_picture(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, LASER_PICTURE)?;
+    toolpath_write(s, p, LASER_PICTURE, Kind::LaserPicture(Default::default()), laser_picture_fields)
+}
+
+fn laser_picture_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::LaserPicture(params) = kind else { return Err(wrong_kind(cmd)) };
+    place_fields(p, cmd, &mut params.place)?;
+    set_num(p, "line_spacing", cmd, &mut params.line_spacing)?;
+    set_num(p, "line_angle_deg", cmd, &mut params.line_angle_deg)?;
+    set_enum(p, "shading", cmd, &mut params.shading, |v: RoutingPictureShading| match v {
+        RoutingPictureShading::Grayscale => PictureShading::Grayscale,
+        RoutingPictureShading::Dots => PictureShading::Dots,
+        RoutingPictureShading::Pattern => PictureShading::Pattern,
+    })?;
+    set_num(p, "power_pct", cmd, &mut params.power_pct)?;
+    set_num(p, "min_power_pct", cmd, &mut params.min_power_pct)?;
+    set_num(p, "feed", cmd, &mut params.feed)?;
+    set_num(p, "overscan", cmd, &mut params.overscan)?;
+    set_bool(p, "both_ways", cmd, &mut params.both_ways)?;
+    set_bool(p, "skip_white", cmd, &mut params.skip_white)
+}
+
+/// Where a picture lies, as a call gives it.
+fn place_fields(p: &Value, cmd: &str, place: &mut ImagePlace) -> Result<()> {
+    set_num(p, "width", cmd, &mut place.width)?;
+    set_num(p, "x", cmd, &mut place.x)?;
+    set_num(p, "y", cmd, &mut place.y)?;
+    set_bool(p, "invert", cmd, &mut place.invert)
+}
+
 fn photo_vcarve_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     let Kind::PhotoVcarve(params) = kind else { return Err(wrong_kind(cmd)) };
-    set_num(p, "width", cmd, &mut params.place.width)?;
-    set_num(p, "x", cmd, &mut params.place.x)?;
-    set_num(p, "y", cmd, &mut params.place.y)?;
-    set_bool(p, "invert", cmd, &mut params.place.invert)?;
+    place_fields(p, cmd, &mut params.place)?;
     set_num(p, "line_spacing", cmd, &mut params.line_spacing)?;
     set_num(p, "max_depth", cmd, &mut params.max_depth)?;
     set_num(p, "min_depth", cmd, &mut params.min_depth)?;
@@ -491,7 +524,8 @@ fn sources_fit(kind: &Kind, sources: &[SourceRef], cmd: &str) -> Result<()> {
         Needs::Image if canvases != 1 || sources.len() != 1 => {
             Err(bad(cmd, format!("a {} made from a picture cuts one canvas: give one `canvas` source, by the canvas's id", kind.label())))
         }
-        Needs::Model | Needs::Image => Ok(()),
+        Needs::Blank if !sources.is_empty() => Err(bad(cmd, format!("a {} cuts the job's material: it takes no `sources`", kind.label()))),
+        Needs::Model | Needs::Image | Needs::Blank => Ok(()),
         // One body beside a 2D or V-carve toolpath's sketch: the surface it is laid onto.
         _ if bodies == 1 && projects(kind) && sources.len() > 1 => Ok(()),
         _ if bodies > 0 && projects(kind) => {
@@ -501,6 +535,48 @@ fn sources_fit(kind: &Kind, sources: &[SourceRef], cmd: &str) -> Result<()> {
         _ if canvases > 0 => Err(bad(cmd, format!("a {} cuts sketch geometry; a `canvas` source is for the picture toolpaths", kind.label()))),
         _ => Ok(()),
     }
+}
+
+/// A new one takes the largest round that fits the job's blank.
+pub(crate) fn run_rounding(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, ROUNDING)?;
+    let job = s.doc.routing.as_ref().and_then(|r| r.setup.job.as_ref());
+    let fresh = solidcraft_feature_routing::RoundingParams::for_blank(job);
+    toolpath_write(s, p, ROUNDING, Kind::Rounding(fresh), rounding_fields)
+}
+
+fn rounding_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::Rounding(params) = kind else { return Err(wrong_kind(cmd)) };
+    set_num(p, "diameter", cmd, &mut params.diameter)?;
+    set_num(p, "start_x", cmd, &mut params.start_x)?;
+    set_num(p, "length", cmd, &mut params.length)?;
+    set_num(p, "allowance", cmd, &mut params.allowance)
+}
+
+/// A new one is for the drill head of the job's machine, when it has one.
+pub(crate) fn run_drill_bank(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, DRILL_BANK)?;
+    let machine = s.doc.routing.as_ref().and_then(|r| r.setup.machine_entry.as_ref());
+    let head = machine.and_then(|m| m.drill_bank).map(|b| b.head).unwrap_or_default();
+    toolpath_write(s, p, DRILL_BANK, Kind::DrillBank(DrillBankParams { head, ..Default::default() }), drill_bank_fields)
+}
+
+fn drill_bank_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::DrillBank(params) = kind else { return Err(wrong_kind(cmd)) };
+    let spindles = solidcraft_feature_routing::BANK_SPINDLES;
+    if let Some(n) = opt_count(p, "spindles", cmd, *spindles.start(), *spindles.end())? {
+        params.head.spindles = n;
+    }
+    set_num(p, "spacing", cmd, &mut params.head.spacing)?;
+    set_enum(p, "direction", cmd, &mut params.head.direction, crate::head_direction)?;
+    set_num(p, "depth", cmd, &mut params.depth)?;
+    set_num(p, "peck", cmd, &mut params.peck)?;
+    set_bool(p, "full_retract", cmd, &mut params.full_retract)?;
+    set_num(p, "retract_gap", cmd, &mut params.retract_gap)?;
+    set_num(p, "dwell_s", cmd, &mut params.dwell_s)?;
+    set_bool(p, "dwell_each_peck", cmd, &mut params.dwell_each_peck)?;
+    set_num(p, "start_depth", cmd, &mut params.start_depth)?;
+    set_enum(p, "order", cmd, &mut params.order, cut_order)
 }
 
 fn drill_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
@@ -515,6 +591,20 @@ fn drill_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     set_enum(p, "order", cmd, &mut params.order, cut_order)?;
     set_num(p, "min_diameter", cmd, &mut params.min_diameter)?;
     set_num(p, "max_diameter", cmd, &mut params.max_diameter)
+}
+
+pub(crate) fn run_keyhole(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, KEYHOLE)?;
+    toolpath_write(s, p, KEYHOLE, Kind::KeyholeSlot(Default::default()), keyhole_fields)
+}
+
+fn keyhole_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::KeyholeSlot(params) = kind else { return Err(wrong_kind(cmd)) };
+    set_num(p, "depth", cmd, &mut params.depth)?;
+    set_num(p, "length", cmd, &mut params.length)?;
+    set_num(p, "angle_deg", cmd, &mut params.angle_deg)?;
+    set_num(p, "start_depth", cmd, &mut params.start_depth)?;
+    set_enum(p, "order", cmd, &mut params.order, cut_order)
 }
 
 fn thread_mill_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
@@ -895,6 +985,7 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
 
     // The sources: given, they replace the toolpath's; required on create.
     let sources: Option<Vec<SourceRef>> = match p.get("sources") {
+        None | Some(Value::Null) if needs(&fresh) == Needs::Blank => Some(Vec::new()),
         None | Some(Value::Null) => {
             if !updating {
                 return Err(bad(cmd, "`sources` is required: what the toolpath cuts, by persistent reference"));
@@ -1222,11 +1313,8 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
             .iter()
             .map(|r| source_model(r).map_err(|why| bad(cmd, format!("`sources`: {why}"))))
             .collect::<Result<Vec<_>>>()?,
-        None => return Err(bad(cmd, "`sources` is required: what the template's toolpaths cut")),
+        None => Vec::new(),
     };
-    if sources.is_empty() {
-        return Err(bad(cmd, "`sources` must name at least one source"));
-    }
     for source in &sources {
         source.validate().map_err(|e| bad(cmd, format!("`sources`: {}", e.0)))?;
     }
@@ -1270,6 +1358,11 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
             continue;
         }
         tools_fit(&kind).map_err(|e| bad(cmd, format!("the template's toolpath `{name}`: {e}")))?;
+        // One that cuts the job's material takes none of the picks.
+        let sources = if needs(&kind) == Needs::Blank { Vec::new() } else { sources.clone() };
+        if sources.is_empty() && needs(&kind) != Needs::Blank {
+            return Err(bad(cmd, "`sources` is required: name at least one source for the template's toolpaths to cut"));
+        }
         sources_fit(&kind, &sources, cmd)?;
         let side = match entry.get("material_side").and_then(Value::as_u64) {
             None | Some(1) => JobSide::One,
@@ -1290,7 +1383,7 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
         };
         let id = ToolpathId(next);
         next = next.checked_add(1).ok_or_else(|| bad(cmd, "the design's identifier space is exhausted"))?;
-        let def = ToolpathDef { enabled: true, side, copies, id, name, sources: sources.clone(), inputs: None, kind };
+        let def = ToolpathDef { enabled: true, side, copies, id, name, sources, inputs: None, kind };
         job.upsert(def.clone());
         made.push(def);
     }
@@ -1341,7 +1434,7 @@ pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(
             PATHS,
             format!(
-                "the toolpath computes {moves} moves, more than the {MAX_REPORTED_MOVES} `paths` reports in one call: give the tool a deeper pass or cut shallower"
+                "the toolpath computes {moves} moves, more than the {MAX_REPORTED_MOVES} `paths` reports in one call: a picture needs wider lines or less size to be reported (it still exports), a cut a deeper pass or less depth"
             ),
         ));
     }
@@ -1430,6 +1523,7 @@ fn tool_kind_name(kind: ToolKind) -> &'static str {
         ToolKind::Drill => "drill",
         ToolKind::ThreadMill => "thread mill",
         ToolKind::Laser => "laser",
+        ToolKind::Keyhole => "keyhole bit",
     }
 }
 
@@ -1580,6 +1674,7 @@ fn computed_flat(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &To
             }
             compute(&tp.kind, &tp.name, &Geometry::Circles(&circles)).map_err(|e| bad(cmd, e.0))
         }
+        Needs::Blank => compute(&tp.kind, &tp.name, &Geometry::Blank(setup.job.as_ref())).map_err(|e| bad(cmd, e.0)),
         Needs::Lines => {
             let (mut paths, mut regions) = lines_of(model, tp, cmd)?;
             if let Some(t) = turn {
@@ -1829,6 +1924,7 @@ fn shown_height(kind: &mut Kind, ratio: f64) {
             img.place.height = Some(img.place.width * ratio);
         }
         Kind::PhotoVcarve(p) => p.place.height = Some(p.place.width * ratio),
+        Kind::LaserPicture(p) => p.place.height = Some(p.place.width * ratio),
         _ => {}
     }
 }

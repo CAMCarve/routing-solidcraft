@@ -73,6 +73,7 @@ fn schemas_and_the_key_check_agree() {
         "kind",
         "material",
         "name",
+        "neck_diameter",
         "notes",
         "number",
         "pass_depth",

@@ -90,6 +90,8 @@ pub struct EditTool {
     pub flute_length: f64,
     pub corner_radius: f64,
     pub tip_radius: f64,
+    /// A keyhole bit's neck, mm.
+    pub neck_diameter: f64,
     /// The tool's number on the job's machine.
     pub number: u32,
     pub notes: String,
@@ -141,6 +143,7 @@ fn has_shape(kind: ToolKind, key: &str) -> bool {
         "tip_diameter" => kind == ToolKind::VBit,
         "tip_radius" => kind == ToolKind::TaperedBallNose,
         "corner_radius" => kind == ToolKind::BullNose,
+        "neck_diameter" => kind == ToolKind::Keyhole,
         "flutes" | "flute_length" => kind != ToolKind::Laser,
         _ => true,
     }
@@ -182,6 +185,7 @@ impl EditTool {
             flute_length: tool.geometry.flute_length,
             corner_radius: tool.geometry.corner_radius,
             tip_radius: tool.geometry.tip_radius,
+            neck_diameter: tool.geometry.neck_diameter,
             number: tool.number_on(machine).unwrap_or_else(|| next_free_number(tools, machine)),
             notes: tool.notes.clone(),
             units,
@@ -278,6 +282,7 @@ impl EditTool {
             ("flute_length", json!(self.flute_length)),
             ("corner_radius", json!(self.corner_radius)),
             ("tip_radius", json!(self.tip_radius)),
+            ("neck_diameter", json!(self.neck_diameter)),
         ] {
             if has_shape(self.kind, key) {
                 p.insert(key.into(), value);
@@ -326,6 +331,7 @@ fn key_label(key: &str) -> &'static str {
         "flute_length" => "routing_tool.flute_length",
         "corner_radius" => "routing_tool.corner_radius",
         "tip_radius" => "routing_tool.tip_radius",
+        "neck_diameter" => "routing_tool.neck_diameter",
         "number" => "routing_tool.number",
         "feed" => "routing_tool.feed",
         "plunge_feed" => "routing_tool.plunge_feed",
@@ -379,6 +385,7 @@ pub fn open_create(app: &mut SolveApp, kind: Option<ToolKind>) {
         flute_length: geometry.flute_length,
         corner_radius: geometry.corner_radius,
         tip_radius: geometry.tip_radius,
+        neck_diameter: geometry.neck_diameter,
         number: next_free_number(&routing.tools, routing.setup.machine_key()),
         notes: String::new(),
         units,
@@ -431,6 +438,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
         angle_deg: s.angle_deg,
         tip_diameter: s.tip_diameter / mm,
         tip_radius: s.tip_radius / mm,
+        neck_diameter: s.neck_diameter / mm,
         corner_radius: s.corner_radius / mm,
         flute_length: s.flute_length / mm,
         unit: unit_name(s.units),
@@ -460,6 +468,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
         "air_assist",
         "manage",
         "units",
+        "neck_diameter",
     ];
     let targets: Vec<String> = keys.iter().map(|k| format!("{prefix}{k}")).collect();
     // One vector of fields, each borrowing its own row of the form: a `Vec::new` followed by the
@@ -502,6 +511,8 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
     let shown = choices.place(&s.material).unwrap_or(0);
     let mut material = shown;
     let laser = s.kind == ToolKind::Laser;
+    // A keyhole bit's cutting length is its head's height.
+    let flute_label = if s.kind == ToolKind::Keyhole { tr!("routing_tool.head_height") } else { tr!("routing_tool.flute_length") };
     let mut fields = vec![
         Field::content("figure_caption", Content::Caption(tr!("routing_tools_panel.live_profile"))),
         Field::content("heading_tool", Content::Heading(tr!("routing_tool.section_tool"))),
@@ -516,12 +527,13 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
         Field::numeric(keys[4], Numeric::BoundedLength(tr!("routing_tool.tip_diameter"), &mut s.tip_diameter, unit, decimals, 0.0..=1e6, 0.1))
             .target(&targets[4]),
         Field::numeric(keys[5], Numeric::Unsigned(tr!("routing_tool.flutes"), &mut s.flutes, 1..=64, 1.0, "")).target(&targets[5]),
-        Field::numeric(keys[6], Numeric::BoundedLength(tr!("routing_tool.flute_length"), &mut s.flute_length, unit, decimals, 0.0..=1e6, 0.5))
-            .target(&targets[6]),
+        Field::numeric(keys[6], Numeric::BoundedLength(flute_label, &mut s.flute_length, unit, decimals, 0.0..=1e6, 0.5)).target(&targets[6]),
         Field::numeric(keys[7], Numeric::BoundedLength(tr!("routing_tool.corner_radius"), &mut s.corner_radius, unit, decimals, 0.0..=1e6, 0.1))
             .target(&targets[7]),
         Field::numeric(keys[8], Numeric::BoundedLength(tr!("routing_tool.tip_radius"), &mut s.tip_radius, unit, decimals, 0.0..=1e6, 0.1))
             .target(&targets[8]),
+        Field::numeric(keys[22], Numeric::BoundedLength(tr!("routing_tool.neck_diameter"), &mut s.neck_diameter, unit, decimals, 0.0..=1e6, 0.1))
+            .target(&targets[22]),
         Field::text(keys[10], tr!("routing_tool.notes"), &mut s.notes, "").target(&targets[10]),
         Field::content("heading_cutting", Content::Heading(cutting_label.as_str())),
         Field::content(
@@ -571,7 +583,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
 const UNITS: [JobUnits; 2] = [JobUnits::Mm, JobUnits::In];
 
 /// The sizes only some kinds have.
-const SHAPES: [&str; 6] = ["angle_deg", "tip_diameter", "flutes", "flute_length", "corner_radius", "tip_radius"];
+const SHAPES: [&str; 7] = ["angle_deg", "tip_diameter", "flutes", "flute_length", "corner_radius", "tip_radius", "neck_diameter"];
 
 /// A unit as the length field names it.
 fn unit_name(units: JobUnits) -> &'static str {
@@ -807,6 +819,7 @@ mod tests {
             (ToolKind::VBit, &["angle_deg", "tip_diameter", "flutes", "flute_length"]),
             (ToolKind::TaperedBallNose, &["angle_deg", "flutes", "flute_length", "tip_radius"]),
             (ToolKind::Laser, &[]),
+            (ToolKind::Keyhole, &["flutes", "flute_length", "neck_diameter"]),
         ] {
             open_create(&mut h.app, Some(kind));
             h.frames(3);
@@ -951,6 +964,7 @@ mod tests {
             flute_length: 25.4,
             corner_radius: 0.0,
             tip_radius: 0.0,
+            neck_diameter: 0.0,
             number: 1,
             notes: String::new(),
             units: JobUnits::In,

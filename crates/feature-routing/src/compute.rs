@@ -7,17 +7,17 @@
 
 use cad_values::{Vec2, Vec3};
 use solidcore_toolpath::{
-    BallChamferSpec, Bounds, ChamferSpec, Clearing, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, LaserSpec, LeadSpec, LineAt, Pass, Passes, Path,
-    PocketSpec, PrismSpec, ProfileSpec, Region, StraightInlaySpec, TextureSpec, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec,
-    ball_chamfer, chamfer, chamfer_depth, depths_of, drill, flute, inlay, inlay_plug_shift, inlay_sheet_gap, laser_profile, layer_step,
-    order_circles, order_paths, order_regions, outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, straight_inlay, texture,
-    thread_mill, vcarve_regions,
+    BallChamferSpec, Bounds, ChamferSpec, Clearing, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, KeyholeSpec, LaserSpec, LeadSpec, LineAt, Pass,
+    Passes, Path, PocketSpec, PrismSpec, ProfileSpec, Region, StraightInlaySpec, TextureSpec, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult,
+    VCarveSpec, ball_chamfer, chamfer, chamfer_depth, depths_of, drill, drill_bank, flute, inlay, inlay_plug_shift, inlay_sheet_gap, keyhole,
+    laser_profile, layer_step, order_circles, order_paths, order_regions, outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop,
+    rounding, straight_inlay, texture, thread_mill, vcarve_regions,
 };
 
 use solidcore_toolpath::{
-    Cutter, CutterShape, FinishSpec, Gray, GridSpec, Heightmap, ImageError, ImagePlace as SpecPlace, ImageRelief as SpecRelief,
-    LineDir as SpecLineDir, PhotoSpec, RasterDir as SpecRasterDir, ReliefOpError, ReliefSource as SpecSource, RoughSpec, TurnOver,
-    finishing_tools_until, photo_vcarve, roughing_until,
+    Cutter, CutterShape, FinishSpec, Gray, GridSpec, Heightmap, ImageError, ImagePlace as SpecPlace, ImageRelief as SpecRelief, LaserPictureSpec,
+    LineDir as SpecLineDir, PhotoSpec, RasterDir as SpecRasterDir, ReliefOpError, ReliefSource as SpecSource, RoughSpec, Shading, TurnOver,
+    finishing_tools_until, laser_picture, photo_vcarve, roughing_until,
 };
 
 use crate::image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
@@ -25,14 +25,15 @@ use crate::job::InlayPart;
 use crate::laser::{LaserFill, LaserParams, PassOrder};
 use crate::ops::{
     ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, InlayParams,
-    Lead, OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, StraightInlayParams, TabShape, TextureParams,
-    ThreadParams, VCarveParams,
+    KeyholeParams, Lead, OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, StraightInlayParams, TabShape,
+    TextureParams, ThreadParams, VCarveParams,
 };
 use crate::relief::{Boundary, DepthOrder, FinishParams, FinishPattern, RasterDir, ReliefSource, RoughParams, RoughPattern};
 use crate::setup::Setup;
 use crate::source::CurvePoint;
 use crate::tool::ToolKind;
-use crate::{Kind, Op, RoutingError, Tool, err};
+use crate::{JobSetup, Kind, Op, RoutingError, Tool, err};
+use crate::{LaserPictureParams, PictureShading};
 
 /// What a toolpath cuts, resolved from its [`SourceRef`]s by the caller: the kind says which
 /// geometry it reads, and the caller resolves its sources to that.
@@ -63,6 +64,8 @@ pub enum Geometry<'a> {
         /// The material's rectangle.
         sheet: Option<(Vec2, Vec2)>,
     },
+    /// The job's material itself (`None`: no Job Setup), which nothing is picked for.
+    Blank(Option<&'a JobSetup>),
     /// Chained sketch lines, and the closed regions among them: fluting follows the open lines,
     /// quick engrave follows every line and fills the regions when asked.
     Lines {
@@ -130,6 +133,8 @@ pub enum Needs {
     Model,
     /// A canvas's picture ([`Geometry::Image`]).
     Image,
+    /// Nothing picked: the job's material ([`Geometry::Blank`]).
+    Blank,
 }
 
 /// The geometry a kind cuts.
@@ -139,12 +144,13 @@ pub fn needs(kind: &Kind) -> Needs {
         Kind::Pocket(_) | Kind::Chamfer(_) | Kind::Prism(_) | Kind::Inlay { .. } | Kind::StraightInlay { .. } | Kind::LaserProfile(_) => {
             Needs::Regions
         }
+        Kind::Drill(_) | Kind::DrillBank(_) | Kind::ThreadMill(_) | Kind::KeyholeSlot(_) => Needs::Circles,
         Kind::Texture(_) => Needs::Regions,
-        Kind::Drill(_) | Kind::ThreadMill(_) => Needs::Circles,
         Kind::QuickEngrave(_) | Kind::Fluting(_) => Needs::Lines,
+        Kind::Rounding(_) => Needs::Blank,
         // A 3D toolpath made from an image reads the image, not a body.
         Kind::Roughing3d(RoughParams { image: None, .. }) | Kind::Finishing3d(FinishParams { image: None, .. }) => Needs::Model,
-        Kind::Roughing3d(_) | Kind::Finishing3d(_) | Kind::PhotoVcarve(_) => Needs::Image,
+        Kind::Roughing3d(_) | Kind::Finishing3d(_) | Kind::PhotoVcarve(_) | Kind::LaserPicture(_) => Needs::Image,
     }
 }
 
@@ -301,15 +307,19 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
                 bounded(p.depth, t.pass_depth, p.ramp_angle_deg, p.allowance)?;
             }
         }
-        Kind::Drill(p) => {
-            p.tool.validate("drilling")?;
-            spec_drill(p).validate().map_err(|e| RoutingError(e.to_string()))?;
-            not_negative(&[("min_diameter", p.min_diameter), ("max_diameter", p.max_diameter)])?;
-            distances(&[("start_depth", p.start_depth)])?;
-            // Each hole is drilled in pecks: the depth over the peck (0: one go).
-            if p.peck > 0.0 {
-                passes_within(pass_count(p.depth, p.peck), "pecks", "drill deeper pecks or shallower")?;
+        Kind::Drill(p) => check_drilling(p)?,
+        Kind::DrillBank(p) => {
+            check_drilling(&p.drilling())?;
+            p.spec(spec_drill(&p.drilling())).validate().map_err(|e| RoutingError(e.to_string()))?;
+        }
+        Kind::Rounding(p) => p.check()?,
+        Kind::KeyholeSlot(p) => {
+            p.tool.validate("keyhole slot")?;
+            if p.tool.kind != ToolKind::Keyhole {
+                return err("a keyhole slot is cut with a keyhole bit: its head undercuts the slot a screw head hangs in");
             }
+            spec_keyhole(p).validate().map_err(|e| RoutingError(e.to_string()))?;
+            distances(&[("start_depth", p.start_depth)])?;
         }
         Kind::Chamfer(p) => {
             p.tool.validate("chamfer")?;
@@ -517,6 +527,19 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
             distances(&[("start_depth", p.start_depth)])?;
             check_photo(p)?;
         }
+        Kind::LaserPicture(p) => {
+            if p.tool.kind != ToolKind::Laser {
+                return err("laser picture: the tool must be a laser");
+            }
+            p.tool.validate("laser picture")?;
+            check_place(&p.place)?;
+            laser_overrides(p.power_pct, p.feed)?;
+            let power = p.burning_tool().power_pct;
+            if p.shading == PictureShading::Grayscale && !(0.0..=power).contains(&p.min_power_pct) {
+                return err(format!("the lowest power is {} %: it must be between 0 and this toolpath's {power} %", p.min_power_pct));
+            }
+            spec_laser_picture(p).validate().map_err(|e| RoutingError(e.to_string()))?;
+        }
         Kind::LaserProfile(p) => {
             // The spec carries no kind, so it lives here.
             if p.tool.kind != ToolKind::Laser {
@@ -536,15 +559,20 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
             if !(0.0..=90.0).contains(&p.lead_angle_deg) {
                 return err(format!("the lead angle is {} degrees: it is between 0 and 90", p.lead_angle_deg));
             }
-            // This toolpath's power and feed over the tool's: 0 leaves the tool's own, and the
-            // rest are the tool's bounds (`Tool::validate`'s), so an override can't be looser.
-            if p.power_pct != 0.0 && !(p.power_pct > 0.0 && p.power_pct <= 100.0) {
-                return err(format!("the power is {}: give a power above 0 and at most 100, or 0 for the tool's own", p.power_pct));
-            }
-            if p.feed != 0.0 && !(p.feed > 0.0 && p.feed.is_finite()) {
-                return err(format!("the feed is {}: give a feed above 0, or 0 for the tool's own", p.feed));
-            }
+            laser_overrides(p.power_pct, p.feed)?;
         }
+    }
+    Ok(())
+}
+
+/// A laser toolpath's power and feed over the tool's: 0 leaves the tool's own, and the rest are the
+/// tool's bounds (`Tool::validate`'s), so an override can't be looser.
+fn laser_overrides(power_pct: f64, feed: f64) -> Result<(), RoutingError> {
+    if power_pct != 0.0 && !(power_pct > 0.0 && power_pct <= 100.0) {
+        return err(format!("the power is {power_pct}: give a power above 0 and at most 100, or 0 for the tool's own"));
+    }
+    if feed != 0.0 && !(feed > 0.0 && feed.is_finite()) {
+        return err(format!("the feed is {feed}: give a feed above 0, or 0 for the tool's own"));
     }
     Ok(())
 }
@@ -599,6 +627,24 @@ fn spec_place(p: &ImagePlace) -> SpecPlace {
     SpecPlace { width: p.width, height: p.height, x: p.x, y: p.y, invert: p.invert }
 }
 
+fn spec_laser_picture(p: &LaserPictureParams) -> LaserPictureSpec {
+    LaserPictureSpec {
+        place: spec_place(&p.place),
+        line_spacing: p.line_spacing,
+        line_angle_deg: p.line_angle_deg,
+        shading: match p.shading {
+            PictureShading::Grayscale => Shading::Grayscale,
+            PictureShading::Dots => Shading::ErrorDiffusion,
+            PictureShading::Pattern => Shading::Ordered,
+        },
+        // Dots burn at the toolpath's one power.
+        min_power: if p.shading == PictureShading::Grayscale { p.min_power_pct / p.burning_tool().power_pct } else { 0.0 },
+        overscan: p.overscan,
+        both_ways: p.both_ways,
+        skip_white: p.skip_white,
+    }
+}
+
 fn spec_photo(p: &PhotoParams) -> PhotoSpec {
     let direction = match p.direction {
         LineDir::X => SpecLineDir::X,
@@ -629,6 +675,10 @@ pub fn turned_picture(kind: &Kind, gray: &Gray, turn: TurnOver) -> (Kind, Gray) 
         Kind::Roughing3d(RoughParams { image: Some(img), .. }) | Kind::Finishing3d(FinishParams { image: Some(img), .. }) => &mut img.place,
         Kind::PhotoVcarve(p) => {
             // Grooves at an angle are mirrored with the picture.
+            p.line_angle_deg = turn.angle_deg(p.line_angle_deg);
+            &mut p.place
+        }
+        Kind::LaserPicture(p) => {
             p.line_angle_deg = turn.angle_deg(p.line_angle_deg);
             &mut p.place
         }
@@ -1028,6 +1078,20 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
             let ops = single(name, &p.tool, drill(circles, &spec_drill(p)).map_err(|e| RoutingError(e.to_string()))?)?;
             from_depth(ops, p.start_depth)
         }
+        Kind::DrillBank(p) => {
+            let circles = geometry.circles(kind.label())?;
+            let drilled = drill_bank(circles, &p.spec(spec_drill(&p.drilling())));
+            from_depth(single(name, &p.tool, drilled.map_err(|e| RoutingError(e.to_string()))?)?, p.start_depth)
+        }
+        Kind::Rounding(p) => {
+            let Geometry::Blank(job) = geometry else { return err("rounding cuts the job's material") };
+            single(name, &p.tool, rounding(&p.in_blank(*job)?).map_err(|e| RoutingError(e.to_string()))?)
+        }
+        Kind::KeyholeSlot(p) => {
+            let circles = geometry.circles(kind.label())?;
+            let ops = single(name, &p.tool, keyhole(circles, &spec_keyhole(p)).map_err(|e| RoutingError(e.to_string()))?)?;
+            from_depth(ops, p.start_depth)
+        }
         Kind::ThreadMill(p) => {
             let circles = in_order(geometry.circles(kind.label())?, p.order, order_circles);
             let ops = single(name, &p.tool, thread_mill(&circles, &spec_thread(p)).map_err(|e| RoutingError(e.to_string()))?)?;
@@ -1254,6 +1318,12 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
             toolpath.notes.extend(flat_tip_note(&p.tool));
             result_within(&toolpath)?;
             from_depth(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }], p.start_depth)
+        }
+        Kind::LaserPicture(p) => {
+            // The maths bounds its own moves, far above what a cut may have.
+            let (gray, _, _) = geometry.image(kind.label())?;
+            let toolpath = laser_picture(gray, &spec_laser_picture(p), stop).map_err(|e| RoutingError(e.to_string()))?;
+            Ok(vec![Op { name: name.to_string(), tool: p.burning_tool(), toolpath }])
         }
         Kind::LaserProfile(p) => {
             let regions = geometry.regions(kind.label())?;
@@ -1704,6 +1774,19 @@ fn direction_spec(direction: Direction) -> solidcore_toolpath::Direction {
     }
 }
 
+/// What a drilling's settings must hold to.
+fn check_drilling(p: &DrillParams) -> Result<(), RoutingError> {
+    p.tool.validate("drilling")?;
+    spec_drill(p).validate().map_err(|e| RoutingError(e.to_string()))?;
+    not_negative(&[("min_diameter", p.min_diameter), ("max_diameter", p.max_diameter)])?;
+    distances(&[("start_depth", p.start_depth)])?;
+    // Each hole is drilled in pecks: the depth over the peck (0: one go).
+    if p.peck > 0.0 {
+        passes_within(pass_count(p.depth, p.peck), "pecks", "drill deeper pecks or shallower")?;
+    }
+    Ok(())
+}
+
 /// The drilling parameters as the operation's spec.
 fn spec_drill(p: &DrillParams) -> DrillSpec {
     DrillSpec {
@@ -1716,6 +1799,19 @@ fn spec_drill(p: &DrillParams) -> DrillSpec {
         dwell_each_peck: p.dwell_each_peck,
         min_diameter: p.min_diameter,
         max_diameter: p.max_diameter,
+        order: order_spec(p.order),
+    }
+}
+
+/// The keyhole slot's parameters as the operation's spec: the head's height is the bit's cutting
+/// length.
+fn spec_keyhole(p: &KeyholeParams) -> KeyholeSpec {
+    KeyholeSpec {
+        tool: tool_spec(&p.tool),
+        head_height: p.tool.flute_length,
+        depth: p.depth,
+        length: p.length,
+        angle_deg: p.angle_deg,
         order: order_spec(p.order),
     }
 }
@@ -2050,6 +2146,111 @@ mod image_tests {
         // White throughout: nothing to carve, said.
         let white = Gray { w: 4, h: 4, px: vec![u16::MAX; 16] };
         assert!(compute(&kind, "P", &Geometry::Image { gray: &white, setup: &setup, shape: &[], guide: &[] }).is_err());
+    }
+
+    fn burned(p: LaserPictureParams, gray: &Gray) -> Vec<Op> {
+        let geometry = Geometry::Image { gray, setup: &Setup::default(), shape: &[], guide: &[] };
+        compute(&Kind::LaserPicture(p), "Photo", &geometry).unwrap()
+    }
+
+    /// 40 by 20 mm, its left half black, in 1 mm lines.
+    fn laser_photo() -> LaserPictureParams {
+        LaserPictureParams { place: ImagePlace { width: 40.0, ..ImagePlace::default() }, line_spacing: 1.0, ..LaserPictureParams::default() }
+    }
+
+    /// The black half is burned once, line by line, with this toolpath's power and feed, and the
+    /// program says so, whatever the passes the tool cuts with.
+    #[test]
+    fn a_laser_picture_burns_the_dark_half_line_by_line() {
+        let p = LaserPictureParams { power_pct: 40.0, feed: 1500.0, ..laser_photo() };
+        assert_eq!(p.tool.passes, 2);
+        let ops = burned(p, &half_black());
+        assert_eq!(ops[0].toolpath.passes.len(), 20);
+        let program = crate::gcode::laser_gcode(&ops, "t", &crate::LaserSetup::default(), &[]).unwrap();
+        let from = program.find("G0 X").unwrap();
+        let lines: Vec<&str> = program[from..].lines().take(9).collect();
+        // Up to 20 mm the picture is black; it blends to white over a pixel there.
+        assert_eq!(lines[..2], ["G0 X-2 Y0.5", "G1 X0 Y0.5 S0 F1500"], "{program}");
+        assert!(lines[2].ends_with(" S400"), "{lines:?}");
+        assert_eq!(program.matches(" F1500").count(), 20, "a feed a line");
+        // The window's time, worked out from the lines' ends, is the program's.
+        let whole = solidcore_toolpath::estimate(&program, solidcore_toolpath::DwellWord::PSeconds, solidcore_toolpath::RAPID).unwrap();
+        let quick = crate::estimate_ops(&ops, &Setup::default()).unwrap();
+        assert!(whole.seconds > 10.0 && (whole.seconds - quick.seconds).abs() < 1e-6 * whole.seconds, "{} {}", whole.seconds, quick.seconds);
+        assert!(program.contains("1 pass, 40% at 1500 mm/min"), "{program}");
+        assert!(!program.contains('Z') || program.lines().filter(|l| l.contains('Z')).all(|l| l.starts_with('(')));
+    }
+
+    /// The picture's S words, in order, do not change with where it is cut from: Z zero on the
+    /// bed, side 2, or merged by the shortest travel.
+    #[test]
+    fn a_laser_pictures_powers_do_not_change_with_its_place() {
+        use crate::setup::{JobSetup, JobType, Side, ZZero};
+        let words = |job: JobSetup, side: Side, merged: bool| {
+            let setup = Setup { job: Some(job), ..Setup::default() };
+            let ops: Vec<_> = burned(laser_photo(), &half_black()).into_iter().map(|o| ("Photo".to_string(), o, side)).collect();
+            let shortest: Vec<_> = merged.then_some(0..1).into_iter().collect();
+            let (files, _) = crate::export::export_merged(ops, &shortest, &setup, crate::export::Split::Job, "job", false).unwrap();
+            let program = files.into_iter().map(|f| f.gcode).collect::<String>();
+            let mut words: Vec<String> =
+                program.lines().filter(|l| l.starts_with("G1")).flat_map(|l| l.split(' ')).filter(|w| w.starts_with('S')).map(String::from).collect();
+            words.sort();
+            words
+        };
+        let job = JobSetup { width: 100.0, height: 100.0, thickness: 18.0, ..JobSetup::default() };
+        let plain = words(job, Side::One, false);
+        assert!(plain.iter().any(|w| w == "S1000") && plain.iter().any(|w| w == "S0"), "{plain:?}");
+        assert_eq!(words(JobSetup { z_zero: ZZero::Bed, ..job }, Side::One, false), plain);
+        assert_eq!(words(JobSetup { job_type: JobType::DoubleSided, ..job }, Side::Two, false), plain);
+        assert_eq!(words(job, Side::One, true), plain);
+    }
+
+    /// Shades burned with M3, and an overscan off the sheet's edge, are worth knowing; dots with M3
+    /// inside the sheet are not.
+    #[test]
+    fn a_laser_picture_says_what_the_machine_needs() {
+        // A mid gray: half_black has no shades between.
+        let gray = Gray { w: 1, h: 1, px: vec![u16::MAX / 2] };
+        let mut place = laser_photo();
+        place.place.width = 20.0;
+        let notes = |shading, dynamic_power: bool, x: f64| {
+            let mut p = LaserPictureParams { shading, ..place.clone() };
+            p.place.x = x;
+            let setup = Setup {
+                job: Some(crate::JobSetup { width: 100.0, height: 100.0, thickness: 18.0, ..Default::default() }),
+                laser: Some(crate::LaserSetup { dynamic_power, ..Default::default() }),
+                ..Setup::default()
+            };
+            crate::checks::check_lasers(&burned(p, &gray), &setup).into_iter().map(|c| c.text).collect::<Vec<_>>()
+        };
+        assert!(notes(PictureShading::Grayscale, true, 20.0).is_empty());
+        assert!(notes(PictureShading::Dots, false, 20.0).is_empty());
+        assert!(notes(PictureShading::Grayscale, false, 20.0)[0].contains("M3"));
+        assert!(notes(PictureShading::Grayscale, true, 0.0)[0].contains("2 mm past the edge"));
+    }
+
+    #[test]
+    fn a_laser_pictures_numbers_are_checked() {
+        let why = |f: &dyn Fn(&mut LaserPictureParams)| {
+            let mut p = LaserPictureParams::default();
+            f(&mut p);
+            check(&Kind::LaserPicture(p)).map_err(|e| e.0)
+        };
+        assert!(why(&|_| ()).is_ok());
+        assert!(why(&|p| p.tool.kind = ToolKind::VBit).unwrap_err().contains("must be a laser"));
+        assert!(why(&|p| p.line_spacing = 0.01).unwrap_err().contains("0.02"));
+        assert!(why(&|p| p.power_pct = 101.0).unwrap_err().contains("power"));
+        assert!(why(&|p| p.feed = -1.0).unwrap_err().contains("feed"));
+        assert!(why(&|p| p.overscan = 101.0).unwrap_err().contains("overscan"));
+        assert!(why(&|p| p.place.width = f64::NAN).is_err());
+        let low = |shading| {
+            move |p: &mut LaserPictureParams| {
+                (p.power_pct, p.min_power_pct, p.shading) = (30.0, 40.0, shading);
+            }
+        };
+        assert!(why(&low(PictureShading::Grayscale)).unwrap_err().contains("lowest power is 40"));
+        // Dots don't read it.
+        assert!(why(&low(PictureShading::Dots)).is_ok());
     }
 
     /// The numbers are checked before the picture is read, with the operations' messages; a
@@ -2394,6 +2595,42 @@ mod setup_tests {
         assert!(!said(TextureParams::default()).iter().any(|w| w.contains("in one pass")));
         let shallow_passes = TextureParams { tool: Tool { pass_depth: 1.0, ..TextureParams::default().tool }, ..TextureParams::default() };
         assert!(said(shallow_passes).iter().any(|w| w.contains("1.5 mm deep in one pass")));
+    }
+
+    /// Keyhole slots: one pass a circle, plunged at its centre, run out and back; the start depth
+    /// lowers it all. A tool that isn't a keyhole bit, or a slot shallower than its head, is
+    /// refused.
+    #[test]
+    fn keyhole_slots_plunge_run_and_return() {
+        let circles = [(Vec2::new(10.0, 10.0), 2.0), (Vec2::new(40.0, 10.0), 2.0)];
+        let kind = |p: KeyholeParams| Kind::KeyholeSlot(p);
+        let ops = compute(&kind(KeyholeParams::default()), "Hang", &Geometry::Circles(&circles)).unwrap();
+        assert_eq!(ops.len(), 1);
+        let passes = &ops[0].toolpath.passes;
+        assert_eq!(passes.len(), 2);
+        for p in passes {
+            let (first, last) = (p.moves[1].to, p.moves.last().unwrap().to);
+            assert!((first.x - last.x).abs() < 1e-9 && (first.y - last.y).abs() < 1e-9, "it ends where it plunged");
+            let far = p.moves[2].to;
+            assert!((far.y - first.y - 12.0).abs() < 1e-9 && (far.z + 8.0).abs() < 1e-9, "{far:?}");
+        }
+        let lowered = compute(&kind(KeyholeParams { start_depth: 1.0, ..KeyholeParams::default() }), "Hang", &Geometry::Circles(&circles)).unwrap();
+        let floor = lowered[0].toolpath.passes.iter().flat_map(|p| &p.moves).map(|m| m.to.z).fold(0.0, f64::min);
+        assert!((floor + 9.0).abs() < 1e-9, "{floor}");
+        let refused = |p: KeyholeParams, says: &str| {
+            let e = check(&kind(p)).unwrap_err();
+            assert!(e.0.contains(says), "{}", e.0);
+        };
+        refused(KeyholeParams { tool: Tool { diameter: 6.0, ..Tool::default() }, ..KeyholeParams::default() }, "keyhole bit");
+        refused(KeyholeParams { depth: 2.0, ..KeyholeParams::default() }, "no lip");
+        // Exactly as deep as the head is tall leaves no lip either.
+        let head = KeyholeParams::default().tool.flute_length;
+        refused(KeyholeParams { depth: head, ..KeyholeParams::default() }, "no lip");
+        // A slot deeper than the head, as every one is, is no cut too deep for the bit.
+        assert!(crate::check_tools(&ops).is_empty(), "{:?}", crate::check_tools(&ops));
+        let mut wide_neck = KeyholeParams::default();
+        wide_neck.tool.neck_diameter = wide_neck.tool.diameter;
+        refused(wide_neck, "neck narrower");
     }
 
     /// A shape standing in another's hole keeps its plug: the hole's clearing goes round it. An
