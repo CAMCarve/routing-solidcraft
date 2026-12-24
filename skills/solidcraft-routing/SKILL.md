@@ -28,7 +28,8 @@ carries every field.
    every kind with cutting data.
 4. **Sketch** the regions to cut (the modeling skill), on the stock's plane.
 5. **Toolpaths**, one command per row: `routing.toolpath.profile` cuts a closed sketch's outline,
-   `.pocket` empties a region, `.vcarve` engraves, `.drill` makes holes, `.prism` and `.chamfer`
+   `.pocket` empties a region, `.vcarve` engraves, `.drill` makes holes, `.drill_bank`
+   drills rows of them with a machine's head of several drills (`drill_bank` in `routing.machine.edit`), `.prism` and `.chamfer`
    cut prismatic features, `.roughing_3d` and `.finishing_3d` cut the model's surfaces,
    `.laser_picture` burns one `canvas`'s picture with a laser. Rows are
    managed with `.enable`, `.move`, `.duplicate`, `.rename` and `.delete`, in cutting order.

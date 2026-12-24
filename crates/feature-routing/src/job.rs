@@ -15,6 +15,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::copies::Copies;
+use crate::drill_bank::DrillBankParams;
 use crate::fingerprint::Fingerprint;
 use crate::image::{ImagePlace, PhotoParams};
 use crate::laser::{LaserParams, LaserPictureParams};
@@ -74,6 +75,7 @@ pub enum Kind {
     PhotoVcarve(PhotoParams),
     LaserProfile(LaserParams),
     LaserPicture(LaserPictureParams),
+    DrillBank(DrillBankParams),
     /// A straight-sided inlay: a pocket and its plug, both pocketed with `pocket`'s end mill.
     /// `pocket.depth` is the pocket's depth.
     StraightInlay {
@@ -182,6 +184,7 @@ impl Kind {
             Kind::PhotoVcarve(p) => &p.tool,
             Kind::LaserProfile(p) => &p.tool,
             Kind::LaserPicture(p) => &p.tool,
+            Kind::DrillBank(p) => &p.tool,
             Kind::StraightInlay { pocket, .. } => &pocket.tool,
         }
     }
@@ -224,6 +227,7 @@ impl Kind {
             Kind::PhotoVcarve(p) => &mut p.tool,
             Kind::LaserProfile(p) => &mut p.tool,
             Kind::LaserPicture(p) => &mut p.tool,
+            Kind::DrillBank(p) => &mut p.tool,
             Kind::StraightInlay { pocket, .. } => &mut pocket.tool,
         }
     }
@@ -235,6 +239,7 @@ impl Kind {
             Kind::Profile(p) => Some(p.depth),
             Kind::Pocket(p) | Kind::StraightInlay { pocket: p, .. } => Some(p.depth),
             Kind::Drill(p) => Some(p.depth),
+            Kind::DrillBank(p) => Some(p.depth),
             Kind::QuickEngrave(p) => Some(p.depth),
             Kind::Fluting(p) => Some(p.depth),
             Kind::PhotoVcarve(p) => Some(p.max_depth),
@@ -253,7 +258,7 @@ impl Kind {
             // A bull nose's rounded bottom edge would leave a fillet in the pocket's floor that
             // keeps the plug's square edge from seating.
             Kind::StraightInlay { .. } => &[EndMill],
-            Kind::Drill(_) => &[Drill, EndMill],
+            Kind::Drill(_) | Kind::DrillBank(_) => &[Drill, EndMill],
             Kind::QuickEngrave(_) => &[VBit, EndMill],
             Kind::Fluting(_) => &[BallNose, VBit, EndMill],
             Kind::ThreadMill(_) => &[ThreadMill],
@@ -278,6 +283,7 @@ impl Kind {
             Kind::PhotoVcarve(_) => "Photo V-carve",
             Kind::LaserProfile(_) => "Laser Profile",
             Kind::LaserPicture(_) => "Laser Picture",
+            Kind::DrillBank(_) => "Drill Bank",
             Kind::StraightInlay { .. } => "Straight inlay",
         }
     }
@@ -298,6 +304,7 @@ impl Kind {
             Kind::Profile(p) => p.start_depth,
             Kind::Pocket(p) | Kind::StraightInlay { pocket: p, .. } => p.start_depth,
             Kind::Drill(p) => p.start_depth,
+            Kind::DrillBank(p) => p.start_depth,
             Kind::Chamfer(p) => p.start_depth,
             Kind::QuickEngrave(p) => p.start_depth,
             Kind::Fluting(p) => p.start_depth,

@@ -123,6 +123,7 @@ pub fn prism(regions: &[Region], p: &PrismSpec) -> Result<Toolpath, PrismError> 
         warnings: Vec::new(),
         notes: Vec::new(),
         powers: Vec::new(),
+        also_at: Vec::new(),
     })
 }
 

@@ -71,6 +71,7 @@ render_remove_override = "render_from_material"
 # Routing tab: the same shapes as the modelling operations they make or export.
 routing_chamfer = "chamfer"
 routing_drill = "hole"
+routing_drill_bank = "hole"
 routing_export_gcode = "export"
 routing_laser = "cut"
 routing_regenerate = "update"

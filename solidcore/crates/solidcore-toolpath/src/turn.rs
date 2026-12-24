@@ -91,6 +91,9 @@ impl TurnOver {
                 m.to = self.point3(m.to);
             }
         }
+        for by in &mut out.also_at {
+            *by = self.point(*by) - self.point(Vec2::ZERO);
+        }
         out
     }
 

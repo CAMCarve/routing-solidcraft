@@ -46,10 +46,11 @@ use solidcraft_feature_routing::compute::{
 use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
-    Boundary, CanvasId, ChamferLine, ChamferSize, Copies, CurvePoint, CutOrder, CuttingFit, DepthOrder, Direction, EdgePass, Fill, FinishParams,
-    FinishPattern, FluteRamp, ImagePlace, ImageRelief, InlayPart, Job, Kind, LaserFill, Lead, LineDir, MAX_CURVES_PER_LOOP, MAX_POINTS, Op, OpenSide,
-    PassOrder, PassesBy, PhotoParams, PickedSide, PictureShading, PocketStyle, ProfileParams, RampBy, RampStyle, RasterDir, ReliefSource,
-    RoughParams, RoughPattern, Side, SidedPick, SourceRef, StartAt, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId, what_changed,
+    Boundary, CanvasId, ChamferLine, ChamferSize, Copies, CurvePoint, CutOrder, CuttingFit, DepthOrder, Direction, DrillBankParams, EdgePass, Fill,
+    FinishParams, FinishPattern, FluteRamp, ImagePlace, ImageRelief, InlayPart, Job, Kind, LaserFill, Lead, LineDir, MAX_CURVES_PER_LOOP, MAX_POINTS,
+    Op, OpenSide, PassOrder, PassesBy, PhotoParams, PickedSide, PictureShading, PocketStyle, ProfileParams, RampBy, RampStyle, RasterDir,
+    ReliefSource, RoughParams, RoughPattern, Side, SidedPick, SourceRef, StartAt, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId,
+    what_changed,
 };
 use solidcraft_kernel::{BoolOp, planar_regions_boolean};
 
@@ -62,6 +63,7 @@ pub(crate) const POCKET: &str = "routing.toolpath.pocket";
 pub(crate) const PLACES: &str = "routing.toolpath.places";
 pub(crate) const PATHS: &str = "routing.toolpath.paths";
 pub(crate) const DRILL: &str = "routing.toolpath.drill";
+pub(crate) const DRILL_BANK: &str = "routing.toolpath.drill_bank";
 pub(crate) const THREAD_MILL: &str = "routing.toolpath.thread_mill";
 pub(crate) const CHAMFER: &str = "routing.toolpath.chamfer";
 pub(crate) const ROUGHING_3D: &str = "routing.toolpath.roughing_3d";
@@ -510,6 +512,32 @@ fn sources_fit(kind: &Kind, sources: &[SourceRef], cmd: &str) -> Result<()> {
         _ if canvases > 0 => Err(bad(cmd, format!("a {} cuts sketch geometry; a `canvas` source is for the picture toolpaths", kind.label()))),
         _ => Ok(()),
     }
+}
+
+/// A new one is for the drill head of the job's machine, when it has one.
+pub(crate) fn run_drill_bank(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, DRILL_BANK)?;
+    let machine = s.doc.routing.as_ref().and_then(|r| r.setup.machine_entry.as_ref());
+    let head = machine.and_then(|m| m.drill_bank).map(|b| b.head).unwrap_or_default();
+    toolpath_write(s, p, DRILL_BANK, Kind::DrillBank(DrillBankParams { head, ..Default::default() }), drill_bank_fields)
+}
+
+fn drill_bank_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::DrillBank(params) = kind else { return Err(wrong_kind(cmd)) };
+    let spindles = solidcraft_feature_routing::BANK_SPINDLES;
+    if let Some(n) = opt_count(p, "spindles", cmd, *spindles.start(), *spindles.end())? {
+        params.head.spindles = n;
+    }
+    set_num(p, "spacing", cmd, &mut params.head.spacing)?;
+    set_enum(p, "direction", cmd, &mut params.head.direction, crate::head_direction)?;
+    set_num(p, "depth", cmd, &mut params.depth)?;
+    set_num(p, "peck", cmd, &mut params.peck)?;
+    set_bool(p, "full_retract", cmd, &mut params.full_retract)?;
+    set_num(p, "retract_gap", cmd, &mut params.retract_gap)?;
+    set_num(p, "dwell_s", cmd, &mut params.dwell_s)?;
+    set_bool(p, "dwell_each_peck", cmd, &mut params.dwell_each_peck)?;
+    set_num(p, "start_depth", cmd, &mut params.start_depth)?;
+    set_enum(p, "order", cmd, &mut params.order, cut_order)
 }
 
 fn drill_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {

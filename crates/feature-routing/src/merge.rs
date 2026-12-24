@@ -93,7 +93,11 @@ pub fn cannot_merge(toolpaths: &[&ToolpathDef]) -> Option<String> {
     if let Some(tp) = toolpaths.iter().find(|tp| tp.kind.tools().len() > 1) {
         return Some(format!("{} cuts with more than one tool, and merged toolpaths share one", tp.name));
     }
+    let head = |tp: &ToolpathDef| matches!(tp.kind, crate::job::Kind::DrillBank(_));
     rest.iter().find_map(|tp| {
+        if head(tp) != head(first) {
+            return Some(format!("{} and {} are not both drilled by the machine's drill head", first.name, tp.name));
+        }
         if tp.side != first.side {
             return Some(format!("{} and {} are on different sides of the material", first.name, tp.name));
         }
@@ -171,7 +175,7 @@ mod tests {
 
     #[test]
     fn only_toolpaths_of_one_tool_and_side_merge() {
-        let (a, mut b) = (profile(1, "A"), profile(2, "B"));
+        let (mut a, mut b) = (profile(1, "A"), profile(2, "B"));
         assert_eq!(cannot_merge(&[&a, &b]), None);
         // Another speed is the same tool: the program changes the speed between them.
         b.kind.tool_mut().rpm += 1000.0;
@@ -181,5 +185,11 @@ mod tests {
         b.side = Side::One;
         b.kind.tool_mut().diameter += 1.0;
         assert!(cannot_merge(&[&a, &b]).unwrap().starts_with("A cuts with"));
+        // The same drill, one in the router's spindle and one in the drill head.
+        a.kind = Kind::Drill(crate::DrillParams::default());
+        b.kind = Kind::DrillBank(crate::DrillBankParams { tool: a.kind.tool().clone(), ..Default::default() });
+        assert!(cannot_merge(&[&a, &b]).unwrap().contains("not both drilled"));
+        a.kind = b.kind.clone();
+        assert_eq!(cannot_merge(&[&a, &b]), None);
     }
 }

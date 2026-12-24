@@ -620,6 +620,7 @@ routing.toolpath.adopt            routing's CAM commands: toolpaths, G-code and 
 routing.toolpath.chamfer          routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.toolpath.delete           routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.toolpath.drill            routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
+routing.toolpath.drill_bank       routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.toolpath.duplicate        routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.toolpath.enable           routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs
 routing.toolpath.finishing_3d     routing's CAM commands: toolpaths, G-code and setup or library records, paths and data with no solid for the kernel rig to grade: crates/engine/tests/unit/cmd/routing_tests.rs

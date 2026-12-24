@@ -18,6 +18,7 @@ use solidcore_toolpath::{Toolpath, merged_order};
 
 use crate::checks::{Check, check_lasers};
 
+use crate::drill_bank::DrillHead;
 use crate::gcode::{Op, check_against, check_tools, job_gcode_notes, laser_gcode};
 use crate::setup::{JobSetup, MachineSetup, Post, Setup, Side, ToolChange};
 use crate::{RoutingError, err};
@@ -212,6 +213,7 @@ pub fn export_merged(
     if let Some(m) = machine {
         machine_can_cut(ops.iter().map(|(n, o, _)| (o, n.as_str())), m, machine_name(setup, m))?;
     }
+    let head = head_can_drill(&ops, setup)?;
     if setup.machine_or_default().tool_change == ToolChange::M6 {
         one_tool_a_number(ops.iter().map(|(n, o, _)| (o, n.as_str())))?;
     }
@@ -241,6 +243,12 @@ pub fn export_merged(
         these.extend(check_against(&mine, job));
         these.extend(check_lasers(&mine, setup));
         place_side(&mut mine, job, side);
+        // The program moves the router's spindle: to where the head's first drill is on its hole.
+        if let Some(h) = head {
+            for o in mine.iter_mut().filter(|o| o.by_head()) {
+                o.toolpath.shift(Vec3::new(-h.offset_x, -h.offset_y, 0.0));
+            }
+        }
         // After the checks, which look at whole operations.
         if !shortest.is_empty() {
             (names, mine) = by_shortest_travel(names, mine, &places, shortest, &mut these);
@@ -265,7 +273,11 @@ pub fn export_merged(
                 title.push_str(&format!(", file {} of {count}", k + 1));
             }
             // The side's warnings go in its first file.
-            let notes: &[String] = if k == 0 { &notes } else { &[] };
+            let mut notes: Vec<String> = if k == 0 { notes.clone() } else { Vec::new() };
+            if let Some(h) = head.filter(|_| part.iter().any(Op::by_head)) {
+                notes.push(format!("NOTE: {}", h.said()));
+            }
+            let notes = &notes;
             // A file holds one machine's operations (`file_plan` keeps them apart): a laser's go to
             // the laser writer, with the material's position as a note.
             let gcode = if !part.is_empty() && part.iter().all(|o| o.tool.is_laser()) {
@@ -380,6 +392,33 @@ pub(crate) fn machine_name<'a>(setup: &'a Setup, m: &'a crate::Machine) -> &'a s
     setup.machine_name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&m.name)
 }
 
+/// The drill head of the job's machine, when a toolpath of `ops` is drilled by one. Refused without
+/// one, or with another than the toolpath is for: its drills would go down beside the holes. So is
+/// a tool both the head and the router's spindle would cut with, which no tool change would part.
+fn head_can_drill(ops: &[(String, Op, Side)], setup: &Setup) -> Result<Option<crate::MachineHead>, RoutingError> {
+    let mut found = None;
+    for (toolpath, o, _) in ops.iter().filter(|(_, o, _)| o.by_head()) {
+        let Some(m) = &setup.machine_entry else {
+            return err(format!("{toolpath} is drilled by a drill head: pick the machine that has it (Machine Setup), then export"));
+        };
+        let name = machine_name(setup, m);
+        let Some(h) = &m.drill_bank else {
+            return err(format!("{toolpath} is drilled by a drill head, but the machine {name} has none: set it in the machine, or use Drilling"));
+        };
+        if let Some(why) = DrillHead::of(&o.toolpath).and_then(|head| h.cannot_drill(&head)) {
+            return err(format!("{toolpath} can't be drilled by the machine {name}: {why}. Set the toolpath's head to the machine's"));
+        }
+        if let Some((other, ..)) = ops.iter().find(|(_, x, _)| !x.by_head() && x.tool.same_cutter(&o.tool)) {
+            return err(format!(
+                "{toolpath} is drilled by the drill head and {other} by the router's spindle, but both use the tool {}: give the head's drills a tool of their own",
+                o.tool.name()
+            ));
+        }
+        found = Some(*h);
+    }
+    Ok(found)
+}
+
 /// Refuses a router toolpath on a machine with no spindle and a laser toolpath on one with no
 /// laser, naming the toolpath and the machine.
 fn machine_can_cut<'a>(ops: impl IntoIterator<Item = (&'a Op, &'a str)>, m: &crate::Machine, name: &str) -> Result<(), RoutingError> {
@@ -405,14 +444,12 @@ pub(crate) fn machine_travel(ops: &[&Op], job: &JobSetup, clearance: f64, m: &cr
     let mut out = Vec::new();
     let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
     for o in ops {
-        for p in &o.toolpath.passes {
-            for mv in &p.moves {
-                for (i, v) in [mv.to.x, mv.to.y, mv.to.z].into_iter().enumerate() {
-                    if v.is_finite() {
-                        lo[i] = lo[i].min(v);
-                        hi[i] = hi[i].max(v);
-                    }
-                }
+        // Where the router's spindle is while the head drills.
+        let by = m.drill_bank.filter(|_| o.by_head()).map_or(Vec2::new(0.0, 0.0), |h| h.offset());
+        if let Some([low, high]) = o.toolpath.reach(by) {
+            for i in 0..3 {
+                lo[i] = lo[i].min(low[i]);
+                hi[i] = hi[i].max(high[i]);
             }
         }
     }
@@ -956,5 +993,78 @@ mod tests {
         assert!(e.0.contains("Laser Profile 1"), "{}", e.0);
         // A router's cut past the edge is still only a warning.
         assert!(lasers_within([(&op(ToolKind::EndMill, 60.0), "b")], &job).is_ok());
+    }
+
+    /// Ten holes 32 mm apart, drilled by a head of five, on a machine with that head 100 mm to the
+    /// left of its spindle and 20 behind it.
+    fn drilled_by_a_head() -> (Vec<(String, Op, Side)>, Setup) {
+        use crate::{DrillBankParams, Kind, MachineHead};
+        let holes: Vec<(cad_values::Vec2, f64)> = (0..10).map(|k| (Vec2::new(20.0 + 32.0 * f64::from(k), 40.0), 2.5)).collect();
+        let kind = Kind::DrillBank(DrillBankParams { peck: 0.0, ..DrillBankParams::default() });
+        let ops = crate::compute::compute(&kind, "Pins", &crate::compute::Geometry::Circles(&holes)).unwrap();
+        let job = JobSetup { width: 400.0, height: 100.0, thickness: 18.0, ..JobSetup::default() };
+        let machine = crate::Machine {
+            spindle: true,
+            drill_bank: Some(MachineHead { offset_x: -100.0, offset_y: -20.0, ..MachineHead::default() }),
+            ..crate::Machine::default()
+        };
+        let setup = Setup { job: Some(job), machine_name: Some("Shop".into()), machine_entry: Some(machine), ..Setup::default() };
+        (ops.into_iter().map(|o| ("Pins".to_string(), o, Side::One)).collect(), setup)
+    }
+
+    /// Two plunges for ten holes. The program moves the router's spindle, so it is the head's
+    /// offset away from the first drill, and the file says so.
+    #[test]
+    fn a_drill_head_is_moved_by_its_offset() {
+        let (ops, setup) = drilled_by_a_head();
+        let origin = setup.job.as_ref().unwrap().origin();
+        let (files, _) = export_files(ops.clone(), &setup, Split::Job, "Job", false).unwrap();
+        let program = &files[0].gcode;
+        assert_eq!(program.matches(" Z-6").count(), 2, "{program}");
+        for x in [20.0, 180.0] {
+            let at = format!("G0 X{:.4} Y{:.4}", x - origin.x + 100.0, 40.0 - origin.y + 20.0);
+            assert!(program.contains(&at), "{at}: {program}");
+        }
+        assert!(
+            program.contains("5 spindles 32 mm apart towards X+: X and Y are the router spindle's, with the first drill X-100 Y-20 from it"),
+            "{program}"
+        );
+        // A head at the spindle's own place, or given its own tool offset, moves nothing.
+        let mut there = setup;
+        there.machine_entry.as_mut().unwrap().drill_bank = Some(crate::MachineHead::default());
+        let (files, _) = export_files(ops, &there, Split::Job, "Job", false).unwrap();
+        assert!(files[0].gcode.contains("X and Y are the first drill's"), "{}", files[0].gcode);
+    }
+
+    /// Drills that would go down beside their holes are refused, with what to change; and all the
+    /// head's holes are looked at against the material, not only the first drill's.
+    #[test]
+    fn a_drill_head_the_machine_lacks_is_refused() {
+        use crate::{HeadDirection, MachineHead};
+        let (ops, setup) = drilled_by_a_head();
+        let refused = |ops: Vec<(String, Op, Side)>, f: &dyn Fn(&mut Setup)| {
+            let mut s = setup.clone();
+            f(&mut s);
+            export_files(ops, &s, Split::Job, "Job", false).unwrap_err().0
+        };
+        assert!(refused(ops.clone(), &|s| s.machine_entry = None).contains("pick the machine that has it"));
+        assert!(refused(ops.clone(), &|s| s.machine_entry.as_mut().unwrap().drill_bank = None).contains("Shop has none"));
+        let other: [fn(&mut MachineHead); 3] = [|h| h.head.spindles = 4, |h| h.head.spacing = 25.0, |h| h.head.direction = HeadDirection::XMinus];
+        for change in other {
+            let why = refused(ops.clone(), &|s| change(s.machine_entry.as_mut().unwrap().drill_bank.as_mut().unwrap()));
+            assert!(why.contains("it is for a head of 5 spindles 32 mm apart towards X+"), "{why}");
+        }
+        // The router's spindle with the head's tool: nothing would change between them.
+        let mut both = ops.clone();
+        let mut one = ops[0].clone();
+        one.0 = "Hole".into();
+        one.1.toolpath.also_at.clear();
+        both.push(one);
+        assert!(refused(both, &|_| ()).contains("a tool of their own"));
+
+        let narrow = JobSetup { width: 200.0, ..setup.job.unwrap() };
+        let checks = check_against(&[ops[0].1.clone()], &narrow);
+        assert!(!checks.is_empty(), "the last holes are at 308 mm");
+        assert!(check_against(&[ops[0].1.clone()], setup.job.as_ref().unwrap()).is_empty());
     }
 }

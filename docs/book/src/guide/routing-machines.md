@@ -21,6 +21,7 @@ A machine has:
 - the laser's settings: the S value for full power (GRBL's `$30`), M4, steppers, air assist;
 - its limits, each one optional: the X, Y and Z travel, the fastest spindle speed and the fastest
   feed;
+- its [drill head](routing-drill-bank.md), if it has one: several drills that go down together;
 - its default tool library: one from the tool library folder, which several machines
   may share.
 
