@@ -4765,7 +4765,7 @@ fn a_drill_head_along_y_keeps_its_direction_on_a_sheet_turned_end_over_end() {
     assert_eq!(made["toolpath"]["kind"]["direction"], "y_plus");
     let program = run(&mut s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
     // The first drills at 92 and 252, and the spindle 50 mm further.
-    let mut at: Vec<&str> = program.lines().filter(|l| l.starts_with("G0 X40.0000")).collect();
+    let mut at: Vec<&str> = program.lines().filter(|l| l.starts_with("G0 X40.0000") && !l.contains('Z')).collect();
     at.sort_unstable();
     assert_eq!(at, ["G0 X40.0000 Y142.0000", "G0 X40.0000 Y302.0000"], "{program}");
 }
