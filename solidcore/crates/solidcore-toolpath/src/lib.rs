@@ -51,6 +51,7 @@ mod cutter;
 mod depth;
 mod display;
 mod drill;
+mod drill_bank;
 mod engrave;
 mod estimate;
 mod flute;
@@ -94,6 +95,10 @@ pub use cutter::{Cutter, CutterError, CutterShape};
 pub use depth::{depths_of, pass_depths, Passes, PassesError};
 pub use display::{display_segments, Segment, Stroke};
 pub use drill::{drill, DrillError, DrillSpec, MAX_RETRACT_GAP, RETRACT_GAP};
+pub use drill_bank::{
+    bank_plan, drill_bank, BankDir, BankPlan, DrillBankError, DrillBankSpec, BANK_SPINDLES,
+    MAX_BANK_SPACING,
+};
 pub use engrave::{cut_width, quick_engrave, EngraveError, EngraveSpec, Fill, MAX_ENGRAVE_PASSES};
 pub use estimate::{duration_text, estimate, DwellWord, Estimate, EstimateError, RAPID};
 pub use flute::{flute, FluteError, FluteRamp, FluteSpec};

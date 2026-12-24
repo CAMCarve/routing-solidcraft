@@ -64,6 +64,9 @@ pub struct Toolpath {
     /// for the tool's own (0: the laser is off). Empty for every other toolpath, whose moves have
     /// one power.
     pub powers: Vec<Vec<u8>>,
+    /// For a head with several spindles that go down together, where the others are from the one the
+    /// moves are for. Empty for every other toolpath.
+    pub also_at: Vec<Vec2>,
 }
 
 impl Toolpath {
@@ -96,15 +99,24 @@ impl Toolpath {
             .fold(0.0, f64::max)
     }
 
-    /// The box the tool's centre cuts in, seen from above: every feed move's end, rapids left out.
-    /// Empty when nothing is cut.
+    /// The box the tool's centre cuts in, seen from above: every feed move's end, rapids left out,
+    /// for each spindle of the head. Empty when nothing is cut.
     pub fn cut_bounds(&self) -> Aabb2 {
         let cuts = self
             .passes
             .iter()
             .flat_map(|p| &p.moves)
             .filter(|m| !m.rapid);
-        cuts.map(|m| Vec2::new(m.to.x, m.to.y)).collect()
+        let first: Aabb2 = cuts.map(|m| Vec2::new(m.to.x, m.to.y)).collect();
+        if first.is_empty() {
+            return first;
+        }
+        self.also_at.iter().fold(first, |all, by| {
+            all.union(&Aabb2 {
+                min: first.min + *by,
+                max: first.max + *by,
+            })
+        })
     }
 
     /// The passes in `range` as a toolpath of their own, with all that belongs to each pass and to the
@@ -116,6 +128,7 @@ impl Toolpath {
             powers: self.powers.get(range).unwrap_or_default().to_vec(),
             dwell_s: self.dwell_s,
             dwell_each_peck: self.dwell_each_peck,
+            also_at: self.also_at.clone(),
             ..Toolpath::default()
         }
     }
@@ -249,6 +262,7 @@ mod tests {
             warnings: Vec::new(),
             notes: Vec::new(),
             powers: Vec::new(),
+            also_at: Vec::new(),
         };
         assert!((tp.deepest() - 4.0).abs() < 1e-12);
         assert_eq!(Toolpath::default().deepest(), 0.0);
@@ -332,6 +346,39 @@ mod tests {
         let b = tp.burn_bounds();
         assert_eq!([b.min.x, b.min.y, b.max.x, b.max.y], [5.0, 1.0, 9.0, 1.0]);
         assert!(Toolpath::default().burn_bounds().is_empty());
+    }
+
+    /// A head's other spindles are in its box, its picture, a piece of it and its copies, and turn
+    /// over with it.
+    #[test]
+    fn a_heads_other_spindles_go_with_it() {
+        let tp = Toolpath {
+            passes: vec![Pass::cut([
+                Vec3::new(1.0, 2.0, 0.0),
+                Vec3::new(1.0, 2.0, -5.0),
+            ])],
+            also_at: vec![Vec2::new(32.0, 0.0), Vec2::new(64.0, 0.0)],
+            ..Toolpath::default()
+        };
+        let b = tp.cut_bounds();
+        assert_eq!([b.min.x, b.min.y, b.max.x, b.max.y], [1.0, 2.0, 65.0, 2.0]);
+        let shown = crate::display_segments(&tp, 0.02, 1000);
+        let x: Vec<f64> = shown.iter().map(|s| s.b.x).collect();
+        assert_eq!(x, [1.0, 33.0, 65.0]);
+        assert_eq!(tp.passes_in(0..1).also_at, tp.also_at);
+        let grid = crate::CopyGrid {
+            columns: 1,
+            rows: 2,
+            spacing: Vec2::new(0.0, 9.0),
+        };
+        assert_eq!(grid.repeat(&tp).also_at, tp.also_at);
+        let turned = crate::TurnOver::SideOverSide { mid: 50.0 }.toolpath(&tp);
+        assert_eq!(
+            turned.also_at,
+            [Vec2::new(-32.0, 0.0), Vec2::new(-64.0, 0.0)]
+        );
+        let b = turned.cut_bounds();
+        assert_eq!([b.min.x, b.max.x], [35.0, 99.0]);
     }
 
     #[test]

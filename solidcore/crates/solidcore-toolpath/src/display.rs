@@ -39,6 +39,18 @@ const STRAIGHT_DOWN: f64 = 1e-6;
 pub fn display_segments(t: &Toolpath, tolerance: f64, most: usize) -> Vec<Segment> {
     let thin = tolerance.is_finite() && tolerance > 0.0;
     let mut out = segments(t, if thin { tolerance } else { 0.0 });
+    // Every spindle of a head, where it goes.
+    let first = out.len();
+    for by in &t.also_at {
+        let by = Vec3::new(by.x, by.y, 0.0);
+        let there = |s: &Segment| Segment {
+            a: s.a + by,
+            b: s.b + by,
+            stroke: s.stroke,
+        };
+        let more: Vec<Segment> = out.iter().take(first).map(there).collect();
+        out.extend(more);
+    }
     if most > 0 && out.len() > most {
         let cuts = out.iter().filter(|s| s.stroke == Stroke::Cut).count();
         let others = out.len() - cuts;

@@ -217,6 +217,7 @@ pub fn drill(circles: &[(Vec2, f64)], p: &DrillSpec) -> Result<Toolpath, DrillEr
         warnings: Vec::new(),
         notes: Vec::new(),
         powers: Vec::new(),
+        also_at: Vec::new(),
     })
 }
 

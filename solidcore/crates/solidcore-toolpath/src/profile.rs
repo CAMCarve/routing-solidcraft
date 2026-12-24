@@ -613,6 +613,7 @@ pub fn profile_lines(
         warnings,
         notes,
         powers: Vec::new(),
+        also_at: Vec::new(),
     })
 }
 

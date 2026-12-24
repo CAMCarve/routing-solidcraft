@@ -304,6 +304,7 @@ pub fn chamfer(regions: &[Region], p: &ChamferSpec) -> Result<Toolpath, ChamferE
         warnings: Vec::new(),
         notes: Vec::new(),
         powers: Vec::new(),
+        also_at: Vec::new(),
     })
 }
 
@@ -434,6 +435,7 @@ pub fn ball_chamfer(regions: &[Region], p: &BallChamferSpec) -> Result<Toolpath,
         warnings: Vec::new(),
         notes: Vec::new(),
         powers: Vec::new(),
+        also_at: Vec::new(),
     })
 }
 
