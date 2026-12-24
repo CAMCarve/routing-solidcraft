@@ -99,6 +99,24 @@ impl Toolpath {
             .fold(0.0, f64::max)
     }
 
+    /// The lowest and highest X, Y and Z the tool goes to, each as an array, when what moves it is
+    /// `by` from the tool. None when it goes nowhere.
+    pub fn reach(&self, by: Vec2) -> Option<[[f64; 3]; 2]> {
+        let mut out: Option<[[f64; 3]; 2]> = None;
+        for m in self.passes.iter().flat_map(|p| &p.moves) {
+            let at = [m.to.x - by.x, m.to.y - by.y, m.to.z];
+            if !at.iter().all(|v| v.is_finite()) {
+                continue;
+            }
+            let [lo, hi] = out.get_or_insert([at, at]);
+            for ((lo, hi), v) in lo.iter_mut().zip(hi).zip(at) {
+                *lo = lo.min(v);
+                *hi = hi.max(v);
+            }
+        }
+        out
+    }
+
     /// The box the tool's centre cuts in, seen from above: every feed move's end, rapids left out,
     /// for each spindle of the head. Empty when nothing is cut.
     pub fn cut_bounds(&self) -> Aabb2 {

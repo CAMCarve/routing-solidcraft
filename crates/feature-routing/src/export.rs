@@ -446,14 +446,10 @@ pub(crate) fn machine_travel(ops: &[&Op], job: &JobSetup, clearance: f64, m: &cr
     for o in ops {
         // Where the router's spindle is while the head drills.
         let by = m.drill_bank.filter(|_| o.by_head()).map_or(Vec2::new(0.0, 0.0), |h| h.offset());
-        for p in &o.toolpath.passes {
-            for mv in &p.moves {
-                for (i, v) in [mv.to.x - by.x, mv.to.y - by.y, mv.to.z].into_iter().enumerate() {
-                    if v.is_finite() {
-                        lo[i] = lo[i].min(v);
-                        hi[i] = hi[i].max(v);
-                    }
-                }
+        if let Some([low, high]) = o.toolpath.reach(by) {
+            for i in 0..3 {
+                lo[i] = lo[i].min(low[i]);
+                hi[i] = hi[i].max(high[i]);
             }
         }
     }
