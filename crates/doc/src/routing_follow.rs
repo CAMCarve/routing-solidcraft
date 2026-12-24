@@ -13,10 +13,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use solidcraft_feature_routing::{SourceRef, ToolpathDef};
+use solidcraft_feature_routing::{MAX_LOOPS, PickedSide, SidedPick, SourceRef, ToolpathDef};
 use solidcraft_sketch::{CurvePick, profile_by_curves};
 
 use crate::canvas::canvas_object_id;
+use crate::document::CurveSide;
+use crate::profile_refs::curve_sides;
 use crate::{Document, Feature, ModelState, SolvedSketch};
 
 /// Where a source stands with the design after it changed.
@@ -41,22 +43,24 @@ pub enum SourceStatus {
 
 /// The profiles of `ss` that `loops` pick, each by the curves round it, by index and each once;
 /// or the first pick that names none, or can't be told from its twins. Where lines cross, several
-/// profiles can be bounded by the same curves (the three areas of two overlapping circles): their
-/// picks are alike, so one alone names none of them, but as many picks as there are twins name
-/// them all, and nothing is guessed.
-pub fn profiles_of_loops<'a>(ss: &SolvedSketch, loops: &'a [Vec<String>]) -> Result<Vec<usize>, (&'a [String], CurvePick)> {
-    let set = |curves: &[String]| curves.iter().cloned().collect::<BTreeSet<String>>();
+/// profiles can be bounded by the same curves (the three areas of two overlapping circles). The
+/// `sides` saved with a pick ([`profile_sources`]) tell which of them it is. Without them, one pick
+/// alone names none of them, but as many picks as there are twins name them all: nothing is guessed.
+pub fn profiles_of_loops<'a>(ss: &SolvedSketch, loops: &'a [Vec<String>], sides: &[Vec<SidedPick>]) -> Result<Vec<usize>, (&'a [String], CurvePick)> {
     let mut out: Vec<usize> = Vec::new();
-    for curves in loops {
+    for (k, curves) in loops.iter().enumerate() {
         let found = match profile_by_curves(&ss.profiles, curves) {
             Ok(i) => vec![i],
             Err(CurvePick::Ambiguous(n)) => {
-                let want = set(curves);
-                let twins: Vec<usize> = ss.profiles.iter().enumerate().filter(|(_, p)| set(&p.outer_curves) == want).map(|(i, _)| i).collect();
-                if twins.len() != n || loops.iter().filter(|l| set(l) == want).count() < n {
+                let want = curve_set(curves);
+                let twins: Vec<usize> = ss.profiles.iter().enumerate().filter(|(_, p)| curve_set(&p.outer_curves) == want).map(|(i, _)| i).collect();
+                if let Some(one) = sides.get(k).and_then(|sided| sided_twin(ss, &twins, sided)) {
+                    vec![one]
+                } else if twins.len() == n && loops.iter().filter(|l| curve_set(l) == want).count() >= n {
+                    twins
+                } else {
                     return Err((curves, CurvePick::Ambiguous(n)));
                 }
-                twins
             }
             Err(e) => return Err((curves, e)),
         };
@@ -67,6 +71,64 @@ pub fn profiles_of_loops<'a>(ss: &SolvedSketch, loops: &'a [Vec<String>]) -> Res
         }
     }
     Ok(out)
+}
+
+fn curve_set(curves: &[String]) -> BTreeSet<&str> {
+    curves.iter().map(String::as_str).collect()
+}
+
+/// The one of `twins` that lies on the sides `sided` names, of all its curves; none, or several, is
+/// no answer.
+fn sided_twin(ss: &SolvedSketch, twins: &[usize], sided: &[SidedPick]) -> Option<usize> {
+    let want: BTreeMap<&str, PickedSide> = sided.iter().map(|s| (s.curve.as_str(), s.side)).collect();
+    if want.is_empty() || want.len() != sided.len() {
+        return None;
+    }
+    let lies_so = |i: &&usize| {
+        let sides = ss.profiles.get(**i).and_then(|p| curve_sides(&ss.sketch, p));
+        sides.is_some_and(|found| found.len() == want.len() && found.iter().all(|(id, side)| want.get(id.as_str()) == Some(&picked_side(*side))))
+    };
+    let mut found = twins.iter().filter(lies_so);
+    let one = found.next()?;
+    found.next().is_none().then_some(*one)
+}
+
+fn picked_side(side: CurveSide) -> PickedSide {
+    match side {
+        CurveSide::Inside => PickedSide::Inside,
+        CurveSide::Outside => PickedSide::Outside,
+        CurveSide::Left => PickedSide::Left,
+        CurveSide::Right => PickedSide::Right,
+        CurveSide::Both => PickedSide::Both,
+    }
+}
+
+/// The sources that pick the profiles `picked` of `ss`, by index: as many as it takes, as one picks at
+/// most [`MAX_LOOPS`]. A profile whose curves also bound another is saved with the side of each curve
+/// it lies on; one with a free curve (a spline, an ellipse) has no such sides, so it can't be told
+/// from its twins alone.
+pub fn profile_sources(ss: &SolvedSketch, picked: &[usize]) -> Vec<SourceRef> {
+    let mut bounded: BTreeMap<BTreeSet<&str>, usize> = BTreeMap::new();
+    for p in &ss.profiles {
+        *bounded.entry(curve_set(&p.outer_curves)).or_default() += 1;
+    }
+    let picks: Vec<(Vec<String>, Vec<SidedPick>)> = picked
+        .iter()
+        .filter_map(|i| ss.profiles.get(*i))
+        .filter(|p| !p.outer_curves.is_empty())
+        .map(|p| {
+            let twins = bounded.get(&curve_set(&p.outer_curves)).is_some_and(|n| *n > 1);
+            let sides = if twins { curve_sides(&ss.sketch, p) } else { None };
+            let sides = sides.into_iter().flatten().map(|(curve, side)| SidedPick { curve, side: picked_side(side) }).collect();
+            (p.outer_curves.clone(), sides)
+        })
+        .collect();
+    let source = |lot: &[(Vec<String>, Vec<SidedPick>)]| {
+        let (loops, sides): (Vec<_>, Vec<_>) = lot.iter().cloned().unzip();
+        let sides = if sides.iter().all(Vec::is_empty) { Vec::new() } else { sides };
+        SourceRef::Profiles { sketch: ss.feature, loops, sides }
+    };
+    picks.chunks(MAX_LOOPS).map(source).collect()
 }
 
 /// Each of `toolpath`'s sources, worked out in the order the design lists them. The toolpath
@@ -80,7 +142,7 @@ pub fn source_statuses(doc: &Document, state: &ModelState, toolpath: &ToolpathDe
 /// Where `source` stands with the design after it changed.
 pub fn source_status(doc: &Document, state: &ModelState, source: &SourceRef) -> SourceStatus {
     match source {
-        SourceRef::Profiles { sketch, loops } => {
+        SourceRef::Profiles { sketch, loops, sides } => {
             let ss = match solved(doc, state, *sketch) {
                 Ok(ss) => ss,
                 Err(status) => return status,
@@ -90,7 +152,7 @@ pub fn source_status(doc: &Document, state: &ModelState, source: &SourceRef) -> 
                 // compute's concern (P4).
                 return SourceStatus::Found;
             }
-            match profiles_of_loops(ss, loops) {
+            match profiles_of_loops(ss, loops, sides) {
                 Ok(_) => SourceStatus::Found,
                 Err((curves, CurvePick::Missing)) => SourceStatus::Lost(format!(
                     "no profile of sketch `{}` is bounded by exactly the curves {:?} (a curve was deleted, or another curve now cuts the region)",

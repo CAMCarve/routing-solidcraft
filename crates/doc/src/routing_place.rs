@@ -13,9 +13,10 @@ use cad_geom::Aabb2;
 use cad_values::{Seg2, Vec2, Vec3};
 use solidcraft_feature_routing::compute::{Needs, model_footprint, needs};
 use solidcraft_feature_routing::{Job, OnTop, Setup, SourceRef, ToolpathDef, boxes_overlap};
-use solidcraft_sketch::{CurveKind, profile_by_curves};
+use solidcraft_sketch::CurveKind;
 
 use crate::canvas::{Canvas, canvas_object_id};
+use crate::routing_follow::profiles_of_loops;
 use crate::{ModelState, SolvedSketch};
 
 /// The least width or height of a material that is the part's own size, mm.
@@ -131,7 +132,7 @@ fn source_box(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &Toolp
             let tall = c.shown_stretch(model).unwrap_or(ph / pw.max(1.0));
             Ok([corner, corner + Vec2::new(at.width, at.width * tall)].into_iter().collect())
         }
-        SourceRef::Profiles { sketch: id, loops } => {
+        SourceRef::Profiles { sketch: id, loops, sides } => {
             // Beside a model, they say where the tool may go, not what is cut.
             if matches!(needs(&tp.kind), Needs::Model | Needs::Image) {
                 return Ok(Aabb2::EMPTY);
@@ -144,8 +145,8 @@ fn source_box(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &Toolp
             if loops.is_empty() {
                 segs.extend(ss.profiles.iter().flat_map(|p| p.region.outer.segs.iter().cloned()));
             }
-            for curves in loops {
-                let i = profile_by_curves(&ss.profiles, curves).map_err(|_| format!("a picked profile of sketch `{}` is gone", ss.name))?;
+            let picked = profiles_of_loops(ss, loops, sides).map_err(|_| format!("a picked profile of sketch `{}` is gone", ss.name))?;
+            for i in picked {
                 segs.extend(ss.profiles.get(i).into_iter().flat_map(|p| p.region.outer.segs.iter().cloned()));
             }
             box_on_top(ss, &segs)
