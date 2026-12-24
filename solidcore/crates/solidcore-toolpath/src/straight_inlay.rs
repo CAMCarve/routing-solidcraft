@@ -15,8 +15,9 @@ use cad_geom::ring::Ring;
 use cad_geom::Aabb2;
 use cad_values::Vec2;
 
+use super::inlay::inlay_sheet_gap;
 use super::offset::rounded_and_shrunk;
-use super::region::{narrowest_gap, signed_area, Region};
+use super::region::{box_less, narrowest_gap, signed_area, Region};
 
 /// How many times a shape is rounded both ways at most before it is taken as it is. Once is
 /// enough unless rounding cuts through a neck narrower than the tool, which can leave a notch the
@@ -209,30 +210,16 @@ pub fn straight_inlay(
             {
                 return Err(StraightInlayError::PlugOffSheet);
             }
-            let gap = (px0 - lo.x).min(py0 - lo.y).min(hi.x - px1).min(hi.y - py1);
+            let gap = inlay_sheet_gap(&out.plug, (lo, hi));
             if !(gap > tool) {
                 return Err(StraightInlayError::NearSheetEdge { gap, tool });
             }
             (lo, hi)
         }
     };
-    let rect = Ring::new(vec![
-        Vec2::new(lo.x, lo.y),
-        Vec2::new(hi.x, lo.y),
-        Vec2::new(hi.x, hi.y),
-        Vec2::new(lo.x, hi.y),
-    ]);
-    // The background is the box less the plug: the plug's loops turned the other way, so each
-    // piece is a hole in the box, or in the plug's hole it stands in, and each of the plug's holes
-    // is cleared round the pieces standing in it.
-    let mut loops = vec![rect];
-    loops.extend(
-        out.plug
-            .iter()
-            .flat_map(Region::loops)
-            .map(|l| Ring::new(l.iter().rev().copied().collect())),
-    );
-    out.background = regions_of(loops);
+    // The background is the box less the plug, each of the plug's holes cleared round the pieces
+    // standing in it.
+    out.background = box_less(lo, hi, &out.plug);
     // The tool goes between two pieces of the plug only where they stand its width apart.
     out.narrow_gap = narrowest_gap(&out.plug, tool);
     Ok(out)
