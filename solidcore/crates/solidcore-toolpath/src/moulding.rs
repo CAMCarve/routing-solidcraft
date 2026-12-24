@@ -307,6 +307,10 @@ pub fn moulding_map(
                         } else {
                             0.0
                         };
+                        // Too far past its end for this rail's moulding: another rail may cut here.
+                        if past > radius + d {
+                            continue;
+                        }
                         let dist = q.dist(Vec2::new(a.x + t * ab.x, a.y + t * ab.y));
                         let side = (ab.x * (q.y - a.y) - ab.y * (q.x - a.x)) / l2.sqrt();
                         if dist < best.0 - 1e-9
@@ -666,5 +670,31 @@ mod tests {
         }
         let xs = [ends[0].x.min(ends[1].x), ends[0].x.max(ends[1].x)];
         assert!(xs[0].abs() < 1e-6 && (xs[1] - 50.0).abs() < 1e-6, "{xs:?}");
+    }
+
+    /// A point too far past one line's end belongs to another line's section beside it, though
+    /// the end is nearer.
+    #[test]
+    fn past_an_open_end_another_rail_claims_the_point() {
+        // The first line ends at x = 35; the second runs down x = 40, its section to the west.
+        let first = Rail {
+            points: vec![Vec2::new(0.0, 0.0), Vec2::new(35.0, 0.0)],
+            closed: false,
+        };
+        let second = Rail {
+            points: vec![Vec2::new(40.0, 20.0), Vec2::new(40.0, -20.0)],
+            closed: false,
+        };
+        let p = spec(MouldingSide::Outside);
+        let (map, section) = moulding_map(&[first, second], &p, &|| false).unwrap();
+        // 2.4 mm past the first line's end, past the ball's reach there, and 2.6 mm from the second.
+        let (x, y) = (37.4, -0.1);
+        let want = section.height(2.6);
+        assert!(want < -0.3, "{want}");
+        assert!(
+            (map.sample(x, y) - want).abs() < 0.15,
+            "{} against {want}",
+            map.sample(x, y)
+        );
     }
 }

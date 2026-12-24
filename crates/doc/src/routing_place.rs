@@ -84,8 +84,10 @@ fn cut_box(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) ->
 }
 
 /// How far a moulding's cut reaches past its rails: the section's width, the finishing tool's
-/// diameter, and an eighth of it more for the map's sample the ball stands clear of. `None` for the other kinds, and for a moulding cut inside closed shapes alone, which
-/// stays within them; a section not picked or gone counts as none.
+/// diameter, and a sample of the map the ball stands clear of (the resolution set, else an eighth
+/// of the diameter, more than the map chooses). `None` for the other kinds, and for a moulding
+/// cut inside closed shapes alone, which stays within them; a section not picked or gone counts as
+/// none.
 fn moulding_reach(model: &ModelState, tp: &ToolpathDef) -> Option<f64> {
     let Kind::Moulding(p) = &tp.kind else { return None };
     let closed_only = tp.sources.iter().all(|s| matches!(s, SourceRef::Profiles { .. }));
@@ -99,7 +101,7 @@ fn moulding_reach(model: &ModelState, tp: &ToolpathDef) -> Option<f64> {
         .flat_map(|seg| (0..=16).map(move |k| seg.point_at(f64::from(k) / 16.0).x))
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| (lo.min(x), hi.max(x)));
     let width = if hi >= lo { hi - lo } else { 0.0 };
-    Some(width + p.tool.diameter * 1.125)
+    Some(width + p.tool.diameter + p.resolution.max(p.tool.diameter / 8.0))
 }
 
 /// The part seen from above; `None` with no toolpaths. What the toolpaths cut counts whether
