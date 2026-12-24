@@ -1,0 +1,50 @@
+{
+  "en": {
+    "routing.2d.copies": "Copies",
+    "routing.2d.copies_columns": "Columns",
+    "routing.2d.copies_rows": "Rows",
+    "routing.2d.copies_spacing_x": "Column spacing",
+    "routing.2d.copies_spacing_y": "Row spacing",
+    "routing.2d.copies_spacing_help": "From one copy to the same point of the next. A negative number goes left or down."
+  },
+  "ar": {
+    "routing.2d.copies": "النسخ",
+    "routing.2d.copies_columns": "الأعمدة",
+    "routing.2d.copies_rows": "الصفوف",
+    "routing.2d.copies_spacing_x": "تباعد الأعمدة",
+    "routing.2d.copies_spacing_y": "تباعد الصفوف",
+    "routing.2d.copies_spacing_help": "من نسخة إلى النقطة نفسها في النسخة التالية. الرقم السالب يتجه يسارًا أو إلى الأسفل."
+  },
+  "he": {
+    "routing.2d.copies": "עותקים",
+    "routing.2d.copies_columns": "עמודות",
+    "routing.2d.copies_rows": "שורות",
+    "routing.2d.copies_spacing_x": "מרווח בין עמודות",
+    "routing.2d.copies_spacing_y": "מרווח בין שורות",
+    "routing.2d.copies_spacing_help": "מעותק אחד לאותה נקודה בעותק הבא. מספר שלילי פונה שמאלה או למטה."
+  },
+  "ja": {
+    "routing.2d.copies": "コピー",
+    "routing.2d.copies_columns": "列",
+    "routing.2d.copies_rows": "行",
+    "routing.2d.copies_spacing_x": "列の間隔",
+    "routing.2d.copies_spacing_y": "行の間隔",
+    "routing.2d.copies_spacing_help": "あるコピーから次のコピーの同じ点までの距離です。負の数は左または下へ進みます。"
+  },
+  "vi": {
+    "routing.2d.copies": "Bản sao",
+    "routing.2d.copies_columns": "Cột",
+    "routing.2d.copies_rows": "Hàng",
+    "routing.2d.copies_spacing_x": "Khoảng cách cột",
+    "routing.2d.copies_spacing_y": "Khoảng cách hàng",
+    "routing.2d.copies_spacing_help": "Từ một bản sao đến cùng điểm trên bản tiếp theo. Số âm đi sang trái hoặc xuống dưới."
+  },
+  "zh": {
+    "routing.2d.copies": "副本",
+    "routing.2d.copies_columns": "列",
+    "routing.2d.copies_rows": "行",
+    "routing.2d.copies_spacing_x": "列间距",
+    "routing.2d.copies_spacing_y": "行间距",
+    "routing.2d.copies_spacing_help": "从一个副本到下一个副本同一点的距离。负数表示向左或向下。"
+  }
+}

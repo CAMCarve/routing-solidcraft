@@ -111,6 +111,11 @@ pub fn fingerprint(state: &ModelState, canvases: &[Canvas], setup: &Setup, toolp
     if toolpath.side == Side::Two {
         value["side"] = json!(2);
     }
+    // Its copies are part of the cut. None adds nothing, so a toolpath fingerprinted before there
+    // were copies is still up to date.
+    if let Some(copies) = &toolpath.copies {
+        value["copies"] = json!(copies);
+    }
     // A place picked on a curve moves with it: the sketch it is on is an input too, when no source
     // brings it already. One that is gone reads as none, which the cut says.
     let mut places: Vec<Value> = Vec::new();

@@ -44,6 +44,7 @@ pub mod ob;
 
 mod arcs;
 mod chamfer;
+mod copies;
 mod corners;
 mod curve;
 mod cutter;
@@ -84,6 +85,7 @@ pub use chamfer::{
     ball_chamfer, chamfer, chamfer_depth, BallChamferSpec, ChamferError, ChamferSpec, LineAt,
     VBitError, VBitSpec, MAX_BALL_PASSES, MAX_OVERCUT,
 };
+pub use copies::CopyGrid;
 pub use curve::{
     chain_loop, chain_paths, dist_to_segment, flatten, simplify, simplify_indices, ChainError, Path,
 };

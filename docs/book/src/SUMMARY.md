@@ -24,6 +24,7 @@
   - [Machines](guide/routing-machines.md)
   - [Tabs](guide/routing-tabs.md)
   - [Toolpath templates](guide/routing-templates.md)
+  - [Copies of a part](guide/routing-copies.md)
   - [Inlays](guide/routing-inlays.md)
   - [Mouldings](guide/routing-mouldings.md)
   - [Two-sided jobs](guide/routing-two-sided-jobs.md)

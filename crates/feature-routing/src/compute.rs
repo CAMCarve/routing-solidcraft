@@ -1467,7 +1467,7 @@ fn map_box(m: &Heightmap) -> Region {
 /// The five quantities the maths reads: the tool's cutting diameter, its deepest cut per pass, its
 /// step-over as a width, and its two feeds. The tool kind's checks are the feature crate's
 /// ([`Tool::validate`]); the toolpath holds the tool, so no library is read here.
-fn tool_spec(t: &Tool) -> ToolSpec {
+pub(crate) fn tool_spec(t: &Tool) -> ToolSpec {
     ToolSpec { diameter: t.diameter, pass_depth: t.pass_depth, stepover_width: t.stepover_width(), feed: t.feed, plunge_feed: t.plunge_feed }
 }
 
@@ -1756,7 +1756,7 @@ fn single(name: &str, tool: &Tool, toolpath: Toolpath) -> Result<Vec<Op>, Routin
 }
 
 /// A V-bit as the maths reads it: its angle, flat tip and depth per pass.
-fn vbit_spec(t: &Tool) -> VBitSpec {
+pub(crate) fn vbit_spec(t: &Tool) -> VBitSpec {
     VBitSpec { angle_deg: t.angle_deg, tip_diameter: t.tip_diameter, pass_depth: t.pass_depth }
 }
 
