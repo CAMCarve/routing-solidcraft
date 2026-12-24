@@ -385,9 +385,11 @@ routing_tool_edit	false
 routing_toolpath_delete	false
 routing_toolpath_duplicate	false
 routing_toolpath_enable	false
+routing_toolpath_merge	false
 routing_toolpath_move	false
 routing_toolpath_paths	false
 routing_toolpath_rename	false
+routing_toolpath_unmerge	false
 routing_toolpath_update_tools	false
 routing_vcarve	false
 save	false

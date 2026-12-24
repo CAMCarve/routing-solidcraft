@@ -8177,6 +8177,7 @@ impl Document {
             .chain(a.rigid_groups.iter().map(|g| g.id))
             .chain(self.cable_routes.iter().map(|r| r.id))
             .chain(self.routing.iter().flat_map(|r| r.job.toolpaths.iter()).map(|t| t.id.0))
+            .chain(self.routing.iter().flat_map(|r| r.job.merges.iter()).map(|m| m.id))
             .chain(self.configs.rows.iter().map(|r| r.id))
             .max()
             .unwrap_or(0);

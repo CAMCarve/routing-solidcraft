@@ -25,7 +25,9 @@ use crate::ui_kit::BackingTooltipExt as _;
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::routing::RoutingJob;
 use solidcraft_engine::doc::routing_place::shown_setup;
-use solidcraft_engine::feature_routing::{Check, CuttingFit, Kind, Op, Setup, Tool, ToolSnapshot, ToolpathDef, toolpath_checks};
+use solidcraft_engine::feature_routing::{
+    Check, CuttingFit, Job, Kind, Merge, Op, Setup, Tool, ToolSnapshot, ToolpathDef, cannot_merge, toolpath_checks,
+};
 use solidcraft_theme::Tokens;
 
 /// The panel's title: the `routing.list` command's own name, so the toolbar's Toolpaths button and
@@ -769,21 +771,30 @@ fn draw_rows(ui: &mut egui::Ui, d: &mut ToolpathsPanel, rows: &[RowData], total:
             format!("{} · {}", tr!("routing_panel.turned_off"), row.kind_word)
         } else if let Some(why) = &row.why {
             why.clone()
+        } else if let Some((name, Some(why))) = &row.merged {
+            format!("{}: {why}", tr!("routing_panel.merged_in", name = name))
         } else if let Some(how) = &row.tool_changed {
             format!("{}: {how}", tr!("routing_panel.tool_changed"))
         } else if let Some(c) = row.checks.iter().find(|c| c.serious && !row.no_cutting) {
             c.text.clone()
         } else {
             let state = crate::browser::toolpath_word(row.state);
+            let merged = row.merged.as_ref().map(|(name, _)| format!(" · {}", tr!("routing_panel.merged_in", name = name))).unwrap_or_default();
             match &row.cutting {
                 Some(none) if row.no_cutting => none.clone(),
-                Some(like) => format!("{state} · {} · {like}", row.tool),
-                None => format!("{state} · {}", row.tool),
+                Some(like) => format!("{state} · {}{merged} · {like}", row.tool),
+                None => format!("{state} · {}{merged}", row.tool),
             }
         };
         let ink2 = if picked {
             t.selected_ink
-        } else if row.enabled && (row.why.is_some() || row.no_cutting || updates || row.checks.iter().any(|c| c.serious)) {
+        } else if row.enabled
+            && (row.why.is_some()
+                || row.merged.as_ref().is_some_and(|(_, why)| why.is_some())
+                || row.no_cutting
+                || updates
+                || row.checks.iter().any(|c| c.serious))
+        {
             t.warning
         } else {
             t.form_dim
@@ -951,6 +962,8 @@ struct RowData {
     no_cutting: bool,
     /// A tool whose shape in the design changed since the toolpath was made, with both sizes.
     tool_changed: Option<String>,
+    /// The name of what it is merged in, and why that cannot be cut in one go as it is now.
+    merged: Option<(String, Option<String>)>,
     /// What the export will say about the toolpath, from its result while that is up to date.
     checks: Vec<Check>,
     enabled: bool,
@@ -970,12 +983,19 @@ fn needs_attention(
     state == Some(RowStatus::NeedsAttention)
         || cutting_note(routing, tp).1
         || routing.tools.changed_tool(tp, &routing.setup).is_some()
+        || routing.job.merge_of(tp.id).is_some_and(|m| broken_merge(&routing.job, m).is_some())
         || checks_of(state, tp, worked).iter().any(|c| c.serious)
 }
 
 /// The checks of the toolpath's result; none while that is not of the design as it is now.
 fn checks_of<'a>(state: Option<RowStatus>, tp: &ToolpathDef, worked: &'a HashMap<u64, Estimated>) -> &'a [Check] {
     worked.get(&tp.id.0).filter(|_| state == Some(RowStatus::UpToDate)).map_or(&[], |e| &e.checks)
+}
+
+/// Why a merge cannot be cut in one go as its toolpaths are now: the export refuses it.
+fn broken_merge(job: &Job, merge: &Merge) -> Option<String> {
+    let of_it: Vec<&ToolpathDef> = job.toolpaths.iter().filter(|t| t.enabled && merge.toolpaths.contains(&t.id)).collect();
+    cannot_merge(&of_it)
 }
 
 /// What a toolpath's row says about its tools' cutting data, and whether a tool has none.
@@ -1010,6 +1030,7 @@ fn rows_of(app: &SolveApp, estimates: &[(u64, Option<f64>)], worked: &HashMap<u6
                 cutting,
                 no_cutting,
                 tool_changed: routing.tools.changed_tool(tp, &routing.setup),
+                merged: routing.job.merge_of(tp.id).map(|m| (m.name.clone(), broken_merge(&routing.job, m))),
                 checks: checks_of(status.map(|s| s.state), tp, worked).to_vec(),
                 id: tp.id.0,
                 pos,
