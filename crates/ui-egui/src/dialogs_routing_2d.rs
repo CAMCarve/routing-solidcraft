@@ -1524,8 +1524,14 @@ pub(crate) fn section_options(app: &SolveApp) -> Vec<(u64, String)> {
 
 /// The second tool picker's key and label: a V-carve's or an inlay's clearing tool, or a
 /// moulding's roughing tool.
-fn second_tool(def: &KindDef) -> (&'static str, &'static str) {
-    if def.command == MOULDING { ("rough_tool", "routing.moulding.rough_tool") } else { ("clear_tool", "routing.vcarve.clear_tool") }
+/// The second picker's key, label and handle: a moulding's roughing tool, else a V-carve's
+/// clearing tool.
+fn second_tool(def: &KindDef) -> (&'static str, &'static str, &'static str) {
+    if def.command == MOULDING {
+        ("rough_tool", "routing.moulding.rough_tool", "dialog:routing_2d:rough_tool")
+    } else {
+        ("clear_tool", "routing.vcarve.clear_tool", "dialog:routing_2d:clear_tool")
+    }
 }
 
 /// The design's tools the second picker offers: a moulding roughs with an end mill or a ball nose.
@@ -2159,9 +2165,9 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     } else {
         fields.push(Field::choice("tool", tr!("routing.2d.tool"), &mut s.tool, &labels).target("dialog:routing_2d:tool"));
     }
-    let second_target = format!("dialog:routing_2d:{}", second_tool(def).0);
     if def.clear {
-        fields.push(Field::choice(second_tool(def).0, tr(second_tool(def).1), &mut s.clear, &clear_labels).target(second_target));
+        let (key, label, target) = second_tool(def);
+        fields.push(Field::choice(key, tr(label), &mut s.clear, &clear_labels).target(target));
     }
     if let Some(more) = def.more.filter(|_| shows_more) {
         for (m, (id, target)) in s.more.iter_mut().zip(&more_ids) {
@@ -2389,6 +2395,7 @@ mod tests {
         h.app.session.execute("routing.tool.add", &json!({"name": "V", "kind": "v_bit", "diameter": 6.35, "angle_deg": 60.0})).unwrap();
         h.app.session.execute("routing.tool.add", &json!({"name": "Drill", "kind": "drill", "diameter": 3.175})).unwrap();
         h.app.session.execute("routing.tool.add", &json!({"name": "TM", "kind": "thread_mill", "diameter": 6.35})).unwrap();
+        h.app.session.execute("routing.tool.add", &json!({"name": "Ball", "kind": "ball_nose", "diameter": 6.35})).unwrap();
         h.app
             .session
             .execute("routing.tool.add", &json!({"name": "Laser", "kind": "laser", "diameter": 0.1, "feed": 600.0, "power_pct": 100.0, "passes": 1}))
@@ -2448,12 +2455,13 @@ mod tests {
     /// A design tool's name that suits the kind, the first of the design's the engine accepts.
     fn tool_for(def: &KindDef) -> &'static str {
         let accepts = def.accepts();
-        for name in ["Bit", "V", "Drill", "TM", "Laser"] {
+        for name in ["Bit", "V", "Drill", "TM", "Laser", "Ball"] {
             let kind = match name {
                 "Bit" => ToolKind::EndMill,
                 "V" => ToolKind::VBit,
                 "Drill" => ToolKind::Drill,
                 "Laser" => ToolKind::Laser,
+                "Ball" => ToolKind::BallNose,
                 _ => ToolKind::ThreadMill,
             };
             if accepts.contains(&kind) {
@@ -2480,13 +2488,17 @@ mod tests {
             let (mut h, sketch) = routed();
             let tool = tool_for(def);
             let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
-            let made =
-                h.app.session.execute(def.command, &json!({"tool": tool, "sources": sources})).unwrap_or_else(|e| panic!("{}: {e}", def.command));
+            let mut required = json!({"tool": tool, "sources": sources});
+            // A moulding needs its section: any sketch will do to make one.
+            if def.command == MOULDING {
+                required["section_sketch"] = json!(sketch);
+            }
+            let made = h.app.session.execute(def.command, &required).unwrap_or_else(|e| panic!("{}: {e}", def.command));
             // A straight inlay holds its pocket's rows nested, as its form reads them.
             let held = flatten_held(made["toolpath"]["kind"].clone());
             let opened = RoutingToolpath::fresh(def, job_units(&h.app)).params(&h.app).unwrap();
             for (key, value) in &opened {
-                if matches!(key.as_str(), "tool" | "name" | "id" | "type" | "material_side") {
+                if matches!(key.as_str(), "tool" | "name" | "id" | "type" | "material_side" | "section_sketch") {
                     continue;
                 }
                 let engine = held.get(key).cloned().unwrap_or(Value::Null);
@@ -3128,7 +3140,7 @@ mod tests {
             "the end mill, and the V-bit, which cuts beside the line"
         );
         let chamfer = tool_options(&h.app, def_of_command(CHAMFER).unwrap());
-        assert_eq!(chamfer.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["V"], "only the V-bit");
+        assert_eq!(chamfer.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["V", "Ball"], "the V-bit, and the ball nose, which rounds the edge");
         let thread = tool_options(&h.app, def_of_command(THREAD_MILL).unwrap());
         assert_eq!(thread.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["TM"], "only the thread mill");
         let laser = tool_options(&h.app, def_of_command(LASER_PROFILE).unwrap());

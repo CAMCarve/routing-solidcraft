@@ -64,15 +64,11 @@ impl Section {
         let at = |k: usize| (self.xs.get(k).copied(), self.zs.get(k).copied());
         match (i.checked_sub(1).map(at), at(i)) {
             (_, (None, _) | (_, None)) => self.zs.last().copied().unwrap_or(0.0),
-            (None, (_, Some(z1))) => z1,
-            (Some((Some(x0), Some(z0))), (Some(x1), Some(z1))) => {
-                if x1 - x0 < 1e-12 {
-                    z1
-                } else {
-                    z0 + (z1 - z0) * (d - x0) / (x1 - x0)
-                }
+            (Some((Some(x0), Some(z0))), (Some(x1), Some(z1))) if x1 - x0 >= 1e-12 => {
+                z0 + (z1 - z0) * (d - x0) / (x1 - x0)
             }
-            (Some(_), (_, Some(z1))) => z1,
+            // Before the first point, at a point repeated, or past a broken one: the height there.
+            (_, (_, Some(z1))) => z1,
         }
     }
 }
@@ -374,7 +370,10 @@ pub fn moulding_finish(
             );
         }
     }
-    let flat = Toolpath { passes, ..Toolpath::default() };
+    let flat = Toolpath {
+        passes,
+        ..Toolpath::default()
+    };
     let surface = map
         .compensate_until(&p.finish, 0.0, stop)
         .ok_or(MouldingError::Stopped)?;

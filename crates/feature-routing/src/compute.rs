@@ -840,10 +840,10 @@ fn moulding_ops(p: &MouldingParams, name: &str, geometry: &Geometry, stop: &dyn 
         p.tool.diameter / 2.0
     ));
     ops.push(Op { name: format!("{name} (finishing)"), tool: p.tool.clone(), toolpath });
-    if ops.len() == 1 {
-        if let Some(op) = ops.first_mut() {
-            op.name = name.to_string();
-        }
+    if ops.len() == 1
+        && let Some(op) = ops.first_mut()
+    {
+        op.name = name.to_string();
     }
     from_depth(ops, p.start_depth)
 }
