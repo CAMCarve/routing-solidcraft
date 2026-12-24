@@ -9,7 +9,7 @@ use cad_values::{Vec2, Vec3};
 
 use super::curve::Path;
 use super::cutter::{Cutter, CutterShape};
-use super::strokes::{dip, Random};
+use super::strokes::{dip, stroke_points, Random};
 use super::texture::MAX_STROKE_LENGTH;
 use super::{Pass, Toolpath};
 
@@ -355,11 +355,13 @@ pub fn sketch_carve(paths: &[Path], p: &SketchSpec) -> Result<Toolpath, SketchEr
     p.validate()?;
     let runs: Vec<Run> = paths.iter().flat_map(runs).collect();
     // The work, counted before any of it is made: each stroke at its longest.
-    let points_in = |length: f64| (length / SAMPLE_STEP).ceil() as usize + 1;
+    // At least the eight steps every stroke is cut in, and its two ends.
+    let points_in =
+        |length: f64| ((length / SAMPLE_STEP).ceil().max(8.0) as usize).saturating_add(2);
     let longest = p.length * (1.0 + p.spread);
     let (mut strokes, mut moves) = (0usize, 0usize);
     for run in &runs {
-        let along = (run.length() / p.spacing).ceil() as usize + 1;
+        let along = ((run.length() / p.spacing).ceil() as usize).saturating_add(1);
         let n = along.saturating_mul(p.layers as usize);
         strokes = strokes.saturating_add(n);
         moves = moves.saturating_add(n.saturating_mul(points_in(longest)));
@@ -380,6 +382,7 @@ pub fn sketch_carve(paths: &[Path], p: &SketchSpec) -> Result<Toolpath, SketchEr
         for layer in 0..p.layers {
             // Each layer starts a share of the spacing on, so its strokes fall between the last one's.
             let phase = p.spacing * f64::from(layer) / f64::from(p.layers);
+            let mut layer_cuts: Vec<Pass> = Vec::new();
             let count = if run.closed {
                 (total / p.spacing).ceil().max(1.0) as usize
             } else {
@@ -415,13 +418,25 @@ pub fn sketch_carve(paths: &[Path], p: &SketchSpec) -> Result<Toolpath, SketchEr
                     p.wander * (2.0 * u_lean0 - 1.0),
                     p.wander * (2.0 * u_lean1 - 1.0),
                 );
-                passes.push(stroke(run, from, to, depth, leans));
+                layer_cuts.push(stroke(run, from, to, depth, leans));
             }
+            // Every other layer of an open line runs back, so there's no long travel to its start.
+            if !run.closed && layer % 2 == 1 {
+                layer_cuts.reverse();
+                for cut in &mut layer_cuts {
+                    cut.moves.reverse();
+                }
+            }
+            passes.extend(layer_cuts);
         }
         if let Some(h) = p.hatch {
             let hatches = (total / h.spacing).ceil() as usize;
             let (sin, cos) = det::sin_cos(h.angle_deg.to_radians());
+            // After an odd number of layers an open line's last stroke is at its end: the
+            // hatching starts there.
+            let back = !run.closed && p.layers % 2 == 1;
             for index in 0..hatches {
+                let index = if back { hatches - 1 - index } else { index };
                 let (u_len, u_depth) = (random.unit(), random.unit());
                 let length =
                     (h.length * (1.0 + p.spread * (2.0 * u_len - 1.0))).max(h.length * 0.1);
@@ -429,12 +444,13 @@ pub fn sketch_carve(paths: &[Path], p: &SketchSpec) -> Result<Toolpath, SketchEr
                 let (mid, _, along) = run.place(h.spacing * (index as f64 + 0.5));
                 let across =
                     Vec2::new(along.x * cos - along.y * sin, along.x * sin + along.y * cos);
-                let steps = (length / SAMPLE_STEP).ceil().max(1.0) as usize;
-                let points = (0..=steps).map(|i| {
-                    let t = i as f64 / steps as f64;
-                    let point = mid + across * (length * (t - 0.5));
-                    Vec3::new(point.x, point.y, dip(depth, t))
-                });
+                let points = stroke_points(0.0, length, [0.0, length], SAMPLE_STEP)
+                    .into_iter()
+                    .map(|x| {
+                        let t = x / length;
+                        let point = mid + across * (length * (t - 0.5));
+                        Vec3::new(point.x, point.y, dip(depth, t))
+                    });
                 passes.push(Pass::cut(points));
             }
         }
@@ -448,13 +464,21 @@ pub fn sketch_carve(paths: &[Path], p: &SketchSpec) -> Result<Toolpath, SketchEr
 /// One stroke along a run from `from` to `to`, leaning from `leans.0` at its start to `leans.1` at
 /// its end, dipping to `depth`.
 fn stroke(run: &Run, from: f64, to: f64, depth: f64, leans: (f64, f64)) -> Pass {
-    let steps = ((to - from) / SAMPLE_STEP).ceil().max(1.0) as usize;
-    Pass::cut((0..=steps).map(|i| {
-        let t = i as f64 / steps as f64;
-        let (on, side, _) = run.place(from + (to - from) * t);
-        let point = on + side * (leans.0 * (1.0 - t) + leans.1 * t);
-        Vec3::new(point.x, point.y, dip(depth, t))
-    }))
+    let length = to - from;
+    Pass::cut(
+        stroke_points(from, length, [from, to], SAMPLE_STEP)
+            .into_iter()
+            .map(|x| {
+                let t = if length > 0.0 {
+                    (x - from) / length
+                } else {
+                    0.0
+                };
+                let (on, side, _) = run.place(from + (to - from) * t);
+                let point = on + side * (leans.0 * (1.0 - t) + leans.1 * t);
+                Vec3::new(point.x, point.y, dip(depth, t))
+            }),
+    )
 }
 
 #[cfg(test)]
@@ -707,6 +731,70 @@ mod tests {
             )
             .unwrap_err(),
             SketchError::TooMany
+        );
+    }
+
+    /// Strokes on a zigzag of 0.42 mm sides, each stopped at a corner, still reach their depth,
+    /// and so do short hatch strokes.
+    #[test]
+    fn short_strokes_reach_their_depth() {
+        let zig: Vec<(f64, f64)> = (0..40)
+            .map(|k| (0.3 * f64::from(k), if k % 2 == 0 { 0.0 } else { 0.3 }))
+            .collect();
+        let even = SketchSpec {
+            spread: 0.0,
+            ..spec()
+        };
+        let t = sketch_carve(&[line(&zig, false)], &even).unwrap();
+        assert!(t.passes.len() > 30, "{}", t.passes.len());
+        for pass in &t.passes {
+            let deepest = pass.moves.iter().map(|m| m.to.z).fold(0.0, f64::min);
+            assert!((deepest + 0.8).abs() < 1e-9, "{deepest}");
+        }
+        let hatched = SketchSpec {
+            hatch: Some(Hatch {
+                spacing: 4.0,
+                length: 0.4,
+                angle_deg: 60.0,
+            }),
+            layers: 1,
+            ..even
+        };
+        let t = sketch_carve(&[line(&[(0.0, 0.0), (40.0, 0.0)], false)], &hatched).unwrap();
+        let short: Vec<&Pass> = t.passes.iter().filter(|p| p.moves.len() == 9).collect();
+        assert!(short.len() >= 10, "{}", short.len());
+        for pass in short {
+            let deepest = pass.moves.iter().map(|m| m.to.z).fold(0.0, f64::min);
+            assert!((deepest + 0.8).abs() < 1e-9, "{deepest}");
+        }
+    }
+
+    /// A tiny spacing is refused as too much work, never an overflow.
+    #[test]
+    fn a_tiny_spacing_is_too_many() {
+        let p = SketchSpec {
+            spacing: 1e-300,
+            ..spec()
+        };
+        assert_eq!(sketch_carve(&[square()], &p), Err(SketchError::TooMany));
+    }
+
+    /// On an open line every other layer runs back: the second layer starts near the end the
+    /// first finished at.
+    #[test]
+    fn the_layers_of_an_open_line_run_back_and_forth() {
+        let p = SketchSpec {
+            spread: 0.0,
+            wander: 0.0,
+            ..spec()
+        };
+        let t = sketch_carve(&[line(&[(0.0, 0.0), (100.0, 0.0)], false)], &p).unwrap();
+        let per_layer = t.passes.len() / 2;
+        let first_end = t.passes[per_layer - 1].moves.last().unwrap().to.x;
+        let second_start = t.passes[per_layer].moves[0].to.x;
+        assert!(
+            first_end > 90.0 && second_start > 85.0,
+            "{first_end} {second_start}"
         );
     }
 }

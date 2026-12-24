@@ -627,6 +627,7 @@ const SKETCH_CARVE_SECTIONS: &[Section] = &[
         ORDER_ROW,
     ]),
     side_section(),
+    copies_section(),
 ];
 
 const THREAD_MILL_SECTIONS: &[Section] = &[

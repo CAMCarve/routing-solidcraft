@@ -1199,8 +1199,11 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
         Kind::SketchCarve(p) => {
             let (paths, _) = geometry.lines(kind.label())?;
             let paths = in_order(paths, p.order, order_paths);
-            let ops = single(name, &p.tool, sketch_carve(&paths, &spec_sketch(p)).map_err(|e| RoutingError(e.to_string()))?)?;
-            from_depth(ops, p.start_depth)
+            let mut cut = sketch_carve(&paths, &spec_sketch(p)).map_err(|e| RoutingError(e.to_string()))?;
+            if let Some(w) = one_pass_deeper(p.depth, &p.tool) {
+                cut.warnings.push(w);
+            }
+            from_depth(single(name, &p.tool, cut)?, p.start_depth)
         }
         Kind::StraightInlay { inlay: ip, pocket: p, part } => {
             let regions = geometry.regions(kind.label())?;
@@ -2445,6 +2448,10 @@ mod setup_tests {
         refused(SketchParams { tool: Tool { diameter: 6.0, ..Tool::default() }, ..SketchParams::default() }, "V-bit");
         refused(SketchParams { spacing: 20.0, ..SketchParams::default() }, "dashes");
         refused(SketchParams { hatch: SketchHatch::Across, hatch_angle_deg: 0.0, ..SketchParams::default() }, "hatching");
+        // Deeper than the tool's depth per pass: still one pass, and said.
+        let deep = SketchParams { tool: Tool { pass_depth: 0.5, ..SketchParams::default().tool }, ..SketchParams::default() };
+        let ops = compute(&kind(deep), "Sketch", &geometry).unwrap();
+        assert!(ops[0].toolpath.warnings.iter().any(|w| w.contains("0.8 mm deep in one pass")), "{:?}", ops[0].toolpath.warnings);
     }
 
     /// A shape standing in another's hole keeps its plug: the hole's clearing goes round it. An
