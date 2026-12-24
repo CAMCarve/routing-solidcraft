@@ -115,6 +115,7 @@ pub mod dialogs_routing_3d;
 pub mod dialogs_routing_export;
 pub mod dialogs_routing_machine;
 pub mod dialogs_routing_material;
+pub mod dialogs_routing_merge;
 pub mod dialogs_routing_setup;
 pub mod dialogs_routing_tool;
 pub mod dialogs_routing_vcarve;
@@ -1599,6 +1600,7 @@ fn only_seeded(session: &solidcraft_engine::Session) -> bool {
             let mut rest = routing.clone();
             rest.tools = Default::default();
             rest.setup.library = None;
+            rest.setup.library_id = None;
             rest == Default::default()
         })
 }

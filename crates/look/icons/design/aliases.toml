@@ -105,9 +105,11 @@ routing_tool_edit = "edit"
 routing_toolpath_delete = "delete"
 routing_toolpath_duplicate = "copy"
 routing_toolpath_enable = "activate"
+routing_toolpath_merge = "merge_lines"
 routing_toolpath_move = "reorder"
 routing_toolpath_paths = "trace"
 routing_toolpath_rename = "rename"
+routing_toolpath_unmerge = "split_body"
 routing_toolpath_update_tools = "update"
 
 # Routing 3D toolpaths: the shapes of the surfaces they cut.
