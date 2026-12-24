@@ -2716,10 +2716,11 @@ mod moulding_tests {
         assert!(ops[0].toolpath.notes.iter().any(|n| n.contains("past the section's foot")));
     }
 
-    /// A roughing tool adds a roughing operation before the finish, each named for its part.
+    /// A roughing tool adds a roughing operation before the finish, each named for its part. A
+    /// 3 mm end mill: one as wide as the 6 mm section fits nowhere between its slope and the stock.
     #[test]
     fn a_moulding_roughs_first_with_a_roughing_tool() {
-        let rough = Tool { kind: ToolKind::EndMill, diameter: 6.0, pass_depth: 3.0, stepover: 0.4, ..Tool::default() };
+        let rough = Tool { kind: ToolKind::EndMill, diameter: 3.0, pass_depth: 3.0, stepover: 0.4, ..Tool::default() };
         let ops = cut(&moulding(Some(rough)), &[rectangle(0.0, 0.0, 60.0, 40.0)]).unwrap();
         assert_eq!(ops.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["Edge (roughing)", "Edge (finishing)"]);
         assert_eq!(ops[0].tool.kind, ToolKind::EndMill);

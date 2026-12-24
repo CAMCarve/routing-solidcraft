@@ -282,8 +282,10 @@ pub fn moulding_map(
             }
             let (dist, side) = best;
             let ours = if want_left { side > 0.0 } else { side < 0.0 };
-            z.push(if dist <= reach && ours {
-                section.height(dist)
+            // Past the reach the foot runs on a radius more, so the ball can stand clear past the
+            // foot and reach its depth; beyond that is the stock's top.
+            z.push(if ours && dist <= reach + p.finish.radius() {
+                section.height(dist.min(reach))
             } else {
                 0.0
             });
@@ -314,7 +316,8 @@ pub fn moulding_finish(
     if !(p.stepover > 0.0 && p.stepover.is_finite()) {
         return Err(MouldingError::Invalid);
     }
-    let width = section.width();
+    // The section's width and the tool's radius past it, so the ball reaches down to the foot.
+    let width = section.width() + p.finish.radius();
     let n = (width / p.stepover).ceil().max(1.0);
     if n > MAX_MOULDING_PASSES as f64 {
         return Err(MouldingError::TooMany);
@@ -495,7 +498,9 @@ mod tests {
                 "{q:?} cuts below the moulding"
             );
             let outside = q.x < -1e-6 || q.y < -1e-6 || q.x > 40.0 + 1e-6 || q.y > 40.0 + 1e-6;
-            assert!(outside || q.z > -1e-6, "{q:?} is inside the square");
+            // On the rail the map's grid may put the tip a few microns low; a cut into the top
+            // would be far deeper.
+            assert!(outside || q.z > -0.01, "{q:?} is inside the square");
         }
     }
 
