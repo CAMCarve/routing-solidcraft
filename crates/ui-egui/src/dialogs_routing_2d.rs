@@ -2564,7 +2564,9 @@ mod tests {
             let made = h.app.session.execute(def.command, &params).unwrap_or_else(|e| panic!("{}: {e}", def.command));
             // A straight inlay holds its pocket's rows nested, as its form reads them.
             let held = flatten_held(made["toolpath"]["kind"].clone());
-            let opened = RoutingToolpath::fresh(def, job_units(&h.app)).params(&h.app).unwrap();
+            // As the ribbon opens it: a kind made for the job's machine or blank takes their sizes.
+            let Some((DialogKind::RoutingToolpath(form), _)) = start(&h.app, def.command) else { panic!("{}", def.command) };
+            let opened = form.params(&h.app).unwrap();
             for (key, value) in &opened {
                 // The toolpath's own, not its kind's: held as none, shown as one by one.
                 if key == "copies" {
