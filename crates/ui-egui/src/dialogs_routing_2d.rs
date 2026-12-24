@@ -26,7 +26,9 @@ use serde_json::{Map, Value, json};
 use solidcraft_engine::Sel;
 use solidcraft_engine::doc::routing_follow::{profile_sources, profiles_of_loops};
 use solidcraft_engine::feature_routing::compute::MAX_MORE_TOOLS;
-use solidcraft_engine::feature_routing::{CanvasId, InlayPart, JobType, Kind, LaserParams, MAX_CURVES_PER_LOOP, ProfileParams, SourceRef, ToolKind};
+use solidcraft_engine::feature_routing::{
+    BANK_SPINDLES, CanvasId, InlayPart, JobType, Kind, LaserParams, MAX_CURVES_PER_LOOP, ProfileParams, SourceRef, ToolKind,
+};
 use solidcraft_ui_text::tr;
 
 use crate::SolveApp;
@@ -41,6 +43,8 @@ pub const PROFILE: &str = "routing.toolpath.profile";
 pub const POCKET: &str = "routing.toolpath.pocket";
 pub const STRAIGHT_INLAY: &str = "routing.toolpath.straight_inlay";
 pub const DRILL: &str = "routing.toolpath.drill";
+pub const DRILL_BANK: &str = "routing.toolpath.drill_bank";
+pub const ROUNDING: &str = "routing.toolpath.rounding";
 pub const KEYHOLE: &str = "routing.toolpath.keyhole";
 pub const DRAG_KNIFE: &str = "routing.toolpath.drag_knife";
 pub const CHAMFER: &str = "routing.toolpath.chamfer";
@@ -49,6 +53,8 @@ pub const FLUTING: &str = "routing.toolpath.fluting";
 pub const THREAD_MILL: &str = "routing.toolpath.thread_mill";
 pub const PRISM: &str = "routing.toolpath.prism";
 pub const LASER_PROFILE: &str = "routing.toolpath.laser_profile";
+pub const TEXTURE: &str = "routing.toolpath.texture";
+pub const MOULDING: &str = "routing.toolpath.moulding";
 
 /// The command that computes a toolpath's moves for the preview (its result lands in the
 /// session's shared cache, which the preview reads back).
@@ -168,6 +174,8 @@ pub(crate) enum Source {
     /// A canvas (a picture in the design), chosen from a drop-down — there is no view pick for a
     /// canvas (Photo V-Carve).
     Canvas,
+    /// The job's material: nothing is picked (Rounding).
+    Blank,
 }
 
 impl Source {
@@ -247,6 +255,10 @@ const FOLDED: &[(&str, &str)] = &[
     (COPIES, "routing_2d:copies_in_use"),
 ];
 const HOLES: &str = "routing_2d:holes";
+const HEAD: &str = "routing_2d:head";
+/// The spindles a drill head may have.
+const FEWEST_SPINDLES: u32 = *BANK_SPINDLES.start();
+const MOST_SPINDLES: u32 = *BANK_SPINDLES.end();
 const SIDE: &str = "routing_2d:side";
 const COPIES: &str = "routing_2d:copies";
 
@@ -513,6 +525,19 @@ const STRAIGHT_INLAY_SECTIONS: &[Section] = &[
     copies_section(),
 ];
 
+/// How a hole is drilled, by one spindle or by a head of several.
+const DRILL_CUT: Section = cut(&[
+    row("depth", "ui.depth", Input::Length(0.0, MOST)),
+    START_DEPTH_ROW,
+    row("peck", "routing.2d.peck", Input::Length(0.0, MOST)),
+    row("full_retract", "routing.2d.full_retract", Input::Toggle),
+    // The short retract's lift and the re-entry gap: only pecks have them.
+    Row { shown: Shown::WhenAbove("peck"), ..row("retract_gap", "routing.2d.retract_gap", Input::Length(0.01, 10.0)) },
+    row("dwell_s", "routing.2d.dwell", Input::Seconds),
+    Row { shown: Shown::WhenAbove("dwell_s"), ..row("dwell_each_peck", "routing.2d.dwell_each_peck", Input::Toggle) },
+    ORDER_ROW,
+]);
+
 /// A keyhole slot: how deep, how long and which way, from each circle's centre.
 const DRAG_KNIFE_SECTIONS: &[Section] = &[
     cut(&[
@@ -540,17 +565,7 @@ const KEYHOLE_SECTIONS: &[Section] = &[
 ];
 
 const DRILL_SECTIONS: &[Section] = &[
-    cut(&[
-        row("depth", "ui.depth", Input::Length(0.0, MOST)),
-        START_DEPTH_ROW,
-        row("peck", "routing.2d.peck", Input::Length(0.0, MOST)),
-        row("full_retract", "routing.2d.full_retract", Input::Toggle),
-        // The short retract's lift and the re-entry gap: only pecks have them.
-        Row { shown: Shown::WhenAbove("peck"), ..row("retract_gap", "routing.2d.retract_gap", Input::Length(0.01, 10.0)) },
-        row("dwell_s", "routing.2d.dwell", Input::Seconds),
-        Row { shown: Shown::WhenAbove("dwell_s"), ..row("dwell_each_peck", "routing.2d.dwell_each_peck", Input::Toggle) },
-        ORDER_ROW,
-    ]),
+    DRILL_CUT,
     section(
         HOLES,
         "routing.2d.holes",
@@ -562,6 +577,33 @@ const DRILL_SECTIONS: &[Section] = &[
     side_section(),
     copies_section(),
 ];
+
+/// Which way a drill head's other spindles stand from its first, the engine's `HeadDirection`.
+pub(crate) const HEAD_DIRECTIONS: &[(&str, &str)] =
+    &[("x_plus", "routing.head.x_plus"), ("x_minus", "routing.head.x_minus"), ("y_plus", "routing.head.y_plus"), ("y_minus", "routing.head.y_minus")];
+
+const DRILL_BANK_SECTIONS: &[Section] = &[
+    DRILL_CUT,
+    section(
+        HEAD,
+        "routing.head.section",
+        &[
+            row("spindles", "routing.head.spindles", Input::Count(FEWEST_SPINDLES, MOST_SPINDLES)),
+            row("spacing", "routing.head.spacing", Input::Length(0.01, 1000.0)),
+            Row { help: Some("routing.head.direction_help"), ..row("direction", "routing.head.direction", Input::Choice(HEAD_DIRECTIONS)) },
+        ],
+    ),
+    side_section(),
+    copies_section(),
+];
+
+/// Rounding's rows: no side or copies, since it turns the whole blank.
+const ROUNDING_SECTIONS: &[Section] = &[cut(&[
+    Row { help: Some("routing.rounding.zero_help"), ..row("diameter", "routing.rounding.diameter", Input::Length(0.01, MOST)) },
+    row("start_x", "routing.rounding.start", Input::Length(0.0, MOST)),
+    row("length", "routing.rounding.length", Input::Length(0.01, MOST)),
+    row("allowance", "routing.2d.allowance", Input::Length(0.0, 100.0)),
+])];
 
 /// What sizes a chamfer, the engine's `ChamferSize`.
 const CHAMFER_SIZES: &[(&str, &str)] = &[("width", "ui.width"), ("depth", "ui.depth")];
@@ -620,6 +662,30 @@ const FLUTING_SECTIONS: &[Section] = &[
     copies_section(),
 ];
 
+const TEXTURE_SECTIONS: &[Section] = &[
+    cut(&[
+        Row { help: Some("routing.texture.depth_help"), ..row("depth", "ui.depth", Input::Length(0.0, MOST)) },
+        START_DEPTH_ROW,
+        row("length", "routing.texture.length", Input::Length(0.0, MOST)),
+        Row { help: Some("routing.texture.spacing_help"), ..row("spacing", "routing.texture.spacing", Input::Length(0.0, MOST)) },
+        Row { help: Some("routing.texture.spread_help"), ..row("spread", "routing.texture.spread", Input::Ratio(0.0, 1.0)) },
+        row("angle_deg", "routing.texture.angle", Input::Angle(-360.0, 360.0)),
+        Row { help: Some("routing.texture.seed_help"), ..row("seed", "routing.texture.seed", Input::Count(0, 999_999)) },
+    ]),
+    side_section(),
+    copies_section(),
+];
+
+/// Which side of the rail a moulding's section runs to, the engine's `MouldingSide`.
+const MOULDING_SIDES: &[(&str, &str)] = &[("outside", "routing.moulding.outside"), ("inside", "routing.moulding.inside")];
+
+const MOULDING_SECTIONS: &[Section] = &[cut(&[
+    Row { help: Some("routing.moulding.side_help"), ..row("side", "routing.moulding.side", Input::Choice(MOULDING_SIDES)) },
+    Row { help: Some("routing.moulding.stepover_help"), ..row("stepover", "routing.moulding.stepover", Input::Ratio(0.01, 1.0)) },
+    Row { help: Some("routing.moulding.allowance_help"), ..row("allowance", "routing.moulding.allowance", Input::Length(0.0, MOST)) },
+    START_DEPTH_ROW,
+])];
+
 const THREAD_MILL_SECTIONS: &[Section] = &[
     cut(&[
         row("thread_series", "routing.2d.thread_series", Input::ThreadSeries),
@@ -664,7 +730,7 @@ const PRISM_SECTIONS: &[Section] = &[
 /// The Laser Profile's tabs, which the command calls bridges. Its `step` (the offset's flattening
 /// step) has no row.
 const BRIDGES: &str = "routing_laser:bridges";
-const POWER: &str = "routing_laser:power";
+pub(crate) const POWER: &str = "routing_laser:power";
 const LASER_FILL: &str = "routing_laser:fill";
 /// A Laser Profile's fills.
 const LASER_FILLS: &[(&str, &str)] =
@@ -774,6 +840,30 @@ const KINDS: &[KindDef] = &[
         default: || Kind::Drill(Default::default()),
     },
     KindDef {
+        command: DRILL_BANK,
+        title: "cmd.routing.toolpath.drill_bank",
+        sections: DRILL_BANK_SECTIONS,
+        source: Source::Circles,
+        clear: false,
+        preview_toggle: false,
+        more: None,
+        starts: false,
+        tabs: false,
+        default: || Kind::DrillBank(Default::default()),
+    },
+    KindDef {
+        command: ROUNDING,
+        title: "cmd.routing.toolpath.rounding",
+        sections: ROUNDING_SECTIONS,
+        source: Source::Blank,
+        clear: false,
+        preview_toggle: false,
+        more: None,
+        starts: false,
+        tabs: false,
+        default: || Kind::Rounding(Default::default()),
+    },
+    KindDef {
         command: KEYHOLE,
         title: "cmd.routing.toolpath.keyhole",
         sections: KEYHOLE_SECTIONS,
@@ -869,6 +959,30 @@ const KINDS: &[KindDef] = &[
         tabs: false,
         default: || Kind::LaserProfile(LaserParams::default()),
     },
+    KindDef {
+        command: TEXTURE,
+        title: "cmd.routing.toolpath.texture",
+        sections: TEXTURE_SECTIONS,
+        source: Source::Profiles,
+        clear: false,
+        preview_toggle: false,
+        more: None,
+        starts: false,
+        tabs: false,
+        default: || Kind::Texture(Default::default()),
+    },
+    KindDef {
+        command: MOULDING,
+        title: "cmd.routing.toolpath.moulding",
+        sections: MOULDING_SECTIONS,
+        source: Source::Outlines,
+        clear: true,
+        preview_toggle: true,
+        more: None,
+        starts: false,
+        tabs: false,
+        default: || Kind::Moulding(Default::default()),
+    },
 ];
 
 /// The kind's definition for its command: this file's kinds, the V-carve family's
@@ -885,6 +999,8 @@ pub(crate) fn def_of_kind(kind: &Kind) -> Option<&'static KindDef> {
         Kind::Pocket(_) => POCKET,
         Kind::StraightInlay { .. } => STRAIGHT_INLAY,
         Kind::Drill(_) => DRILL,
+        Kind::DrillBank(_) => DRILL_BANK,
+        Kind::Rounding(_) => ROUNDING,
         Kind::KeyholeSlot(_) => KEYHOLE,
         Kind::DragKnife(_) => DRAG_KNIFE,
         Kind::Chamfer(_) => CHAMFER,
@@ -898,6 +1014,9 @@ pub(crate) fn def_of_kind(kind: &Kind) -> Option<&'static KindDef> {
         Kind::Finishing3d(_) => crate::dialogs_routing_3d::FINISHING_3D,
         Kind::PhotoVcarve(_) => crate::dialogs_routing_3d::PHOTO_VCARVE,
         Kind::LaserProfile(_) => LASER_PROFILE,
+        Kind::LaserPicture(_) => crate::dialogs_routing_3d::LASER_PICTURE,
+        Kind::Texture(_) => TEXTURE,
+        Kind::Moulding(_) => MOULDING,
     };
     def_of_command(command)
 }
@@ -933,6 +1052,9 @@ pub struct RoutingToolpath {
     /// The picture picker's selection: 0 is "none" (a 3D kind cuts its body pick), otherwise the
     /// place in [`crate::dialogs_routing_3d::canvas_options`] plus one. A 2D kind holds 0, unused.
     pub canvas: usize,
+    /// A moulding's section picker: 0 is "none", otherwise the place in [`section_options`] plus
+    /// one. The other kinds hold 0, unused.
+    pub section: usize,
     /// The 3D kinds' Preview toggle: off when the dialog opens, and their computes wait on it (3D
     /// computes are slow). A 2D kind previews regardless, and holds this unused.
     pub preview: bool,
@@ -1017,6 +1139,7 @@ impl RoutingToolpath {
             tool: 0,
             clear: 0,
             canvas: 0,
+            section: 0,
             preview: false,
             kept_tool: None,
             kept_clear: None,
@@ -1056,6 +1179,7 @@ impl RoutingToolpath {
             tool: 0,
             clear: 0,
             canvas: 0,
+            section: 0,
             preview: false,
             kept_tool: None,
             kept_clear: None,
@@ -1221,6 +1345,12 @@ impl RoutingToolpath {
         if !self.name.trim().is_empty() {
             p.insert("name".into(), json!(self.name.trim()));
         }
+        // "None" sends nothing: the engine says the section is missing when it computes.
+        if self.def.command == MOULDING
+            && let Some((id, _)) = section_options(app).get(self.section.wrapping_sub(1))
+        {
+            p.insert("section_sketch".into(), json!(id));
+        }
         // A kept tool leads the picker: chosen, it sends nothing, and the toolpath keeps its own.
         let kept = usize::from(self.kept_tool.is_some());
         if let Some(t) = self.tool.checked_sub(kept).and_then(|i| tool_options(app, self.def).into_iter().nth(i)) {
@@ -1234,12 +1364,13 @@ impl RoutingToolpath {
             // stands second, after "none": chosen, it sends nothing, so the toolpath keeps it.
             let kept = usize::from(self.kept_clear.is_some());
             if !(kept == 1 && self.clear == 1) {
-                match self.clear.checked_sub(1 + kept).and_then(|i| clear_tool_options(app).into_iter().nth(i)) {
+                let (key, ..) = second_tool(self.def);
+                match self.clear.checked_sub(1 + kept).and_then(|i| second_options(app, self.def).into_iter().nth(i)) {
                     Some(t) => {
-                        p.insert("clear_tool".into(), json!(t.id));
+                        p.insert(key.into(), json!(t.id));
                     }
                     None => {
-                        p.insert("clear_tool".into(), Value::Null);
+                        p.insert(key.into(), Value::Null);
                     }
                 }
             }
@@ -1588,6 +1719,26 @@ pub(crate) fn clear_tool_options(app: &SolveApp) -> Vec<ToolOpt> {
     tools_where(app, &[ToolKind::EndMill, ToolKind::BullNose])
 }
 
+/// The sketches a moulding's section may be drawn in, by feature id and name, in the design's order.
+pub(crate) fn section_options(app: &SolveApp) -> Vec<(u64, String)> {
+    app.session.model.state().sketches.iter().map(|ss| (ss.feature, ss.name.clone())).collect()
+}
+
+/// The second picker's key, label and handle: a moulding's roughing tool, else a V-carve's
+/// clearing tool.
+fn second_tool(def: &KindDef) -> (&'static str, &'static str, &'static str) {
+    if def.command == MOULDING {
+        ("rough_tool", "routing.moulding.rough_tool", "dialog:routing_2d:rough_tool")
+    } else {
+        ("clear_tool", "routing.vcarve.clear_tool", "dialog:routing_2d:clear_tool")
+    }
+}
+
+/// The design's tools the second picker offers: a moulding roughs with an end mill or a ball nose.
+fn second_options(app: &SolveApp, def: &KindDef) -> Vec<ToolOpt> {
+    if def.command == MOULDING { tools_where(app, &[ToolKind::EndMill, ToolKind::BallNose]) } else { clear_tool_options(app) }
+}
+
 /// The further tools' pickers: the tools chosen, then one on "none" while there is room for more.
 fn more_pickers(chosen: &[usize]) -> Vec<usize> {
     chosen.iter().copied().filter(|m| *m > 0).chain([0]).take(MAX_MORE_TOOLS).collect()
@@ -1665,6 +1816,21 @@ pub fn start(app: &SolveApp, id: &str) -> Option<(DialogKind, Vec<SelInput>)> {
     if matches!((def.default)(), solidcraft_engine::feature_routing::Kind::Inlay { .. }) && !clear_tool_options(app).is_empty() {
         s.clear = 1;
     }
+    // A drill bank is for the head of the job's machine, and a rounding for the job's blank, as the
+    // engine makes them.
+    let setup = app.session.doc.routing.as_ref().map(|r| &r.setup);
+    let own = match def.command {
+        DRILL_BANK => setup.and_then(|s| s.machine_entry.as_ref()?.drill_bank).and_then(|b| serde_json::to_value(b.head).ok()),
+        ROUNDING => serde_json::to_value(solidcraft_engine::feature_routing::RoundingParams::for_blank(setup.and_then(|s| s.job.as_ref()))).ok(),
+        _ => None,
+    };
+    if let Some(head) = own {
+        for (r, at) in flat_rows(def).zip(&mut s.slots) {
+            if let Some(v) = head.get(r.key) {
+                *at = slot(r, Some(v), job_units(app));
+            }
+        }
+    }
     s.opened = s.sends(app, &inputs);
     Some((DialogKind::RoutingToolpath(s), inputs))
 }
@@ -1708,11 +1874,11 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
     // has it, "none" when it is null or absent (the V-bit alone), and the held tool kept when the
     // design no longer has it.
     if def.clear {
-        let held_clear = held.get("clear_tool").filter(|c| c.is_object());
+        let held_clear = held.get(second_tool(def).0).filter(|c| c.is_object());
         let held_clear_name =
             held_clear.and_then(|c| c.get("library_name").and_then(Value::as_str).or_else(|| c.get("name").and_then(Value::as_str)));
         let held_clear_id = held_clear.and_then(|c| c.get("tool_id").and_then(Value::as_str));
-        match (held_clear, clear_tool_options(app).iter().position(|t| holds(t, held_clear_id, held_clear_name))) {
+        match (held_clear, second_options(app, def).iter().position(|t| holds(t, held_clear_id, held_clear_name))) {
             (None, _) => s.clear = 0,
             (Some(_), Some(i)) => s.clear = i + 1,
             (Some(_), None) => {
@@ -1731,6 +1897,11 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
         s.canvas = canvas_options(app).iter().position(|(id, _)| held_canvas.as_ref().is_some_and(|h| h == id)).map_or(0, |i| i + 1);
     }
     s.held_canvas = s.canvas;
+    // A moulding's section picker opens on its sketch while the design has it.
+    if def.command == MOULDING {
+        let held_section = held.get("section_sketch").and_then(Value::as_u64);
+        s.section = section_options(app).iter().position(|(id, _)| Some(*id) == held_section).map_or(0, |i| i + 1);
+    }
     // The further tools open the same way, each kept when the design no longer has it.
     if let Some(m) = def.more {
         let list = held
@@ -2012,6 +2183,7 @@ fn inputs_for(def: &KindDef) -> Vec<SelInput> {
                 SelInput::new(BOUNDARY_SHAPES, selection::PROFILES, true).follows_control(),
             ];
         }
+        Source::Blank => return Vec::new(),
         // A canvas has no view pick: the picture's drop-down is the source. The line its grooves
         // follow is picked in the view, under the direction row.
         Source::Canvas => return vec![SelInput::new(FOLLOW_LINES, selection::CURVES, true).follows_control()],
@@ -2051,7 +2223,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     // The clearing picker's options, when the kind has one: "none" (the V-bit alone) leads, then
     // the design's flat end mills (or bull noses). With none in the design, only "none" shows —
     // which is a cutting choice (the V-bit alone), not a missing tool.
-    let clear_opts = def.clear.then(|| clear_tool_options(app));
+    let clear_opts = def.clear.then(|| second_options(app, def));
     let kept_clear_label = s.kept_clear.as_ref().map(|name| tr!("routing.2d.kept_tool", name = name.as_str()));
     let clear_labels: Vec<&str> = clear_opts
         .as_ref()
@@ -2066,6 +2238,8 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     // leads, then the design's pictures by name. A canvas has no view pick, so for Photo V-Carve
     // this drop-down is the source; for the two 3D kinds it takes precedence over the body pick.
     let canvas_opts = matches!(def.source, Source::Body | Source::Canvas).then(|| canvas_options(app));
+    let section_opts = if def.command == MOULDING { section_options(app) } else { Vec::new() };
+    let section_labels: Vec<&str> = std::iter::once(tr!("routing.vcarve.none")).chain(section_opts.iter().map(|(_, name)| name.as_str())).collect();
     let canvas_labels: Vec<&str> = canvas_opts
         .as_ref()
         .map(|opts| std::iter::once(tr!("routing.vcarve.none")).chain(opts.iter().map(|(_, name)| name.as_str())).collect())
@@ -2215,13 +2389,20 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
         fields.push(Field::choice("tool", tr!("routing.2d.tool"), &mut s.tool, &labels).target("dialog:routing_2d:tool"));
     }
     if def.clear {
-        fields
-            .push(Field::choice("clear_tool", tr!("routing.vcarve.clear_tool"), &mut s.clear, &clear_labels).target("dialog:routing_2d:clear_tool"));
+        let (key, label, target) = second_tool(def);
+        fields.push(Field::choice(key, tr(label), &mut s.clear, &clear_labels).target(target));
     }
     if let Some(more) = def.more.filter(|_| shows_more) {
         for (m, (id, target)) in s.more.iter_mut().zip(&more_ids) {
             fields.push(Field::choice(id, tr(more.label), m, &more_labels).target(target));
         }
+    }
+    if def.command == MOULDING {
+        fields.push(
+            Field::choice("section_sketch", tr!("routing.moulding.section"), &mut s.section, &section_labels)
+                .target("dialog:routing_2d:section_sketch"),
+        );
+        fields.push(Field::hint("routing_2d_section_help", tr!("routing.moulding.section_help")).target("dialog:routing_2d:section_help"));
     }
     if canvas_opts.is_some() {
         fields.push(Field::choice("canvas", tr!("routing.3d.picture"), &mut s.canvas, &canvas_labels).target("dialog:routing_2d:canvas"));
@@ -2247,7 +2428,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     }
     // Select by filter, folded and last, below the kind's own rows: the kinds that cut a sketch's
     // shapes.
-    let filtered = !matches!(def.source, Source::Body | Source::Canvas);
+    let filtered = !matches!(def.source, Source::Body | Source::Canvas | Source::Blank);
     let shape_labels: Vec<&str> = FILTER_SHAPES.iter().map(|(_, key)| tr(*key)).collect();
     let mut select = false;
     if filtered {
@@ -2437,6 +2618,7 @@ mod tests {
         h.app.session.execute("routing.tool.add", &json!({"name": "V", "kind": "v_bit", "diameter": 6.35, "angle_deg": 60.0})).unwrap();
         h.app.session.execute("routing.tool.add", &json!({"name": "Drill", "kind": "drill", "diameter": 3.175})).unwrap();
         h.app.session.execute("routing.tool.add", &json!({"name": "TM", "kind": "thread_mill", "diameter": 6.35})).unwrap();
+        h.app.session.execute("routing.tool.add", &json!({"name": "Ball", "kind": "ball_nose", "diameter": 6.35})).unwrap();
         h.app
             .session
             .execute("routing.tool.add", &json!({"name": "KH", "kind": "keyhole", "diameter": 9.525, "neck_diameter": 4.7625, "flute_length": 3.175}))
@@ -2501,12 +2683,13 @@ mod tests {
     /// A design tool's name that suits the kind, the first of the design's the engine accepts.
     fn tool_for(def: &KindDef) -> &'static str {
         let accepts = def.accepts();
-        for name in ["Bit", "V", "Drill", "TM", "Laser", "KH", "Knife"] {
+        for name in ["Bit", "V", "Drill", "TM", "Laser", "KH", "Ball", "Knife"] {
             let kind = match name {
                 "Bit" => ToolKind::EndMill,
                 "V" => ToolKind::VBit,
                 "Drill" => ToolKind::Drill,
                 "Laser" => ToolKind::Laser,
+                "Ball" => ToolKind::BallNose,
                 "KH" => ToolKind::Keyhole,
                 "Knife" => ToolKind::DragKnife,
                 _ => ToolKind::ThreadMill,
@@ -2534,19 +2717,28 @@ mod tests {
         for def in KINDS {
             let (mut h, sketch) = routed();
             let tool = tool_for(def);
-            let sources = json!([{"type": "profiles", "sketch": sketch, "loops": []}]);
-            let made =
-                h.app.session.execute(def.command, &json!({"tool": tool, "sources": sources})).unwrap_or_else(|e| panic!("{}: {e}", def.command));
+            // A kind that cuts the job's blank picks nothing, and refuses sources.
+            let mut params = match def.source {
+                Source::Blank => json!({"tool": tool}),
+                _ => json!({"tool": tool, "sources": [{"type": "profiles", "sketch": sketch, "loops": []}]}),
+            };
+            // A moulding needs its section: any sketch will do to make one.
+            if def.command == MOULDING {
+                params["section_sketch"] = json!(sketch);
+            }
+            let made = h.app.session.execute(def.command, &params).unwrap_or_else(|e| panic!("{}: {e}", def.command));
             // A straight inlay holds its pocket's rows nested, as its form reads them.
             let held = flatten_held(made["toolpath"]["kind"].clone());
-            let opened = RoutingToolpath::fresh(def, job_units(&h.app)).params(&h.app).unwrap();
+            // As the ribbon opens it: a kind made for the job's machine or blank takes their sizes.
+            let Some((DialogKind::RoutingToolpath(form), _)) = start(&h.app, def.command) else { panic!("{}", def.command) };
+            let opened = form.params(&h.app).unwrap();
             for (key, value) in &opened {
                 // The toolpath's own, not its kind's: held as none, shown as one by one.
                 if key == "copies" {
                     assert_eq!((&made["toolpath"][key], value), (&Value::Null, &json!({"columns": 1, "rows": 1})), "{}", def.command);
                     continue;
                 }
-                if matches!(key.as_str(), "tool" | "name" | "id" | "type" | "material_side") {
+                if matches!(key.as_str(), "tool" | "name" | "id" | "type" | "material_side" | "section_sketch") {
                     continue;
                 }
                 let engine = held.get(key).cloned().unwrap_or(Value::Null);
@@ -2915,6 +3107,24 @@ mod tests {
         crate::dialogs_routing_2d::reopens_unchanged(&mut h, STRAIGHT_INLAY, &params);
     }
 
+    /// A texture's form has its own rows, offers only round-nosed bits, and opens again on every
+    /// value its toolpath holds.
+    #[test]
+    fn a_texture_form_makes_scoops_and_opens_on_them() {
+        let (mut h, part) = routed();
+        h.app.start(TEXTURE);
+        h.frames(3);
+        let s = form(&h);
+        assert_eq!((s.value_of("length"), s.value_of("spread"), s.value_of("seed")), (Some(json!(25.0)), Some(json!(0.3)), Some(json!(1))));
+        assert!(handle_at("dialog:routing_2d:spacing").is_some() && handle_at("dialog:routing_2d:angle_deg").is_some());
+        let offered: Vec<String> = tool_options(&h.app, s.def).into_iter().map(|t| t.name).collect();
+        assert_eq!(offered, ["Ball"], "only the round-nosed bit");
+        let sources = json!([{"type": "profiles", "sketch": part, "loops": []}]);
+        let params = json!({"tool": "Ball", "sources": sources, "name": "Panel", "depth": 1.2, "length": 20.0, "spacing": 5.0, "spread": 0.5,
+            "angle_deg": 30.0, "seed": 7, "start_depth": 0.5});
+        crate::dialogs_routing_2d::reopens_unchanged(&mut h, TEXTURE, &params);
+    }
+
     /// A keyhole slot's form has its own rows, offers only keyhole bits, and opens again on every
     /// value its toolpath holds.
     #[test]
@@ -3041,6 +3251,31 @@ mod tests {
         assert!(cmds[0].1.get("tool").is_none(), "no tool is invented");
         let err = h.app.session.execute(&cmds[0].0, &cmds[0].1).unwrap_err();
         assert!(err.to_string().contains("tool"), "the engine says why: {err}");
+    }
+
+    /// Rounding cuts the job's blank: its form opens on the blank's sizes, has nothing to pick, and
+    /// makes a toolpath that opens again as it was.
+    #[test]
+    fn a_rounding_form_opens_on_the_jobs_blank() {
+        let mut h = Harness::new();
+        h.app.session.execute("routing.job_setup", &json!({"width": 120.0, "height": 50.0, "thickness": 50.0})).unwrap();
+        let mill = json!({"name": "Mill", "kind": "end_mill", "diameter": 10.0, "pass_depth": 5.0});
+        h.app.session.execute("routing.tool.add", &mill).unwrap();
+        h.app.start(ROUNDING);
+        h.frames(3);
+        assert!(handle_at("dialog:routing_2d:diameter").is_some(), "the form is drawn");
+        assert!(handle_at("dialog:routing_2d:filter_shapes").is_none(), "nothing to select");
+        let s = form(&h);
+        let sizes = |s: &RoutingToolpath| ["diameter", "start_x", "length", "allowance"].map(|k| s.value_of(k).unwrap());
+        assert_eq!(sizes(&s), [json!(50.0), json!(10.0), json!(100.0), json!(0.0)]);
+        assert!(h.app.dialog.as_ref().unwrap().inputs.is_empty());
+        let (command, params) = commands(&h.app, &s, &[]).unwrap().remove(0);
+        assert!(params.get("sources").is_none() && params.get("copies").is_none(), "{params}");
+        let made = h.app.session.execute(&command, &params).unwrap();
+        let (kind, inputs) = edit(&h.app, made["toolpath"]["id"].as_u64().unwrap()).unwrap();
+        let DialogKind::RoutingToolpath(again) = kind else { panic!("the toolpath's own form") };
+        assert_eq!(sizes(&again), sizes(&s));
+        assert!(!again.changed(&h.app, &inputs));
     }
 
     /// The words a form shows for what it still needs name no command and no parameter.
@@ -3231,7 +3466,7 @@ mod tests {
             "the end mill, and the V-bit, which cuts beside the line"
         );
         let chamfer = tool_options(&h.app, def_of_command(CHAMFER).unwrap());
-        assert_eq!(chamfer.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["V"], "only the V-bit");
+        assert_eq!(chamfer.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["V", "Ball"], "the V-bit, and the ball nose, which rounds the edge");
         let thread = tool_options(&h.app, def_of_command(THREAD_MILL).unwrap());
         assert_eq!(thread.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["TM"], "only the thread mill");
         let laser = tool_options(&h.app, def_of_command(LASER_PROFILE).unwrap());

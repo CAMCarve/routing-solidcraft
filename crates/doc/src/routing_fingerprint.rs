@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use solidcraft_feature_routing::setup::Side;
-use solidcraft_feature_routing::{Boundary, Fingerprint, JobSetup, Setup, SourceRef, ToolpathDef};
+use solidcraft_feature_routing::{Boundary, Fingerprint, JobSetup, Kind, Setup, SourceRef, ToolpathDef};
 
 use crate::canvas::{Canvas, canvas_object_id};
 use crate::routing_follow::{SourceStatus, source_statuses};
@@ -126,6 +126,15 @@ pub fn fingerprint(state: &ModelState, canvases: &[Canvas], setup: &Setup, toolp
     }
     if !places.is_empty() {
         value["places"] = json!(places);
+    }
+    // A moulding's section is drawn in a sketch of its own, read beside the rails: an input too.
+    // None picked (a template's moulding), or gone, needs attention: the section must be picked.
+    if let Kind::Moulding(p) = &toolpath.kind {
+        let id = p.section_sketch.ok_or_else(|| "the moulding has no section: pick the sketch its cross-section is drawn in".to_string())?;
+        if state.sketch(id).is_none() {
+            return Err("the moulding's section sketch is gone: pick the sketch its cross-section is drawn in again".into());
+        }
+        value["section"] = sketch_input(state, id, &mut seen)?;
     }
     let text = settled(&value, &FLAGS).to_string();
     let digest = Sha256::digest(text.as_bytes());

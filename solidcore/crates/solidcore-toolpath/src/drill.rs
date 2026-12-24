@@ -193,6 +193,9 @@ pub fn drill(circles: &[(Vec2, f64)], p: &DrillSpec) -> Result<Toolpath, DrillEr
         dwell_each_peck: p.dwell_each_peck,
         warnings: Vec::new(),
         notes: Vec::new(),
+        powers: Vec::new(),
+        also_at: Vec::new(),
+        turning: None,
     })
 }
 

@@ -7,11 +7,13 @@
 //! settings it picked until its job picks the machine again.
 
 use serde_json::{Map, Value, json};
+use solidcraft_engine::feature_routing::{BANK_SPINDLES, MachineHead};
 use solidcraft_engine::schema::routing::MachineState;
 
 use crate::SolveApp;
 use crate::dialogs::Kind;
 use crate::dialogs::tool_body::ToolBody;
+use crate::dialogs_routing_2d::HEAD_DIRECTIONS;
 use crate::tool_form::{Field, Numeric};
 
 /// The controller's names, which no language translates, as the commands take them.
@@ -58,6 +60,20 @@ struct Fields {
     /// Empty: no limit.
     max_rpm: String,
     max_feed: String,
+    /// It has a head of several drills; its rows show then.
+    drill_bank: bool,
+    head_spindles: f64,
+    head_spacing: f64,
+    /// The place in [`HEAD_DIRECTIONS`].
+    head_direction: usize,
+    head_offset_x: f64,
+    head_offset_y: f64,
+    /// It has a rotary axis; its rows show then.
+    rotary: bool,
+    /// The place in [`ROTARY_WORDS`].
+    rotary_word: usize,
+    /// The fastest it turns, degrees a minute; 0: not known.
+    rotary_speed: f64,
     /// The place in the library picker: 0 is None, which clears the machine's library.
     library: usize,
 }
@@ -118,6 +134,26 @@ fn default_fields() -> Fields {
         max_rpm: d.max_rpm.map(|v| crate::routing_shared::number(v, 0)).unwrap_or_default(),
         max_feed: d.max_feed.map(|v| crate::routing_shared::number(v, 0)).unwrap_or_default(),
         library: 0,
+        rotary: d.rotary.is_some(),
+        rotary_word: 0,
+        rotary_speed: 0.0,
+        ..head_fields(d.drill_bank)
+    }
+}
+
+/// The letters a program turns the axis by, as they are written.
+const ROTARY_WORDS: &[(&str, &str)] = &[("a", "routing_machine.rotary_a"), ("b", "routing_machine.rotary_b")];
+
+/// The drill head's fields; a machine with none opens on a new head's, hidden until it has one.
+fn head_fields(held: Option<MachineHead>) -> Fields {
+    let b = held.unwrap_or_default();
+    Fields {
+        drill_bank: held.is_some(),
+        head_spindles: f64::from(b.head.spindles),
+        head_spacing: b.head.spacing,
+        head_direction: place(HEAD_DIRECTIONS, &serde_id(&b.head.direction)),
+        head_offset_x: b.offset_x,
+        head_offset_y: b.offset_y,
         ..Fields::default()
     }
 }
@@ -152,6 +188,11 @@ fn fields_of(m: &MachineState, libraries: &[String]) -> Fields {
         max_rpm: m.max_rpm.map(|v| crate::routing_shared::number(v, 0)).unwrap_or_default(),
         max_feed: m.max_feed.map(|v| crate::routing_shared::number(v, 0)).unwrap_or_default(),
         library: m.library.as_ref().and_then(|lib| libraries.iter().position(|l| l == lib)).map_or(0, |at| at + 1),
+        rotary: m.rotary.is_some(),
+        rotary_word: m.rotary.as_ref().map_or(0, |r| place(ROTARY_WORDS, &serde_id(&r.word))),
+        rotary_speed: m.rotary.as_ref().and_then(|r| r.max_speed).unwrap_or(0.0),
+        // The state has the model's own field names.
+        ..head_fields(m.drill_bank.as_ref().and_then(|b| serde_json::to_value(b).ok()).and_then(|v| serde_json::from_value(v).ok()))
     }
 }
 
@@ -238,6 +279,26 @@ impl MachineForm {
         if new || f.max_feed != was.max_feed {
             p.insert("max_feed".into(), json!(opt_number(&f.max_feed)?));
         }
+        let head = |f: &Fields| {
+            f.drill_bank.then(|| {
+                json!({
+                    "spindles": f.head_spindles.round() as u32,
+                    "spacing": f.head_spacing,
+                    "direction": id_at(HEAD_DIRECTIONS, f.head_direction),
+                    "offset_x": f.head_offset_x,
+                    "offset_y": f.head_offset_y,
+                })
+            })
+        };
+        let given = head(f).filter(|_| f.spindle);
+        if new || given != head(was).filter(|_| was.spindle) {
+            p.insert("drill_bank".into(), given.unwrap_or(Value::Null));
+        }
+        let rotary = |f: &Fields| f.rotary.then(|| json!({"word": id_at(ROTARY_WORDS, f.rotary_word), "max_speed": f.rotary_speed}));
+        let given = rotary(f).filter(|_| f.spindle);
+        if new || given != rotary(was).filter(|_| was.spindle) {
+            p.insert("rotary".into(), given.unwrap_or(Value::Null));
+        }
         if new || f.library != was.library {
             p.insert("library".into(), json!(self.library_name(f.library)));
         }
@@ -315,6 +376,47 @@ pub fn rows(app: &crate::SolveApp, host: &mut impl ToolBody, s: &mut MachineForm
         Field::toggle("laser_return_home", tr!("routing.setup.laser_return_home"), &mut f.laser_return_home)
             .target("dialog:routing_machine:laser_return_home"),
     ];
+    let head_directions: Vec<&str> = HEAD_DIRECTIONS.iter().map(|(_, key)| solidcraft_ui_text::tr_by_id(key)).collect();
+    let rotary_words: Vec<&str> = ROTARY_WORDS.iter().map(|(_, key)| solidcraft_ui_text::tr_by_id(key)).collect();
+    let has_rotary = f.rotary;
+    let mut rotary_rows = vec![Field::toggle("rotary", tr!("routing_machine.rotary"), &mut f.rotary).target("dialog:routing_machine:rotary")];
+    if has_rotary {
+        rotary_rows.extend([
+            Field::choice("rotary_word", tr!("routing_machine.rotary_word"), &mut f.rotary_word, &rotary_words)
+                .target("dialog:routing_machine:rotary_word"),
+            Field::numeric("rotary_speed", Numeric::Number(tr!("routing_machine.rotary_speed"), &mut f.rotary_speed, 0.0..=1e6, 100.0, " °/min"))
+                .target("dialog:routing_machine:rotary_speed"),
+            Field::hint("rotary_hint", tr!("routing_machine.rotary_hint")),
+        ]);
+    }
+    let has_head = f.drill_bank;
+    let mut head_rows =
+        vec![Field::toggle("drill_bank", tr!("routing_machine.drill_bank"), &mut f.drill_bank).target("dialog:routing_machine:drill_bank")];
+    if has_head {
+        let most = f64::from(*BANK_SPINDLES.start())..=f64::from(*BANK_SPINDLES.end());
+        head_rows.extend([
+            Field::numeric("head_spindles", Numeric::Number(tr!("routing.head.spindles"), &mut f.head_spindles, most, 1.0, ""))
+                .target("dialog:routing_machine:head_spindles"),
+            Field::numeric(
+                "head_spacing",
+                Numeric::BoundedLength(tr!("routing.head.spacing"), &mut f.head_spacing, "mm", decimals, 0.01..=1000.0, 0.5),
+            )
+            .target("dialog:routing_machine:head_spacing"),
+            Field::choice("head_direction", tr!("routing.head.direction"), &mut f.head_direction, &head_directions)
+                .target("dialog:routing_machine:head_direction"),
+            Field::numeric(
+                "head_offset_x",
+                Numeric::BoundedLength(tr!("routing_machine.head_offset_x"), &mut f.head_offset_x, "mm", decimals, -1e4..=1e4, 0.5),
+            )
+            .target("dialog:routing_machine:head_offset_x"),
+            Field::numeric(
+                "head_offset_y",
+                Numeric::BoundedLength(tr!("routing_machine.head_offset_y"), &mut f.head_offset_y, "mm", decimals, -1e4..=1e4, 0.5),
+            )
+            .target("dialog:routing_machine:head_offset_y"),
+            Field::hint("head_hint", tr!("routing_machine.head_hint")),
+        ]);
+    }
     let mut rows = vec![
         Field::text("name", tr!("routing_tool.name"), &mut f.name, "").target("dialog:routing_machine:name"),
         Field::text("notes", tr!("routing_tool.notes"), &mut f.notes, "").target("dialog:routing_machine:notes"),
@@ -347,6 +449,10 @@ pub fn rows(app: &crate::SolveApp, host: &mut impl ToolBody, s: &mut MachineForm
         Field::toggle("return_home", tr!("routing.setup.return_home"), &mut f.return_home).target("dialog:routing_machine:return_home"),
         Field::section("limits", tr!("routing_machine.limits"), true, limits),
     ]);
+    if spindle {
+        rows.push(Field::section("drill_head", tr!("routing.head.section"), true, head_rows));
+        rows.push(Field::section("rotary_axis", tr!("routing_machine.rotary_section"), true, rotary_rows));
+    }
     if laser {
         rows.push(Field::section("laser_settings", tr!("routing.setup.laser"), true, laser_rows));
     }
@@ -364,6 +470,46 @@ mod tests {
         let mut form = MachineForm { id: Some("test-router".into()), fields: opened.clone(), opened, libraries: vec!["shop-tools".into()] };
         change(&mut form.fields);
         form.params()
+    }
+
+    /// A head is sent whole, taken away with `null`, and left alone when nothing of it changed; its
+    /// values are as the machine holds them.
+    #[test]
+    fn a_drill_head_is_sent_whole_or_taken_away() {
+        let head = |spindles: u32| json!({"spindles": spindles, "spacing": 32.0, "direction": "x_plus", "offset_x": 0.0, "offset_y": 0.0});
+        let fresh = |f: &mut Fields| {
+            *f = Fields {
+                name: f.name.clone(),
+                spindle: true,
+                travel_x: f.travel_x.clone(),
+                max_rpm: f.max_rpm.clone(),
+                units: f.units,
+                ..head_fields(None)
+            }
+        };
+        let on = |f: &mut Fields| {
+            fresh(f);
+            f.drill_bank = true;
+            f.head_spindles = 7.0;
+        };
+        assert_eq!(edited(fresh), Ok(json!({"machine": "test-router"})), "no head: nothing sent");
+        assert_eq!(edited(on), Ok(json!({"machine": "test-router", "drill_bank": head(7)})));
+        let held = MachineHead { offset_x: -100.0, ..MachineHead::default() };
+        let opened = Fields { name: "Shop".into(), spindle: true, ..head_fields(Some(held)) };
+        let mut form = MachineForm { id: Some("shop".into()), fields: opened.clone(), opened, libraries: vec![] };
+        assert_eq!(form.params(), Ok(json!({"machine": "shop"})));
+        form.fields.drill_bank = false;
+        assert_eq!(form.params(), Ok(json!({"machine": "shop", "drill_bank": null})));
+    }
+
+    #[test]
+    fn a_rotary_axis_is_sent_whole_or_taken_away() {
+        let opened = |rotary| Fields { name: "Shop".into(), spindle: true, rotary, rotary_speed: 3600.0, ..head_fields(None) };
+        let sent =
+            |was: bool, now: bool| MachineForm { id: Some("shop".into()), fields: opened(now), opened: opened(was), libraries: vec![] }.params();
+        assert_eq!(sent(true, true), Ok(json!({"machine": "shop"})));
+        assert_eq!(sent(false, true), Ok(json!({"machine": "shop", "rotary": {"word": "a", "max_speed": 3600.0}})));
+        assert_eq!(sent(true, false), Ok(json!({"machine": "shop", "rotary": null})));
     }
 
     #[test]

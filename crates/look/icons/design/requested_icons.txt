@@ -342,6 +342,7 @@ rotate_member	false
 routing_chamfer	false
 routing_drag_knife	false
 routing_drill	false
+routing_drill_bank	false
 routing_export_gcode	false
 routing_finishing_3d	false
 routing_fluting	false
@@ -371,6 +372,8 @@ routing_material_edit	false
 routing_material_import	false
 routing_material_list	false
 routing_material_restore	false
+routing_laser_picture	false
+routing_moulding	false
 routing_photo_vcarve	false
 routing_pocket	false
 routing_prism	false
@@ -378,7 +381,9 @@ routing_profile	false
 routing_quick_engrave	false
 routing_regenerate	false
 routing_roughing_3d	false
+routing_rounding	false
 routing_straight_inlay	false
+routing_texture	false
 routing_thread_mill	false
 routing_tool_add	false
 routing_tool_copy	false

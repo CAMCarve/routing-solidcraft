@@ -4,7 +4,7 @@
 //! canvas has no view pick) — the Model and Picture sections that follow the source and never show
 //! together, and the Preview toggle: 3D computes are slow (a body's sampling can take a minute or
 //! more on a curved body), so these dialogs open without previewing and compute nothing until the
-//! toggle is on.
+//! toggle is on. The laser's picture is one of them, for its source and its many moves.
 //!
 //! Roughing and Finishing cut either a body or a canvas's picture as a relief (`image` nests the
 //! picture's placement and depth, the engine's `RoutingImageRelief`); Photo V-Carve cuts a
@@ -16,13 +16,14 @@ use solidcraft_engine::feature_routing::{CanvasId, Kind};
 
 use crate::SolveApp;
 use crate::dialogs_routing_2d::{
-    DIRECTIONS, EDGE_PASSES, Input, KindDef, MOST, MOST_ALLOWANCE, MoreTools, Row, START_DEPTH_ROW, Section, Shown, Source, copies_section, cut, row,
-    section, side_section,
+    DIRECTIONS, EDGE_PASSES, Input, KindDef, MOST, MOST_ALLOWANCE, MoreTools, POWER, Row, START_DEPTH_ROW, Section, Shown, Source, copies_section,
+    cut, row, section, side_section,
 };
 
 pub const ROUGHING_3D: &str = "routing.toolpath.roughing_3d";
 pub const FINISHING_3D: &str = "routing.toolpath.finishing_3d";
 pub const PHOTO_VCARVE: &str = "routing.toolpath.photo_vcarve";
+pub const LASER_PICTURE: &str = "routing.toolpath.laser_picture";
 
 /// One picture of the design, as the drop-down shows it: its id and its name. The id is what a
 /// routing source holds — the number an older design saved, or the 26 characters a random id
@@ -141,6 +142,40 @@ const PHOTO_SECTIONS: &[Section] = &[
     copies_section(),
 ];
 
+/// How a laser burns shades, the engine's `PictureShading`.
+const SHADINGS: &[(&str, &str)] =
+    &[("grayscale", "routing.picture.shades"), ("dots", "routing.picture.dots"), ("pattern", "routing.picture.dot_pattern")];
+
+const LASER_PICTURE_SECTIONS: &[Section] = &[
+    cut(&[
+        row("width", "ui.width", Input::Length(0.0, MOST)),
+        row("x", "routing.3d.x", Input::Signed(-MOST, MOST)),
+        row("y", "routing.3d.y", Input::Signed(-MOST, MOST)),
+        row("invert", "routing.3d.invert", Input::Toggle),
+        row("line_spacing", "routing.3d.line_spacing", Input::Length(0.0, MOST)),
+        row("line_angle_deg", "routing.3d.line_angle", Input::Angle(0.0, 180.0)),
+        row("both_ways", "routing.picture.both_ways", Input::Toggle),
+        row("skip_white", "routing.picture.skip_white", Input::Toggle),
+        row("overscan", "routing.laser.overscan", Input::Length(0.0, 100.0)),
+    ]),
+    section(
+        POWER,
+        "routing.laser.power_section",
+        &[
+            row("shading", "routing.picture.shading", Input::Choice(SHADINGS)),
+            Row { help: Some("routing.laser.power_help"), ..row("power_pct", "routing.laser.power", Input::Percent) },
+            Row {
+                shown: Shown::WhenIs("shading", "grayscale"),
+                help: Some("routing.picture.min_power_help"),
+                ..row("min_power_pct", "routing.picture.min_power", Input::Percent)
+            },
+            Row { help: Some("routing.laser.feed_help"), ..row("feed", "routing.laser.feed", Input::Feed) },
+        ],
+    ),
+    side_section(),
+    copies_section(),
+];
+
 /// The kinds this file's dialogs make, in the ribbon's order.
 pub(crate) const KINDS: &[KindDef] = &[
     KindDef {
@@ -178,6 +213,18 @@ pub(crate) const KINDS: &[KindDef] = &[
         starts: false,
         tabs: false,
         default: || Kind::PhotoVcarve(Default::default()),
+    },
+    KindDef {
+        command: LASER_PICTURE,
+        title: "cmd.routing.toolpath.laser_picture",
+        sections: LASER_PICTURE_SECTIONS,
+        source: Source::Canvas,
+        clear: false,
+        preview_toggle: true,
+        more: None,
+        starts: false,
+        tabs: false,
+        default: || Kind::LaserPicture(Default::default()),
     },
 ];
 
@@ -217,6 +264,7 @@ mod tests {
             .execute("routing.tool.add", &json!({"name": "Ball", "kind": "ball_nose", "diameter": 3.175, "pass_depth": 10.0, "stepover": 0.1}))
             .unwrap();
         h.app.session.execute("routing.tool.add", &json!({"name": "V", "kind": "v_bit", "diameter": 6.35, "angle_deg": 60.0})).unwrap();
+        h.app.session.execute("routing.tool.add", &json!({"name": "Laser", "kind": "laser", "diameter": 0.1, "power_pct": 60.0})).unwrap();
         h.app
             .session
             .execute("solid.box", &json!({"length": 40.0, "width": 30.0, "height": 10.0, "corner": [0, 0, 0], "body_name": "Block"}))
@@ -232,16 +280,15 @@ mod tests {
         (h, canvas)
     }
 
-    /// All three kinds open from the ribbon on the engine's own defaults: the values OK would send
+    /// All the kinds open from the ribbon on the engine's own defaults: the values OK would send
     /// are the ones the engine holds for a toolpath made with the required fields only.
     #[test]
     fn every_kind_opens_on_the_engines_defaults() {
-        for command in [ROUGHING_3D, FINISHING_3D, PHOTO_VCARVE] {
+        for (command, tool) in [(ROUGHING_3D, "Bit"), (FINISHING_3D, "Bit"), (PHOTO_VCARVE, "V"), (LASER_PICTURE, "Laser")] {
             let (mut h, canvas) = routed();
             let def = def_of_command(command).unwrap();
             let sources = json!([{"type": "canvas", "canvas": canvas}]);
-            let made =
-                h.app.session.execute(command, &json!({"tool": if command == PHOTO_VCARVE { "V" } else { "Bit" }, "sources": sources})).unwrap();
+            let made = h.app.session.execute(command, &json!({"tool": tool, "sources": sources})).unwrap();
             let held = made["toolpath"]["kind"].clone();
             let opened = RoutingToolpath::fresh(def, job_units(&h.app)).params(&h.app).unwrap();
             for (key, value) in &opened {
@@ -419,6 +466,23 @@ mod tests {
         );
         assert_eq!(tp["kind"]["line_spacing"].as_f64(), Some(0.5));
         assert!(tp["kind"].get("image").is_none(), "Photo V-Carve's rows stand at the top level");
+    }
+
+    /// The lowest power belongs to shades: with dots, which burn at one power, its row goes and it is
+    /// not sent.
+    #[test]
+    fn a_laser_picture_of_dots_has_no_lowest_power() {
+        let (mut h, _) = routed();
+        h.app.start(LASER_PICTURE);
+        h.frames(3);
+        for (word, shown) in [("grayscale", true), ("dots", false), ("pattern", false)] {
+            let at = SHADINGS.iter().position(|(w, _)| *w == word).unwrap();
+            set(&mut h, "shading", Slot::Choice(at));
+            h.frames(2);
+            let sent = form(&h).params(&h.app).unwrap();
+            assert_eq!(sent["shading"], json!(word));
+            assert_eq!(sent.contains_key("min_power_pct"), shown, "{word}");
+        }
     }
 
     /// Grooves that follow a line. The form picks the line's curves under the direction row; with

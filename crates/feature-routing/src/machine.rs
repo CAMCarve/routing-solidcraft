@@ -85,6 +85,13 @@ pub struct Machine {
     /// The fastest the machine feeds, mm/min.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_feed: Option<f64>,
+    /// The head of several drills that go down together, beside the router's spindle. `None`: it
+    /// has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drill_bank: Option<crate::MachineHead>,
+    /// The rotary axis the work can be turned on. `None`: it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotary: Option<crate::MachineRotary>,
     /// The default tool library: its file name in the tool library folder, without
     /// `.json`. Several machines may share one. `None`: the design's own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -123,6 +130,8 @@ impl Default for Machine {
             travel_z: None,
             max_rpm: None,
             max_feed: None,
+            drill_bank: None,
+            rotary: None,
             library: None,
             library_id: None,
         }
@@ -281,6 +290,18 @@ fn check_machine(m: &Machine) -> Result<(), RoutingError> {
         {
             return err(format!("{}: {what}", m.name));
         }
+    }
+    if let Some(head) = &m.drill_bank {
+        if !m.spindle {
+            return err(format!("{}: only a machine with a spindle has a drill head", m.name));
+        }
+        head.check().map_err(|e| RoutingError(format!("{}: {}", m.name, e.0)))?;
+    }
+    if let Some(rotary) = &m.rotary {
+        if !m.spindle {
+            return err(format!("{}: only a machine with a spindle cuts on a rotary axis", m.name));
+        }
+        rotary.check().map_err(|e| RoutingError(format!("{}: {}", m.name, e.0)))?;
     }
     if let Some(lib) = &m.library {
         let lib = lib.trim();
