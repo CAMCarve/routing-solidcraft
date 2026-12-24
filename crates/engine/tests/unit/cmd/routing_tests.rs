@@ -5301,6 +5301,34 @@ fn texture_scoops_stay_inside_and_follow_the_seed() {
     refuse(&mut s, "routing.toolpath.texture", with(json!({"tool": "Flat"})));
 }
 
+/// Sketch carving round the rectangle: strokes along its sides, none deeper than the depth or
+/// farther than the wander off a side, ending at its corners; the same seed the same strokes,
+/// another seed others; spacing past the length, six layers and a ball nose refused.
+#[test]
+fn sketch_carving_strokes_along_the_lines() {
+    let (mut s, _, rect, _) = shapes_session();
+    let sketch = json!({"tool": "V90", "sources": all_profiles(rect), "depth": 0.5, "length": 6.0, "spacing": 4.0, "wander": 0.3, "name": "Sketch"});
+    let ops = computed_ops(&mut s, "routing.toolpath.sketch_carve", sketch.clone());
+    assert_eq!(ops.len(), 1);
+    // The rectangle runs from (0, 0) to (20, 10).
+    let (x0, x1, y0, y1, z0, _) = extents(&ops[0]);
+    assert!(x0 >= -0.3 - 1e-6 && x1 <= 20.3 + 1e-6, "{x0}..{x1}");
+    assert!(y0 >= -0.3 - 1e-6 && y1 <= 10.3 + 1e-6, "{y0}..{y1}");
+    assert!((-0.5 - 1e-9..-0.2).contains(&z0), "{z0}");
+    let with = |extra: Value| {
+        let mut p = sketch.clone();
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        p
+    };
+    let again = computed_ops(&mut s, "routing.toolpath.sketch_carve", with(json!({"name": "Again"})));
+    assert_eq!(again[0]["passes"], ops[0]["passes"]);
+    let other = computed_ops(&mut s, "routing.toolpath.sketch_carve", with(json!({"name": "Other", "seed": 9})));
+    assert_ne!(other[0]["passes"], ops[0]["passes"]);
+    refuse(&mut s, "routing.toolpath.sketch_carve", with(json!({"spacing": 7.0})));
+    refuse(&mut s, "routing.toolpath.sketch_carve", with(json!({"layers": 6})));
+    refuse(&mut s, "routing.toolpath.sketch_carve", with(json!({"tool": "Ball"})));
+}
+
 /// Keyhole slots: one from each circle's centre, at the depth, run the length at the angle and
 /// back. A keyhole bit only, its neck narrower than its head, and a slot at least as deep as the
 /// head is tall.

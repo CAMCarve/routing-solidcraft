@@ -55,6 +55,7 @@ pub const PRISM: &str = "routing.toolpath.prism";
 pub const LASER_PROFILE: &str = "routing.toolpath.laser_profile";
 pub const TEXTURE: &str = "routing.toolpath.texture";
 pub const MOULDING: &str = "routing.toolpath.moulding";
+pub const SKETCH_CARVE: &str = "routing.toolpath.sketch_carve";
 
 /// The command that computes a toolpath's moves for the preview (its result lands in the
 /// session's shared cache, which the preview reads back).
@@ -686,6 +687,28 @@ const MOULDING_SECTIONS: &[Section] = &[cut(&[
     START_DEPTH_ROW,
 ])];
 
+const SKETCH_HATCHES: &[(&str, &str)] = &[("none", "routing.sketch.hatch_none"), ("across", "routing.sketch.hatch_across")];
+
+const SKETCH_CARVE_SECTIONS: &[Section] = &[
+    cut(&[
+        Row { help: Some("routing.sketch.depth_help"), ..row("depth", "ui.depth", Input::Length(0.0, MOST)) },
+        START_DEPTH_ROW,
+        row("length", "routing.sketch.length", Input::Length(0.0, MOST)),
+        Row { help: Some("routing.sketch.spacing_help"), ..row("spacing", "routing.sketch.spacing", Input::Length(0.0, MOST)) },
+        Row { help: Some("routing.sketch.wander_help"), ..row("wander", "routing.sketch.wander", Input::Length(0.0, MOST)) },
+        Row { help: Some("routing.sketch.layers_help"), ..row("layers", "routing.sketch.layers", Input::Count(1, 5)) },
+        row("hatch", "routing.sketch.hatch", Input::Choice(SKETCH_HATCHES)),
+        Row { shown: Shown::WhenIs("hatch", "across"), ..row("hatch_length", "routing.sketch.hatch_length", Input::Length(0.0, MOST)) },
+        Row { shown: Shown::WhenIs("hatch", "across"), ..row("hatch_spacing", "routing.sketch.hatch_spacing", Input::Length(0.0, MOST)) },
+        Row { shown: Shown::WhenIs("hatch", "across"), ..row("hatch_angle_deg", "routing.sketch.hatch_angle", Input::Angle(1.0, 179.0)) },
+        Row { help: Some("routing.sketch.spread_help"), ..row("spread", "routing.texture.spread", Input::Ratio(0.0, 1.0)) },
+        Row { help: Some("routing.texture.seed_help"), ..row("seed", "routing.texture.seed", Input::Count(0, 999_999)) },
+        ORDER_ROW,
+    ]),
+    side_section(),
+    copies_section(),
+];
+
 const THREAD_MILL_SECTIONS: &[Section] = &[
     cut(&[
         row("thread_series", "routing.2d.thread_series", Input::ThreadSeries),
@@ -983,6 +1006,18 @@ const KINDS: &[KindDef] = &[
         tabs: false,
         default: || Kind::Moulding(Default::default()),
     },
+    KindDef {
+        command: SKETCH_CARVE,
+        title: "cmd.routing.toolpath.sketch_carve",
+        sections: SKETCH_CARVE_SECTIONS,
+        source: Source::Curves,
+        clear: false,
+        preview_toggle: false,
+        more: None,
+        starts: false,
+        tabs: false,
+        default: || Kind::SketchCarve(Default::default()),
+    },
 ];
 
 /// The kind's definition for its command: this file's kinds, the V-carve family's
@@ -1017,6 +1052,7 @@ pub(crate) fn def_of_kind(kind: &Kind) -> Option<&'static KindDef> {
         Kind::LaserPicture(_) => crate::dialogs_routing_3d::LASER_PICTURE,
         Kind::Texture(_) => TEXTURE,
         Kind::Moulding(_) => MOULDING,
+        Kind::SketchCarve(_) => SKETCH_CARVE,
     };
     def_of_command(command)
 }
@@ -3123,6 +3159,25 @@ mod tests {
         let params = json!({"tool": "Ball", "sources": sources, "name": "Panel", "depth": 1.2, "length": 20.0, "spacing": 5.0, "spread": 0.5,
             "angle_deg": 30.0, "seed": 7, "start_depth": 0.5});
         crate::dialogs_routing_2d::reopens_unchanged(&mut h, TEXTURE, &params);
+    }
+
+    /// A sketch carving's form has its own rows, shows the hatching's only with hatching on, offers
+    /// only the V-bit, and opens again on every value its toolpath holds.
+    #[test]
+    fn a_sketch_carving_form_strokes_curves_and_opens_on_them() {
+        let (mut h, part) = routed();
+        h.app.start(SKETCH_CARVE);
+        h.frames(3);
+        let s = form(&h);
+        assert_eq!((s.value_of("length"), s.value_of("layers"), s.value_of("hatch")), (Some(json!(12.0)), Some(json!(2)), Some(json!("none"))));
+        assert!(handle_at("dialog:routing_2d:wander").is_some() && handle_at("dialog:routing_2d:hatch_spacing").is_none());
+        let offered: Vec<String> = tool_options(&h.app, s.def).into_iter().map(|t| t.name).collect();
+        assert_eq!(offered, ["V"], "only the V-bit");
+        let sources = json!([{"type": "profiles", "sketch": part, "loops": []}]);
+        let params = json!({"tool": "V", "sources": sources, "name": "Sketch", "depth": 0.6, "length": 10.0, "spacing": 6.0, "wander": 0.4,
+            "layers": 3, "hatch": "across", "hatch_length": 3.0, "hatch_spacing": 1.2, "hatch_angle_deg": 45.0, "spread": 0.5, "seed": 7,
+            "start_depth": 0.5, "order": "left_to_right"});
+        crate::dialogs_routing_2d::reopens_unchanged(&mut h, SKETCH_CARVE, &params);
     }
 
     /// A keyhole slot's form has its own rows, offers only keyhole bits, and opens again on every

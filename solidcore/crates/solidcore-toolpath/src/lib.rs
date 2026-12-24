@@ -79,6 +79,7 @@ mod region;
 mod relief;
 mod rest;
 mod rounding;
+mod sketch_carve;
 mod straight_inlay;
 mod strokes;
 mod tabs;
@@ -164,6 +165,10 @@ pub use relief::{
     RoughPattern, RoughSpec,
 };
 pub use rounding::{rounding, RoundingError, RoundingSpec, Turning, MAX_TURNS};
+pub use sketch_carve::{
+    sketch_carve, Hatch, SketchError, SketchSpec, MAX_SKETCH_LAYERS, MAX_SKETCH_MOVES,
+    MAX_SKETCH_STROKES,
+};
 pub use straight_inlay::{straight_inlay, StraightInlay, StraightInlayError, StraightInlaySpec};
 pub use tabs::{
     apply_ramped_tabs, apply_tabs, ring_length, tab_centres, tab_intervals, tab_slope, TabShape,

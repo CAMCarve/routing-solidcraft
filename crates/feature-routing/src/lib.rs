@@ -61,7 +61,7 @@ pub use moulding::{MouldingParams, MouldingSide};
 pub use ops::{
     ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DragKnifeParams, DrillParams, EdgePass, EngraveParams, Fill, FluteParams,
     FluteRamp, INLAY_PLUG_GAP, InlayParams, KeyholeParams, Lead, OpenSide, PassesBy, PocketParams, PocketStyle, PrismParams, ProfileParams, RampBy,
-    RampStyle, Side, StartAt, StraightInlayParams, TabShape, TextureParams, ThreadParams, VCarveParams,
+    RampStyle, Side, SketchHatch, SketchParams, StartAt, StraightInlayParams, TabShape, TextureParams, ThreadParams, VCarveParams,
 };
 pub use paths::{KEPT_PER_TOOLPATH, Regenerated, Regeneration, RoutingPaths};
 pub use relief::{Boundary, DepthOrder, FinishParams, FinishPattern, RasterDir, ReliefSource, RoughParams, RoughPattern};

@@ -22,6 +22,8 @@ One command per toolpath, all under `routing.toolpath.`; `engine.describe` carri
   `rough_tool` if given. Side 1 only.
 - `.drag_knife` cuts sheet along `curves` or `profiles` sources with a drag knife (`kind:
   drag_knife`, its `blade_offset` set, no speed): `overcut` at least the offset closes a shape.
+- `.sketch_carve` gives lines the look of a pencil sketch with a V-bit: short wandering strokes
+  (`length`, `spacing`, `wander`, `layers` up to 5), `hatch: across` for hatching, `seed`.
 
 ## Several parts, or several toolpaths at once
 

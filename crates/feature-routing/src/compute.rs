@@ -7,11 +7,11 @@
 
 use cad_values::{Vec2, Vec3};
 use solidcore_toolpath::{
-    BallChamferSpec, Bounds, ChamferSpec, Clearing, DragKnifeSpec, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, KeyholeSpec, LaserSpec, LeadSpec,
-    LineAt, Pass, Passes, Path, PocketSpec, PrismSpec, ProfileSpec, Region, StraightInlaySpec, TextureSpec, ThreadSpec, ToolSpec, Toolpath, VBitSpec,
-    VCarveResult, VCarveSpec, ball_chamfer, chamfer, chamfer_depth, depths_of, drag_knife, drill, drill_bank, flute, inlay, inlay_plug_shift,
-    inlay_sheet_gap, keyhole, laser_profile, layer_step, order_circles, order_paths, order_regions, outline_of, pocket_tools, prism, profile_lines,
-    quick_engrave, ramp_loop, rounding, straight_inlay, texture, thread_mill, vcarve_regions,
+    BallChamferSpec, Bounds, ChamferSpec, Clearing, DragKnifeSpec, DrillSpec, EngraveSpec, FluteSpec, Hatch, InlaySpec, KeyholeSpec, LaserSpec,
+    LeadSpec, LineAt, Pass, Passes, Path, PocketSpec, PrismSpec, ProfileSpec, Region, SketchSpec, StraightInlaySpec, TextureSpec, ThreadSpec,
+    ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec, ball_chamfer, chamfer, chamfer_depth, depths_of, drag_knife, drill, drill_bank, flute,
+    inlay, inlay_plug_shift, inlay_sheet_gap, keyhole, laser_profile, layer_step, order_circles, order_paths, order_regions, outline_of,
+    pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, rounding, sketch_carve, straight_inlay, texture, thread_mill, vcarve_regions,
 };
 
 use solidcore_toolpath::{
@@ -27,8 +27,8 @@ use crate::laser::{LaserFill, LaserParams, PassOrder};
 use crate::moulding::{MouldingParams, MouldingSide};
 use crate::ops::{
     ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DragKnifeParams, DrillParams, EdgePass, EngraveParams, Fill, FluteParams,
-    FluteRamp, InlayParams, KeyholeParams, Lead, OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt,
-    StraightInlayParams, TabShape, TextureParams, ThreadParams, VCarveParams,
+    FluteRamp, InlayParams, KeyholeParams, Lead, OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, SketchHatch,
+    SketchParams, StartAt, StraightInlayParams, TabShape, TextureParams, ThreadParams, VCarveParams,
 };
 use crate::relief::{Boundary, DepthOrder, FinishParams, FinishPattern, RasterDir, ReliefSource, RoughParams, RoughPattern};
 use crate::setup::Setup;
@@ -162,7 +162,7 @@ pub fn needs(kind: &Kind) -> Needs {
         Kind::Drill(_) | Kind::DrillBank(_) | Kind::ThreadMill(_) | Kind::KeyholeSlot(_) => Needs::Circles,
         Kind::Texture(_) => Needs::Regions,
         Kind::Moulding(_) => Needs::Moulding,
-        Kind::QuickEngrave(_) | Kind::Fluting(_) | Kind::DragKnife(_) => Needs::Lines,
+        Kind::QuickEngrave(_) | Kind::Fluting(_) | Kind::DragKnife(_) | Kind::SketchCarve(_) => Needs::Lines,
         Kind::Rounding(_) => Needs::Blank,
         // A 3D toolpath made from an image reads the image, not a body.
         Kind::Roughing3d(RoughParams { image: None, .. }) | Kind::Finishing3d(FinishParams { image: None, .. }) => Needs::Model,
@@ -493,6 +493,11 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
             }
             distances(&[("allowance", p.allowance), ("start_depth", p.start_depth)])?;
             step_within(p.step)?;
+        }
+        Kind::SketchCarve(p) => {
+            p.tool.validate("sketch carving")?;
+            spec_sketch(p).validate().map_err(|e| RoutingError(e.to_string()))?;
+            distances(&[("start_depth", p.start_depth)])?;
         }
         Kind::StraightInlay { inlay: ip, pocket: p, part } => {
             if p.tool.kind != ToolKind::EndMill || p.more_tools.iter().any(|t| t.kind != ToolKind::EndMill) {
@@ -943,6 +948,21 @@ fn moulding_ops(p: &MouldingParams, name: &str, geometry: &Geometry, stop: &dyn 
     from_depth(ops, p.start_depth)
 }
 
+/// Sketch carving's parameters as the operation's spec: the hatching only when it is on.
+fn spec_sketch(p: &SketchParams) -> SketchSpec {
+    SketchSpec {
+        tool: cutter(&p.tool),
+        depth: p.depth,
+        length: p.length,
+        spacing: p.spacing,
+        wander: p.wander,
+        layers: p.layers,
+        hatch: (p.hatch == SketchHatch::Across).then_some(Hatch { length: p.hatch_length, spacing: p.hatch_spacing, angle_deg: p.hatch_angle_deg }),
+        spread: p.spread,
+        seed: p.seed,
+    }
+}
+
 /// The tool as the 3D maths reads it: its diameter and the shape of its end.
 fn cutter(t: &Tool) -> Cutter {
     let shape = match t.kind {
@@ -1371,6 +1391,15 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
             from_depth(single(name, &p.tool, cut)?, p.start_depth)
         }
         Kind::Moulding(p) => moulding_ops(p, name, geometry, stop),
+        Kind::SketchCarve(p) => {
+            let (paths, _) = geometry.lines(kind.label())?;
+            let paths = in_order(paths, p.order, order_paths);
+            let mut cut = sketch_carve(&paths, &spec_sketch(p)).map_err(|e| RoutingError(e.to_string()))?;
+            if let Some(w) = one_pass_deeper(p.depth, &p.tool) {
+                cut.warnings.push(w);
+            }
+            from_depth(single(name, &p.tool, cut)?, p.start_depth)
+        }
         Kind::StraightInlay { inlay: ip, pocket: p, part } => {
             let regions = geometry.regions(kind.label())?;
             let sheet = match (ip.plug_to_edge, geometry) {
@@ -2732,6 +2761,34 @@ mod setup_tests {
         assert!(!said(TextureParams::default()).iter().any(|w| w.contains("in one pass")));
         let shallow_passes = TextureParams { tool: Tool { pass_depth: 1.0, ..TextureParams::default().tool }, ..TextureParams::default() };
         assert!(said(shallow_passes).iter().any(|w| w.contains("1.5 mm deep in one pass")));
+    }
+
+    /// Sketch carving: one operation of strokes along the line, none deeper than the depth, the
+    /// start depth lowering it all; a flat end mill and spacing past the length refused.
+    #[test]
+    fn sketch_carving_strokes_along_its_lines() {
+        let line = [Path { points: vec![Vec2::new(0.0, 0.0), Vec2::new(50.0, 0.0)], closed: false }];
+        let kind = |p: SketchParams| Kind::SketchCarve(p);
+        let geometry = Geometry::Lines { paths: &line, regions: &[] };
+        let ops = compute(&kind(SketchParams::default()), "Sketch", &geometry).unwrap();
+        assert_eq!(ops.len(), 1);
+        let deepest = |ops: &[Op]| ops[0].toolpath.passes.iter().flat_map(|p| &p.moves).map(|m| m.to.z).fold(0.0, f64::min);
+        assert!(deepest(&ops) >= -0.8 - 1e-9 && deepest(&ops) < -0.4, "{}", deepest(&ops));
+        let lowered = compute(&kind(SketchParams { start_depth: 1.0, ..SketchParams::default() }), "Sketch", &geometry).unwrap();
+        assert!((deepest(&lowered) - deepest(&ops) + 1.0).abs() < 1e-9);
+        let hatched = compute(&kind(SketchParams { hatch: SketchHatch::Across, ..SketchParams::default() }), "Sketch", &geometry).unwrap();
+        assert!(hatched[0].toolpath.passes.len() > ops[0].toolpath.passes.len());
+        let refused = |p: SketchParams, says: &str| {
+            let e = check(&kind(p)).unwrap_err();
+            assert!(e.0.contains(says), "{}", e.0);
+        };
+        refused(SketchParams { tool: Tool { diameter: 6.0, ..Tool::default() }, ..SketchParams::default() }, "V-bit");
+        refused(SketchParams { spacing: 20.0, ..SketchParams::default() }, "dashes");
+        refused(SketchParams { hatch: SketchHatch::Across, hatch_angle_deg: 0.0, ..SketchParams::default() }, "hatching");
+        // Deeper than the tool's depth per pass: still one pass, and said.
+        let deep = SketchParams { tool: Tool { pass_depth: 0.5, ..SketchParams::default().tool }, ..SketchParams::default() };
+        let ops = compute(&kind(deep), "Sketch", &geometry).unwrap();
+        assert!(ops[0].toolpath.warnings.iter().any(|w| w.contains("0.8 mm deep in one pass")), "{:?}", ops[0].toolpath.warnings);
     }
 
     /// A drag knife: a closed square cut from the middle of its first side with the spindle off, on

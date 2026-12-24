@@ -50,7 +50,7 @@ use solidcraft_engine::schema::routing::{
     ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams, ToolpathKeyholeParams, ToolpathLaserPictureParams,
     ToolpathLaserProfileParams, ToolpathMouldingParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams,
     ToolpathPrismParams, ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathRoundingParams, ToolpathSaved,
-    ToolpathStraightInlayParams, ToolpathTextureParams, ToolpathThreadMillParams, ToolpathVcarveParams,
+    ToolpathSketchCarveParams, ToolpathStraightInlayParams, ToolpathTextureParams, ToolpathThreadMillParams, ToolpathVcarveParams,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
 use solidcraft_engine::{EngineError, Result, Session};
@@ -119,6 +119,7 @@ const TOOLPATH_VCARVE_CONTRACT: TypedContract<ToolpathVcarveParams> = TypedContr
 const TOOLPATH_INLAY_CONTRACT: TypedContract<ToolpathInlayParams> = TypedContract::new();
 const TOOLPATH_STRAIGHT_INLAY_CONTRACT: TypedContract<ToolpathStraightInlayParams> = TypedContract::new();
 const TOOLPATH_TEXTURE_CONTRACT: TypedContract<ToolpathTextureParams> = TypedContract::new();
+const TOOLPATH_SKETCH_CARVE_CONTRACT: TypedContract<ToolpathSketchCarveParams> = TypedContract::new();
 const TOOLPATH_PRISM_CONTRACT: TypedContract<ToolpathPrismParams> = TypedContract::new();
 const TOOLPATH_ROUGHING_3D_CONTRACT: TypedContract<ToolpathRoughing3dParams> = TypedContract::new();
 const TOOLPATH_MOULDING_CONTRACT: TypedContract<ToolpathMouldingParams> = TypedContract::new();
@@ -391,6 +392,22 @@ pub static COMMANDS: &[CommandSpec] = &[
              depth only shallower), angle_deg? (the strokes' direction, degrees anticlockwise from +X), seed? (whole number: \
              another pattern from the same settings), step? (mm), start_depth? (mm >= 0). Nothing is cut outside the shapes: the \
              scoops stay in from their edges by the width the bit cuts at the depth",
+        ),
+    CommandSpec::new(toolpaths::SKETCH_CARVE, "Sketch Carving", solidcraft_engine::checked!("routing.toolpath.sketch_carve", toolpaths::run_sketch_carve))
+        .icon("routing_sketch_carve")
+        .contract(&TOOLPATH_SKETCH_CARVE_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "a sketch carving toolpath, created or updated -> toolpath (as routing.toolpath.profile returns): the look of a pencil \
+             sketch along the picked curves, many short V-bit strokes that wander a little and dip in and out; sources picking \
+             the lines (a `profiles` source with no loops: every line of the sketch; loops or a `curves` source: those curves), \
+             a V-bit; kind fields: depth? (mm > 0: the deepest a stroke goes), length? (mm > 0, at most 1,000: a \
+             stroke's length), spacing? (mm > 0, at most the length: how far along each stroke starts from the last), wander? (mm \
+             >= 0: how far a stroke strays either side of the line), layers? (1..5: strokes laid over each line), hatch? \
+             (none|across: short strokes across the line), hatch_length? (mm > 0), hatch_spacing? (mm > 0), hatch_angle_deg? \
+             (above 0, below 180: to the line), spread? (0..1: how much each stroke's length and place vary, and its depth only \
+             shallower), seed? (whole number: another pattern from the same settings), start_depth? (mm >= 0), order? \
+             (as_selected|optimized|left_to_right|bottom_to_top|grid). Strokes end at sharp corners and start again there",
         ),
     CommandSpec::new(toolpaths::ROUGHING_3D, "3D Roughing", solidcraft_engine::checked!("routing.toolpath.roughing_3d", toolpaths::run_roughing_3d))
         .icon("routing_roughing_3d")
