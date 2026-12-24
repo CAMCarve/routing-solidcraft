@@ -22,8 +22,8 @@ use crate::laser::{LaserParams, LaserPictureParams};
 use crate::merge::Merge;
 use crate::moulding::MouldingParams;
 use crate::ops::{
-    ChamferParams, ChamferSize, DrillParams, EngraveParams, FluteParams, InlayParams, KeyholeParams, PassesBy, PocketParams, PrismParams,
-    ProfileParams, StartAt, StraightInlayParams, TextureParams, ThreadParams, VCarveParams,
+    ChamferParams, ChamferSize, DragKnifeParams, DrillParams, EngraveParams, FluteParams, InlayParams, KeyholeParams, PassesBy, PocketParams,
+    PrismParams, ProfileParams, StartAt, StraightInlayParams, TextureParams, ThreadParams, VCarveParams,
 };
 use crate::relief::{Boundary, FinishParams, ReliefSource, RoughParams};
 use crate::rounding::RoundingParams;
@@ -93,6 +93,9 @@ pub enum Kind {
     Texture(TextureParams),
     /// A drawn cross-section swept along the picked rails, roughed and finished as a surface.
     Moulding(MouldingParams),
+    /// A drag knife's cut along the picked curves: the blade trails the axis, and swivels in place
+    /// at sharp turns.
+    DragKnife(DragKnifeParams),
 }
 
 /// What a setting was before there was a choice.
@@ -200,6 +203,7 @@ impl Kind {
             Kind::KeyholeSlot(p) => &p.tool,
             Kind::Texture(p) => &p.tool,
             Kind::Moulding(p) => &p.tool,
+            Kind::DragKnife(p) => &p.tool,
         }
     }
     /// Every tool the toolpath cuts with: its main tool, then a V-carve's or inlay's clearing
@@ -249,6 +253,7 @@ impl Kind {
             Kind::KeyholeSlot(p) => &mut p.tool,
             Kind::Texture(p) => &mut p.tool,
             Kind::Moulding(p) => &mut p.tool,
+            Kind::DragKnife(p) => &mut p.tool,
         }
     }
     /// The depth the toolpath is set to cut, mm, for the kinds that have one setting for it
@@ -261,6 +266,7 @@ impl Kind {
             Kind::Drill(p) => Some(p.depth),
             Kind::DrillBank(p) => Some(p.depth),
             Kind::KeyholeSlot(p) => Some(p.depth),
+            Kind::DragKnife(p) => Some(p.depth),
             Kind::QuickEngrave(p) => Some(p.depth),
             Kind::Fluting(p) => Some(p.depth),
             Kind::PhotoVcarve(p) => Some(p.max_depth),
@@ -291,6 +297,7 @@ impl Kind {
             Kind::Texture(_) => &[BallNose, BullNose, TaperedBallNose],
             // The finish; the roughing tool is checked on its own.
             Kind::Moulding(_) => &[BallNose, TaperedBallNose],
+            Kind::DragKnife(_) => &[DragKnife],
         }
     }
     pub fn label(&self) -> &'static str {
@@ -316,6 +323,7 @@ impl Kind {
             Kind::KeyholeSlot(_) => "Keyhole slot",
             Kind::Texture(_) => "Texture",
             Kind::Moulding(_) => "Moulding",
+            Kind::DragKnife(_) => "Drag knife",
         }
     }
     /// For 3D toolpaths: how the model is placed, and the finest tool
@@ -337,6 +345,7 @@ impl Kind {
             Kind::Drill(p) => p.start_depth,
             Kind::DrillBank(p) => p.start_depth,
             Kind::KeyholeSlot(p) => p.start_depth,
+            Kind::DragKnife(p) => p.start_depth,
             Kind::Chamfer(p) => p.start_depth,
             Kind::QuickEngrave(p) => p.start_depth,
             Kind::Fluting(p) => p.start_depth,
@@ -556,6 +565,7 @@ impl Kind {
         t.corner_radius = lib.corner_radius;
         t.tip_radius = lib.tip_radius;
         t.neck_diameter = lib.neck_diameter;
+        t.blade_offset = lib.blade_offset;
         if lib.kind == ToolKind::TaperedBallNose {
             t.angle_deg = lib.angle_deg;
         }

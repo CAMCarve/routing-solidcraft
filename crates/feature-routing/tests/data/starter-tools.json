@@ -1229,6 +1229,35 @@
       ]
     },
     {
+      "name": "Drag Knives",
+      "tools": [
+        {
+          "id": "513y970bk99fat4dr5bc90s84v",
+          "name": "Drag knife, 0.25 mm offset",
+          "notes": "A 45 degree blade trailing 0.25 mm in a 1/4 in holder: check the offset against your own. Add cutting data for the card, vinyl or foam you cut; it cuts with the spindle off",
+          "geometry": {
+            "kind": "drag_knife",
+            "diameter": 6.35,
+            "angle_deg": 90.0,
+            "tip_diameter": 0.0,
+            "tip_radius": 0.0,
+            "corner_radius": 0.0,
+            "blade_offset": 0.25,
+            "flutes": 1,
+            "flute_length": 0.0
+          },
+          "cutting": [],
+          "numbers": [
+            {
+              "machine": "Generic GRBL router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
+              "number": 15
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "Lasers",
       "tools": [
         {

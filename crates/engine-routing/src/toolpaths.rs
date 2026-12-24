@@ -66,6 +66,7 @@ pub(crate) const DRILL: &str = "routing.toolpath.drill";
 pub(crate) const DRILL_BANK: &str = "routing.toolpath.drill_bank";
 pub(crate) const ROUNDING: &str = "routing.toolpath.rounding";
 pub(crate) const KEYHOLE: &str = "routing.toolpath.keyhole";
+pub(crate) const DRAG_KNIFE: &str = "routing.toolpath.drag_knife";
 pub(crate) const THREAD_MILL: &str = "routing.toolpath.thread_mill";
 pub(crate) const CHAMFER: &str = "routing.toolpath.chamfer";
 pub(crate) const ROUGHING_3D: &str = "routing.toolpath.roughing_3d";
@@ -660,6 +661,23 @@ fn keyhole_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     set_num(p, "depth", cmd, &mut params.depth)?;
     set_num(p, "length", cmd, &mut params.length)?;
     set_num(p, "angle_deg", cmd, &mut params.angle_deg)?;
+    set_num(p, "start_depth", cmd, &mut params.start_depth)?;
+    set_enum(p, "order", cmd, &mut params.order, cut_order)
+}
+
+pub(crate) fn run_drag_knife(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, DRAG_KNIFE)?;
+    toolpath_write(s, p, DRAG_KNIFE, Kind::DragKnife(Default::default()), drag_knife_fields)
+}
+
+fn drag_knife_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::DragKnife(params) = kind else { return Err(wrong_kind(cmd)) };
+    set_num(p, "depth", cmd, &mut params.depth)?;
+    set_num(p, "swivel_angle_deg", cmd, &mut params.swivel_angle_deg)?;
+    set_num(p, "overcut", cmd, &mut params.overcut)?;
+    if let Some(v) = opt_count(p, "passes", cmd, 1, solidcore_toolpath::MAX_DRAG_PASSES)? {
+        params.passes = v;
+    }
     set_num(p, "start_depth", cmd, &mut params.start_depth)?;
     set_enum(p, "order", cmd, &mut params.order, cut_order)
 }
@@ -1581,6 +1599,7 @@ fn tool_kind_name(kind: ToolKind) -> &'static str {
         ToolKind::ThreadMill => "thread mill",
         ToolKind::Laser => "laser",
         ToolKind::Keyhole => "keyhole bit",
+        ToolKind::DragKnife => "drag knife",
     }
 }
 

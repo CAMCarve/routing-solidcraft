@@ -5331,6 +5331,44 @@ fn keyhole_slots_run_from_each_circle() {
     refuse(&mut s, "routing.tool.add", json!({"name": "KH3", "kind": "keyhole", "diameter": 9.525, "flute_length": 3.175}));
 }
 
+/// A drag knife round the rectangle: the axis runs the blade offset ahead of the cut, overshooting
+/// each corner by it, with the spindle off; a tool with a spindle speed, one without an offset, an
+/// overcut shorter than the offset and a tool that isn't a drag knife are refused.
+#[test]
+fn a_drag_knife_runs_ahead_of_its_cut() {
+    let (mut s, _, rect, _) = shapes_session();
+    run(&mut s, "routing.tool.add", json!({"name": "Knife", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.5}));
+    let cut = json!({"tool": "Knife", "sources": all_profiles(rect), "depth": 0.4, "name": "Card"});
+    let ops = computed_ops(&mut s, "routing.toolpath.drag_knife", cut.clone());
+    assert_eq!(ops.len(), 1);
+    // The rectangle is 20 by 10: each corner is overshot by 0.5.
+    let (x0, x1, y0, y1, z0, z1) = extents(&ops[0]);
+    assert!((x0 + 0.5).abs() < 1e-6 && (x1 - 20.5).abs() < 1e-6, "{x0}..{x1}");
+    assert!((y0 + 0.5).abs() < 1e-6 && (y1 - 10.5).abs() < 1e-6, "{y0}..{y1}");
+    assert!((z0 + 0.4).abs() < 1e-6 && (z1 + 0.4).abs() < 1e-6, "{z0}..{z1}");
+    let with = |extra: Value| {
+        let mut p = cut.clone();
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        p
+    };
+    refuse(&mut s, "routing.toolpath.drag_knife", with(json!({"overcut": 0.2})));
+    refuse(&mut s, "routing.toolpath.drag_knife", with(json!({"passes": 11})));
+    refuse(&mut s, "routing.toolpath.drag_knife", with(json!({"tool": "Drill3"})));
+    refuse(&mut s, "routing.tool.add", json!({"name": "Knife2", "kind": "drag_knife", "diameter": 6.35}));
+    refuse(&mut s, "routing.tool.add", json!({"name": "Knife3", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.5, "rpm": 12000.0}));
+
+    // Cutting data with its feeds alone: no speed or pass depth is asked for, and the speed is 0.
+    let knife = json!({"name": "Knife4", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.5, "feed": 1500.0, "plunge_feed": 600.0});
+    let r = run(&mut s, "routing.tool.add", knife);
+    let t = r["tools"].as_array().unwrap().iter().find(|t| t["name"] == "Knife4").unwrap();
+    assert_eq!((t["cutting"][0]["feed"].as_f64(), t["cutting"][0]["rpm"].as_f64()), (Some(1500.0), Some(0.0)), "{t}");
+    run(
+        &mut s,
+        "routing.tool.add",
+        json!({"name": "Knife5", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.5, "feed": 900.0, "plunge_feed": 300.0, "rpm": 0.0}),
+    );
+}
+
 /// A straight inlay: the rectangle pocketed with an end mill, and its mirrored plug left standing
 /// beside it, its background cleared as deep as the plug is tall. What would spoil the fit is
 /// refused.

@@ -20,6 +20,8 @@ One command per toolpath, all under `routing.toolpath.`; `engine.describe` carri
 - `.moulding` sweeps a cross-section, one open line in a sketch of its own (`section_sketch`),
   along rails (`profiles` or `curves` sources), finished with a ball nose and roughed with
   `rough_tool` if given. Side 1 only.
+- `.drag_knife` cuts sheet along `curves` or `profiles` sources with a drag knife (`kind:
+  drag_knife`, its `blade_offset` set, no speed): `overcut` at least the offset closes a shape.
 
 ## Several parts, or several toolpaths at once
 

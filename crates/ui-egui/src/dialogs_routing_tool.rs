@@ -62,6 +62,9 @@ impl Numbers {
             p.insert("power_pct".into(), json!(self.power_pct));
             p.insert("passes".into(), json!(self.passes));
             p.insert("air_assist".into(), json!(self.air_assist));
+        } else if kind == ToolKind::DragKnife {
+            // The spindle is off and the blade goes in once: no speed, pass depth or stepover.
+            p.insert("plunge_feed".into(), json!(self.plunge_feed * units.mm()));
         } else {
             p.insert("plunge_feed".into(), json!(self.plunge_feed * units.mm()));
             p.insert("rpm".into(), json!(self.rpm));
@@ -92,6 +95,8 @@ pub struct EditTool {
     pub tip_radius: f64,
     /// A keyhole bit's neck, mm.
     pub neck_diameter: f64,
+    /// A drag knife's blade offset, mm.
+    pub blade_offset: f64,
     /// The tool's number on the job's machine.
     pub number: u32,
     pub notes: String,
@@ -144,7 +149,8 @@ fn has_shape(kind: ToolKind, key: &str) -> bool {
         "tip_radius" => kind == ToolKind::TaperedBallNose,
         "corner_radius" => kind == ToolKind::BullNose,
         "neck_diameter" => kind == ToolKind::Keyhole,
-        "flutes" | "flute_length" => kind != ToolKind::Laser,
+        "blade_offset" => kind == ToolKind::DragKnife,
+        "flutes" | "flute_length" => !matches!(kind, ToolKind::Laser | ToolKind::DragKnife),
         _ => true,
     }
 }
@@ -186,6 +192,7 @@ impl EditTool {
             corner_radius: tool.geometry.corner_radius,
             tip_radius: tool.geometry.tip_radius,
             neck_diameter: tool.geometry.neck_diameter,
+            blade_offset: tool.geometry.blade_offset,
             number: tool.number_on(machine).unwrap_or_else(|| next_free_number(tools, machine)),
             notes: tool.notes.clone(),
             units,
@@ -283,6 +290,7 @@ impl EditTool {
             ("corner_radius", json!(self.corner_radius)),
             ("tip_radius", json!(self.tip_radius)),
             ("neck_diameter", json!(self.neck_diameter)),
+            ("blade_offset", json!(self.blade_offset)),
         ] {
             if has_shape(self.kind, key) {
                 p.insert(key.into(), value);
@@ -332,6 +340,7 @@ fn key_label(key: &str) -> &'static str {
         "corner_radius" => "routing_tool.corner_radius",
         "tip_radius" => "routing_tool.tip_radius",
         "neck_diameter" => "routing_tool.neck_diameter",
+        "blade_offset" => "routing_tool.blade_offset",
         "number" => "routing_tool.number",
         "feed" => "routing_tool.feed",
         "plunge_feed" => "routing_tool.plunge_feed",
@@ -386,6 +395,7 @@ pub fn open_create(app: &mut SolveApp, kind: Option<ToolKind>) {
         corner_radius: geometry.corner_radius,
         tip_radius: geometry.tip_radius,
         neck_diameter: geometry.neck_diameter,
+        blade_offset: geometry.blade_offset,
         number: next_free_number(&routing.tools, routing.setup.machine_key()),
         notes: String::new(),
         units,
@@ -439,6 +449,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
         tip_diameter: s.tip_diameter / mm,
         tip_radius: s.tip_radius / mm,
         neck_diameter: s.neck_diameter / mm,
+        blade_offset: s.blade_offset / mm,
         corner_radius: s.corner_radius / mm,
         flute_length: s.flute_length / mm,
         unit: unit_name(s.units),
@@ -469,6 +480,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
         "manage",
         "units",
         "neck_diameter",
+        "blade_offset",
     ];
     let targets: Vec<String> = keys.iter().map(|k| format!("{prefix}{k}")).collect();
     // One vector of fields, each borrowing its own row of the form: a `Vec::new` followed by the
@@ -534,6 +546,8 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
             .target(&targets[8]),
         Field::numeric(keys[22], Numeric::BoundedLength(tr!("routing_tool.neck_diameter"), &mut s.neck_diameter, unit, decimals, 0.0..=1e6, 0.1))
             .target(&targets[22]),
+        Field::numeric(keys[23], Numeric::BoundedLength(tr!("routing_tool.blade_offset"), &mut s.blade_offset, unit, decimals, 0.0..=1e6, 0.05))
+            .target(&targets[23]),
         Field::text(keys[10], tr!("routing_tool.notes"), &mut s.notes, "").target(&targets[10]),
         Field::content("heading_cutting", Content::Heading(cutting_label.as_str())),
         Field::content(
@@ -550,6 +564,11 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
             Field::numeric(keys[18], Numeric::Unsigned(tr!("routing_tool.passes"), &mut s.passes, 1..=100, 1.0, "")).target(&targets[18]),
             Field::toggle(keys[19], tr!("routing_tool.air_assist"), &mut s.air_assist).target(&targets[19]),
         ]);
+    } else if s.kind == ToolKind::DragKnife {
+        fields.push(
+            Field::numeric(keys[12], Numeric::Number(tr!("routing_tool.plunge_feed"), &mut s.plunge_feed, 0.001..=1e6, 10.0, &per_minute))
+                .target(&targets[12]),
+        );
     } else {
         fields.extend([
             Field::numeric(keys[12], Numeric::Number(tr!("routing_tool.plunge_feed"), &mut s.plunge_feed, 0.001..=1e6, 10.0, &per_minute))
@@ -583,7 +602,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
 const UNITS: [JobUnits; 2] = [JobUnits::Mm, JobUnits::In];
 
 /// The sizes only some kinds have.
-const SHAPES: [&str; 7] = ["angle_deg", "tip_diameter", "flutes", "flute_length", "corner_radius", "tip_radius", "neck_diameter"];
+const SHAPES: [&str; 8] = ["angle_deg", "tip_diameter", "flutes", "flute_length", "corner_radius", "tip_radius", "neck_diameter", "blade_offset"];
 
 /// A unit as the length field names it.
 fn unit_name(units: JobUnits) -> &'static str {
@@ -820,6 +839,7 @@ mod tests {
             (ToolKind::TaperedBallNose, &["angle_deg", "flutes", "flute_length", "tip_radius"]),
             (ToolKind::Laser, &[]),
             (ToolKind::Keyhole, &["flutes", "flute_length", "neck_diameter"]),
+            (ToolKind::DragKnife, &["blade_offset"]),
         ] {
             open_create(&mut h.app, Some(kind));
             h.frames(3);
@@ -829,6 +849,45 @@ mod tests {
                 assert_eq!((shown, sent.get(key).is_some()), (own.contains(&key), own.contains(&key)), "{kind:?}: {key}");
             }
         }
+    }
+
+    /// A drag knife's form asks for its feeds alone, and OK adds it with them and the spindle off.
+    #[test]
+    fn a_drag_knife_takes_its_feeds_without_a_speed() {
+        let mut h = tooled();
+        // Tall enough that the form's last rows are drawn: a row out of view has no handle.
+        h.call("ui.resize", json!({"width": 1600, "height": 3000}));
+        let shown = |key: &str| crate::scenario::handle_at(&format!("dialog:routing_tool:{key}")).is_some();
+        // The control: an end mill's form draws the speed, pass depth and stepover rows.
+        open_create(&mut h.app, Some(ToolKind::EndMill));
+        h.frames(3);
+        for key in ["rpm", "pass_depth", "stepover", "plunge_feed"] {
+            assert!(shown(key), "an end mill's {key} is shown");
+        }
+        h.app.dialog = None;
+        h.frames(2);
+        open_create(&mut h.app, Some(ToolKind::DragKnife));
+        h.frames(3);
+        assert!(shown("plunge_feed"), "the form's end is in view");
+        for key in ["rpm", "pass_depth", "stepover"] {
+            assert!(!shown(key), "{key} is shown");
+        }
+        let sent = form(&h).params().unwrap();
+        assert!(sent.get("rpm").is_none() && sent.get("pass_depth").is_none(), "{sent:?}");
+        // The blade's offset opens at 0, which a drag knife may not have: OK is refused, saying so.
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        let why = h.app.dialog.as_ref().and_then(|d| d.error.clone()).unwrap_or_default();
+        assert!(why.contains("offset"), "{why}");
+        if let Some(Kind::RoutingToolEdit(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            s.blade_offset = 0.25;
+        }
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let tool = tool_by_name(&mut h, "New tool");
+        assert_eq!(tool["kind"], "drag_knife", "{tool}");
+        assert!(tool["cutting"].as_array().unwrap().iter().all(|c| c["rpm"] == 0.0), "{tool}");
     }
 
     /// Create mode's Kind row is a picker over the engine's kinds (New Tool could only make an end
@@ -965,6 +1024,7 @@ mod tests {
             corner_radius: 0.0,
             tip_radius: 0.0,
             neck_diameter: 0.0,
+            blade_offset: 0.0,
             number: 1,
             notes: String::new(),
             units: JobUnits::In,

@@ -48,6 +48,7 @@ pub mod tool {
     pub const DRILL_6_MM: &str = "1f4c4chc3583brt45hm1krcf1q";
     pub const THREAD_MILL_4_MM: &str = "1nkp3hgb788hnstmmtxgv34gme";
     pub const KEYHOLE_3_8_IN: &str = "7cgyahwyvt8y7rfafkrvhz75sh";
+    pub const DRAG_KNIFE_0_25_MM: &str = "513y970bk99fat4dr5bc90s84v";
     pub const XTOOL_D1_PRO_10_W_LASER: &str = "1jka0a5raw84gtc11x0qbfmnb9";
 }
 
@@ -107,6 +108,7 @@ mod tests {
             tool::DRILL_6_MM,
             tool::THREAD_MILL_4_MM,
             tool::KEYHOLE_3_8_IN,
+            tool::DRAG_KNIFE_0_25_MM,
             tool::XTOOL_D1_PRO_10_W_LASER,
         ];
         let distinct: std::collections::BTreeSet<_> = all.iter().collect();

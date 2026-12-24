@@ -1168,6 +1168,7 @@ pub const SECTIONS: &[Section] = &[
             "routing.toolpath.drill_bank",
             "routing.toolpath.rounding",
             "routing.toolpath.keyhole",
+            "routing.toolpath.drag_knife",
             "routing.toolpath.roughing_3d",
             "routing.toolpath.finishing_3d",
             "routing.toolpath.photo_vcarve",
@@ -3228,8 +3229,8 @@ mod tests {
         );
         assert_eq!(
             toolpaths.len(),
-            22,
-            "the panel's button, every 2D kind, the keyhole slot, the V-carve, the two inlays, the two 3D kinds, Photo V-carve, the laser's two, the texture and the moulding"
+            23,
+            "the panel's button, every 2D kind, the keyhole slot, the drag knife, the V-carve, the two inlays, the two 3D kinds, Photo V-carve, the laser's two, the texture and the moulding"
         );
         let (output, _) = layout("ROUTING", "OUTPUT", &specs).unwrap();
         assert_eq!(output.iter().map(|c| c.id).collect::<Vec<_>>(), ["routing.toolpath.regenerate", "routing.export_gcode"]);

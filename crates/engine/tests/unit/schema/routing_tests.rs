@@ -65,6 +65,7 @@ fn schemas_and_the_key_check_agree() {
     let tool_fields = [
         "air_assist",
         "angle_deg",
+        "blade_offset",
         "corner_radius",
         "diameter",
         "feed",

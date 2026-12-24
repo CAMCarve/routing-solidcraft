@@ -50,6 +50,7 @@ mod curve;
 mod cutter;
 mod depth;
 mod display;
+mod drag_knife;
 mod drill;
 mod drill_bank;
 mod engrave;
@@ -102,6 +103,7 @@ pub use curve::{
 pub use cutter::{Cutter, CutterError, CutterShape};
 pub use depth::{depths_of, pass_depths, Passes, PassesError};
 pub use display::{display_segments, Segment, Stroke};
+pub use drag_knife::{drag_knife, DragKnifeError, DragKnifeSpec, MAX_DRAG_PASSES};
 pub use drill::{drill, DrillError, DrillSpec, MAX_RETRACT_GAP, RETRACT_GAP};
 pub use drill_bank::{
     bank_plan, drill_bank, BankDir, BankPlan, DrillBankError, DrillBankSpec, BANK_SPINDLES,

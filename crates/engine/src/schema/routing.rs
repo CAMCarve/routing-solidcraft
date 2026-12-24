@@ -854,6 +854,9 @@ pub enum RoutingToolKind {
     Laser,
     /// Keyhole bit: a head of `diameter`, `flute_length` tall, on a narrower `neck_diameter`.
     Keyhole,
+    /// Drag knife: a free-swivelling blade whose tip trails the holder's axis by `blade_offset`;
+    /// `diameter` is the holder's. It cuts with the spindle off.
+    DragKnife,
 }
 
 /// Parameters for `routing.tool.add`: a new tool in the design's tools, every field optional. The
@@ -897,6 +900,10 @@ pub struct ToolAddParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub neck_diameter: Option<f64>,
+    /// Drag knife: how far the blade's tip trails the holder's axis (mm, more than 0).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub blade_offset: Option<f64>,
     /// Bull nose: the corner radius (mm, 0 or more, at most half the diameter).
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
@@ -994,6 +1001,10 @@ pub struct ToolEditParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub neck_diameter: Option<f64>,
+    /// Drag knife: how far the blade's tip trails the holder's axis (mm, more than 0).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub blade_offset: Option<f64>,
     /// Bull nose: the corner radius (mm, 0 or more, at most half the diameter).
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
@@ -1140,6 +1151,8 @@ pub struct ToolState {
     pub tip_radius: f64,
     /// Neck diameter (mm; keyhole bit; 0 for other tools).
     pub neck_diameter: f64,
+    /// Blade offset (mm; drag knife; 0 for other tools).
+    pub blade_offset: f64,
     /// Corner radius (mm; bull nose).
     pub corner_radius: f64,
     /// Number of flutes.
@@ -4770,4 +4783,60 @@ pub struct ToolpathMouldingParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub start_depth: Option<f64>,
+}
+
+/// Parameters for `routing.toolpath.drag_knife`: a drag knife's cut along picked curves, created
+/// or updated, as `routing.toolpath.profile` takes its own (the same create-or-update shape).
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathDragKnifeParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Drag knife N"; taken on update: must
+    /// be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The drag knife it cuts with: a design tool's id, name or number on the job's machine.
+    /// Required on create; absent on update: kept.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// What it cuts: `curves` or `profiles` sources, open and closed. Required on create; absent
+    /// on update: kept.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2. Absent on create: 1; on
+    /// update: kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
+    /// How far the blade goes in, mm. Absent on create: 0.3.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub depth: Option<f64>,
+    /// A turn sharper than this many degrees swivels the blade in place: 0 up to 180. Absent on
+    /// create: 30.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_degrees_schema")]
+    pub swivel_angle_deg: Option<f64>,
+    /// How far a closed curve is cut past its start, mm: at least the blade offset. Absent on
+    /// create: 1.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub overcut: Option<f64>,
+    /// How many times each curve is cut, at the same depth, lifting between: 1 to 10. Absent on
+    /// create: 1.
+    #[serde(default)]
+    pub passes: Option<u32>,
+    /// How far below the material's top the cut starts, mm: its depths are measured from there.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_depth: Option<f64>,
+    /// The order the curves are cut in.
+    #[serde(default)]
+    pub order: Option<RoutingCutOrder>,
 }

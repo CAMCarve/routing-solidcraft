@@ -8,6 +8,8 @@
 | crates/look/icons/design/svg/model/tool_keyhole.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |
 | crates/look/icons/design/svg/model/routing_texture.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |
 | crates/look/icons/design/svg/model/routing_moulding.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |
+| crates/look/icons/design/svg/model/routing_drag_knife.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |
+| crates/look/icons/design/svg/model/tool_drag_knife.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |
 | crates/look/icons/design/svg/model/routing_straight_inlay.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |
 | crates/look/icons/design/svg/model/routing_quick_engrave.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |
 | crates/look/icons/design/svg/model/routing_fluting.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |
