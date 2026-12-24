@@ -152,6 +152,7 @@ mod tests {
         let mut lib = LibTool { id: "a".into(), name: "Bit".into(), ..LibTool::default() };
         lib.geometry.diameter = 6.0;
         let made = |lib: &LibTool| ToolpathDef {
+            copies: None,
             id: ToolpathId(1),
             name: "Cut".into(),
             enabled: true,
