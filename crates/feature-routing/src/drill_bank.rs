@@ -72,7 +72,7 @@ impl DrillHead {
 
     /// The head in a few words.
     fn words(&self) -> String {
-        format!("{} spindles {} mm apart towards {}", self.spindles, fmt_num(self.spacing), self.direction.words())
+        format!("{} spindles {} mm apart toward {}", self.spindles, fmt_num(self.spacing), self.direction.words())
     }
 }
 

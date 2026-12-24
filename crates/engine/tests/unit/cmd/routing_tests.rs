@@ -4722,7 +4722,7 @@ fn a_drill_bank_drills_rows_with_the_machines_head() {
     assert_eq!(setup_in(&mut s, json!({}), dir.path())["machine_link"]["changed"], true);
     let r = setup_in(&mut s, json!({"update": true}), dir.path());
     assert_eq!(r["machine_link"]["changed"], false);
-    assert!(refuse(&mut s, "routing.export_gcode", json!({})).contains("it is for a head of 5 spindles 32 mm apart towards X+"));
+    assert!(refuse(&mut s, "routing.export_gcode", json!({})).contains("it is for a head of 5 spindles 32 mm apart toward X+"));
     run(&mut s, cmd, json!({"id": id, "spindles": 6}));
     run(&mut s, "routing.export_gcode", json!({}));
     assert_eq!(xs(&paths(&mut s)), [20, 212]);

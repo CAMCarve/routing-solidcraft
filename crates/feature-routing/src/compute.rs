@@ -473,14 +473,14 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
             distances(&[("start_depth", p.start_depth)])?;
         }
         Kind::Moulding(p) => {
-            p.tool.validate("moulding finish")?;
+            p.tool.validate("molding finish")?;
             if !matches!(p.tool.kind, ToolKind::BallNose | ToolKind::TaperedBallNose) {
-                return err("a moulding is finished with a ball nose or a tapered ball nose: a flat end mill leaves steps in the curve");
+                return err("a molding is finished with a ball nose or a tapered ball nose: a flat end mill leaves steps in the curve");
             }
             if let Some(t) = &p.rough_tool {
-                t.validate("moulding roughing")?;
+                t.validate("molding roughing")?;
                 if !matches!(t.kind, ToolKind::EndMill | ToolKind::BallNose) {
-                    return err("a moulding is roughed with a flat end mill or a ball nose");
+                    return err("a molding is roughed with a flat end mill or a ball nose");
                 }
             }
             // No section is no fault in the settings: a template's moulding has none until one is
@@ -880,7 +880,7 @@ fn spec_texture(p: &TextureParams) -> TextureSpec {
 /// rails. A note says how far past the section's foot the cut reaches.
 fn moulding_ops(p: &MouldingParams, name: &str, geometry: &Geometry, stop: &dyn Fn() -> bool) -> Result<Vec<Op>, RoutingError> {
     let Geometry::Moulding { regions, lines, section } = geometry else {
-        return err("a moulding runs its section along sketch lines");
+        return err("a molding runs its section along sketch lines");
     };
     // Each loop of each shape is a rail: the outer ones anticlockwise and the holes clockwise, so the
     // shape is to their left and outside to their right.
@@ -916,7 +916,7 @@ fn moulding_ops(p: &MouldingParams, name: &str, geometry: &Geometry, stop: &dyn 
         let toolpath = roughing_until(&map, &rs, stop).map_err(|e| match e {
             // Too wide for the band between the section and the stock: say what to change.
             ReliefOpError::NothingBelowTop | ReliefOpError::NothingFits => RoutingError(format!(
-                "the roughing tool, {}, fits nowhere in the moulding's band: pick a narrower roughing tool, or none",
+                "the roughing tool, {}, fits nowhere in the molding's band: pick a narrower roughing tool, or none",
                 rough.name()
             )),
             e => RoutingError(e.to_string()),
@@ -928,7 +928,7 @@ fn moulding_ops(p: &MouldingParams, name: &str, geometry: &Geometry, stop: &dyn 
     let moves: usize = toolpath.passes.iter().map(|q| q.moves.len()).sum();
     if moves > MAX_MOVES {
         return err(format!(
-            "the moulding's finish is {moves} moves, more than the {MAX_MOVES} a toolpath may ask for: widen the finishing stepover or shorten the rail"
+            "the molding's finish is {moves} moves, more than the {MAX_MOVES} a toolpath may ask for: widen the finishing stepover or shorten the rail"
         ));
     }
     // The ball's centre stands past the foot by its radius and a sample of the map, and cuts a

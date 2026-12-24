@@ -130,9 +130,9 @@ pub fn fingerprint(state: &ModelState, canvases: &[Canvas], setup: &Setup, toolp
     // A moulding's section is drawn in a sketch of its own, read beside the rails: an input too.
     // None picked (a template's moulding), or gone, needs attention: the section must be picked.
     if let Kind::Moulding(p) = &toolpath.kind {
-        let id = p.section_sketch.ok_or_else(|| "the moulding has no section: pick the sketch its cross-section is drawn in".to_string())?;
+        let id = p.section_sketch.ok_or_else(|| "the molding has no section: pick the sketch its cross-section is drawn in".to_string())?;
         if state.sketch(id).is_none() {
-            return Err("the moulding's section sketch is gone: pick the sketch its cross-section is drawn in again".into());
+            return Err("the molding's section sketch is gone: pick the sketch its cross-section is drawn in again".into());
         }
         value["section"] = sketch_input(state, id, &mut seen)?;
     }

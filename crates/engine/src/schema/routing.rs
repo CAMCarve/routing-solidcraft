@@ -4821,7 +4821,7 @@ pub struct ToolpathMouldingParams {
     /// The toolpath to update, by its id. Absent: a new toolpath is created.
     #[serde(default)]
     pub id: Option<u64>,
-    /// The toolpath's name. Absent on create: the next free "Moulding N"; taken on update: must
+    /// The toolpath's name. Absent on create: the next free "Molding N"; taken on update: must
     /// be no other toolpath's.
     #[serde(default)]
     pub name: Option<String>,

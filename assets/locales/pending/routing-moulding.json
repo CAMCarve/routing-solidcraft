@@ -1,6 +1,6 @@
 {
   "en": {
-    "cmd.routing.toolpath.moulding": "Moulding",
+    "cmd.routing.toolpath.moulding": "Molding",
     "help.routing.toolpath.moulding": "Runs a cross-section drawn in a sketch of its own along the picked lines and shapes, then roughs and finishes the surface it makes: an ogee or a cove round a panel, or along an edge.",
     "routing.moulding.section": "Section sketch",
     "routing.moulding.section_help": "One open line: x runs away from the rail, y up, and its top is the material's top. The cut reaches past the section's foot by the finishing tool's radius.",
@@ -13,6 +13,9 @@
     "routing.moulding.stepover_help": "The finishing passes' spacing, as a share of the finishing tool's diameter.",
     "routing.moulding.allowance": "Allowance",
     "routing.moulding.allowance_help": "Left on the surface by the roughing, for the finish to take off."
+  },
+  "en-GB": {
+    "cmd.routing.toolpath.moulding": "Moulding"
   },
   "ar": {
     "cmd.routing.toolpath.moulding": "قالب زخرفي",

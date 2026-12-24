@@ -1030,7 +1030,7 @@ mod tests {
             assert!(program.contains(&at), "{at}: {program}");
         }
         assert!(
-            program.contains("5 spindles 32 mm apart towards X+: X and Y are the router spindle's, with the first drill X-100 Y-20 from it"),
+            program.contains("5 spindles 32 mm apart toward X+: X and Y are the router spindle's, with the first drill X-100 Y-20 from it"),
             "{program}"
         );
         // A head at the spindle's own place, or given its own tool offset, moves nothing.
@@ -1056,7 +1056,7 @@ mod tests {
         let other: [fn(&mut MachineHead); 3] = [|h| h.head.spindles = 4, |h| h.head.spacing = 25.0, |h| h.head.direction = HeadDirection::XMinus];
         for change in other {
             let why = refused(ops.clone(), &|s| change(s.machine_entry.as_mut().unwrap().drill_bank.as_mut().unwrap()));
-            assert!(why.contains("it is for a head of 5 spindles 32 mm apart towards X+"), "{why}");
+            assert!(why.contains("it is for a head of 5 spindles 32 mm apart toward X+"), "{why}");
         }
         // The router's spindle with the head's tool: nothing would change between them.
         let mut both = ops.clone();

@@ -115,20 +115,20 @@ pub enum MouldingError {
 impl std::fmt::Display for MouldingError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            MouldingError::NoSection => "moulding: the section needs at least two points",
+            MouldingError::NoSection => "molding: the section needs at least two points",
             MouldingError::Overhang => {
-                "moulding: the section turns back under itself, an overhang a bit cutting from above cannot reach: draw it so each distance from the rail has one height"
+                "molding: the section turns back under itself, an overhang a bit cutting from above cannot reach: draw it so each distance from the rail has one height"
             }
-            MouldingError::NoWidth => "moulding: the section has no width: draw it running away from the rail",
-            MouldingError::NoRail => "moulding: there is no rail to run the section along",
+            MouldingError::NoWidth => "molding: the section has no width: draw it running away from the rail",
+            MouldingError::NoRail => "molding: there is no rail to run the section along",
             MouldingError::NotRound => {
-                "moulding: the finishing tool must be round-nosed: a ball nose or a tapered ball nose"
+                "molding: the finishing tool must be round-nosed: a ball nose or a tapered ball nose"
             }
-            MouldingError::Invalid => "moulding: the stepover, the step and the resolution must be above 0",
+            MouldingError::Invalid => "molding: the stepover, the step and the resolution must be above 0",
             MouldingError::TooMany => {
-                "moulding: the finishing passes are more moves than a toolpath may have: widen the stepover or shorten the rail"
+                "molding: the finishing passes are more moves than a toolpath may have: widen the stepover or shorten the rail"
             }
-            MouldingError::Stopped => "moulding: stopped",
+            MouldingError::Stopped => "molding: stopped",
         })
     }
 }
@@ -220,7 +220,7 @@ pub fn moulding_map(
 ) -> Result<(Heightmap, Section), MouldingError> {
     let section = moulding_section(&p.section)?;
     p.finish
-        .validate("moulding")
+        .validate("molding")
         .map_err(|_| MouldingError::NotRound)?;
     if !matches!(
         p.finish.shape,
@@ -537,7 +537,7 @@ mod tests {
             let q = m.to;
             assert!(
                 q.z >= map.sample(q.x, q.y) - 1e-6,
-                "{q:?} cuts below the moulding"
+                "{q:?} cuts below the molding"
             );
             let outside = q.x < -1e-6 || q.y < -1e-6 || q.x > 40.0 + 1e-6 || q.y > 40.0 + 1e-6;
             // On the rail the map's grid may put the tip a few microns low; a cut into the top

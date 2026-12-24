@@ -371,7 +371,7 @@ pub(crate) fn run_moulding(s: &mut Session, p: &Value) -> Result<Value> {
             if !matches!(tool.kind, ToolKind::EndMill | ToolKind::BallNose) {
                 return Err(bad(
                     MOULDING,
-                    format!("{} is a {}; a moulding is roughed with an end mill or a ball nose", tool.name(), tool_kind_name(tool.kind)),
+                    format!("{} is a {}; a molding is roughed with an end mill or a ball nose", tool.name(), tool_kind_name(tool.kind)),
                 ));
             }
             Some(Some(tool))
@@ -400,7 +400,7 @@ fn moulding_fields(kind: &mut Kind, p: &Value, cmd: &str, rough: Option<Option<T
     }
     // Made or changed here, it needs its section; only a template's comes without one.
     if params.section_sketch.is_none() {
-        return Err(bad(cmd, "the moulding has no section: pick the sketch its cross-section is drawn in (`section_sketch`)"));
+        return Err(bad(cmd, "the molding has no section: pick the sketch its cross-section is drawn in (`section_sketch`)"));
     }
     set_enum(p, "side", cmd, &mut params.side, |v: RoutingMouldingSide| match v {
         RoutingMouldingSide::Outside => MouldingSide::Outside,
@@ -612,7 +612,7 @@ fn sources_fit(kind: &Kind, sources: &[SourceRef], cmd: &str) -> Result<()> {
         Needs::Blank if !sources.is_empty() => Err(bad(cmd, format!("a {} cuts the job's material: it takes no `sources`", kind.label()))),
         Needs::Model | Needs::Image | Needs::Blank => Ok(()),
         _ if bodies > 0 && matches!(kind, Kind::Moulding(_)) => {
-            Err(bad(cmd, "a moulding runs along sketch lines: give its rails as `profiles` or `curves` sources"))
+            Err(bad(cmd, "a molding runs along sketch lines: give its rails as `profiles` or `curves` sources"))
         }
         // One body beside a 2D or V-carve toolpath's sketch: the surface it is laid onto.
         _ if bodies == 1 && projects(kind) && sources.len() > 1 => Ok(()),
@@ -1793,7 +1793,7 @@ fn computed_flat(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &To
             // The section is drawn as seen from the rail, so turning the material over would cut
             // it facing the other way: a moulding is cut on side 1.
             if turn.is_some() {
-                return Err(bad(cmd, format!("{}: a moulding is cut on side 1; cut it on that side, or draw it on the other face", tp.name)));
+                return Err(bad(cmd, format!("{}: a molding is cut on side 1; cut it on that side, or draw it on the other face", tp.name)));
             }
             let (regions, lines) = outlines_of(model, tp, cmd)?;
             let lines: Vec<Vec<cad_values::Vec2>> = lines.into_iter().map(|l| l.points).collect();
@@ -1923,20 +1923,20 @@ fn outlines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<R
 /// y, x running away from the rail and y up.
 fn section_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<cad_values::Vec2>> {
     let Some(id) = tp.kind.section_sketch() else {
-        return Err(bad(cmd, format!("{}: the moulding has no section: pick the sketch its cross-section is drawn in", tp.name)));
+        return Err(bad(cmd, format!("{}: the molding has no section: pick the sketch its cross-section is drawn in", tp.name)));
     };
     let Some(ss) = model.sketch(id) else {
-        return Err(bad(cmd, format!("{}: the moulding's section sketch is gone: pick the sketch its cross-section is drawn in", tp.name)));
+        return Err(bad(cmd, format!("{}: the molding's section sketch is gone: pick the sketch its cross-section is drawn in", tp.name)));
     };
     let segs: Vec<cad_values::Seg2> = (0..ss.sketch.curves.len()).flat_map(|ci| ss.sketch.segs(ci)).collect();
     let mut open = chain_paths(&segs, SOURCE_STEP).into_iter().filter(|p| !p.closed);
     match (open.next(), open.next()) {
         (Some(path), None) => Ok(path.points),
-        (None, _) => Err(bad(cmd, format!("{}: sketch '{}' holds no open line to use as the moulding's section", tp.name, ss.name))),
+        (None, _) => Err(bad(cmd, format!("{}: sketch '{}' holds no open line to use as the molding's section", tp.name, ss.name))),
         (Some(_), Some(_)) => Err(bad(
             cmd,
             format!(
-                "{}: sketch '{}' holds more than one open line: draw the moulding's section as one joined line in a sketch of its own",
+                "{}: sketch '{}' holds more than one open line: draw the molding's section as one joined line in a sketch of its own",
                 tp.name, ss.name
             ),
         )),

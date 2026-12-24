@@ -328,7 +328,7 @@ impl Kind {
             Kind::StraightInlay { .. } => "Straight inlay",
             Kind::KeyholeSlot(_) => "Keyhole slot",
             Kind::Texture(_) => "Texture",
-            Kind::Moulding(_) => "Moulding",
+            Kind::Moulding(_) => "Molding",
             Kind::DragKnife(_) => "Drag knife",
             Kind::SketchCarve(_) => "Sketch carving",
         }
