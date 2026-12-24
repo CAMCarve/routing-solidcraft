@@ -671,7 +671,7 @@ pub struct RoutingCopies {
 /// The copies a toolpath is given. What is left out stays as the toolpath has it; 1 by 1 takes the
 /// copies away.
 #[derive(Debug, Default, Deserialize, JsonSchema)]
-#[schemars(deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
 pub struct RoutingCopiesParams {
     /// How many along X, the original counted: 1 or more. At most 1,000 copies in all.
     pub columns: Option<u32>,
