@@ -1215,7 +1215,7 @@ impl RoutingToolpath {
             // stands second, after "none": chosen, it sends nothing, so the toolpath keeps it.
             let kept = usize::from(self.kept_clear.is_some());
             if !(kept == 1 && self.clear == 1) {
-                let (key, _) = second_tool(self.def);
+                let (key, ..) = second_tool(self.def);
                 match self.clear.checked_sub(1 + kept).and_then(|i| second_options(app, self.def).into_iter().nth(i)) {
                     Some(t) => {
                         p.insert(key.into(), json!(t.id));
