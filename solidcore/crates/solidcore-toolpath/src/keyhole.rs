@@ -133,7 +133,10 @@ pub fn keyhole(circles: &[(Vec2, f64)], p: &KeyholeSpec) -> Result<Toolpath, Key
             }
         })
         .collect();
-    Ok(Toolpath { passes, ..Toolpath::default() })
+    Ok(Toolpath {
+        passes,
+        ..Toolpath::default()
+    })
 }
 
 #[cfg(test)]
