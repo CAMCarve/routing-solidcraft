@@ -52,6 +52,7 @@ pub const FLUTING: &str = "routing.toolpath.fluting";
 pub const THREAD_MILL: &str = "routing.toolpath.thread_mill";
 pub const PRISM: &str = "routing.toolpath.prism";
 pub const LASER_PROFILE: &str = "routing.toolpath.laser_profile";
+pub const TEXTURE: &str = "routing.toolpath.texture";
 
 /// The command that computes a toolpath's moves for the preview (its result lands in the
 /// session's shared cache, which the preview reads back).
@@ -646,6 +647,20 @@ const FLUTING_SECTIONS: &[Section] = &[
     copies_section(),
 ];
 
+const TEXTURE_SECTIONS: &[Section] = &[
+    cut(&[
+        Row { help: Some("routing.texture.depth_help"), ..row("depth", "ui.depth", Input::Length(0.0, MOST)) },
+        START_DEPTH_ROW,
+        row("length", "routing.texture.length", Input::Length(0.0, MOST)),
+        Row { help: Some("routing.texture.spacing_help"), ..row("spacing", "routing.texture.spacing", Input::Length(0.0, MOST)) },
+        Row { help: Some("routing.texture.spread_help"), ..row("spread", "routing.texture.spread", Input::Ratio(0.0, 1.0)) },
+        row("angle_deg", "routing.texture.angle", Input::Angle(-360.0, 360.0)),
+        Row { help: Some("routing.texture.seed_help"), ..row("seed", "routing.texture.seed", Input::Count(0, 999_999)) },
+    ]),
+    side_section(),
+    copies_section(),
+];
+
 const THREAD_MILL_SECTIONS: &[Section] = &[
     cut(&[
         row("thread_series", "routing.2d.thread_series", Input::ThreadSeries),
@@ -907,6 +922,18 @@ const KINDS: &[KindDef] = &[
         tabs: false,
         default: || Kind::LaserProfile(LaserParams::default()),
     },
+    KindDef {
+        command: TEXTURE,
+        title: "cmd.routing.toolpath.texture",
+        sections: TEXTURE_SECTIONS,
+        source: Source::Profiles,
+        clear: false,
+        preview_toggle: false,
+        more: None,
+        starts: false,
+        tabs: false,
+        default: || Kind::Texture(Default::default()),
+    },
 ];
 
 /// The kind's definition for its command: this file's kinds, the V-carve family's
@@ -938,6 +965,7 @@ pub(crate) fn def_of_kind(kind: &Kind) -> Option<&'static KindDef> {
         Kind::PhotoVcarve(_) => crate::dialogs_routing_3d::PHOTO_VCARVE,
         Kind::LaserProfile(_) => LASER_PROFILE,
         Kind::LaserPicture(_) => crate::dialogs_routing_3d::LASER_PICTURE,
+        Kind::Texture(_) => TEXTURE,
     };
     def_of_command(command)
 }
@@ -2493,6 +2521,7 @@ mod tests {
         h.app.session.execute("routing.tool.add", &json!({"name": "V", "kind": "v_bit", "diameter": 6.35, "angle_deg": 60.0})).unwrap();
         h.app.session.execute("routing.tool.add", &json!({"name": "Drill", "kind": "drill", "diameter": 3.175})).unwrap();
         h.app.session.execute("routing.tool.add", &json!({"name": "TM", "kind": "thread_mill", "diameter": 6.35})).unwrap();
+        h.app.session.execute("routing.tool.add", &json!({"name": "Ball", "kind": "ball_nose", "diameter": 6.35})).unwrap();
         h.app
             .session
             .execute("routing.tool.add", &json!({"name": "KH", "kind": "keyhole", "diameter": 9.525, "neck_diameter": 4.7625, "flute_length": 3.175}))
@@ -2556,12 +2585,13 @@ mod tests {
     /// A design tool's name that suits the kind, the first of the design's the engine accepts.
     fn tool_for(def: &KindDef) -> &'static str {
         let accepts = def.accepts();
-        for name in ["Bit", "V", "Drill", "TM", "Laser", "KH"] {
+        for name in ["Bit", "V", "Drill", "TM", "Laser", "KH", "Ball"] {
             let kind = match name {
                 "Bit" => ToolKind::EndMill,
                 "V" => ToolKind::VBit,
                 "Drill" => ToolKind::Drill,
                 "Laser" => ToolKind::Laser,
+                "Ball" => ToolKind::BallNose,
                 "KH" => ToolKind::Keyhole,
                 _ => ToolKind::ThreadMill,
             };
@@ -2974,6 +3004,24 @@ mod tests {
         crate::dialogs_routing_2d::reopens_unchanged(&mut h, STRAIGHT_INLAY, &params);
     }
 
+    /// A texture's form has its own rows, offers only round-nosed bits, and opens again on every
+    /// value its toolpath holds.
+    #[test]
+    fn a_texture_form_makes_scoops_and_opens_on_them() {
+        let (mut h, part) = routed();
+        h.app.start(TEXTURE);
+        h.frames(3);
+        let s = form(&h);
+        assert_eq!((s.value_of("length"), s.value_of("spread"), s.value_of("seed")), (Some(json!(25.0)), Some(json!(0.3)), Some(json!(1))));
+        assert!(handle_at("dialog:routing_2d:spacing").is_some() && handle_at("dialog:routing_2d:angle_deg").is_some());
+        let offered: Vec<String> = tool_options(&h.app, s.def).into_iter().map(|t| t.name).collect();
+        assert_eq!(offered, ["Ball"], "only the round-nosed bit");
+        let sources = json!([{"type": "profiles", "sketch": part, "loops": []}]);
+        let params = json!({"tool": "Ball", "sources": sources, "name": "Panel", "depth": 1.2, "length": 20.0, "spacing": 5.0, "spread": 0.5,
+            "angle_deg": 30.0, "seed": 7, "start_depth": 0.5});
+        crate::dialogs_routing_2d::reopens_unchanged(&mut h, TEXTURE, &params);
+    }
+
     /// A keyhole slot's form has its own rows, offers only keyhole bits, and opens again on every
     /// value its toolpath holds.
     #[test]
@@ -3294,7 +3342,7 @@ mod tests {
             "the end mill, and the V-bit, which cuts beside the line"
         );
         let chamfer = tool_options(&h.app, def_of_command(CHAMFER).unwrap());
-        assert_eq!(chamfer.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["V"], "only the V-bit");
+        assert_eq!(chamfer.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["V", "Ball"], "the V-bit, and the ball nose, which rounds the edge");
         let thread = tool_options(&h.app, def_of_command(THREAD_MILL).unwrap());
         assert_eq!(thread.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["TM"], "only the thread mill");
         let laser = tool_options(&h.app, def_of_command(LASER_PROFILE).unwrap());

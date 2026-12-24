@@ -381,6 +381,7 @@ routing_regenerate	false
 routing_roughing_3d	false
 routing_rounding	false
 routing_straight_inlay	false
+routing_texture	false
 routing_thread_mill	false
 routing_tool_add	false
 routing_tool_copy	false

@@ -78,7 +78,9 @@ mod relief;
 mod rest;
 mod rounding;
 mod straight_inlay;
+mod strokes;
 mod tabs;
+mod texture;
 mod thread;
 mod toolpath;
 mod turn;
@@ -158,6 +160,10 @@ pub use rounding::{rounding, RoundingError, RoundingSpec, Turning, MAX_TURNS};
 pub use straight_inlay::{straight_inlay, StraightInlay, StraightInlayError, StraightInlaySpec};
 pub use tabs::{
     apply_ramped_tabs, apply_tabs, ring_length, tab_centres, tab_intervals, tab_slope, TabShape,
+};
+pub use texture::{
+    cut_half_width, texture, TextureError, TextureSpec, MAX_STROKE_LENGTH, MAX_TEXTURE_MOVES,
+    MAX_TEXTURE_STROKES,
 };
 pub use thread::{thread_mill, ThreadError, ThreadSpec, MAX_TOOL_POINTS};
 pub use toolpath::{straight_down, Move, Pass, Toolpath};

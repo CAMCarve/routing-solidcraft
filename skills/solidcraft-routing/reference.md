@@ -14,6 +14,9 @@ One command per toolpath, all under `routing.toolpath.`; `engine.describe` carri
 - `.laser_picture` burns one `canvas`'s picture with a laser.
 - `.keyhole` cuts a hanging slot from each circle's centre with a keyhole bit (`kind: keyhole`,
   its `neck_diameter` set): `depth` more than the head's height, `length` and `angle_deg`.
+- `.texture` scoops a hand-tooled surface over closed shapes with a round-nosed bit: rows of
+  short strokes (`depth`, `length`, `spacing`, `angle_deg`), `spread` (0 to 1) to vary them and
+  `seed` to repeat them.
 
 ## Several parts, or several toolpaths at once
 
