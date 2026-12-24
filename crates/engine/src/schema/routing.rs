@@ -2763,6 +2763,92 @@ pub struct ToolpathTextureParams {
     pub start_depth: Option<f64>,
 }
 
+/// Whether short strokes cross a sketch carving's lines.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingSketchHatch {
+    /// The strokes along the lines only.
+    None,
+    /// Short strokes across the lines too, for shading.
+    Across,
+}
+
+/// Parameters for `routing.toolpath.sketch_carve`: a sketch carving toolpath, created or updated,
+/// as `routing.toolpath.profile` takes its own (the same create-or-update shape).
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathSketchCarveParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Sketch carving N"; taken on update:
+    /// must be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The V-bit it cuts with: a design tool's id, name or number on the job's machine. Required
+    /// on create; absent on update: the toolpath keeps its tool.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// The curves it carves along, open or closed, by persistent reference. Required on create (at
+    /// least one); absent on update: the toolpath keeps its sources.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2. Absent on create: 1; on
+    /// update: kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
+    /// The deepest a stroke goes below the top, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub depth: Option<f64>,
+    /// A stroke's length, mm: above 0, at most 1,000.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub length: Option<f64>,
+    /// How far along the line each stroke starts from the last, mm: at most the length.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub spacing: Option<f64>,
+    /// How far a stroke may stray either side of the line, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub wander: Option<f64>,
+    /// Layers of strokes over each line, each with its own randomness: 1 to 5.
+    #[serde(default)]
+    pub layers: Option<u32>,
+    /// Short strokes across the lines, or none.
+    #[serde(default)]
+    pub hatch: Option<RoutingSketchHatch>,
+    /// A hatch stroke's length, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub hatch_length: Option<f64>,
+    /// How far apart the hatch strokes are along the line, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub hatch_spacing: Option<f64>,
+    /// The hatch strokes' angle to the line, degrees: above 0, below 180.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_degrees_schema")]
+    pub hatch_angle_deg: Option<f64>,
+    /// How much each stroke varies, 0 to 1: its length and place either way, its depth only
+    /// shallower.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_spread_schema")]
+    pub spread: Option<f64>,
+    /// Another seed, another pattern from the same settings.
+    #[serde(default)]
+    pub seed: Option<u32>,
+    /// How far below the material's top the cut starts, mm: its depths are measured from there.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_depth: Option<f64>,
+    /// The order the lines are carved in.
+    #[serde(default)]
+    pub order: Option<RoutingCutOrder>,
+}
+
 /// Parameters for `routing.toolpath.straight_inlay`: a straight-sided inlay toolpath, created or
 /// updated: a pocket and its plug, both pocketed with a flat end mill. The pocket's own fields, as
 /// `routing.toolpath.pocket` takes them, but for the allowance, which a straight inlay leaves at 0.

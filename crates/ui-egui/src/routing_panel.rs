@@ -525,6 +525,7 @@ fn new_menu(ui: &mut egui::Ui, action: &mut Option<Action>) {
             ("routing.toolpath.thread_mill", tr!("cmd.routing.toolpath.thread_mill")),
             ("routing.toolpath.laser_profile", tr!("cmd.routing.toolpath.laser_profile")),
             ("routing.toolpath.texture", tr!("cmd.routing.toolpath.texture")),
+            ("routing.toolpath.sketch_carve", tr!("cmd.routing.toolpath.sketch_carve")),
         ] {
             new_item(ui, cmd, label, action);
         }
@@ -927,6 +928,7 @@ fn kind_word(kind: &Kind) -> &'static str {
         Kind::PhotoVcarve(_) => tr!("cmd.routing.toolpath.photo_vcarve"),
         Kind::LaserProfile(_) => tr!("cmd.routing.toolpath.laser_profile"),
         Kind::Texture(_) => tr!("cmd.routing.toolpath.texture"),
+        Kind::SketchCarve(_) => tr!("cmd.routing.toolpath.sketch_carve"),
     }
 }
 

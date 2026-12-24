@@ -11,6 +11,7 @@ use super::cutter::{Cutter, CutterShape};
 use super::offset::inset;
 use super::pocket::scan_spans;
 use super::region::Region;
+use super::strokes::{dip, Random};
 use super::{Pass, Toolpath};
 
 /// The most scoops one texture may have.
@@ -146,29 +147,6 @@ pub fn cut_half_width(tool: &Cutter, depth: f64) -> f64 {
     lo
 }
 
-/// A small deterministic generator (splitmix64): the same seed gives the same numbers everywhere,
-/// integer steps and one division.
-struct Random(u64);
-
-impl Random {
-    fn new(seed: u32) -> Random {
-        Random(u64::from(seed) ^ 0x5DEE_CE66_D1CE_4E5B)
-    }
-
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    /// A number from 0 up to, not including, 1.
-    fn unit(&mut self) -> f64 {
-        (self.next() >> 11) as f64 / (1u64 << 53) as f64
-    }
-}
-
 /// The scoops over `regions`: rows `spacing` apart at the angle, alternate rows offset by half a
 /// scoop's step, each scoop one pass. A scoop is cut only inside the shapes inset by the width the
 /// bit cuts at the full depth, so nothing is cut outside them; one cut off at an edge starts below
@@ -239,7 +217,7 @@ pub fn texture(regions: &[Region], p: &TextureSpec) -> Result<Toolpath, TextureE
                 let points = (0..=n).map(|i| {
                     let x = from + (to - from) * i as f64 / n as f64;
                     let t = ((x - start) / length).clamp(0.0, 1.0);
-                    let z = -depth * det::sin(std::f64::consts::PI * t).max(0.0);
+                    let z = dip(depth, t);
                     let q = unrot(Vec2::new(x, at));
                     Vec3::new(q.x, q.y, z)
                 });

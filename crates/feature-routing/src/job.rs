@@ -18,8 +18,8 @@ use crate::fingerprint::Fingerprint;
 use crate::image::{ImagePlace, PhotoParams};
 use crate::laser::LaserParams;
 use crate::ops::{
-    ChamferParams, ChamferSize, DrillParams, EngraveParams, FluteParams, InlayParams, PassesBy, PocketParams, PrismParams, ProfileParams, StartAt,
-    StraightInlayParams, TextureParams, ThreadParams, VCarveParams,
+    ChamferParams, ChamferSize, DrillParams, EngraveParams, FluteParams, InlayParams, PassesBy, PocketParams, PrismParams, ProfileParams,
+    SketchHatch, SketchParams, StartAt, StraightInlayParams, TextureParams, ThreadParams, VCarveParams,
 };
 use crate::relief::{Boundary, FinishParams, ReliefSource, RoughParams};
 use crate::setup::Side;
@@ -80,6 +80,8 @@ pub enum Kind {
     },
     /// Short scoops of a round-nosed bit in rows across the picked shapes.
     Texture(TextureParams),
+    /// The look of a pencil sketch: short wandering V-bit strokes along the picked lines.
+    SketchCarve(SketchParams),
 }
 
 /// What a setting was before there was a choice.
@@ -182,6 +184,7 @@ impl Kind {
             Kind::LaserProfile(p) => &p.tool,
             Kind::StraightInlay { pocket, .. } => &pocket.tool,
             Kind::Texture(p) => &p.tool,
+            Kind::SketchCarve(p) => &p.tool,
         }
     }
     /// Every tool the toolpath cuts with: its main tool, then a V-carve's or inlay's clearing
@@ -224,6 +227,7 @@ impl Kind {
             Kind::LaserProfile(p) => &mut p.tool,
             Kind::StraightInlay { pocket, .. } => &mut pocket.tool,
             Kind::Texture(p) => &mut p.tool,
+            Kind::SketchCarve(p) => &mut p.tool,
         }
     }
     /// The depth the toolpath is set to cut, mm, for the kinds that have one setting for it
@@ -238,6 +242,7 @@ impl Kind {
             Kind::Fluting(p) => Some(p.depth),
             Kind::PhotoVcarve(p) => Some(p.max_depth),
             Kind::Texture(p) => Some(p.depth),
+            Kind::SketchCarve(p) => Some(p.depth),
             _ => None,
         }
     }
@@ -260,6 +265,7 @@ impl Kind {
             Kind::Roughing3d(_) | Kind::Finishing3d(_) => &[EndMill, BallNose, BullNose, TaperedBallNose],
             Kind::LaserProfile(_) => &[Laser],
             Kind::Texture(_) => &[BallNose, BullNose, TaperedBallNose],
+            Kind::SketchCarve(_) => &[VBit],
         }
     }
     pub fn label(&self) -> &'static str {
@@ -280,6 +286,7 @@ impl Kind {
             Kind::LaserProfile(_) => "Laser Profile",
             Kind::StraightInlay { .. } => "Straight inlay",
             Kind::Texture(_) => "Texture",
+            Kind::SketchCarve(_) => "Sketch carving",
         }
     }
     /// For 3D toolpaths: how the model is placed, and the finest tool
@@ -306,6 +313,7 @@ impl Kind {
             Kind::ThreadMill(p) => p.start_depth,
             Kind::PhotoVcarve(p) => p.start_depth,
             Kind::Texture(p) => p.start_depth,
+            Kind::SketchCarve(p) => p.start_depth,
             Kind::Roughing3d(_) | Kind::Finishing3d(_) | Kind::LaserProfile(_) => 0.0,
         }
     }
@@ -429,6 +437,8 @@ impl Kind {
             // A diamond drag is pressed, not cut to a depth; a cutter is not pressed.
             Kind::QuickEngrave(e) if e.diamond_drag => &["depth", "nose_cone"],
             Kind::QuickEngrave(_) => &["drag_pressure"],
+            // Without hatching, its strokes' settings.
+            Kind::SketchCarve(k) if k.hatch == SketchHatch::None => &["hatch_length", "hatch_spacing", "hatch_angle_deg"],
             _ => &[],
         };
         if let Some(fields) = all.as_object_mut() {
@@ -691,6 +701,19 @@ mod tests {
         assert_eq!((kind.depth(), kind.start_depth()), (Some(2.0), 0.5));
         let saved = serde_json::to_value(&kind).unwrap();
         assert_eq!((saved["type"].as_str(), saved["seed"].as_u64()), (Some("texture"), Some(42)));
+        let back: Kind = serde_json::from_value(saved).unwrap();
+        assert_eq!(back, kind);
+    }
+
+    /// Sketch carving is cut with a V-bit alone, to its depth from its start; without hatching, the
+    /// hatch settings change nothing it cuts.
+    #[test]
+    fn sketch_carving_is_cut_with_a_v_bit() {
+        let kind = Kind::SketchCarve(SketchParams { depth: 1.0, start_depth: 0.5, seed: 9, ..SketchParams::default() });
+        assert_eq!(kind.accepts(), &[ToolKind::VBit]);
+        assert_eq!((kind.label(), kind.depth(), kind.start_depth()), ("Sketch carving", Some(1.0), 0.5));
+        let saved = serde_json::to_value(&kind).unwrap();
+        assert_eq!((saved["type"].as_str(), saved["hatch"].as_str()), (Some("sketch_carve"), Some("none")));
         let back: Kind = serde_json::from_value(saved).unwrap();
         assert_eq!(back, kind);
     }

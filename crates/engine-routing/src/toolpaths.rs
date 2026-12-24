@@ -36,8 +36,8 @@ use solidcraft_engine::schema::routing::{
     RoutingCurvePoint, RoutingCurveSide, RoutingCutOrder, RoutingCuttingData, RoutingDepthOrder, RoutingDirection, RoutingEdgePass, RoutingFill,
     RoutingFinishPattern, RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart, RoutingLaserFill, RoutingLead, RoutingLineDir, RoutingOpenSide,
     RoutingPassOrder, RoutingPasses, RoutingPlace, RoutingPocketStyle, RoutingRampBy, RoutingRampStyle, RoutingRasterDir, RoutingRoughPattern,
-    RoutingSide, RoutingSidedCurve, RoutingSourceRef, RoutingStartAt, RoutingTabShape, RoutingToolpathState, TemplateLoaded, ToolpathEntry,
-    ToolpathPaths, ToolpathSaved,
+    RoutingSide, RoutingSidedCurve, RoutingSketchHatch, RoutingSourceRef, RoutingStartAt, RoutingTabShape, RoutingToolpathState, TemplateLoaded,
+    ToolpathEntry, ToolpathPaths, ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{
@@ -49,7 +49,7 @@ use solidcraft_feature_routing::{
     Boundary, CanvasId, ChamferLine, ChamferSize, CurvePoint, CutOrder, CuttingFit, DepthOrder, Direction, EdgePass, Fill, FinishParams,
     FinishPattern, FluteRamp, ImageRelief, InlayPart, Job, Kind, LaserFill, Lead, LineDir, MAX_CURVES_PER_LOOP, MAX_POINTS, Op, OpenSide, PassOrder,
     PassesBy, PhotoParams, PickedSide, PocketStyle, ProfileParams, RampBy, RampStyle, RasterDir, ReliefSource, RoughParams, RoughPattern, Side,
-    SidedPick, SourceRef, StartAt, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId, what_changed,
+    SidedPick, SketchHatch, SourceRef, StartAt, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId, what_changed,
 };
 use solidcraft_kernel::{BoolOp, planar_regions_boolean};
 
@@ -74,6 +74,7 @@ pub(crate) const PRISM: &str = "routing.toolpath.prism";
 pub(crate) const QUICK_ENGRAVE: &str = "routing.toolpath.quick_engrave";
 pub(crate) const FLUTING: &str = "routing.toolpath.fluting";
 pub(crate) const TEXTURE: &str = "routing.toolpath.texture";
+pub(crate) const SKETCH_CARVE: &str = "routing.toolpath.sketch_carve";
 
 /// The flattening step the sources are chained at, mm.
 const SOURCE_STEP: f64 = 0.15;
@@ -173,6 +174,35 @@ fn texture_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
     }
     set_num(p, "step", cmd, &mut params.step)?;
     set_num(p, "start_depth", cmd, &mut params.start_depth)
+}
+
+pub(crate) fn run_sketch_carve(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, SKETCH_CARVE)?;
+    toolpath_write(s, p, SKETCH_CARVE, Kind::SketchCarve(Default::default()), sketch_carve_fields)
+}
+
+fn sketch_carve_fields(kind: &mut Kind, p: &Value, cmd: &str) -> Result<()> {
+    let Kind::SketchCarve(params) = kind else { return Err(wrong_kind(cmd)) };
+    set_num(p, "depth", cmd, &mut params.depth)?;
+    set_num(p, "length", cmd, &mut params.length)?;
+    set_num(p, "spacing", cmd, &mut params.spacing)?;
+    set_num(p, "wander", cmd, &mut params.wander)?;
+    if let Some(layers) = opt_count(p, "layers", cmd, 1, solidcore_toolpath::MAX_SKETCH_LAYERS)? {
+        params.layers = layers;
+    }
+    set_enum(p, "hatch", cmd, &mut params.hatch, |v: RoutingSketchHatch| match v {
+        RoutingSketchHatch::None => SketchHatch::None,
+        RoutingSketchHatch::Across => SketchHatch::Across,
+    })?;
+    set_num(p, "hatch_length", cmd, &mut params.hatch_length)?;
+    set_num(p, "hatch_spacing", cmd, &mut params.hatch_spacing)?;
+    set_num(p, "hatch_angle_deg", cmd, &mut params.hatch_angle_deg)?;
+    set_num(p, "spread", cmd, &mut params.spread)?;
+    if let Some(seed) = opt_count(p, "seed", cmd, 0, u32::MAX)? {
+        params.seed = seed;
+    }
+    set_num(p, "start_depth", cmd, &mut params.start_depth)?;
+    set_enum(p, "order", cmd, &mut params.order, cut_order)
 }
 
 /// Whether `kind` can be cut with the tools it has: each of a type it takes (the tools that clear

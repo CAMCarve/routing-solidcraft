@@ -1170,6 +1170,7 @@ pub const SECTIONS: &[Section] = &[
             "routing.toolpath.photo_vcarve",
             "routing.toolpath.laser_profile",
             "routing.toolpath.texture",
+            "routing.toolpath.sketch_carve",
         ],
     },
     Section { tab: "ROUTING", panel: "OUTPUT", promoted: 2, ids: &["routing.toolpath.regenerate", "routing.export_gcode"] },
@@ -3223,8 +3224,9 @@ mod tests {
         );
         assert_eq!(
             toolpaths.len(),
-            17,
-            "the panel's button, every 2D kind, the V-carve, the two inlays, the two 3D kinds, Photo V-carve, the laser and the texture"
+            18,
+            "the panel's button, every 2D kind, the V-carve, the two inlays, the two 3D kinds, Photo V-carve, the laser, the texture and \
+             sketch carving"
         );
         let (output, _) = layout("ROUTING", "OUTPUT", &specs).unwrap();
         assert_eq!(output.iter().map(|c| c.id).collect::<Vec<_>>(), ["routing.toolpath.regenerate", "routing.export_gcode"]);

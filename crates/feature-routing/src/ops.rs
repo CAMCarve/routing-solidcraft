@@ -892,6 +892,73 @@ impl Default for TextureParams {
     }
 }
 
+/// Whether short strokes cross a sketch carving's lines, for shading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SketchHatch {
+    /// The strokes along the lines only.
+    #[default]
+    None,
+    /// Short strokes across the lines too.
+    Across,
+}
+
+/// Sketch carving: the look of a pencil sketch along the picked lines, many short V-bit strokes
+/// that wander a little and dip in and out, with hatching across them if asked for.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct SketchParams {
+    /// A V-bit.
+    pub tool: Tool,
+    /// The deepest a stroke goes, mm.
+    pub depth: f64,
+    /// A stroke's length, mm.
+    pub length: f64,
+    /// How far along the line each stroke starts from the last, mm: at most the length.
+    pub spacing: f64,
+    /// How far a stroke may stray either side of the line, mm.
+    pub wander: f64,
+    /// Layers of strokes over each line, 1 to 5.
+    pub layers: u32,
+    /// Short strokes across the lines, or none.
+    pub hatch: SketchHatch,
+    /// A hatch stroke's length, mm.
+    pub hatch_length: f64,
+    /// How far apart the hatch strokes are along the line, mm.
+    pub hatch_spacing: f64,
+    /// The hatch strokes' angle to the line, degrees: above 0, below 180.
+    pub hatch_angle_deg: f64,
+    /// How much each stroke varies, 0 to 1: its length, its place, and its depth only shallower.
+    pub spread: f64,
+    /// Another seed, another pattern from the same settings.
+    pub seed: u32,
+    /// How far below the material's top the cut starts, mm; its depth is measured from there.
+    pub start_depth: f64,
+    /// The order the lines are carved in.
+    pub order: CutOrder,
+}
+
+impl Default for SketchParams {
+    fn default() -> Self {
+        SketchParams {
+            tool: Tool { kind: ToolKind::VBit, angle_deg: 60.0, diameter: 6.35, pass_depth: 1.0, ..Tool::default() },
+            depth: 0.8,
+            length: 12.0,
+            spacing: 8.0,
+            wander: 0.6,
+            layers: 2,
+            hatch: SketchHatch::None,
+            hatch_length: 4.0,
+            hatch_spacing: 1.5,
+            hatch_angle_deg: 60.0,
+            spread: 0.3,
+            seed: 1,
+            start_depth: 0.0,
+            order: CutOrder::Optimized,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::float_cmp)]

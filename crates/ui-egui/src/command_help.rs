@@ -225,6 +225,7 @@ pub const DOCUMENTED: &[&str] = &[
     "routing.toolpath.quick_engrave",
     "routing.toolpath.regenerate",
     "routing.toolpath.roughing_3d",
+    "routing.toolpath.sketch_carve",
     "routing.toolpath.straight_inlay",
     "routing.toolpath.texture",
     "routing.toolpath.thread_mill",

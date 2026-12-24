@@ -11,3 +11,4 @@
 | crates/look/icons/design/svg/model/routing_prism.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |
 | crates/look/icons/design/svg/model/routing_job_setup.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |
 | crates/look/icons/design/svg/model/routing_machine_setup.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |
+| crates/look/icons/design/svg/model/routing_sketch_carve.svg | SolidCraft contributors | original icon master (64 grid), Routing tab draft | SolidCraft Brand Licence (LICENSE-BRAND) |

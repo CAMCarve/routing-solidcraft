@@ -71,7 +71,9 @@ mod ramp;
 mod region;
 mod relief;
 mod rest;
+mod sketch_carve;
 mod straight_inlay;
+mod strokes;
 mod tabs;
 mod texture;
 mod thread;
@@ -134,6 +136,10 @@ pub use relief::{
     contours, finishing, finishing_tools, finishing_tools_until, level_regions, outline_of,
     roughing, roughing_until, Bounds, FinishPattern, FinishSpec, RasterDir, ReliefOpError,
     RoughPattern, RoughSpec,
+};
+pub use sketch_carve::{
+    sketch_carve, Hatch, SketchError, SketchSpec, MAX_SKETCH_LAYERS, MAX_SKETCH_MOVES,
+    MAX_SKETCH_STROKES,
 };
 pub use straight_inlay::{straight_inlay, StraightInlay, StraightInlayError, StraightInlaySpec};
 pub use tabs::{
