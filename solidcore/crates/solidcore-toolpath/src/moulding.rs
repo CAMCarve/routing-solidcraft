@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use cad_geom::prelude::*;
 use cad_geom::ring::Ring;
 use cad_values::{Vec2, Vec3};
 
@@ -468,7 +469,7 @@ mod tests {
             moulding_map(&[square(40.0)], &spec(MouldingSide::Outside), &|| false).unwrap();
         let at = |x: f64, y: f64| map.sample(x, y);
         assert!(at(20.0, 20.0).abs() < 1e-9, "inside the square: untouched");
-        for d in [0.5, 2.0, 4.0, 5.5] {
+        for d in [0.5_f64, 2.0, 4.0, 5.5] {
             let want = (36.0 - d * d).sqrt() - 6.0;
             let got = at(20.0, -d);
             assert!((got - want).abs() < 0.1, "{d} out: {got} for {want}");
