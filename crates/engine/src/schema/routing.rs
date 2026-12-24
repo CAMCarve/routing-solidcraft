@@ -4051,3 +4051,73 @@ pub struct ToolpathPhotoVcarveParams {
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub start_depth: Option<f64>,
 }
+
+/// Which side of its rail a moulding's section runs to.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingMouldingSide {
+    /// Outside a closed rail; right of an open one as drawn.
+    Outside,
+    /// Inside a closed rail; left of an open one.
+    Inside,
+}
+
+/// Parameters for `routing.toolpath.moulding`: a moulding created or updated, as
+/// `routing.toolpath.profile` takes its own (the same create-or-update shape). A cross-section
+/// drawn in a sketch of its own is swept along the rails, the sketch lines picked as `sources`,
+/// and the surface it makes is roughed and finished.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathMouldingParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Moulding N"; taken on update: must
+    /// be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The finishing tool: a ball nose or tapered ball nose, a design tool's id, name or number on
+    /// the job's machine. Required on create; absent on update: kept.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// The roughing tool, an end mill or ball nose; null: no roughing. Absent on create: none; on
+    /// update: kept.
+    #[serde(default)]
+    pub rough_tool: Option<String>,
+    /// The rails: `profiles` sources (closed shapes) and `curves` sources (open lines). Required on
+    /// create; absent on update: kept.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts: only 1, for a moulding. Absent: 1.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
+    /// The sketch feature holding the section, by its id: one open line, x away from the rail and
+    /// y up, its top the material's top. Required before the toolpath can be computed.
+    #[serde(default)]
+    pub section_sketch: Option<u64>,
+    /// Which side of the rail the section runs to. Absent on create: outside.
+    #[serde(default)]
+    pub side: Option<RoutingMouldingSide>,
+    /// The finishing passes' spacing, a fraction of the finishing tool's diameter. Absent on
+    /// create: 0.1.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_fraction_schema")]
+    pub stepover: Option<f64>,
+    /// Left on the surface by the roughing for the finish, mm. Absent on create: 0.3.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub allowance: Option<f64>,
+    /// The surface's sampling, mm (0: chosen from the tool and the size). Absent on create: 0.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub resolution: Option<f64>,
+    /// How finely the rails' curves are followed, mm. Absent on create: 0.15.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub step: Option<f64>,
+    /// How far below the material's top the cut starts, mm: its depths are measured from there.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_depth: Option<f64>,
+}

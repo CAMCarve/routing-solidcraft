@@ -18,10 +18,12 @@ use solidcore_toolpath::{
     LineDir as SpecLineDir, PhotoSpec, RasterDir as SpecRasterDir, ReliefOpError, ReliefSource as SpecSource, RoughSpec, TurnOver,
     finishing_tools_until, photo_vcarve, roughing_until,
 };
+use solidcore_toolpath::{MouldingSpec, Rail, moulding_finish, moulding_map, signed_area};
 
 use crate::image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
 use crate::job::InlayPart;
 use crate::laser::{LaserFill, LaserParams, PassOrder};
+use crate::moulding::{MouldingParams, MouldingSide};
 use crate::ops::{
     ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, InlayParams,
     Lead, OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, StraightInlayParams, TabShape, ThreadParams,
@@ -82,6 +84,16 @@ pub enum Geometry<'a> {
         /// The drawn line Photo V-carve's grooves follow, when they follow one.
         guide: &'a [Vec2],
     },
+    /// A moulding's rails and its section: the closed shapes and open lines it runs along, and the
+    /// section's points as drawn in its own sketch.
+    Moulding {
+        /// The closed rails.
+        regions: &'a [Region],
+        /// The open rails.
+        lines: &'a [Vec<Vec2>],
+        /// The section, x away from the rail and y up.
+        section: &'a [Vec2],
+    },
 }
 
 /// A profile's or a V-carve's geometry, as [`Geometry::Outlines`] gives it.
@@ -129,6 +141,9 @@ pub enum Needs {
     Model,
     /// A canvas's picture ([`Geometry::Image`]).
     Image,
+    /// The rails, closed and open, and the section drawn in another sketch
+    /// ([`Geometry::Moulding`]).
+    Moulding,
 }
 
 /// The geometry a kind cuts.
@@ -139,6 +154,7 @@ pub fn needs(kind: &Kind) -> Needs {
             Needs::Regions
         }
         Kind::Drill(_) | Kind::ThreadMill(_) => Needs::Circles,
+        Kind::Moulding(_) => Needs::Moulding,
         Kind::QuickEngrave(_) | Kind::Fluting(_) => Needs::Lines,
         // A 3D toolpath made from an image reads the image, not a body.
         Kind::Roughing3d(RoughParams { image: None, .. }) | Kind::Finishing3d(FinishParams { image: None, .. }) => Needs::Model,
@@ -424,6 +440,29 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
                 );
             }
             check_vcarve(params, v_tool, clear_tool.as_ref(), ip.pocket_depth.max(ip.male_depth))?;
+        }
+        Kind::Moulding(p) => {
+            p.tool.validate("moulding finish")?;
+            if !matches!(p.tool.kind, ToolKind::BallNose | ToolKind::TaperedBallNose) {
+                return err("a moulding is finished with a ball nose or a tapered ball nose: a flat end mill leaves steps in the curve");
+            }
+            if let Some(t) = &p.rough_tool {
+                t.validate("moulding roughing")?;
+                if !matches!(t.kind, ToolKind::EndMill | ToolKind::BallNose) {
+                    return err("a moulding is roughed with a flat end mill or a ball nose");
+                }
+            }
+            if p.section_sketch.is_none() {
+                return err("the moulding has no section: pick the sketch its cross-section is drawn in");
+            }
+            if !(p.stepover > 0.0 && p.stepover <= 1.0) {
+                return err("the finishing stepover must be above 0 and at most 1 (a share of the tool's diameter)");
+            }
+            if !(p.resolution >= 0.0 && p.resolution.is_finite()) {
+                return err("the resolution must be 0 (chosen for you) or a size in mm");
+            }
+            distances(&[("allowance", p.allowance), ("start_depth", p.start_depth)])?;
+            step_within(p.step)?;
         }
         Kind::StraightInlay { inlay: ip, pocket: p, part } => {
             if p.tool.kind != ToolKind::EndMill || p.more_tools.iter().any(|t| t.kind != ToolKind::EndMill) {
@@ -746,6 +785,67 @@ pub fn projected(ops: Vec<Op>, m: &ModelSamples) -> Result<Vec<Op>, RoutingError
 fn spec_source(s: &ReliefSource, setup: &Setup) -> SpecSource {
     let detail = setup.job.map_or(1.0, |j| j.resolution.detail());
     SpecSource { scale: s.scale, z_scale: s.z_scale, top_offset: s.top_offset, resolution: s.resolution, detail }
+}
+
+/// A moulding's operations: the roughing, when it has a roughing tool, then the finish along the
+/// rails. A note says how far past the section's foot the cut reaches.
+fn moulding_ops(p: &MouldingParams, name: &str, geometry: &Geometry, stop: &dyn Fn() -> bool) -> Result<Vec<Op>, RoutingError> {
+    let Geometry::Moulding { regions, lines, section } = geometry else {
+        return err("a moulding runs its section along sketch lines");
+    };
+    // Each loop of each shape is a rail: the outer ones anticlockwise and the holes clockwise, so the
+    // shape is to their left and outside to their right.
+    let mut rails: Vec<Rail> = Vec::new();
+    for r in *regions {
+        for (k, l) in r.loops().enumerate() {
+            let mut points: Vec<Vec2> = l.iter().copied().collect();
+            if (signed_area(&points) > 0.0) != (k == 0) {
+                points.reverse();
+            }
+            rails.push(Rail { points, closed: true });
+        }
+    }
+    rails.extend(lines.iter().map(|l| Rail { points: l.clone(), closed: false }));
+    let spec = MouldingSpec {
+        section: section.to_vec(),
+        side: match p.side {
+            MouldingSide::Outside => solidcore_toolpath::MouldingSide::Outside,
+            MouldingSide::Inside => solidcore_toolpath::MouldingSide::Inside,
+        },
+        finish: cutter(&p.tool),
+        resolution: p.resolution,
+        stepover: p.stepover * p.tool.stepover_base(),
+        step: p.step,
+    };
+    let fail = |e: solidcore_toolpath::MouldingError| RoutingError(e.to_string());
+    let (map, shape) = moulding_map(&rails, &spec, stop).map_err(fail)?;
+    let mut ops = Vec::new();
+    if let Some(rough) = &p.rough_tool {
+        passes_within(pass_count(map.model_depth(), rough.pass_depth), "levels", "give the roughing tool a deeper pass")?;
+        let rs =
+            RoughSpec { tool: cutter(rough), stepover: rough.stepover, stepdown: rough.pass_depth, allowance: p.allowance, ..RoughSpec::default() };
+        let toolpath = roughing_until(&map, &rs, stop).map_err(|e| RoutingError(e.to_string()))?;
+        result_within(&toolpath)?;
+        ops.push(Op { name: format!("{name} (roughing)"), tool: rough.clone(), toolpath });
+    }
+    let mut toolpath = moulding_finish(&rails, &spec, &map, &shape, stop).map_err(fail)?;
+    let moves: usize = toolpath.passes.iter().map(|q| q.moves.len()).sum();
+    if moves > MAX_MOVES {
+        return err(format!(
+            "the moulding's finish is {moves} moves, more than the {MAX_MOVES} a toolpath may ask for: widen the finishing stepover or shorten the rail"
+        ));
+    }
+    toolpath.notes.push(format!(
+        "the cut reaches {:.2} mm past the section's foot, the finishing tool's radius, at the foot's depth, so the tool can finish it",
+        p.tool.diameter / 2.0
+    ));
+    ops.push(Op { name: format!("{name} (finishing)"), tool: p.tool.clone(), toolpath });
+    if ops.len() == 1 {
+        if let Some(op) = ops.first_mut() {
+            op.name = name.to_string();
+        }
+    }
+    from_depth(ops, p.start_depth)
 }
 
 /// The tool as the 3D maths reads it: its diameter and the shape of its end.
@@ -1145,6 +1245,7 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
                 ops
             })
         }
+        Kind::Moulding(p) => moulding_ops(p, name, geometry, stop),
         Kind::StraightInlay { inlay: ip, pocket: p, part } => {
             let regions = geometry.regions(kind.label())?;
             let sheet = match (ip.plug_to_edge, geometry) {
@@ -2572,5 +2673,70 @@ mod setup_tests {
         let ops = compute(&straight_inlay(InlayPart::Both, StraightInlayParams::default()), "Cut", &Geometry::Regions(&[big, tiny])).unwrap();
         let warned = &ops[0].toolpath.warnings;
         assert!(warned.iter().any(|w| w.contains("shapes left out of the inlay: 1, and holes filled: 1")), "{warned:?}");
+    }
+}
+
+#[cfg(test)]
+mod moulding_tests {
+    #![allow(clippy::unwrap_used, clippy::panic)]
+    use super::*;
+
+    /// A cove 6 mm wide and 6 mm deep, as drawn: x away from the rail, y up, its top at 10.
+    fn cove() -> Vec<Vec2> {
+        [(0.0, 10.0), (2.0, 9.5), (4.0, 8.0), (5.5, 6.0), (6.0, 4.0)].map(|(x, y)| Vec2::new(x, y)).to_vec()
+    }
+
+    fn moulding(rough: Option<Tool>) -> Kind {
+        Kind::Moulding(MouldingParams { section_sketch: Some(1), rough_tool: rough, stepover: 0.2, ..MouldingParams::default() })
+    }
+
+    fn cut(kind: &Kind, regions: &[Region]) -> Result<Vec<Op>, RoutingError> {
+        let section = cove();
+        compute(kind, "Edge", &Geometry::Moulding { regions, lines: &[], section: &section })
+    }
+
+    /// Round a panel, the finish stays within the section's width and the tool's radius outside
+    /// it, reaches the section's depth, and never cuts the panel's top.
+    #[test]
+    fn a_moulding_finishes_its_section_round_a_panel() {
+        let panel = [rectangle(0.0, 0.0, 60.0, 40.0)];
+        let ops = cut(&moulding(None), &panel).unwrap();
+        assert_eq!(ops.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["Edge"]);
+        let r = MouldingParams::default().tool.diameter / 2.0;
+        let reach = 6.0 + r + 0.05;
+        let moves: Vec<Vec3> = ops[0].toolpath.passes.iter().flat_map(|p| p.moves.iter().filter(|m| !m.rapid).map(|m| m.to)).collect();
+        assert!(!moves.is_empty());
+        let deepest = moves.iter().map(|m| m.z).fold(f64::INFINITY, f64::min);
+        assert!((-6.0 - 0.05..-5.0).contains(&deepest), "deepest {deepest}");
+        for m in &moves {
+            assert!(m.x > -reach && m.x < 60.0 + reach && m.y > -reach && m.y < 40.0 + reach, "{m:?} out of reach");
+            let inside = m.x > r + 0.05 && m.x < 60.0 - r - 0.05 && m.y > r + 0.05 && m.y < 40.0 - r - 0.05;
+            assert!(!(inside && m.z < -0.05), "{m:?} cuts into the panel's top");
+        }
+        assert!(ops[0].toolpath.notes.iter().any(|n| n.contains("past the section's foot")));
+    }
+
+    /// A roughing tool adds a roughing operation before the finish, each named for its part.
+    #[test]
+    fn a_moulding_roughs_first_with_a_roughing_tool() {
+        let rough = Tool { kind: ToolKind::EndMill, diameter: 6.0, pass_depth: 3.0, stepover: 0.4, ..Tool::default() };
+        let ops = cut(&moulding(Some(rough)), &[rectangle(0.0, 0.0, 60.0, 40.0)]).unwrap();
+        assert_eq!(ops.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["Edge (roughing)", "Edge (finishing)"]);
+        assert_eq!(ops[0].tool.kind, ToolKind::EndMill);
+    }
+
+    /// No section, a flat finishing tool and a stepover out of range are refused, each saying why.
+    #[test]
+    fn a_moulding_refuses_what_it_cannot_cut() {
+        let no_section = Kind::Moulding(MouldingParams::default());
+        assert!(check(&no_section).unwrap_err().0.contains("no section"));
+        let flat = Kind::Moulding(MouldingParams {
+            section_sketch: Some(1),
+            tool: Tool { kind: ToolKind::EndMill, ..MouldingParams::default().tool },
+            ..MouldingParams::default()
+        });
+        assert!(check(&flat).unwrap_err().0.contains("ball nose"));
+        let wide = Kind::Moulding(MouldingParams { section_sketch: Some(1), stepover: 1.5, ..MouldingParams::default() });
+        assert!(check(&wide).unwrap_err().0.contains("stepover"));
     }
 }

@@ -47,8 +47,8 @@ use solidcraft_engine::schema::routing::{
     RoutingJobUnits, RoutingLaserSetupParams, RoutingLaserSetupState, RoutingModelPosition, RoutingResolution, RoutingSpindleStart,
     RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams,
     ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams,
-    ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams, ToolpathPrismParams,
-    ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathStraightInlayParams,
+    ToolpathLaserProfileParams, ToolpathMouldingParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams,
+    ToolpathPrismParams, ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathStraightInlayParams,
     ToolpathThreadMillParams, ToolpathVcarveParams,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
@@ -112,6 +112,7 @@ const TOOLPATH_INLAY_CONTRACT: TypedContract<ToolpathInlayParams> = TypedContrac
 const TOOLPATH_STRAIGHT_INLAY_CONTRACT: TypedContract<ToolpathStraightInlayParams> = TypedContract::new();
 const TOOLPATH_PRISM_CONTRACT: TypedContract<ToolpathPrismParams> = TypedContract::new();
 const TOOLPATH_ROUGHING_3D_CONTRACT: TypedContract<ToolpathRoughing3dParams> = TypedContract::new();
+const TOOLPATH_MOULDING_CONTRACT: TypedContract<ToolpathMouldingParams> = TypedContract::new();
 const TOOLPATH_FINISHING_3D_CONTRACT: TypedContract<ToolpathFinishing3dParams> = TypedContract::new();
 const TOOLPATH_PHOTO_VCARVE_CONTRACT: TypedContract<ToolpathPhotoVcarveParams> = TypedContract::new();
 const TOOLPATH_QUICK_ENGRAVE_CONTRACT: TypedContract<ToolpathQuickEngraveParams> = TypedContract::new();
@@ -715,6 +716,18 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<MachinesRestored>)
         .params("no parameters -> added, skipped: [{name, held_by}] (another machine has its name), machines; adds the starter machines the library lacks and changes none it has")
         .noundo(),
+    CommandSpec::new(toolpaths::MOULDING, "Moulding", solidcraft_engine::checked!("routing.toolpath.moulding", toolpaths::run_moulding))
+        .icon("routing_moulding")
+        .contract(&TOOLPATH_MOULDING_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "a moulding, created or updated -> toolpath (as routing.toolpath.profile returns); `profiles` and/or `curves` sources: \
+             the rails the section runs along; a ball nose or tapered ball nose finishes; kind fields: section_sketch (a sketch \
+             feature's id: its one open line is the section, x away from the rail, y up, its top the material's top; required to \
+             compute), rough_tool? (an end mill or ball nose; null: none), side? (outside|inside: of a closed rail; right|left of \
+             an open one), stepover? (0..1 of the finishing tool's diameter; default 0.1), allowance? (mm >= 0; default 0.3), \
+             resolution? (mm >= 0; 0: chosen), step? (mm > 0), start_depth? (mm >= 0); side 1 only",
+        ),
 ];
 
 /// What `routing.tool.add` takes; `.edit` takes the same.

@@ -25,6 +25,7 @@ mod laser;
 mod library;
 mod machine;
 mod material;
+mod moulding;
 pub mod ops;
 pub mod paths;
 mod relief;
@@ -49,6 +50,7 @@ pub use material::{
     JobMaterial, LaserUse, MATERIALS_FILE, MATERIALS_VERSION, MAX_MATERIALS, Material, MaterialCategory, Materials, MaterialsMerged,
     starter_materials,
 };
+pub use moulding::{MouldingParams, MouldingSide};
 pub use ops::{
     ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, INLAY_PLUG_GAP,
     InlayParams, Lead, OpenSide, PassesBy, PocketParams, PocketStyle, PrismParams, ProfileParams, RampBy, RampStyle, Side, StartAt,

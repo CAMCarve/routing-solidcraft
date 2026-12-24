@@ -4921,6 +4921,39 @@ fn an_inlay_plug_clears_out_to_the_sheet_edge_when_asked() {
     assert!(why.contains("own sheet"), "{why}");
 }
 
+/// A moulding: a cove drawn in a sketch of its own, run round the rectangle with the ball. The
+/// finish goes as deep as the cove and no farther out than its width and the ball's radius; a
+/// section sketch the design doesn't have, a missing section and a flat finishing tool are
+/// refused.
+#[test]
+fn a_moulding_runs_its_section_round_the_shape() {
+    let (mut s, _, rect, _) = shapes_session();
+    let cove = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Cove"}))["sketch"].as_u64().expect("a sketch id");
+    run(&mut s, "sketch.line", json!({"points": [[100, 0], [102, -0.5], [104, -2], [106, -6]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let moulding = json!({"tool": "Ball", "sources": all_profiles(rect), "section_sketch": cove, "stepover": 0.25, "name": "Edge"});
+    let ops = computed_ops(&mut s, "routing.toolpath.moulding", moulding.clone());
+    assert_eq!(ops.len(), 1);
+    let reach = 6.0 + 6.35 / 2.0 + 0.05;
+    let (x0, x1, y0, y1, z0, _) = extents(&ops[0]);
+    assert!(x0 >= -reach && x1 <= 20.0 + reach, "{x0}..{x1}");
+    assert!(y0 >= -reach && y1 <= 10.0 + reach, "{y0}..{y1}");
+    assert!((-6.05..=-5.0).contains(&z0), "{z0}");
+    let with = |extra: Value| {
+        let mut p = moulding.clone();
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        p
+    };
+    let why = refuse(&mut s, "routing.toolpath.moulding", with(json!({"section_sketch": 99_999})));
+    assert!(why.contains("no sketch with id"), "{why}");
+    let mut bare = moulding.clone();
+    bare.as_object_mut().unwrap().remove("section_sketch");
+    let why = refuse(&mut s, "routing.toolpath.moulding", bare);
+    assert!(why.contains("no section"), "{why}");
+    run(&mut s, "routing.tool.add", json!({"name": "Flat", "kind": "end_mill", "diameter": 6.0}));
+    refuse(&mut s, "routing.toolpath.moulding", with(json!({"tool": "Flat"})));
+}
+
 /// A straight inlay: the rectangle pocketed with an end mill, and its mirrored plug left standing
 /// beside it, its background cleared as deep as the plug is tall. What would spoil the fit is
 /// refused.

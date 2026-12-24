@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::fingerprint::Fingerprint;
 use crate::image::{ImagePlace, PhotoParams};
 use crate::laser::LaserParams;
+use crate::moulding::MouldingParams;
 use crate::ops::{
     ChamferParams, ChamferSize, DrillParams, EngraveParams, FluteParams, InlayParams, PassesBy, PocketParams, PrismParams, ProfileParams, StartAt,
     StraightInlayParams, ThreadParams, VCarveParams,
@@ -78,6 +79,8 @@ pub enum Kind {
         pocket: PocketParams,
         part: InlayPart,
     },
+    /// A drawn cross-section swept along the picked rails, roughed and finished as a surface.
+    Moulding(MouldingParams),
 }
 
 /// What a setting was before there was a choice.
@@ -179,6 +182,7 @@ impl Kind {
             Kind::PhotoVcarve(p) => &p.tool,
             Kind::LaserProfile(p) => &p.tool,
             Kind::StraightInlay { pocket, .. } => &pocket.tool,
+            Kind::Moulding(p) => &p.tool,
         }
     }
     /// Every tool the toolpath cuts with: its main tool, then a V-carve's or inlay's clearing
@@ -188,6 +192,7 @@ impl Kind {
             Kind::Vcarve { clear_tool, params, .. } | Kind::Inlay { clear_tool, params, .. } => (clear_tool.as_ref(), &params.more_clear_tools),
             Kind::Pocket(p) | Kind::StraightInlay { pocket: p, .. } => (None, &p.more_tools),
             Kind::Finishing3d(p) => (None, &p.more_tools),
+            Kind::Moulding(p) => (p.rough_tool.as_ref(), &[]),
             _ => (None, &[]),
         };
         std::iter::once(self.tool()).chain(clearing).chain(more).collect()
@@ -200,6 +205,7 @@ impl Kind {
             }
             Kind::Pocket(p) | Kind::StraightInlay { pocket: p, .. } => std::iter::once(&mut p.tool).chain(&mut p.more_tools).collect(),
             Kind::Finishing3d(p) => std::iter::once(&mut p.tool).chain(&mut p.more_tools).collect(),
+            Kind::Moulding(p) => std::iter::once(&mut p.tool).chain(&mut p.rough_tool).collect(),
             other => vec![other.tool_mut()],
         }
     }
@@ -220,6 +226,7 @@ impl Kind {
             Kind::PhotoVcarve(p) => &mut p.tool,
             Kind::LaserProfile(p) => &mut p.tool,
             Kind::StraightInlay { pocket, .. } => &mut pocket.tool,
+            Kind::Moulding(p) => &mut p.tool,
         }
     }
     /// The depth the toolpath is set to cut, mm, for the kinds that have one setting for it
@@ -254,6 +261,8 @@ impl Kind {
             Kind::ThreadMill(_) => &[ThreadMill],
             Kind::Roughing3d(_) | Kind::Finishing3d(_) => &[EndMill, BallNose, BullNose, TaperedBallNose],
             Kind::LaserProfile(_) => &[Laser],
+            // The finish; the roughing tool is checked on its own.
+            Kind::Moulding(_) => &[BallNose, TaperedBallNose],
         }
     }
     pub fn label(&self) -> &'static str {
@@ -273,6 +282,7 @@ impl Kind {
             Kind::PhotoVcarve(_) => "Photo V-carve",
             Kind::LaserProfile(_) => "Laser Profile",
             Kind::StraightInlay { .. } => "Straight inlay",
+            Kind::Moulding(_) => "Moulding",
         }
     }
     /// For 3D toolpaths: how the model is placed, and the finest tool
@@ -298,6 +308,7 @@ impl Kind {
             Kind::Prism(p) => p.start_depth,
             Kind::ThreadMill(p) => p.start_depth,
             Kind::PhotoVcarve(p) => p.start_depth,
+            Kind::Moulding(p) => p.start_depth,
             Kind::Roughing3d(_) | Kind::Finishing3d(_) | Kind::LaserProfile(_) => 0.0,
         }
     }
@@ -330,7 +341,17 @@ impl Kind {
                     params.start_at = StartAt::default();
                 }
             }
+            // A sketch id means nothing in another design: the moulding asks for its section again.
+            Kind::Moulding(p) => p.section_sketch = None,
             _ => {}
+        }
+    }
+    /// The sketch a toolpath reads besides its sources: a moulding's section. Its geometry is an
+    /// input, and losing it needs attention as a lost source does.
+    pub fn section_sketch(&self) -> Option<u64> {
+        match self {
+            Kind::Moulding(p) => p.section_sketch,
+            _ => None,
         }
     }
     /// Where a 3D toolpath's tool may go.

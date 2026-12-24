@@ -369,6 +369,7 @@ routing_material_edit	false
 routing_material_import	false
 routing_material_list	false
 routing_material_restore	false
+routing_moulding	false
 routing_photo_vcarve	false
 routing_pocket	false
 routing_prism	false

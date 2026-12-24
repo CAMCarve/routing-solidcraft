@@ -34,10 +34,10 @@ use solidcraft_engine::params::bad;
 use solidcraft_engine::schema::routing::{
     ComputedMove, ComputedOp, ComputedPass, PlacesResult, RoutingBoundary, RoutingCanvasId, RoutingChamferLine, RoutingChamferSize,
     RoutingCurvePoint, RoutingCurveSide, RoutingCutOrder, RoutingCuttingData, RoutingDepthOrder, RoutingDirection, RoutingEdgePass, RoutingFill,
-    RoutingFinishPattern, RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart, RoutingLaserFill, RoutingLead, RoutingLineDir, RoutingOpenSide,
-    RoutingPassOrder, RoutingPasses, RoutingPlace, RoutingPocketStyle, RoutingRampBy, RoutingRampStyle, RoutingRasterDir, RoutingRoughPattern,
-    RoutingSide, RoutingSidedCurve, RoutingSourceRef, RoutingStartAt, RoutingTabShape, RoutingToolpathState, TemplateLoaded, ToolpathEntry,
-    ToolpathPaths, ToolpathSaved,
+    RoutingFinishPattern, RoutingFluteRamp, RoutingImageRelief, RoutingInlayPart, RoutingLaserFill, RoutingLead, RoutingLineDir, RoutingMouldingSide,
+    RoutingOpenSide, RoutingPassOrder, RoutingPasses, RoutingPlace, RoutingPocketStyle, RoutingRampBy, RoutingRampStyle, RoutingRasterDir,
+    RoutingRoughPattern, RoutingSide, RoutingSidedCurve, RoutingSourceRef, RoutingStartAt, RoutingTabShape, RoutingToolpathState, TemplateLoaded,
+    ToolpathEntry, ToolpathPaths, ToolpathSaved,
 };
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::compute::{
@@ -47,9 +47,9 @@ use solidcraft_feature_routing::display::{shown, turn_of};
 use solidcraft_feature_routing::setup::{Setup, Side as JobSide};
 use solidcraft_feature_routing::{
     Boundary, CanvasId, ChamferLine, ChamferSize, CurvePoint, CutOrder, CuttingFit, DepthOrder, Direction, EdgePass, Fill, FinishParams,
-    FinishPattern, FluteRamp, ImageRelief, InlayPart, Job, Kind, LaserFill, Lead, LineDir, MAX_CURVES_PER_LOOP, MAX_POINTS, Op, OpenSide, PassOrder,
-    PassesBy, PhotoParams, PickedSide, PocketStyle, ProfileParams, RampBy, RampStyle, RasterDir, ReliefSource, RoughParams, RoughPattern, Side,
-    SidedPick, SourceRef, StartAt, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId, what_changed,
+    FinishPattern, FluteRamp, ImageRelief, InlayPart, Job, Kind, LaserFill, Lead, LineDir, MAX_CURVES_PER_LOOP, MAX_POINTS, MouldingParams,
+    MouldingSide, Op, OpenSide, PassOrder, PassesBy, PhotoParams, PickedSide, PocketStyle, ProfileParams, RampBy, RampStyle, RasterDir, ReliefSource,
+    RoughParams, RoughPattern, Side, SidedPick, SourceRef, StartAt, TabShape, Tool, ToolKind, ToolSnapshot, ToolpathDef, ToolpathId, what_changed,
 };
 use solidcraft_kernel::{BoolOp, planar_regions_boolean};
 
@@ -65,6 +65,7 @@ pub(crate) const DRILL: &str = "routing.toolpath.drill";
 pub(crate) const THREAD_MILL: &str = "routing.toolpath.thread_mill";
 pub(crate) const CHAMFER: &str = "routing.toolpath.chamfer";
 pub(crate) const ROUGHING_3D: &str = "routing.toolpath.roughing_3d";
+pub(crate) const MOULDING: &str = "routing.toolpath.moulding";
 pub(crate) const FINISHING_3D: &str = "routing.toolpath.finishing_3d";
 pub(crate) const PHOTO_VCARVE: &str = "routing.toolpath.photo_vcarve";
 pub(crate) const VCARVE: &str = "routing.toolpath.vcarve";
@@ -303,6 +304,55 @@ pub(crate) fn run_roughing_3d(s: &mut Session, p: &Value) -> Result<Value> {
     toolpath_write(s, p, ROUGHING_3D, Kind::Roughing3d(RoughParams::default()), roughing_3d_fields)
 }
 
+pub(crate) fn run_moulding(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, MOULDING)?;
+    // The roughing tool: absent, kept; null, none; a design tool, with the job's cutting data.
+    let rough: Option<Option<Tool>> = match p.get("rough_tool") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(key)) => {
+            let tool = picked_tool(&snapshot(s), key.trim(), &JobPair::of(s), MOULDING)?;
+            if !matches!(tool.kind, ToolKind::EndMill | ToolKind::BallNose) {
+                return Err(bad(
+                    MOULDING,
+                    format!("{} is a {}; a moulding is roughed with an end mill or a ball nose", tool.name(), tool_kind_name(tool.kind)),
+                ));
+            }
+            Some(Some(tool))
+        }
+        Some(_) => {
+            return Err(bad(MOULDING, "`rough_tool` must be a design tool's id, name or number on the job's machine, or null for no roughing"));
+        }
+    };
+    // The section's sketch must be one of this design's.
+    let section = opt_id(p, "section_sketch", MOULDING)?;
+    if let Some(id) = section
+        && s.model.state().sketch(id).is_none()
+    {
+        return Err(bad(MOULDING, format!("`section_sketch`: there is no sketch with id {id}")));
+    }
+    toolpath_write(s, p, MOULDING, Kind::Moulding(MouldingParams::default()), |kind, p, cmd| moulding_fields(kind, p, cmd, rough, section))
+}
+
+fn moulding_fields(kind: &mut Kind, p: &Value, cmd: &str, rough: Option<Option<Tool>>, section: Option<u64>) -> Result<()> {
+    let Kind::Moulding(params) = kind else { return Err(wrong_kind(cmd)) };
+    if let Some(rough) = rough {
+        params.rough_tool = rough;
+    }
+    if section.is_some() {
+        params.section_sketch = section;
+    }
+    set_enum(p, "side", cmd, &mut params.side, |v: RoutingMouldingSide| match v {
+        RoutingMouldingSide::Outside => MouldingSide::Outside,
+        RoutingMouldingSide::Inside => MouldingSide::Inside,
+    })?;
+    set_num(p, "stepover", cmd, &mut params.stepover)?;
+    set_num(p, "allowance", cmd, &mut params.allowance)?;
+    set_num(p, "resolution", cmd, &mut params.resolution)?;
+    set_num(p, "step", cmd, &mut params.step)?;
+    set_num(p, "start_depth", cmd, &mut params.start_depth)
+}
+
 pub(crate) fn run_finishing_3d(s: &mut Session, p: &Value) -> Result<Value> {
     reject_unknown_fields(p, FINISHING_3D)?;
     let fresh = Kind::Finishing3d(FinishParams::default());
@@ -472,6 +522,9 @@ fn sources_fit(kind: &Kind, sources: &[SourceRef], cmd: &str) -> Result<()> {
             Err(bad(cmd, format!("a {} made from a picture cuts one canvas: give one `canvas` source, by the canvas's id", kind.label())))
         }
         Needs::Model | Needs::Image => Ok(()),
+        _ if bodies > 0 && matches!(kind, Kind::Moulding(_)) => {
+            Err(bad(cmd, "a moulding runs along sketch lines: give its rails as `profiles` or `curves` sources"))
+        }
         // One body beside a 2D or V-carve toolpath's sketch: the surface it is laid onto.
         _ if bodies == 1 && projects(kind) && sources.len() > 1 => Ok(()),
         _ if bodies > 0 && projects(kind) => {
@@ -1519,6 +1572,18 @@ fn computed_flat(model: &ModelState, canvases: &[Canvas], setup: &Setup, tp: &To
             }
             compute(&tp.kind, &tp.name, &Geometry::Lines { paths: &paths, regions: &regions }).map_err(|e| bad(cmd, e.0))
         }
+        Needs::Moulding => {
+            // The section is drawn as seen from the rail, so turning the material over would cut
+            // it facing the other way: a moulding is cut on side 1.
+            if turn.is_some() {
+                return Err(bad(cmd, format!("{}: a moulding is cut on side 1; cut it on that side, or draw it on the other face", tp.name)));
+            }
+            let (regions, lines) = outlines_of(model, tp, cmd)?;
+            let lines: Vec<Vec<cad_values::Vec2>> = lines.into_iter().map(|l| l.points).collect();
+            let section = section_of(model, tp, cmd)?;
+            compute_until(&tp.kind, &tp.name, &Geometry::Moulding { regions: &regions, lines: &lines, section: &section }, stop)
+                .map_err(|e| bad(cmd, e.0))
+        }
         Needs::Model => {
             let samples = model_of(model, setup, tp, turn, cmd, stop)?;
             compute_until(&tp.kind, &tp.name, &Geometry::Model(&samples), stop).map_err(|e| bad(cmd, e.0))
@@ -1613,7 +1678,8 @@ fn curve_on_top(model: &ModelState, sketch: u64, curve: &str) -> Option<Vec<cad_
 /// one sketch that touch joined into the outline they make together ([`joins`]), and the open
 /// lines of those a profile picks as curves. Curves that close on themselves are shapes.
 fn outlines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<Region>, Vec<Path>)> {
-    let by_curve = |s: &&SourceRef| matches!(s, SourceRef::Curves { .. }) && matches!(tp.kind, Kind::Profile(_) | Kind::LaserProfile(_));
+    let by_curve =
+        |s: &&SourceRef| matches!(s, SourceRef::Curves { .. }) && matches!(tp.kind, Kind::Profile(_) | Kind::LaserProfile(_) | Kind::Moulding(_));
     let (curves, shapes): (Vec<&SourceRef>, Vec<&SourceRef>) = tp.sources.iter().partition(by_curve);
     let mut regions = if shapes.is_empty() && !curves.is_empty() { Vec::new() } else { regions_from(model, tp, &shapes, joins(&tp.kind), cmd)? };
     let mut lines = Vec::new();
@@ -1634,6 +1700,30 @@ fn outlines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<R
         }
     }
     Ok((regions, lines))
+}
+
+/// A moulding's section: the one open line drawn in its section sketch, in that sketch's own x and
+/// y, x running away from the rail and y up.
+fn section_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<cad_values::Vec2>> {
+    let Some(id) = tp.kind.section_sketch() else {
+        return Err(bad(cmd, format!("{}: the moulding has no section: pick the sketch its cross-section is drawn in", tp.name)));
+    };
+    let Some(ss) = model.sketch(id) else {
+        return Err(bad(cmd, format!("{}: the moulding's section sketch is gone: pick the sketch its cross-section is drawn in", tp.name)));
+    };
+    let segs: Vec<cad_values::Seg2> = (0..ss.sketch.curves.len()).flat_map(|ci| ss.sketch.segs(ci)).collect();
+    let mut open = chain_paths(&segs, SOURCE_STEP).into_iter().filter(|p| !p.closed);
+    match (open.next(), open.next()) {
+        (Some(path), None) => Ok(path.points),
+        (None, _) => Err(bad(cmd, format!("{}: sketch '{}' holds no open line to use as the moulding's section", tp.name, ss.name))),
+        (Some(_), Some(_)) => Err(bad(
+            cmd,
+            format!(
+                "{}: sketch '{}' holds more than one open line: draw the moulding's section as one joined line in a sketch of its own",
+                tp.name, ss.name
+            ),
+        )),
+    }
 }
 
 /// `routing.toolpath.places`: places on the curves `sources` pick, to start a cut at or to hold
