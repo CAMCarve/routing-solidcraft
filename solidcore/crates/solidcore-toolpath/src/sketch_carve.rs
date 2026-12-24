@@ -209,7 +209,9 @@ impl Run {
                     None
                 };
                 match (before, after) {
-                    (Some(&a), Some(&b)) => (left(a) + left(b)).normalized().unwrap_or(left(b)),
+                    (Some(&a), Some(&b)) => {
+                        (left(a) + left(b)).normalized().unwrap_or_else(|| left(b))
+                    }
                     (Some(&a), None) => left(a),
                     (None, Some(&b)) => left(b),
                     (None, None) => Vec2::new(0.0, 1.0),
@@ -261,7 +263,7 @@ impl Run {
             p0.lerp(p1, t),
             n0.lerp(n1, t)
                 .normalized()
-                .unwrap_or(Vec2::new(-along.y, along.x)),
+                .unwrap_or_else(|| Vec2::new(-along.y, along.x)),
             along,
         )
     }

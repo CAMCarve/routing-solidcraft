@@ -4963,7 +4963,7 @@ fn sketch_carving_strokes_along_the_lines() {
     let (x0, x1, y0, y1, z0, _) = extents(&ops[0]);
     assert!(x0 >= -0.3 - 1e-6 && x1 <= 20.3 + 1e-6, "{x0}..{x1}");
     assert!(y0 >= -0.3 - 1e-6 && y1 <= 10.3 + 1e-6, "{y0}..{y1}");
-    assert!(z0 >= -0.5 - 1e-9 && z0 < -0.2, "{z0}");
+    assert!((-0.5 - 1e-9..-0.2).contains(&z0), "{z0}");
     let with = |extra: Value| {
         let mut p = sketch.clone();
         p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
