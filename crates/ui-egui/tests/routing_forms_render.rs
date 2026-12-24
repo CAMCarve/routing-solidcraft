@@ -1,7 +1,7 @@
 //! Screenshots of the newer toolpath forms, rendered from the egui meshes
 //! without a GPU, like [`crate::machines_panel_render`]: the Thread Mill's presets, Photo V-Carve
 //! following a drawn line, a cut laid onto a body, Select by filter, and the Toolpaths panel's
-//! Templates menu. Ignored in the usual runs: `cargo test --test integration routing_forms -- --ignored`.
+//! toolbar and Templates menu. Ignored in the usual runs: `cargo test --test integration routing_forms -- --ignored`.
 
 use std::collections::HashMap;
 
@@ -22,12 +22,13 @@ fn shots_dir() -> std::path::PathBuf {
 
 /// Painted on a fresh context, as the Machines panel's shots are, at the usual size.
 fn shoot(h: &mut Harness, name: &str) {
-    shoot_after(h, name, &[], egui::vec2(W as f32, H as f32));
+    shoot_after(h, name, &[]);
 }
 
-/// Painted on a fresh context at `size`, after clicking `clicks` there in turn: a popup's open
+/// Painted on a fresh context at the usual size, after clicking `clicks` there in turn: a popup's open
 /// state and a section's fold live in the context, so they are clicked in the one painted.
-fn shoot_after(h: &mut Harness, name: &str, clicks: &[&str], size: egui::Vec2) {
+fn shoot_after(h: &mut Harness, name: &str, clicks: &[&str]) {
+    let size = egui::vec2(W as f32, H as f32);
     let dir = shots_dir();
     std::fs::create_dir_all(&dir).unwrap();
     h.ctx = egui::Context::default();
@@ -157,7 +158,7 @@ fn routing_forms_render_for_review() {
         "wheel:dialog:routing_2d:filter_shapes",
         "dialog:routing_2d:filter_select",
     ];
-    shoot_after(&mut h, "105-select-by-filter", &clicks, egui::vec2(W as f32, H as f32));
+    shoot_after(&mut h, "105-select-by-filter", &clicks);
 
     // The Toolpaths panel's toolbar, and its Templates menu open on a picked row.
     let (mut h, part) = job();
@@ -176,5 +177,5 @@ fn routing_forms_render_for_review() {
         .unwrap();
     h.frames(4);
     shoot(&mut h, "105-toolpaths-toolbar");
-    shoot_after(&mut h, "105-templates-menu", &["routing-panel:templates"], egui::vec2(W as f32, H as f32));
+    shoot_after(&mut h, "105-templates-menu", &["routing-panel:templates"]);
 }
