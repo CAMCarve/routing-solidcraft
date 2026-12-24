@@ -8,8 +8,9 @@ between them.
    listed.
 3. Give the merge a name, pick the order, and press OK.
 
-The merged toolpaths come together in the list, and each row says what it is merged in. They stay
-separate toolpaths: change, turn off or delete any of them as before. To undo the merge, choose
+The merged toolpaths move together in the list, to the place of the first, so a toolpath that was
+between them is now cut after them. Each row says what it is merged in. They stay separate
+toolpaths: change, turn off or delete any of them as before. To undo the merge, choose
 **Take Apart** from the same menu.
 
 **The order:**

@@ -4639,7 +4639,8 @@ fn merged_toolpaths_are_cut_in_one_go() {
     run(&mut s, "edit.undo", json!({}));
     run(&mut s, "routing.toolpath.unmerge", json!({"merge": id}));
     assert_eq!(run(&mut s, "routing.list", json!({}))["merges"], Value::Null);
-    assert_eq!(exported(&mut s, json!({})).0, ["1 B.nc", "2 C.nc"]);
+    // As the list has them since the first merge put C after A.
+    assert_eq!(exported(&mut s, json!({})).0, ["1 C.nc", "2 B.nc"]);
 }
 
 /// The state `routing.list` reports for toolpath `id`.
