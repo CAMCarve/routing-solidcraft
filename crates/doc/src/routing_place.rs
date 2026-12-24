@@ -67,6 +67,7 @@ pub fn part_outside_material(model: &ModelState, canvases: &[Canvas], setup: &Se
 fn cut_box(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) -> Result<Aabb2, String> {
     let mut cut = Aabb2::EMPTY;
     for tp in &job.toolpaths {
+        let mut one = Aabb2::EMPTY;
         for source in &tp.sources {
             let b = source_box(model, canvases, setup, tp, source).map_err(|why| {
                 format!(
@@ -74,8 +75,9 @@ fn cut_box(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) ->
                     tp.name
                 )
             })?;
-            cut = cut.union(&b);
+            one = one.union(&b);
         }
+        cut = cut.union(&tp.copies.map_or(one, |c| c.grid().bounds(one)));
     }
     Ok(cut)
 }

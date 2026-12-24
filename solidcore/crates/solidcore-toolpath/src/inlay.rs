@@ -9,7 +9,7 @@ use cad_geom::ring::Ring;
 use cad_geom::Aabb2;
 use cad_values::Vec2;
 
-use super::region::Region;
+use super::region::{box_less, Region};
 use super::vcarve::{vcarve_regions, VCarveError, VCarveResult, VCarveSpec, VCarveStats};
 
 /// Room between the pocket and the plug when one toolpath cuts both, mm.
@@ -57,6 +57,9 @@ pub enum InlayError {
     /// The sheet the plug's background runs out to is empty or not finite, or does not hold the
     /// shapes.
     PlugOffSheet,
+    /// A shape touches the edge of the sheet the plug's background runs out to: nothing could be
+    /// cleared round it there.
+    PlugAtSheetEdge,
 }
 
 impl std::fmt::Display for InlayError {
@@ -68,6 +71,9 @@ impl std::fmt::Display for InlayError {
             InlayError::VCarve(e) => write!(f, "{e}"),
             InlayError::PlugOffSheet => f.write_str(
                 "inlay: the plug's background runs to the sheet's edges, but the shapes are not on the sheet: set the job's material to hold them",
+            ),
+            InlayError::PlugAtSheetEdge => f.write_str(
+                "inlay: the plug's background runs to the sheet's edges, but a shape touches an edge, so nothing can be cleared round it there: move the shapes in from the edge",
             ),
         }
     }
@@ -137,42 +143,44 @@ pub fn inlay_male_regions_to(
     {
         return Err(InlayError::PlugOffSheet);
     }
+    if !(lo.x < x0 && lo.y < y0 && x1 < hi.x && y1 < hi.y) {
+        return Err(InlayError::PlugAtSheetEdge);
+    }
     Ok(male_regions_in(regions, sheet))
 }
 
+/// How far the shapes stand in from the sheet `(lo, hi)` at their nearest: the smallest gap
+/// between their box and the sheet's edges. The plug is mirrored about the shapes' own centre
+/// line, so it stands the same distance in. Of no shapes it is infinite.
+pub fn inlay_sheet_gap(regions: &[Region], (lo, hi): (Vec2, Vec2)) -> f64 {
+    if regions.is_empty() {
+        return f64::INFINITY;
+    }
+    let (x0, y0, x1, y1) = bbox(regions);
+    (x0 - lo.x).min(y0 - lo.y).min(hi.x - x1).min(hi.y - y1)
+}
+
 /// The plug's background inside the box `(lo, hi)`: the box less the mirrored shapes, and the
-/// shapes' mirrored holes.
+/// shapes' mirrored holes less the mirrored shapes standing in them.
 fn male_regions_in(regions: &[Region], (lo, hi): (Vec2, Vec2)) -> Vec<Region> {
     let (x0, _, x1, _) = bbox(regions);
     let cx = (x0 + x1) / 2.0;
-    let mirror = |l: &[Vec2]| -> Vec<Vec2> {
-        l.iter()
-            .rev()
-            .map(|q| Vec2::new(2.0 * cx - q.x, q.y))
-            .collect()
+    let mirror = |l: &Ring<Vec2>| -> Ring<Vec2> {
+        Ring::new(
+            l.iter()
+                .rev()
+                .map(|q| Vec2::new(2.0 * cx - q.x, q.y))
+                .collect(),
+        )
     };
-    let rect = vec![
-        Vec2::new(lo.x, lo.y),
-        Vec2::new(hi.x, lo.y),
-        Vec2::new(hi.x, hi.y),
-        Vec2::new(lo.x, hi.y),
-    ];
-    let mut out = vec![Region {
-        outer: Ring::new(rect),
-        holes: regions
-            .iter()
-            .map(|r| Ring::new(mirror(&r.outer)))
-            .collect(),
-    }];
-    for r in regions {
-        for h in &r.holes {
-            out.push(Region {
-                outer: Ring::new(mirror(h)),
-                holes: Vec::new(),
-            });
-        }
-    }
-    out
+    let mirrored: Vec<Region> = regions
+        .iter()
+        .map(|r| Region {
+            outer: mirror(&r.outer),
+            holes: r.holes.iter().map(mirror).collect(),
+        })
+        .collect();
+    box_less(lo, hi, &mirrored)
 }
 
 /// V-carve inlay: the female pocket at `pocket_depth` and the male plug at `male_depth`, the
@@ -499,5 +507,102 @@ mod tests {
                 Some(InlayError::PlugOffSheet)
             );
         }
+    }
+
+    fn square(
+        x: f64,
+        y: f64,
+        side: f64,
+        clockwise: bool,
+    ) -> cad_geom::ring::Ring<cad_values::Vec2> {
+        use cad_values::Vec2;
+        let mut points = vec![
+            Vec2::new(x, y),
+            Vec2::new(x + side, y),
+            Vec2::new(x + side, y + side),
+            Vec2::new(x, y + side),
+        ];
+        if clockwise {
+            points.reverse();
+        }
+        cad_geom::ring::Ring::new(points)
+    }
+
+    /// Shapes standing in another's hole, three deep: a frame, an island in its hole, and a
+    /// dot in the island's hole. The plug's background clears round each piece and never over
+    /// one.
+    #[test]
+    fn a_shape_in_anothers_hole_keeps_its_plug() {
+        use crate::region::Region;
+        use cad_values::Vec2;
+        let frame = Region {
+            outer: square(0.0, 0.0, 100.0, false),
+            holes: vec![square(10.0, 10.0, 80.0, true)],
+        };
+        let island = Region {
+            outer: square(25.0, 25.0, 50.0, false),
+            holes: vec![square(35.0, 35.0, 30.0, true)],
+        };
+        let dot = Region {
+            outer: square(45.0, 45.0, 10.0, false),
+            holes: Vec::new(),
+        };
+        let background = inlay_male_regions(&[frame, island, dot], 10.0);
+        let cleared = |p: Vec2| background.iter().any(|r| r.contains(p));
+        // Mirrored about x = 50, the squares stand where they were drawn.
+        for (x, y, what) in [
+            (5.0, 50.0, "the frame"),
+            (30.0, 50.0, "the island"),
+            (50.0, 50.0, "the dot"),
+        ] {
+            assert!(!cleared(Vec2::new(x, y)), "{what}'s plug is cleared away");
+        }
+        for (x, y, what) in [
+            (-5.0, 50.0, "the margin"),
+            (15.0, 50.0, "the frame's hole"),
+            (40.0, 50.0, "the island's hole"),
+        ] {
+            assert!(cleared(Vec2::new(x, y)), "{what} is left standing");
+        }
+        // Every area's outer loop runs anticlockwise, and its holes clockwise.
+        for r in &background {
+            assert!(r.outer.signed_area() > 0.0);
+            assert!(r.holes.iter().all(|h| h.signed_area() < 0.0));
+        }
+    }
+
+    /// The gap to the sheet is the nearest of its four edges; of no shapes it is infinite.
+    #[test]
+    fn the_sheet_gap_is_the_nearest_edge() {
+        use crate::region::Region;
+        use cad_values::Vec2;
+        // A 30 mm square at (10, 20): 3 mm below the sheet's top edge.
+        let shapes = [Region {
+            outer: square(10.0, 20.0, 30.0, false),
+            holes: Vec::new(),
+        }];
+        let gap = super::inlay_sheet_gap(&shapes, (Vec2::new(0.0, 0.0), Vec2::new(100.0, 53.0)));
+        assert!((gap - 3.0).abs() < 1e-9, "{gap}");
+        assert!(
+            super::inlay_sheet_gap(&[], (Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0))).is_infinite()
+        );
+    }
+
+    /// Run out to the sheet's edges, a shape touching an edge is refused: nothing could be
+    /// cleared round it there.
+    #[test]
+    fn a_shape_touching_the_sheets_edge_is_refused() {
+        use crate::region::Region;
+        use cad_values::Vec2;
+        let shape = [Region {
+            outer: square(0.0, 0.0, 40.0, false),
+            holes: Vec::new(),
+        }];
+        let at = |x0: f64| (Vec2::new(x0, -20.0), Vec2::new(100.0, 60.0));
+        assert_eq!(
+            inlay_male_regions_to(&shape, at(0.0)),
+            Err(InlayError::PlugAtSheetEdge)
+        );
+        assert!(inlay_male_regions_to(&shape, at(-1.0)).is_ok());
     }
 }

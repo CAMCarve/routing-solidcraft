@@ -82,6 +82,7 @@ fn plate(doc: &mut Document) -> u64 {
 /// parameter or tool edit has something to change.
 fn profile_toolpath(sketch: u64) -> ToolpathDef {
     ToolpathDef {
+        copies: None,
         enabled: true,
         side: Default::default(),
         id: ToolpathId(1),
@@ -95,6 +96,7 @@ fn profile_toolpath(sketch: u64) -> ToolpathDef {
 /// A 3D roughing toolpath cutting the body `Plate`.
 fn rough_toolpath() -> ToolpathDef {
     ToolpathDef {
+        copies: None,
         enabled: true,
         side: Default::default(),
         id: ToolpathId(2),
@@ -287,6 +289,21 @@ fn a_parameter_or_tool_change_makes_it_stale() {
 }
 
 #[test]
+fn copies_are_an_input_and_none_changes_nothing() {
+    let (doc, sketch) = two_sketches();
+    let model = evaluated(&doc);
+    let def = with_inputs(&model.state(), &setup(), &profile_toolpath(sketch));
+    // A design from before copies has no `copies` key, and one without any saves none.
+    let saved = serde_json::to_value(&def).unwrap();
+    assert!(saved.get("copies").is_none(), "{saved}");
+    let mut copied = def.clone();
+    copied.copies = Some(solidcraft_feature_routing::Copies { columns: 2, rows: 1, spacing_x: 60.0, spacing_y: 0.0 });
+    assert_eq!(toolpath_state(&doc, &model.state(), &setup(), &copied), ToolpathState::Stale);
+    let back: ToolpathDef = serde_json::from_value(serde_json::to_value(&copied).unwrap()).unwrap();
+    assert_eq!(back, copied);
+}
+
+#[test]
 fn a_rename_does_not_stale() {
     let (doc, sketch) = two_sketches();
     let model = evaluated(&doc);
@@ -362,6 +379,7 @@ fn a_toolpath_without_sources_still_fingerprints_its_parameters() {
     // A toolpath with no sources (a design with none saves none): its fingerprint is its
     // parameters, tool and the setups — and an edit to any of them stales it.
     let def = ToolpathDef {
+        copies: None,
         enabled: true,
         side: Default::default(),
         id: ToolpathId(3),

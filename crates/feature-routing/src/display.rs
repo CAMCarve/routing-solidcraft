@@ -59,6 +59,7 @@ mod tests {
 
     fn def(side: Side) -> ToolpathDef {
         ToolpathDef {
+            copies: None,
             id: ToolpathId(1),
             name: "P".into(),
             sources: vec![],
