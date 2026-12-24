@@ -17,5 +17,8 @@ The toolpath says so when the copies may cut into each other or run past the edg
 The check uses the box round each part, so parts drawn to nest inside one another are mentioned too;
 look at the preview.
 
+A toolpath that follows the surface of a model cuts every copy at the original's heights. It fits
+copies only where the material under them has the same shape.
+
 A plug that clears its background to the sheet's edge can't be copied, as nothing else fits on its
 sheet. To take the copies away, set both numbers back to 1.

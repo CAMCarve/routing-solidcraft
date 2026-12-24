@@ -3277,6 +3277,7 @@ fn toolpath_sources_are_checked_before_anything_is_saved() {
     {
         let doc = Arc::make_mut(&mut s.doc);
         doc.routing.as_mut().unwrap().job.toolpaths.push(ToolpathDef {
+            copies: None,
             enabled: true,
             side: Default::default(),
             id: ToolpathId(77),
@@ -4792,6 +4793,7 @@ fn picking_sources_again_repairs_a_toolpath_that_needs_attention() {
     {
         let doc = Arc::make_mut(&mut s.doc);
         doc.routing.get_or_insert_with(Default::default).job.toolpaths.push(ToolpathDef {
+            copies: None,
             enabled: true,
             side: Default::default(),
             id: ToolpathId(78),
@@ -5879,6 +5881,16 @@ fn a_sketch_is_cut_where_it_lies_seen_from_above() {
 
     let why = profile_on(json!("XZ")).unwrap_err();
     assert!(why.contains("not parallel to the XY plane"), "{why}");
+}
+
+/// Every kind of toolpath takes copies: a new kind whose parameters leave them out is caught here.
+#[test]
+fn every_kind_of_toolpath_takes_copies() {
+    let taken: Vec<_> = super::command_specs().iter().filter_map(|c| Some((c.id, c.contract?.allowed_keys()))).collect();
+    let kinds: Vec<_> = taken.iter().filter(|(_, keys)| keys.contains("sources") && keys.contains("material_side")).collect();
+    assert!(kinds.len() >= 15, "{} kinds found", kinds.len());
+    let without: Vec<&str> = kinds.iter().filter(|(_, keys)| !keys.contains("copies")).map(|(id, _)| *id).collect();
+    assert!(without.is_empty(), "no `copies`: {without:?}");
 }
 
 /// A toolpath's copies: made with it, changed a field at a time, taken away by 1 by 1; stale when

@@ -66,6 +66,23 @@ impl CopyGrid {
             || (self.rows > 1 && self.spacing.y.abs() < size.y - TOUCH)
     }
 
+    /// How far the copies of what is in `b` run past the edges of `sheet`, mm: the most of the
+    /// edges they pass by more than the original alone does; 0 when they pass none.
+    pub fn past_edge(&self, b: Aabb2, sheet: Aabb2) -> f64 {
+        if b.is_empty() {
+            return 0.0;
+        }
+        let past = |b: &Aabb2| {
+            let (low, high) = (sheet.min - b.min, b.max - sheet.max);
+            [low.x, low.y, high.x, high.y].map(|d| d.max(0.0))
+        };
+        past(&b)
+            .into_iter()
+            .zip(past(&self.bounds(b)))
+            .filter(|(one, all)| *all > one + 1e-3)
+            .fold(0.0, |most, (_, all)| all.max(most))
+    }
+
     /// The toolpath with every pass cut at each place of the grid, all of one copy's before the
     /// next one's. Its dwell, warnings and notes are said once.
     pub fn repeat(&self, toolpath: &Toolpath) -> Toolpath {
@@ -148,5 +165,35 @@ mod tests {
         assert!(grid(2, 1, 9.9, 0.0).overlaps(part));
         assert!(grid(1, 2, 0.0, -4.9).overlaps(part));
         assert!(!grid(2, 1, 10.0, 0.0).overlaps(part));
+    }
+
+    /// The part is 10 by 5 on a sheet of 40 by 20 it already passes the left edge of, by 1 mm.
+    #[test]
+    fn how_far_the_copies_run_past_the_sheet() {
+        let part = Aabb2 {
+            min: Vec2::new(-1.0, 2.0),
+            max: Vec2::new(9.0, 7.0),
+        };
+        let sheet = Aabb2 {
+            min: Vec2::new(0.0, 0.0),
+            max: Vec2::new(40.0, 20.0),
+        };
+        for (g, want) in [
+            // The original alone passing an edge is not the copies' doing.
+            (grid(1, 1, 0.0, 0.0), 0.0),
+            (grid(3, 2, 15.0, 6.0), 0.0),
+            // 9 + 2 x 17 = 43, then 7 + 3 x 6 = 25 up.
+            (grid(3, 1, 17.0, 0.0), 3.0),
+            (grid(3, 4, 17.0, 6.0), 5.0),
+            (grid(2, 1, -12.0, 0.0), 13.0),
+        ] {
+            assert!((g.past_edge(part, sheet) - want).abs() < 1e-9, "{g:?}");
+        }
+        assert_eq!(
+            grid(9, 9, 99.0, 99.0)
+                .past_edge(Aabb2::EMPTY, sheet)
+                .to_bits(),
+            0.0_f64.to_bits()
+        );
     }
 }

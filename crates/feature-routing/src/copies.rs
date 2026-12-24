@@ -99,13 +99,9 @@ impl Copies {
             let size = cut.size();
             warnings.push(format!("the copies may cut into each other: one is {:.2} x {:.2} mm with the tool's width", size.x, size.y));
         }
-        if let Some((min, max)) = setup.job.as_ref().and_then(|j| j.sheet())
-            && !cut.is_empty()
-        {
+        if let Some((min, max)) = setup.job.as_ref().and_then(|j| j.sheet()) {
             // Only what the copies add: the original may be meant to run off the edge.
-            let past = |b: &Aabb2| [min.x - b.min.x, min.y - b.min.y, b.max.x - max.x, b.max.y - max.y].map(|d| d.max(0.0));
-            let (one, all) = (past(&cut), past(&grid.bounds(cut)));
-            let most = one.iter().zip(all).filter(|(one, all)| all > &(**one + 1e-3)).map(|(_, all)| all).fold(0.0, f64::max);
+            let most = grid.past_edge(cut, Aabb2 { min, max });
             if most > 0.0 {
                 warnings.push(format!("the copies run {most:.2} mm past the edge of the material"));
             }
@@ -178,8 +174,7 @@ mod tests {
     fn a_plug_cleared_to_the_sheets_edge_has_no_copies() {
         let inlay = InlayParams { plug_to_edge: true, ..InlayParams::default() };
         let vee = Kind::Inlay { params: VCarveParams::default(), v_tool: Tool::default(), clear_tool: None, part: InlayPart::Male, inlay };
-        let mut straight = StraightInlayParams::default();
-        straight.plug_to_edge = true;
+        let straight = StraightInlayParams { plug_to_edge: true, ..StraightInlayParams::default() };
         let straight = Kind::StraightInlay { part: InlayPart::Male, inlay: straight, pocket: Default::default() };
         for kind in [vee, straight] {
             assert!(copies(2, 1, 50.0, 0.0).check(&kind).unwrap_err().0.contains("sheet's edges can't be copied"));
