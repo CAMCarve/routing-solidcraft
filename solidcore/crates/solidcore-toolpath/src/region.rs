@@ -49,6 +49,54 @@ impl Region {
     }
 }
 
+/// What is left of the box `lo`..`hi` once `pieces` stand in it: the area round them to clear.
+/// Each piece's hole is cleared too, round the pieces standing in it, at any depth of nesting:
+/// every hole becomes an area of its own, and every piece's outline a hole in the smallest area
+/// round it. The outer loops run anticlockwise and the holes clockwise.
+pub(crate) fn box_less(lo: Vec2, hi: Vec2, pieces: &[Region]) -> Vec<Region> {
+    let turned = |l: &Ring<Vec2>, anticlockwise: bool| {
+        if (l.signed_area() > 0.0) == anticlockwise {
+            l.clone()
+        } else {
+            Ring::new(l.iter().rev().copied().collect())
+        }
+    };
+    let rect = Ring::new(vec![
+        Vec2::new(lo.x, lo.y),
+        Vec2::new(hi.x, lo.y),
+        Vec2::new(hi.x, hi.y),
+        Vec2::new(lo.x, hi.y),
+    ]);
+    let mut areas: Vec<Region> = std::iter::once(rect)
+        .chain(
+            pieces
+                .iter()
+                .flat_map(|p| p.holes.iter().map(|h| turned(h, true))),
+        )
+        .map(|outer| Region {
+            outer,
+            holes: Vec::new(),
+        })
+        .collect();
+    for piece in pieces {
+        let Some(at) = piece.outer.iter().next().copied() else {
+            continue;
+        };
+        let round = areas
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.outer.contains(at))
+            .min_by(|(_, a), (_, b)| a.outer.signed_area().total_cmp(&b.outer.signed_area()));
+        // A piece no area holds (its corner on the box's edge, as with no margin) still stands:
+        // it is never cleared over.
+        let at = round.map_or(0, |(i, _)| i);
+        if let Some(area) = areas.get_mut(at) {
+            area.holes.push(turned(&piece.outer, false));
+        }
+    }
+    areas
+}
+
 /// The distance from `p` to the segment `a`..=`b`, clamped to the segment's ends.
 pub(crate) fn seg_dist(p: Vec2, a: Vec2, b: Vec2) -> f64 {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
@@ -223,7 +271,7 @@ mod tests {
     use cad_values::{Seg2, Vec2};
 
     use super::{
-        inked_profiles, narrowest_gap, signed_area, sketch_circles, Region, SketchProfile,
+        box_less, inked_profiles, narrowest_gap, signed_area, sketch_circles, Region, SketchProfile,
     };
 
     fn ring(pts: &[[f64; 2]]) -> Ring<Vec2> {
@@ -427,5 +475,24 @@ mod tests {
             sketch_circles(&segs),
             vec![(Vec2::new(10.0, 10.0), 2.5), (Vec2::new(30.0, 10.0), 1.5)]
         );
+    }
+
+    /// A piece whose corner lies on the box's edge (no margin) is still a hole in the box, never
+    /// cleared over.
+    #[test]
+    fn a_piece_on_the_boxs_edge_still_stands() {
+        let piece = Region {
+            outer: Ring::new(vec![
+                Vec2::new(0.0, 2.0),
+                Vec2::new(4.0, 2.0),
+                Vec2::new(4.0, 6.0),
+                Vec2::new(0.0, 6.0),
+            ]),
+            holes: Vec::new(),
+        };
+        let areas = box_less(Vec2::new(0.0, 0.0), Vec2::new(10.0, 10.0), &[piece]);
+        assert_eq!(areas.len(), 1);
+        assert_eq!(areas[0].holes.len(), 1, "the piece is kept as a hole");
+        assert!(areas[0].holes[0].signed_area() < 0.0);
     }
 }

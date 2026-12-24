@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::copies::Copies;
 use crate::fingerprint::Fingerprint;
 use crate::image::{ImagePlace, PhotoParams};
 use crate::laser::LaserParams;
@@ -546,6 +547,10 @@ pub struct ToolpathDef {
     /// beside it, and a profile's own `side` (inside, outside or on) is one of them.
     #[serde(rename = "material_side", default, skip_serializing_if = "Side::is_one")]
     pub side: Side,
+    /// The copies it cuts of itself, in a grid. Saved only when there are any, so a design without
+    /// copies saves the same bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copies: Option<Copies>,
     #[serde(flatten)]
     pub kind: Kind,
 }
@@ -624,7 +629,16 @@ mod tests {
     use super::*;
 
     fn def(id: u64, name: &str, kind: Kind) -> ToolpathDef {
-        ToolpathDef { enabled: true, side: Default::default(), id: ToolpathId(id), name: name.into(), sources: vec![], inputs: None, kind }
+        ToolpathDef {
+            copies: None,
+            enabled: true,
+            side: Default::default(),
+            id: ToolpathId(id),
+            name: name.into(),
+            sources: vec![],
+            inputs: None,
+            kind,
+        }
     }
 
     #[test]

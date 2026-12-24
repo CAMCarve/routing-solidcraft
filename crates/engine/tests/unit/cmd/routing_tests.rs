@@ -383,6 +383,7 @@ fn hostile_params_never_panic() {
 fn list_reports_toolpaths_in_order_with_their_state() {
     let setup = Setup { material_name: Some("MDF".into()), ..Default::default() };
     let mk = |id: u64, name: &str, sources: Vec<SourceRef>| ToolpathDef {
+        copies: None,
         enabled: true,
         side: Default::default(),
         id: ToolpathId(id),
@@ -3255,6 +3256,7 @@ fn toolpath_sources_are_checked_before_anything_is_saved() {
     {
         let doc = Arc::make_mut(&mut s.doc);
         doc.routing.as_mut().unwrap().job.toolpaths.push(ToolpathDef {
+            copies: None,
             enabled: true,
             side: Default::default(),
             id: ToolpathId(78),
@@ -3275,6 +3277,7 @@ fn toolpath_sources_are_checked_before_anything_is_saved() {
     {
         let doc = Arc::make_mut(&mut s.doc);
         doc.routing.as_mut().unwrap().job.toolpaths.push(ToolpathDef {
+            copies: None,
             enabled: true,
             side: Default::default(),
             id: ToolpathId(77),
@@ -3391,6 +3394,7 @@ fn a_job_refuses_toolpaths_past_the_most_it_keeps() {
         let routing = doc.routing.as_mut().unwrap();
         for k in 0..MAX_TOOLPATHS {
             routing.job.toolpaths.push(ToolpathDef {
+                copies: None,
                 enabled: true,
                 side: Default::default(),
                 id: ToolpathId((k + 1) as u64),
@@ -4761,6 +4765,7 @@ fn regenerate_skips_a_toolpath_whose_source_needs_attention() {
     {
         let doc = Arc::make_mut(&mut s.doc);
         doc.routing.as_mut().unwrap().job.toolpaths.push(ToolpathDef {
+            copies: None,
             enabled: true,
             side: Default::default(),
             id: ToolpathId(78),
@@ -4788,6 +4793,7 @@ fn picking_sources_again_repairs_a_toolpath_that_needs_attention() {
     {
         let doc = Arc::make_mut(&mut s.doc);
         doc.routing.get_or_insert_with(Default::default).job.toolpaths.push(ToolpathDef {
+            copies: None,
             enabled: true,
             side: Default::default(),
             id: ToolpathId(78),
@@ -5709,6 +5715,11 @@ fn an_image_toolpath_cuts_one_canvas_and_only_it_does() {
 #[test]
 fn hostile_image_params_never_panic() {
     let (mut s, id) = picture_session();
+    // A misspelled field is refused by name, not dropped.
+    for cmd in ["routing.toolpath.roughing_3d", "routing.toolpath.finishing_3d"] {
+        let said = refuse(&mut s, cmd, json!({"tool": "Ball", "sources": picture(id), "image": {"widht": 10}}));
+        assert!(said.contains("widht"), "{said}");
+    }
     for (cmd, tool, bad) in [
         ("routing.toolpath.roughing_3d", "Flat", json!({"image": {"width": 0}})),
         ("routing.toolpath.roughing_3d", "Flat", json!({"image": {"width": -5}})),
@@ -5904,6 +5915,92 @@ fn a_sketch_is_cut_where_it_lies_seen_from_above() {
 
     let why = profile_on(json!("XZ")).unwrap_err();
     assert!(why.contains("not parallel to the XY plane"), "{why}");
+}
+
+/// Every kind of toolpath takes copies: a new kind whose parameters leave them out is caught here.
+#[test]
+fn every_kind_of_toolpath_takes_copies() {
+    let taken: Vec<_> = super::command_specs().iter().filter_map(|c| Some((c.id, c.contract?.allowed_keys()))).collect();
+    let kinds: Vec<_> = taken.iter().filter(|(_, keys)| keys.contains("sources") && keys.contains("material_side")).collect();
+    assert!(kinds.len() >= 15, "{} kinds found", kinds.len());
+    let without: Vec<&str> = kinds.iter().filter(|(_, keys)| !keys.contains("copies")).map(|(id, _)| *id).collect();
+    assert!(without.is_empty(), "no `copies`: {without:?}");
+}
+
+/// A toolpath's copies: made with it, changed a field at a time, taken away by 1 by 1; stale when
+/// they change, in the exported file and in a template, and the part they make up is what the
+/// material is fitted to.
+#[test]
+fn a_toolpath_cuts_copies_of_itself_in_a_grid() {
+    let (mut s, part, _) = two_sided_session();
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+    let r = 3.175 / 2.0;
+    let shown = |s: &mut Session| extents(&run(s, "routing.toolpath.paths", json!({"toolpath": "Bars"}))["ops"][0]);
+    // The part is 40 by 10 mm from (10, 10); the sheet is 100 by 50.
+    let made = run(
+        &mut s,
+        "routing.toolpath.profile",
+        json!({"name": "Bars", "tool": "Bit", "sources": all_profiles(part), "depth": 3.0, "ramp_angle_deg": 0.0,
+               "copies": {"columns": 2, "rows": 2, "spacing_x": 45.0, "spacing_y": 15.0}}),
+    );
+    assert_eq!(made["toolpath"]["copies"], json!({"columns": 2, "rows": 2, "spacing_x": 45.0, "spacing_y": 15.0}));
+    let (x0, x1, y0, y1, ..) = shown(&mut s);
+    assert!(near(x0, 10.0 - r) && near(x1, 95.0 + r) && near(y0, 10.0 - r) && near(y1, 35.0 + r), "{x0}..{x1}, {y0}..{y1}");
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!(run(&mut s, "routing.list", json!({}))["toolpaths"][0]["state"], "up_to_date");
+
+    // One field changes alone, and the toolpath is stale. On side 2 the copies are still shown where
+    // they are seen from above.
+    let id = made["toolpath"]["id"].clone();
+    let fewer = run(&mut s, "routing.toolpath.profile", json!({"id": id, "copies": {"columns": 1}}));
+    assert_eq!(fewer["toolpath"]["copies"], json!({"columns": 1, "rows": 2, "spacing_x": 45.0, "spacing_y": 15.0}));
+    assert_eq!(fewer["toolpath"]["state"], "stale");
+    let up = shown(&mut s);
+    run(&mut s, "routing.toolpath.profile", json!({"id": id, "material_side": 2}));
+    let down = shown(&mut s);
+    assert!(near(up.1, 50.0 + r) && near(up.3, 35.0 + r));
+    assert!(near(up.0, down.0) && near(up.1, down.1) && near(up.2, down.2) && near(up.3, down.3), "{up:?} and {down:?}");
+    run(&mut s, "routing.toolpath.profile", json!({"id": id, "material_side": 1}));
+
+    // The file cuts both: the plunges to the full depth are 15 mm apart.
+    let files = run(&mut s, "routing.export_gcode", json!({}));
+    let cut: Vec<f64> = g1_points(files["files"][0]["gcode"].as_str().unwrap()).iter().filter(|p| p[2] < -2.9).map(|p| p[1]).collect();
+    let (lo, hi) = cut.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), y| (lo.min(*y), hi.max(*y)));
+    assert!((lo - (10.0 - r)).abs() < 1e-3 && (hi - (35.0 + r)).abs() < 1e-3, "{lo}..{hi}");
+
+    // A template keeps them.
+    let template = run(&mut s, "routing.template.save", json!({}))["template"].clone();
+    let loaded = run(&mut s, "routing.template.load", json!({"template": template, "sources": all_profiles(part)}));
+    assert_eq!(loaded["toolpaths"][0]["copies"]["rows"], 2, "{loaded}");
+    run(&mut s, "edit.undo", json!({}));
+
+    // Refused, the design left as it was.
+    for (copies, why) in [
+        (json!({"columns": 0}), "at least 1"),
+        (json!({"columns": 3, "spacing_x": 0.0}), "column spacing is 0"),
+        (json!({"columns": 1001}), "copies, more than"),
+        (json!({"cols": 2}), "cols"),
+        (json!(2), "copies"),
+    ] {
+        let said = refuse(&mut s, "routing.toolpath.profile", json!({"id": id, "copies": copies}));
+        assert!(said.contains(why), "{said}");
+    }
+
+    // A material that fits the part holds the copies too: X0 Y0 is their corner.
+    let fitted = |s: &Session| {
+        let r = s.doc.routing.as_ref().unwrap();
+        let mut setup = r.setup.clone();
+        setup.job.as_mut().unwrap().fit_to_part = Some(true);
+        let model = s.model.state();
+        let job = solidcraft_doc::routing_place::placed_setup(&model, &s.doc.canvases, &setup, &r.job, &s.hidden_body_names()).unwrap().job.unwrap();
+        (job.x, job.y, job.width, job.height)
+    };
+    run(&mut s, "routing.toolpath.profile", json!({"id": id, "copies": {"columns": 2, "spacing_x": -45.0}}));
+    assert_eq!(fitted(&s), (-35.0, 10.0, 85.0, 25.0));
+
+    let one = run(&mut s, "routing.toolpath.profile", json!({"id": id, "copies": {"columns": 1, "rows": 1}}));
+    assert_eq!(one["toolpath"]["copies"], Value::Null);
+    assert_eq!(fitted(&s), (10.0, 10.0, 40.0, 10.0));
 }
 
 /// Duplicate copies a toolpath right after it, under the next free name of its kind: the same

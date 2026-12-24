@@ -112,6 +112,8 @@ pub(crate) enum Shown {
     CanvasSource,
     /// Only while another row is above zero.
     WhenAbove(&'static str),
+    /// Only while another row, a count, is more than one.
+    WhenMany(&'static str),
     /// Only with a V-bit chosen.
     VBit,
     /// Only with a ball nose chosen.
@@ -237,9 +239,15 @@ const LEAD: &str = "routing_2d:lead";
 const CORNERS: &str = "routing_2d:corners";
 /// The sections that open folded, so the form's everyday rows stay in reach, each with the id it
 /// has when it holds a choice of its own: it is then unfolded, whatever was folded before.
-const FOLDED: &[(&str, &str)] = &[(START, "routing_2d:start_in_use"), (LEAD, "routing_2d:lead_in_use"), (CORNERS, "routing_2d:corners_in_use")];
+const FOLDED: &[(&str, &str)] = &[
+    (START, "routing_2d:start_in_use"),
+    (LEAD, "routing_2d:lead_in_use"),
+    (CORNERS, "routing_2d:corners_in_use"),
+    (COPIES, "routing_2d:copies_in_use"),
+];
 const HOLES: &str = "routing_2d:holes";
 const SIDE: &str = "routing_2d:side";
+const COPIES: &str = "routing_2d:copies";
 
 /// The side rows' section, shown only on a double-sided job. Saved as `material_side`: the
 /// kind's fields are flattened beside it.
@@ -247,6 +255,39 @@ const SIDE_ROW: Row = Row { key: "material_side", label: "routing.2d.material_si
 
 pub(crate) const fn side_section() -> Section {
     section(SIDE, "routing.2d.side", &[SIDE_ROW])
+}
+
+/// The copies' section, every kind's. Saved as `copies` on the toolpath's definition, beside its
+/// kind; a new toolpath opens on [`fresh_copies`].
+pub(crate) const fn copies_section() -> Section {
+    section(COPIES, "routing.2d.copies", COPIES_ROWS)
+}
+
+const COPIES_ROWS: &[Row] = &[
+    row("copies.columns", "routing.2d.copies_columns", Input::Count(1, MOST_COPIES)),
+    Row {
+        shown: Shown::WhenMany("copies.columns"),
+        help: Some("routing.2d.copies_spacing_help"),
+        ..row("copies.spacing_x", "routing.2d.copies_spacing_x", Input::Signed(-MOST, MOST))
+    },
+    row("copies.rows", "routing.2d.copies_rows", Input::Count(1, MOST_COPIES)),
+    Row {
+        shown: Shown::WhenMany("copies.rows"),
+        help: Some("routing.2d.copies_spacing_help"),
+        ..row("copies.spacing_y", "routing.2d.copies_spacing_y", Input::Signed(-MOST, MOST))
+    },
+];
+/// The most columns or rows the form takes: the engine's most copies.
+const MOST_COPIES: u32 = solidcraft_engine::feature_routing::MAX_COPIES as u32;
+
+/// What the copies' rows show when the toolpath holds nothing for them: one copy, and a spacing to
+/// start from.
+fn fresh_copies(key: &str) -> Option<Value> {
+    match key {
+        "copies.columns" | "copies.rows" => Some(json!(1)),
+        "copies.spacing_x" | "copies.spacing_y" => Some(json!(100.0)),
+        _ => None,
+    }
 }
 
 /// Profile's and Pocket's cutting sides.
@@ -417,6 +458,7 @@ const PROFILE_SECTIONS: &[Section] = &[
         ],
     ),
     side_section(),
+    copies_section(),
 ];
 
 const POCKET_SECTIONS: &[Section] = &[
@@ -437,6 +479,7 @@ const POCKET_SECTIONS: &[Section] = &[
     ]),
     entry(&[row("ramp_angle_deg", "routing.2d.ramp_angle", Input::Angle(0.0, 90.0)), RAMP_DISTANCE_ROW]),
     side_section(),
+    copies_section(),
 ];
 
 /// A straight inlay: its parts and their fit, then a pocket's rows without the allowance, which
@@ -466,6 +509,7 @@ const STRAIGHT_INLAY_SECTIONS: &[Section] = &[
     ]),
     entry(&[row("ramp_angle_deg", "routing.2d.ramp_angle", Input::Angle(0.0, 90.0)), RAMP_DISTANCE_ROW]),
     side_section(),
+    copies_section(),
 ];
 
 const DRILL_SECTIONS: &[Section] = &[
@@ -489,6 +533,7 @@ const DRILL_SECTIONS: &[Section] = &[
         ],
     ),
     side_section(),
+    copies_section(),
 ];
 
 /// What sizes a chamfer, the engine's `ChamferSize`.
@@ -510,6 +555,7 @@ const CHAMFER_SECTIONS: &[Section] = &[
         ORDER_ROW,
     ]),
     side_section(),
+    copies_section(),
 ];
 
 const QUICK_ENGRAVE_SECTIONS: &[Section] = &[
@@ -529,6 +575,7 @@ const QUICK_ENGRAVE_SECTIONS: &[Section] = &[
         ORDER_ROW,
     ]),
     side_section(),
+    copies_section(),
 ];
 
 const FLUTING_SECTIONS: &[Section] = &[
@@ -543,6 +590,7 @@ const FLUTING_SECTIONS: &[Section] = &[
         ORDER_ROW,
     ]),
     side_section(),
+    copies_section(),
 ];
 
 const TEXTURE_SECTIONS: &[Section] = &[
@@ -585,6 +633,7 @@ const THREAD_MILL_SECTIONS: &[Section] = &[
         ],
     ),
     side_section(),
+    copies_section(),
 ];
 
 const PRISM_SECTIONS: &[Section] = &[
@@ -595,6 +644,7 @@ const PRISM_SECTIONS: &[Section] = &[
         ORDER_ROW,
     ]),
     side_section(),
+    copies_section(),
 ];
 
 /// The Laser Profile's tabs, which the command calls bridges. Its `step` (the offset's flattening
@@ -656,6 +706,7 @@ const LASER_SECTIONS: &[Section] = &[
         ],
     ),
     side_section(),
+    copies_section(),
 ];
 
 /// The kinds this file's dialogs make, in the ribbon's order.
@@ -930,7 +981,8 @@ impl RoutingToolpath {
         // The V-carve family's engine kinds hold their carve rows under `params` (an inlay's own
         // under `inlay`): flattened, the rows read their keys wherever the design holds them.
         let held = serde_json::to_value((def.default)()).ok().map(flatten_held);
-        let slots: Vec<Slot> = flat_rows(def).map(|r| slot(r, held.as_ref().and_then(|v| v.get(r.key)), units)).collect();
+        let slots: Vec<Slot> =
+            flat_rows(def).map(|r| slot(r, held.as_ref().and_then(|v| v.get(r.key)).or(fresh_copies(r.key).as_ref()), units)).collect();
         Self {
             def,
             id: None,
@@ -961,7 +1013,7 @@ impl RoutingToolpath {
     /// The form an existing toolpath opens on: its definition's keys are the commands' keys.
     fn from_def(def: &'static KindDef, held: &Value, id: u64, name: &str, units: solidcraft_engine::feature_routing::JobUnits) -> Self {
         let held = flatten_held(held.clone());
-        let slots: Vec<Slot> = flat_rows(def).map(|r| slot(r, held.get(r.key), units)).collect();
+        let slots: Vec<Slot> = flat_rows(def).map(|r| slot(r, held.get(r.key).or(fresh_copies(r.key).as_ref()), units)).collect();
         let fresh = Self::fresh(def, units);
         let changed = |sec: &Section| {
             sec.rows.iter().any(|row| flat_rows(def).zip(slots.iter().zip(&fresh.slots)).any(|(r, (held, fresh))| r.key == row.key && held != fresh))
@@ -1071,6 +1123,7 @@ impl RoutingToolpath {
             Shown::BodySource => !self.def.source.is_canvas(self.canvas),
             Shown::CanvasSource => self.def.source.is_canvas(self.canvas),
             Shown::WhenAbove(key) => self.value_of(key).as_ref().and_then(Value::as_f64).is_some_and(|v| v > 0.0),
+            Shown::WhenMany(key) => self.value_of(key).as_ref().and_then(Value::as_u64).is_some_and(|n| n > 1),
             Shown::VBit => self.tool_kind(app) == Some(ToolKind::VBit),
             Shown::BallNose => self.tool_kind(app) == Some(ToolKind::BallNose),
             Shown::MoreTools => self.more.iter().any(|m| *m > 0),
@@ -1597,10 +1650,17 @@ pub fn edit(app: &SolveApp, toolpath_id: u64) -> Option<(DialogKind, Vec<SelInpu
     let tp = routing.job.toolpaths.iter().find(|t| t.id.0 == toolpath_id)?;
     let def = def_of_kind(&tp.kind)?;
     let mut held = serde_json::to_value(&tp.kind).ok()?;
-    // `material_side` rides on the toolpath's definition, not among the kind's serialized fields:
-    // the form opens on the side the toolpath holds.
+    // `material_side` and the copies ride on the toolpath's definition, not among the kind's serialized fields:
+    // the form opens on what the toolpath holds. A direction with one copy has no spacing to show.
     if let Some(obj) = held.as_object_mut() {
         obj.insert("material_side".into(), json!(if tp.side.is_one() { 1u64 } else { 2u64 }));
+        let copies = tp.copies.unwrap_or(solidcraft_engine::feature_routing::Copies::ONE);
+        for (key, n, spacing) in [("columns", copies.columns, copies.spacing_x), ("rows", copies.rows, copies.spacing_y)] {
+            obj.insert(format!("copies.{key}"), json!(n));
+            if n > 1 {
+                obj.insert(format!("copies.spacing_{}", if key == "columns" { "x" } else { "y" }), json!(spacing));
+            }
+        }
     }
     let mut s = RoutingToolpath::from_def(def, &held, tp.id.0, &tp.name, job_units(app));
     // The toolpath holds the tool it cut with by the design tool's id (an older one by the library
@@ -2449,6 +2509,11 @@ mod tests {
             let held = flatten_held(made["toolpath"]["kind"].clone());
             let opened = RoutingToolpath::fresh(def, job_units(&h.app)).params(&h.app).unwrap();
             for (key, value) in &opened {
+                // The toolpath's own, not its kind's: held as none, shown as one by one.
+                if key == "copies" {
+                    assert_eq!((&made["toolpath"][key], value), (&Value::Null, &json!({"columns": 1, "rows": 1})), "{}", def.command);
+                    continue;
+                }
                 if matches!(key.as_str(), "tool" | "name" | "id" | "type" | "material_side") {
                     continue;
                 }
@@ -3417,6 +3482,40 @@ mod tests {
         h.app.session.doc = std::sync::Arc::new(solidcraft_engine::doc::Document::from_json(&doc.to_string()).unwrap());
         let Some((DialogKind::RoutingToolpath(s), _)) = edit(&h.app, id) else { panic!("the toolpath opens") };
         assert!(s.params(&h.app).unwrap().get("order").is_none());
+    }
+
+    /// A toolpath's copies are typed in its form: a spacing shows once there is something to space,
+    /// an edit opens on what the toolpath holds with the section unfolded, and left alone it sends
+    /// nothing.
+    #[test]
+    fn copies_are_made_and_edited_in_the_form() {
+        let (mut h, sketch) = routed();
+        h.app.start(PROFILE);
+        h.frames(3);
+        h.app.dialog.as_mut().unwrap().inputs[0].items = vec![Sel::Profile { sketch, index: 0 }];
+        let sent = |h: &mut Harness| {
+            let app = &h.app;
+            let Some(DialogKind::RoutingToolpath(s)) = app.dialog.as_ref().map(|d| &d.kind) else { panic!("open") };
+            s.params(app).unwrap()["copies"].clone()
+        };
+        assert_eq!(sent(&mut h), json!({"columns": 1, "rows": 1}));
+        set(&mut h, "copies.columns", Slot::Count(3));
+        assert_eq!(sent(&mut h), json!({"columns": 3, "rows": 1, "spacing_x": 100.0}));
+        set(&mut h, "copies.spacing_x", Slot::Number(-60.0));
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none(), "{:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        let tp = h.app.session.doc.routing.as_ref().unwrap().job.toolpaths[0].clone();
+        let copies = tp.copies.unwrap();
+        assert_eq!((copies.columns, copies.rows, copies.spacing_x), (3, 1, -60.0));
+
+        let Some((DialogKind::RoutingToolpath(mut s), _)) = edit(&h.app, tp.id.0) else { panic!("the toolpath opens") };
+        assert_eq!(s.used, [COPIES]);
+        assert_eq!((s.value_of("copies.columns"), s.value_of("copies.spacing_x")), (Some(json!(3)), Some(json!(-60.0))));
+        assert_eq!(s.params(&h.app).unwrap().get("copies"), None, "left alone, it sends none");
+        s.set_slot("copies.rows", Slot::Count(2));
+        assert_eq!(s.params(&h.app).unwrap()["copies"], json!({"rows": 2, "spacing_y": 100.0}), "a new row starts from a spacing it can be cut at");
     }
 
     /// Start, Lead and Corners open folded, and unfolded on a toolpath that uses them.

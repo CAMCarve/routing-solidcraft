@@ -1549,6 +1549,7 @@ pub fn list_in(s: &mut Session, _p: &Value, dir: Option<&Path>) -> Result<Value>
             why,
             enabled: tp.enabled,
             material_side: if tp.side == solidcraft_feature_routing::setup::Side::Two { 2 } else { 1 },
+            copies: toolpaths::copies_of(tp),
         });
     }
     let setup = &routing.setup;
