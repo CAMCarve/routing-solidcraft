@@ -2910,7 +2910,7 @@ fn a_cut_over_the_whole_material_follows_the_parts_box() {
 #[test]
 fn every_file_of_a_fitted_job_shares_its_zero() {
     let mut s = pocketed([0.0, 0.0], [60.0, 20.0]);
-    run(&mut s, "routing.job_setup", json!({"datum": "center", "thickness": 18.0, "job_type": "double_sided", "flip": "side_over_side"}));
+    run(&mut s, "routing.job_setup", json!({"datum": "center", "thickness": 18.0, "job_type": "double_sided"}));
     run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
     let sketch = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Far"}));
     run(&mut s, "sketch.rectangle.two_point", json!({"p0": [100.0, 40.0], "p1": [140.0, 60.0]}));
@@ -4663,7 +4663,11 @@ fn a_drill_bank_drills_rows_with_the_machines_head() {
     assert!(edit(json!({"machine": starter_machine::XTOOL_D1_PRO, "drill_bank": {}})).unwrap_err().to_string().contains("spindle"));
 
     setup_in(&mut s, json!({"machine": router}), dir.path());
-    run(&mut s, "routing.job_setup", json!({"width": 500.0, "height": 200.0, "thickness": 18.0, "job_type": "double_sided", "flip": "side_over_side"}));
+    run(
+        &mut s,
+        "routing.job_setup",
+        json!({"width": 500.0, "height": 200.0, "thickness": 18.0, "job_type": "double_sided", "flip": "side_over_side"}),
+    );
     run(&mut s, "routing.tool.add", json!({"name": "Pins", "kind": "drill", "diameter": 5.0}));
     let sketch = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Holes"}))["sketch"].as_u64().unwrap();
     let mut hole = |x: f64, y: f64, r: f64| run(&mut s, "sketch.circle.center", json!({"center": [x, y], "radius": r}));
@@ -5947,7 +5951,7 @@ fn hostile_image_params_never_panic() {
 /// rectangle at (10, 10) and a Ø10 hole at (75, 25).
 fn two_sided_session() -> (Session, u64, u64) {
     let mut s = crate::session();
-    run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "job_type": "double_sided", "flip": "side_over_side"}));
+    run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "job_type": "double_sided"}));
     run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 3.175, "pass_depth": 3.0}));
     run(&mut s, "routing.tool.add", json!({"name": "TM", "kind": "thread_mill", "diameter": 4.0}));
     let part = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Part"}))["sketch"].as_u64().unwrap();
@@ -6199,7 +6203,7 @@ fn a_toolpath_cuts_copies_of_itself_in_a_grid() {
 #[test]
 fn duplicate_copies_a_toolpath_right_after_it() {
     let (mut s, sketch) = routed_session();
-    run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "job_type": "double_sided", "flip": "side_over_side"}));
+    run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "job_type": "double_sided"}));
     let first = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 4.5, "material_side": 2}));
     run(&mut s, "routing.toolpath.pocket", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 2.0}));
     run(&mut s, "routing.toolpath.enable", json!({"toolpath": first["toolpath"]["id"], "enabled": false}));
@@ -6247,7 +6251,7 @@ fn duplicate_copies_a_toolpath_right_after_it() {
 fn a_face_down_sketch_on_side_2_cuts_as_the_same_drawing_on_xy() {
     let program = |plane: Value, p0: [f64; 2], p1: [f64; 2]| {
         let mut s = crate::session();
-        run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "job_type": "double_sided", "flip": "side_over_side"}));
+        run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "job_type": "double_sided"}));
         run(&mut s, "routing.tool.add", json!({"name": "Bit", "diameter": 3.175, "pass_depth": 3.0}));
         let sketch = run(&mut s, "sketch.create", json!({"plane": plane, "name": "Part"}))["sketch"].as_u64().unwrap();
         run(&mut s, "sketch.rectangle.two_point", json!({"p0": p0, "p1": p1}));
