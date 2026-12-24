@@ -181,6 +181,7 @@ mod tests {
                 kind: Kind::Prism(PrismParams { height: 3.0, ..Default::default() }),
             },
             ToolpathDef {
+                copies: None,
                 enabled: true,
                 side: Default::default(),
                 id: ToolpathId(9),
@@ -208,6 +209,7 @@ mod tests {
                 kind: Kind::Roughing3d(RoughParams { allowance: 0.5, ..Default::default() }),
             },
             ToolpathDef {
+                copies: None,
                 enabled: true,
                 side: Default::default(),
                 id: ToolpathId(12),
@@ -217,6 +219,7 @@ mod tests {
                 kind: Kind::Finishing3d(FinishParams::default()),
             },
             ToolpathDef {
+                copies: None,
                 enabled: true,
                 side: Default::default(),
                 id: ToolpathId(13),
@@ -294,6 +297,7 @@ mod tests {
             job: Job {
                 toolpaths: vec![
                     ToolpathDef {
+                        copies: None,
                         enabled: true,
                         side: Default::default(),
                         id: ToolpathId(7),
@@ -303,6 +307,7 @@ mod tests {
                         kind: Kind::Profile(ProfileParams::default()),
                     },
                     ToolpathDef {
+                        copies: None,
                         enabled: true,
                         side: Default::default(),
                         id: ToolpathId(3),
@@ -312,6 +317,7 @@ mod tests {
                         kind: Kind::Pocket(PocketParams::default()),
                     },
                     ToolpathDef {
+                        copies: None,
                         enabled: true,
                         side: Default::default(),
                         id: ToolpathId(7),
@@ -361,6 +367,7 @@ mod tests {
             job: Job {
                 toolpaths: (0..=MAX_TOOLPATHS)
                     .map(|i| ToolpathDef {
+                        copies: None,
                         enabled: true,
                         side: Default::default(),
                         id: ToolpathId(i as u64 + 1),
@@ -473,6 +480,7 @@ mod tests {
         doc.routing = Some(RoutingJob {
             job: Job {
                 toolpaths: vec![ToolpathDef {
+                    copies: None,
                     enabled: true,
                     side: Default::default(),
                     id: ToolpathId(1),
@@ -546,6 +554,7 @@ mod tests {
             job: Job {
                 toolpaths: vec![
                     ToolpathDef {
+                        copies: None,
                         enabled: true,
                         side: Default::default(),
                         id: ToolpathId(7),
@@ -555,6 +564,7 @@ mod tests {
                         kind: Kind::Profile(ProfileParams::default()),
                     },
                     ToolpathDef {
+                        copies: None,
                         enabled: true,
                         side: Default::default(),
                         id: ToolpathId(3),
@@ -564,6 +574,7 @@ mod tests {
                         kind: Kind::Pocket(PocketParams::default()),
                     },
                     ToolpathDef {
+                        copies: None,
                         enabled: true,
                         side: Default::default(),
                         id: ToolpathId(7),

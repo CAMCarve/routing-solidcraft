@@ -13,8 +13,8 @@
 use solidcraft_engine::feature_routing::{InlayPart, Kind, Tool};
 
 use crate::dialogs_routing_2d::{
-    DIRECTIONS, Input, KindDef, MOST, MoreTools, ORDER_ROW, POCKET_STYLES, RAMP_DISTANCE_ROW, Row, START_DEPTH_ROW, Section, Shown, Source, cut, row,
-    side_section, start_section,
+    DIRECTIONS, Input, KindDef, MOST, MoreTools, ORDER_ROW, POCKET_STYLES, RAMP_DISTANCE_ROW, Row, START_DEPTH_ROW, Section, Shown, Source,
+    copies_section, cut, row, side_section, start_section,
 };
 
 pub const VCARVE: &str = "routing.toolpath.vcarve";
@@ -62,6 +62,7 @@ const VCARVE_SECTIONS: &[Section] = &[
     start_section(),
     clearing(CLEARING_ROWS),
     side_section(),
+    copies_section(),
 ];
 
 const INLAY_SECTIONS: &[Section] = &[
@@ -78,6 +79,7 @@ const INLAY_SECTIONS: &[Section] = &[
     ]),
     clearing(CLEARING_ROWS),
     side_section(),
+    copies_section(),
 ];
 
 /// The kinds this file's dialogs make, in the ribbon's order.

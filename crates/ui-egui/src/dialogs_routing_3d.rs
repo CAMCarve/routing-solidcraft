@@ -16,8 +16,8 @@ use solidcraft_engine::feature_routing::{CanvasId, Kind};
 
 use crate::SolveApp;
 use crate::dialogs_routing_2d::{
-    DIRECTIONS, EDGE_PASSES, Input, KindDef, MOST, MOST_ALLOWANCE, MoreTools, Row, START_DEPTH_ROW, Section, Shown, Source, cut, row, section,
-    side_section,
+    DIRECTIONS, EDGE_PASSES, Input, KindDef, MOST, MOST_ALLOWANCE, MoreTools, Row, START_DEPTH_ROW, Section, Shown, Source, copies_section, cut, row,
+    section, side_section,
 };
 
 pub const ROUGHING_3D: &str = "routing.toolpath.roughing_3d";
@@ -98,6 +98,7 @@ const ROUGHING_SECTIONS: &[Section] = &[
     section(MODEL, "routing.3d.model", MODEL_ROWS),
     section(PICTURE, "routing.3d.picture", PICTURE_ROWS),
     side_section(),
+    copies_section(),
 ];
 
 const FINISHING_SECTIONS: &[Section] = &[
@@ -116,6 +117,7 @@ const FINISHING_SECTIONS: &[Section] = &[
     section(MODEL, "routing.3d.model", MODEL_ROWS),
     section(PICTURE, "routing.3d.picture", PICTURE_ROWS),
     side_section(),
+    copies_section(),
 ];
 
 /// Photo V-Carve's rows, at the top level: the engine's `PhotoParams` holds its placement beside
@@ -136,6 +138,7 @@ const PHOTO_SECTIONS: &[Section] = &[
         row("lift_length", "routing.3d.lift_length", Input::Length(0.0, MOST)),
     ]),
     side_section(),
+    copies_section(),
 ];
 
 /// The kinds this file's dialogs make, in the ribbon's order.
