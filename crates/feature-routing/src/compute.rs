@@ -2217,7 +2217,7 @@ mod laser_tests {
 /// Setups that can't cut what was asked say so.
 #[cfg(test)]
 mod setup_tests {
-    #![allow(clippy::unwrap_used)]
+    #![allow(clippy::unwrap_used, clippy::panic)]
     use super::*;
     use crate::ops::PassesBy;
 
@@ -2361,7 +2361,7 @@ mod setup_tests {
         assert!(check(&fine).is_ok());
         let with = |f: &dyn Fn(&mut StraightInlayParams, &mut PocketParams, &mut InlayPart)| {
             let mut kind = fine.clone();
-            let Kind::StraightInlay { inlay, pocket, part } = &mut kind else { unreachable!() };
+            let Kind::StraightInlay { inlay, pocket, part } = &mut kind else { panic!("a straight inlay") };
             f(inlay, pocket, part);
             check(&kind).map_err(|e| e.0)
         };

@@ -685,7 +685,7 @@ mod tests {
         assert_eq!(kind.tools().iter().map(|t| t.diameter).collect::<Vec<_>>(), [6.0, 3.0]);
         assert_eq!((kind.depth(), kind.start_depth()), (Some(5.0), 1.0));
         let mut by_count = kind.clone();
-        let Kind::StraightInlay { pocket, .. } = &mut by_count else { unreachable!() };
+        let Kind::StraightInlay { pocket, .. } = &mut by_count else { panic!("a straight inlay") };
         pocket.last_pass = 0.7;
         assert_eq!(by_count.inputs().unwrap(), kind.inputs().unwrap(), "the last pass is read only by passes set by it");
         assert!(kind.inputs().unwrap()["pocket"].get("pass_count").is_none());
