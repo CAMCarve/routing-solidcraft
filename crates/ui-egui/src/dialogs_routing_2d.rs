@@ -524,6 +524,7 @@ const DRAG_KNIFE_SECTIONS: &[Section] = &[
         ORDER_ROW,
     ]),
     side_section(),
+    copies_section(),
 ];
 
 const KEYHOLE_SECTIONS: &[Section] = &[
