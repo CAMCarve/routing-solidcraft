@@ -26,7 +26,8 @@ use crate::setup::{Comment, Pause, Post, SpindleStart, ToolChange, Units, ZZero}
 use crate::{JobSetup, RoutingError, Tool, err};
 use cad_values::Vec3;
 use solidcore_toolpath::{
-    ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM, DwellWord, Estimate, RAPID, Toolpath, arc_offsets, estimate, fit_arc, straight_down,
+    ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM, DwellWord, Estimate, RAPID, Toolpath, arc_offsets, arc_writes_whole, estimate, fit_arc,
+    straight_down,
 };
 
 /// The longest run of moves the writer will fit as one arc: `fit_arc` is quadratic in it, and a 20
@@ -163,6 +164,8 @@ pub fn job_gcode_notes(ops: &[Op], title: &str, post: &Post, only_tool: Option<&
     let inch = post.units == Units::Inch;
     // Lengths and feeds in the program's units.
     let u = |v: f64| if inch { v / 25.4 } else { v };
+    // The step the coordinates are written to, four decimals of the program's unit, in mm.
+    let written = if inch { 25.4e-4 } else { 1e-4 };
     let feed = |v: f64| if inch { format!("{:.1}", v / 25.4) } else { format!("{v:.0}") };
     let safe = if inch { format!("{:.4}", u(post.safe_z)) } else { format!("{:.3}", post.safe_z) };
     let zero = match post.z_zero {
@@ -348,7 +351,11 @@ pub fn job_gcode_notes(ops: &[Op], title: &str, post: &Post, only_tool: Option<&
                 if !m.rapid && post.arcs {
                     let run: Vec<Vec3> =
                         std::iter::once(at).chain(pass.moves[k - 1..].iter().take_while(|m| !m.rapid).take(ARC_MAX_POINTS).map(|m| m.to)).collect();
-                    if let Some((e, c, ccw)) = fit_arc(&run, ARC_TOLERANCE_MM, ARC_MIN_STEPS, ARC_MAX_RADIUS_MM) {
+                    // One whose numbers, rounded as written, no longer make an arc goes on as a line, and the
+                    // rest of the run is tried again from there.
+                    if let Some((e, c, ccw)) = fit_arc(&run, ARC_TOLERANCE_MM, ARC_MIN_STEPS, ARC_MAX_RADIUS_MM)
+                        && arc_writes_whole(at, run[e], c, written)
+                    {
                         let end = run[e];
                         let (i, j) = arc_offsets(at, c);
                         out.line(&format!(
@@ -964,6 +971,41 @@ mod tests {
         let arcs = g.lines().filter(|l| l.starts_with("G2 ") || l.starts_with("G3 ")).count();
         let lines = g.lines().filter(|l| l.starts_with("G1 ")).count();
         assert!((1..=4).contains(&arcs) && lines < 10, "arcs {arcs}, lines {lines}\n{g}");
+    }
+
+    /// Small arcs of 150 degrees in an inch program, 3,000 of them at places that round every way: each one written
+    /// has its two radii within the 0.004 mm the writer keeps to (some would be further apart without
+    /// it), and all but a few are still arcs.
+    #[test]
+    fn small_inch_arcs_are_written_whole_or_as_lines() {
+        for (units, mm) in [(crate::setup::Units::Inch, 25.4), (crate::setup::Units::Mm, 1.0)] {
+            let post = Post { units, arcs: true, ..Post::from_setup(&crate::setup::Setup::default(), 5.0) };
+            let (mut arcs, mut worst) = (0, 0.0f64);
+            for k in 0..3000u32 {
+                let (cx, cy) = (f64::from(k) * 0.01371, f64::from(k) * 0.00733);
+                let moves = (0..=30)
+                    .map(|s| {
+                        let (sin, cos) = cad_geom::det::sin_cos((f64::from(k) * 0.37 + f64::from(s) * 5.0).to_radians());
+                        m(cx + 0.5 * cos, cy + 0.5 * sin, -0.3, s == 0)
+                    })
+                    .collect();
+                let g = job_gcode_post(&[op("Arc", Tool::default(), moves)], "arcs", &post, None).unwrap();
+                let (mut x, mut y) = (0.0, 0.0);
+                for l in g.lines().filter(|l| l.starts_with('G')) {
+                    let word = |c: char| l.split_whitespace().find_map(|t| t.strip_prefix(c)).and_then(|t| t.parse::<f64>().ok());
+                    let (nx, ny) = (word('X').unwrap_or(x), word('Y').unwrap_or(y));
+                    if let (Some(i), Some(j)) = (word('I'), word('J')) {
+                        arcs += 1;
+                        let (ex, ey) = (nx - x - i, ny - y - j);
+                        let (at_start, at_end) = ((i * i + j * j).sqrt(), (ex * ex + ey * ey).sqrt());
+                        worst = worst.max((at_start - at_end).abs() * mm);
+                    }
+                    (x, y) = (nx, ny);
+                }
+            }
+            assert!(worst < 0.00401, "{units:?}: {worst} mm apart");
+            assert!(arcs >= 2900, "{units:?}: {arcs} arcs");
+        }
     }
 
     #[test]
