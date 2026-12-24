@@ -213,7 +213,8 @@ impl Tool {
     }
     /// Whether this and `other` cut the same shape: one kind of tool, of the same sizes.
     pub fn same_shape(&self, other: &Tool) -> bool {
-        let shape = |t: &Tool| [t.diameter, t.angle_deg, t.tip_diameter, t.corner_radius, t.tip_radius, t.neck_diameter, t.keyhole_head()].map(f64::to_bits);
+        let shape =
+            |t: &Tool| [t.diameter, t.angle_deg, t.tip_diameter, t.corner_radius, t.tip_radius, t.neck_diameter, t.keyhole_head()].map(f64::to_bits);
         self.kind == other.kind && shape(self) == shape(other)
     }
     /// The limits every operation reads. Infinity is refused too. Two checks are only here, as no

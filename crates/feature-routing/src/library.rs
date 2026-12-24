@@ -956,15 +956,9 @@ fn first_starter() -> Library {
     let keyhole = LibTool {
         id: starter_tool::KEYHOLE_3_8_IN.into(),
         name: "3/8 in keyhole bit".into(),
-        notes: "3/8 in head 1/8 in tall on a 3/16 in neck: check these against your own bit. Wood only; feeds are starting points, check on scrap".into(),
-        geometry: Geometry {
-            kind: ToolKind::Keyhole,
-            diameter: 9.525,
-            neck_diameter: 4.7625,
-            flutes: 2,
-            flute_length: 3.175,
-            ..Geometry::default()
-        },
+        notes: "3/8 in head 1/8 in tall on a 3/16 in neck: check these against your own bit. Wood only; feeds are starting points, check on scrap"
+            .into(),
+        geometry: Geometry { kind: ToolKind::Keyhole, diameter: 9.525, neck_diameter: 4.7625, flutes: 2, flute_length: 3.175, ..Geometry::default() },
         cutting: keyhole_rows
             .iter()
             .map(|&(m, feed, plunge_feed)| Cutting {
@@ -1419,7 +1413,8 @@ mod tests {
         // Drills run at a spindle's lowest speed, not a router's 18,000 rpm.
         assert_eq!(row("3 mm drill", "Hardwood").rpm, 8000.0);
         assert_eq!(row("6 mm drill", "MDF").plunge_feed, 1220.0);
-        for (_, t) in lib.tools().filter(|(_, t)| t.geometry.kind != ToolKind::Laser) {
+        // A keyhole bit is for wood alone, and has no metal or plastic rows.
+        for (_, t) in lib.tools().filter(|(_, t)| !matches!(t.geometry.kind, ToolKind::Laser | ToolKind::Keyhole)) {
             let soft = row(&t.name, "Softwood");
             let al = row(&t.name, "Aluminium");
             assert!(al.feed < soft.feed && al.pass_depth < soft.pass_depth, "{}: aluminium is cut gently", t.name);

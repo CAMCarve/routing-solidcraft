@@ -18,8 +18,8 @@ use crate::fingerprint::Fingerprint;
 use crate::image::{ImagePlace, PhotoParams};
 use crate::laser::LaserParams;
 use crate::ops::{
-    ChamferParams, ChamferSize, DrillParams, EngraveParams, KeyholeParams, FluteParams, InlayParams, PassesBy, PocketParams, PrismParams, ProfileParams, StartAt,
-    StraightInlayParams, ThreadParams, VCarveParams,
+    ChamferParams, ChamferSize, DrillParams, EngraveParams, FluteParams, InlayParams, KeyholeParams, PassesBy, PocketParams, PrismParams,
+    ProfileParams, StartAt, StraightInlayParams, ThreadParams, VCarveParams,
 };
 use crate::relief::{Boundary, FinishParams, ReliefSource, RoughParams};
 use crate::setup::Side;

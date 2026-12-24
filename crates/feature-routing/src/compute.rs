@@ -7,10 +7,11 @@
 
 use cad_values::{Vec2, Vec3};
 use solidcore_toolpath::{
-    BallChamferSpec, Bounds, ChamferSpec, Clearing, DrillSpec, EngraveSpec, KeyholeSpec, FluteSpec, InlaySpec, LaserSpec, LeadSpec, LineAt, Pass, Passes, Path,
-    PocketSpec, PrismSpec, ProfileSpec, Region, StraightInlaySpec, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec, ball_chamfer,
-    chamfer, chamfer_depth, depths_of, drill, flute, inlay, keyhole, inlay_plug_shift, laser_profile, layer_step, order_circles, order_paths, order_regions,
-    outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, straight_inlay, thread_mill, vcarve_regions,
+    BallChamferSpec, Bounds, ChamferSpec, Clearing, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, KeyholeSpec, LaserSpec, LeadSpec, LineAt, Pass,
+    Passes, Path, PocketSpec, PrismSpec, ProfileSpec, Region, StraightInlaySpec, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec,
+    ball_chamfer, chamfer, chamfer_depth, depths_of, drill, flute, inlay, inlay_plug_shift, keyhole, laser_profile, layer_step, order_circles,
+    order_paths, order_regions, outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, straight_inlay, thread_mill,
+    vcarve_regions,
 };
 
 use solidcore_toolpath::{
@@ -24,9 +25,8 @@ use crate::job::InlayPart;
 use crate::laser::{LaserFill, LaserParams, PassOrder};
 use crate::ops::{
     ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, InlayParams,
-    KeyholeParams,
-    Lead, OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, StraightInlayParams, TabShape, ThreadParams,
-    VCarveParams,
+    KeyholeParams, Lead, OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, StraightInlayParams, TabShape,
+    ThreadParams, VCarveParams,
 };
 use crate::relief::{Boundary, DepthOrder, FinishParams, FinishPattern, RasterDir, ReliefSource, RoughParams, RoughPattern};
 use crate::setup::Setup;
