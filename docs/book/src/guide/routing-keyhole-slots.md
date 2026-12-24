@@ -24,7 +24,7 @@ makers.
 
 | Setting | What it does | New slot |
 |---|---|---|
-| Depth | how deep the slot's floor is: at least the head's height | 8 mm |
+| Depth | how deep the slot's floor is: more than the head's height, which leaves the lip | 8 mm |
 | Slot length | from the circle's centre to the far end's | 12 mm |
 | Slot angle | which way the slot runs, anticlockwise from the right | 90° (up) |
 

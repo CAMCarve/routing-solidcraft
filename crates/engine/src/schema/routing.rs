@@ -2971,7 +2971,8 @@ pub struct ToolpathKeyholeParams {
     /// without it keeps what the toolpath has.
     #[serde(default)]
     pub copies: Option<RoutingCopiesParams>,
-    /// Depth of the slot's floor below the top, mm: at least the bit's head height.
+    /// Depth of the slot's floor below the top, mm: more than the bit's head height, so a lip is left
+    /// over the head.
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_mm_schema")]
     pub depth: Option<f64>,

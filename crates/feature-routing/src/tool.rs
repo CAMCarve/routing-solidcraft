@@ -168,6 +168,11 @@ impl Tool {
     /// The deepest cut the tool can make: its flute length, and for a V-bit with a known diameter
     /// the depth at which it is full width. None when neither is known.
     pub fn max_cut_depth(&self) -> Option<f64> {
+        // A keyhole bit's head is meant to go below the surface: its reach is the neck's length,
+        // which the tool doesn't hold.
+        if self.kind == ToolKind::Keyhole {
+            return None;
+        }
         let mut m = if self.flute_length > 0.0 { Some(self.flute_length) } else { None };
         if self.kind == ToolKind::VBit && self.diameter > self.tip_diameter && self.tan_half() > 0.0 {
             let full = (self.diameter - self.tip_diameter) / (2.0 * self.tan_half());

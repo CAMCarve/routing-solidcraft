@@ -2381,6 +2381,11 @@ mod setup_tests {
         };
         refused(KeyholeParams { tool: Tool { diameter: 6.0, ..Tool::default() }, ..KeyholeParams::default() }, "keyhole bit");
         refused(KeyholeParams { depth: 2.0, ..KeyholeParams::default() }, "no lip");
+        // Exactly as deep as the head is tall leaves no lip either.
+        let head = KeyholeParams::default().tool.flute_length;
+        refused(KeyholeParams { depth: head, ..KeyholeParams::default() }, "no lip");
+        // A slot deeper than the head, as every one is, is no cut too deep for the bit.
+        assert!(crate::check_tools(&ops).is_empty(), "{:?}", crate::check_tools(&ops));
         let mut wide_neck = KeyholeParams::default();
         wide_neck.tool.neck_diameter = wide_neck.tool.diameter;
         refused(wide_neck, "neck narrower");
