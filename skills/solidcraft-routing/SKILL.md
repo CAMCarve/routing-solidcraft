@@ -28,15 +28,9 @@ carries every field.
    every kind with cutting data.
 4. **Sketch** the regions to cut (the modeling skill), on the stock's plane.
 5. **Toolpaths**, one command per row: `routing.toolpath.profile` cuts a closed sketch's outline,
-   `.pocket` empties a region, `.vcarve` engraves, `.drill` makes holes, `.drill_bank`
-   drills rows of them with a machine's head of several drills (`drill_bank` in `routing.machine.edit`), `.prism` and `.chamfer`
-   cut prismatic features, `.roughing_3d` and `.finishing_3d` cut the model's surfaces,
-   `.rounding` turns the job's square blank round on a rotary axis (no `sources`; `rotary` in `routing.machine.edit`),
-   `.laser_picture` burns one `canvas`'s picture with a laser. Rows are
-   managed with `.enable`, `.move`, `.duplicate`, `.rename` and `.delete`, in cutting order.
-   Several of one part: draw it once and give each of its toolpaths `copies`
-   (`{"columns": 3, "rows": 2, "spacing_x": 120, "spacing_y": 80}`, the original counted).
-   Several with one tool: `routing.toolpath.merge` cuts them in one go, in one file.
+   `.pocket` empties a region, `.vcarve` engraves, `.drill` makes holes. `reference.md` beside this
+   file has every kind, the copies and the merging. Rows are managed with `.enable`, `.move`,
+   `.duplicate`, `.rename` and `.delete`, in cutting order.
 6. **Check** with `routing.list` (read-only): every row in cutting order with its state —
    `up_to_date`, `stale`, `never_computed` or `needs_attention` — and the why of the last.
    `routing.toolpath.regenerate` with `wait` recomputes the job.
@@ -60,10 +54,5 @@ carries every field.
 - Edit a sketch and the rows over it go `stale`: regenerate before you trust the states and the
   estimate the panel shows.
 - Export needs a job with toolpaths.
-- A 2D or V-carve toolpath (profile, pocket, V-carve, drill, chamfer, quick engrave, fluting) with
-  one `body` source beside its sketch sources is laid onto that body's surface (the form's *Lay
-  onto body*): each move goes as far below the surface as it was below the stock's top. The
-  surface is read under the tool's centre only, so on a steep or curved surface the side of the
-  tool can cut deeper or shallower than asked. Keep it for gentle surfaces, and check the cut.
 - Depths are always measured down from the stock's top. Z zero (surface or bed) only moves the
   program's Z0: never add the thickness to a depth.
