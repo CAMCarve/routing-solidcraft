@@ -4268,6 +4268,7 @@ pub struct ToolpathFinishing3dParams {
 /// lower-left corner and width (the height follows the picture's proportions), and how deep
 /// black carves below white. Each field absent keeps the toolpath's own.
 #[derive(Debug, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
 #[schemars(deny_unknown_fields)]
 pub struct RoutingImageRelief {
     /// The picture's width on the stock, mm (more than 0).

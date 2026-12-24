@@ -147,12 +147,14 @@ pub fn place(ops: &mut [Op], job: &JobSetup) {
 
 /// Moves one side's operations from design coordinates to the machine's: X0 Y0 at the Job Setup's
 /// datum, Z0 on the face it names for that side. Side 2's operations were computed turned over, so
-/// they are moved here, not mirrored. The shift is solidcore's.
+/// they are moved here, not mirrored. The shift is solidcore's. A laser's file never moves Z: its
+/// heights say where the laser is off ([`solidcore_toolpath::laser_dark`]), so they stay as they are.
 pub fn place_side(ops: &mut [Op], job: &JobSetup, side: Side) {
     let origin = job.origin();
-    let by = Vec3::new(-origin.x, -origin.y, job.z_shift_for(side));
+    let up = job.z_shift_for(side);
     for op in ops {
-        op.toolpath.shift(by);
+        let up = if op.tool.is_laser() { 0.0 } else { up };
+        op.toolpath.shift(Vec3::new(-origin.x, -origin.y, up));
     }
 }
 
@@ -668,6 +670,26 @@ mod tests {
             tool: Tool { kind: ToolKind::Laser, diameter: 0.2, feed: 600.0, power_pct: 80.0, ..Tool::default() },
             toolpath: Toolpath { passes: vec![Pass { moves: vec![Move { to: Vec3::new(5.0, 5.0, 0.0), rapid: false }] }], ..Toolpath::default() },
         }
+    }
+
+    /// Z zero on the bed lifts a router's heights by the material's thickness. A laser's say where it
+    /// is off, so its program is the same with either zero: the cut at power, the overscan at none.
+    #[test]
+    fn a_laser_keeps_its_power_with_z_zero_on_the_bed() {
+        let mut op = laser_op();
+        let at = |x: f64, z: f64| Move { to: Vec3::new(x, 5.0, z), rapid: false };
+        let off = solidcore_toolpath::LASER_DARK_Z;
+        op.toolpath.passes = vec![Pass { moves: vec![at(5.0, off), at(10.0, off), at(20.0, 0.0), at(25.0, off)] }];
+        let written = |z_zero: ZZero| {
+            let job = JobSetup { width: 100.0, height: 50.0, thickness: 18.0, z_zero, ..JobSetup::default() };
+            let setup = Setup { job: Some(job), ..Setup::default() };
+            let (files, _) = export_files(vec![("L".to_string(), op.clone(), Side::One)], &setup, Split::Toolpath, "Job", true).unwrap();
+            files[0].gcode.lines().filter(|l| l.starts_with("G1")).map(str::to_string).collect::<Vec<_>>()
+        };
+        let surface = written(ZZero::Surface);
+        assert_eq!(surface.len(), 3, "{surface:?}");
+        assert!(surface[0].contains(" S0") && surface[1].contains(" S800") && surface[2].contains(" S0"), "{surface:?}");
+        assert_eq!(written(ZZero::Bed), surface);
     }
 
     /// A job whose full-power S is not the machine's `$30` is warned of with both numbers and the
