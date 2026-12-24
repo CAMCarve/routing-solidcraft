@@ -406,6 +406,13 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
                     "the plug's background can run to the sheet's edges only when the plug is cut on its own sheet: set the part to the plug (male), or turn off running it to the edges",
                 );
             }
+            // No margin: nothing round the plug to clear, and the clearing would run along the
+            // plug's own edge.
+            if *part != InlayPart::Female && !ip.plug_to_edge && !(ip.margin > 0.0) {
+                return err(
+                    "the margin round the plug is 0: its background has nothing to clear round the plug, which then cannot be cut free; give it a margin wider than the clearing tool",
+                );
+            }
             // The plug's background must be cleared flat around it: an uncut background keeps the
             // plug from seating in the pocket.
             if *part != InlayPart::Female && clear_tool.is_none() {
@@ -1053,6 +1060,21 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
                         "the clearing tool does not fit round the plug, so its background is left standing and the plug cannot seat: give a wider margin or a smaller clearing tool"
                             .into(),
                     );
+                }
+                // Run out to the sheet's edges, the clearing tool must still get between the plug
+                // and the nearest edge.
+                if let (Some((lo, hi)), Some(tool), Some(last)) = (sheet, clear_tool.as_ref(), ops.last_mut()) {
+                    let gap = regions
+                        .iter()
+                        .flat_map(|r| r.outer.iter())
+                        .map(|q| (q.x - lo.x).min(q.y - lo.y).min(hi.x - q.x).min(hi.y - q.y))
+                        .fold(f64::INFINITY, f64::min);
+                    if gap < tool.diameter {
+                        last.toolpath.warnings.push(format!(
+                            "the plug stands {gap:.2} mm from the sheet's edge, closer than the {:.2} mm clearing tool is wide: the background there is left standing and the plug cannot seat; move the shapes in from the edge",
+                            tool.diameter
+                        ));
+                    }
                 }
                 if *part == InlayPart::Both {
                     // Cut in one place, the plug would cut away its own pocket: it goes beside it.
@@ -2236,6 +2258,47 @@ mod setup_tests {
         let inside = moves.filter(|m| m.to.z < top - 1e-6 && (33.0..47.0).contains(&m.to.x) && (33.0..47.0).contains(&m.to.y)).count();
         assert_eq!(inside, 0, "the island's plug is left standing");
         assert!(ops.iter().all(|o| o.toolpath.warnings.is_empty()), "{:?}", ops.iter().map(|o| &o.toolpath.warnings).collect::<Vec<_>>());
+    }
+
+    /// A plug needs a margin to clear round it: 0 is refused, unless only the pocket is cut or the
+    /// background runs to the sheet's edges.
+    #[test]
+    fn an_inlay_plug_with_no_margin_is_refused() {
+        let with = |part, margin: f64, plug_to_edge| Kind::Inlay {
+            inlay: InlayParams { margin, plug_to_edge, ..InlayParams::default() },
+            params: VCarveParams::default(),
+            v_tool: Tool { kind: ToolKind::VBit, diameter: 12.7, angle_deg: 60.0, ..Tool::default() },
+            clear_tool: Some(Tool { diameter: 6.0, ..Tool::default() }),
+            part,
+        };
+        for part in [InlayPart::Male, InlayPart::Both] {
+            let e = check(&with(part, 0.0, false)).unwrap_err();
+            assert!(e.0.contains("margin round the plug is 0"), "{}", e.0);
+        }
+        assert!(check(&with(InlayPart::Female, 0.0, false)).is_ok());
+        assert!(check(&with(InlayPart::Male, 0.0, true)).is_ok());
+    }
+
+    /// Run out to the sheet's edges, a shape touching an edge is refused, and one closer to it
+    /// than the clearing tool is wide is said.
+    #[test]
+    fn an_inlay_plug_near_the_sheet_edge_is_refused_or_said() {
+        let plug = Kind::Inlay {
+            inlay: InlayParams { plug_to_edge: true, ..InlayParams::default() },
+            params: VCarveParams::default(),
+            v_tool: Tool { kind: ToolKind::VBit, diameter: 12.7, angle_deg: 60.0, ..Tool::default() },
+            clear_tool: Some(Tool { diameter: 6.0, ..Tool::default() }),
+            part: InlayPart::Male,
+        };
+        let shape = [square(0.0, 40.0)];
+        let on = |x0: f64| Geometry::OnSheet { regions: &shape, sheet: Some((Vec2::new(x0, -20.0), Vec2::new(100.0, 60.0))) };
+        let e = compute(&plug, "Cut", &on(0.0)).unwrap_err();
+        assert!(e.0.contains("touches an edge"), "{}", e.0);
+        let near = compute(&plug, "Cut", &on(-1.0)).unwrap();
+        let warned: Vec<&String> = near.iter().flat_map(|o| &o.toolpath.warnings).collect();
+        assert!(warned.iter().any(|w| w.contains("1.00 mm from the sheet's edge")), "{warned:?}");
+        let clear = compute(&plug, "Cut", &on(-20.0)).unwrap();
+        assert!(clear.iter().all(|o| o.toolpath.warnings.is_empty()), "{:?}", clear.iter().map(|o| &o.toolpath.warnings).collect::<Vec<_>>());
     }
 
     /// The work budget counts each pass once, however the passes are set: 100 passes asked for by

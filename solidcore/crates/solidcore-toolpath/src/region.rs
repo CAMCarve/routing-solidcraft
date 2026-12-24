@@ -83,10 +83,14 @@ pub(crate) fn box_less(lo: Vec2, hi: Vec2, pieces: &[Region]) -> Vec<Region> {
             continue;
         };
         let round = areas
-            .iter_mut()
-            .filter(|a| a.outer.contains(at))
-            .min_by(|a, b| a.outer.signed_area().total_cmp(&b.outer.signed_area()));
-        if let Some(area) = round {
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.outer.contains(at))
+            .min_by(|(_, a), (_, b)| a.outer.signed_area().total_cmp(&b.outer.signed_area()));
+        // A piece no area holds (its corner on the box's edge, as with no margin) still stands:
+        // it is never cleared over.
+        let at = round.map_or(0, |(i, _)| i);
+        if let Some(area) = areas.get_mut(at) {
             area.holes.push(turned(&piece.outer, false));
         }
     }
@@ -267,7 +271,7 @@ mod tests {
     use cad_values::{Seg2, Vec2};
 
     use super::{
-        inked_profiles, narrowest_gap, signed_area, sketch_circles, Region, SketchProfile,
+        box_less, inked_profiles, narrowest_gap, signed_area, sketch_circles, Region, SketchProfile,
     };
 
     fn ring(pts: &[[f64; 2]]) -> Ring<Vec2> {
@@ -471,5 +475,24 @@ mod tests {
             sketch_circles(&segs),
             vec![(Vec2::new(10.0, 10.0), 2.5), (Vec2::new(30.0, 10.0), 1.5)]
         );
+    }
+
+    /// A piece whose corner lies on the box's edge (no margin) is still a hole in the box, never
+    /// cleared over.
+    #[test]
+    fn a_piece_on_the_boxs_edge_still_stands() {
+        let piece = Region {
+            outer: Ring::new(vec![
+                Vec2::new(0.0, 2.0),
+                Vec2::new(4.0, 2.0),
+                Vec2::new(4.0, 6.0),
+                Vec2::new(0.0, 6.0),
+            ]),
+            holes: Vec::new(),
+        };
+        let areas = box_less(Vec2::new(0.0, 0.0), Vec2::new(10.0, 10.0), &[piece]);
+        assert_eq!(areas.len(), 1);
+        assert_eq!(areas[0].holes.len(), 1, "the piece is kept as a hole");
+        assert!(areas[0].holes[0].signed_area() < 0.0);
     }
 }

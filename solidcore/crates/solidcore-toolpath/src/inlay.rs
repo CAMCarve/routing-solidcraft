@@ -57,6 +57,9 @@ pub enum InlayError {
     /// The sheet the plug's background runs out to is empty or not finite, or does not hold the
     /// shapes.
     PlugOffSheet,
+    /// A shape touches the edge of the sheet the plug's background runs out to: nothing could be
+    /// cleared round it there.
+    PlugAtSheetEdge,
 }
 
 impl std::fmt::Display for InlayError {
@@ -68,6 +71,9 @@ impl std::fmt::Display for InlayError {
             InlayError::VCarve(e) => write!(f, "{e}"),
             InlayError::PlugOffSheet => f.write_str(
                 "inlay: the plug's background runs to the sheet's edges, but the shapes are not on the sheet: set the job's material to hold them",
+            ),
+            InlayError::PlugAtSheetEdge => f.write_str(
+                "inlay: the plug's background runs to the sheet's edges, but a shape touches an edge, so nothing can be cleared round it there: move the shapes in from the edge",
             ),
         }
     }
@@ -136,6 +142,9 @@ pub fn inlay_male_regions_to(
         && y1 <= hi.y)
     {
         return Err(InlayError::PlugOffSheet);
+    }
+    if !(lo.x < x0 && lo.y < y0 && x1 < hi.x && y1 < hi.y) {
+        return Err(InlayError::PlugAtSheetEdge);
     }
     Ok(male_regions_in(regions, sheet))
 }
@@ -549,5 +558,23 @@ mod tests {
             assert!(r.outer.signed_area() > 0.0);
             assert!(r.holes.iter().all(|h| h.signed_area() < 0.0));
         }
+    }
+
+    /// Run out to the sheet's edges, a shape touching an edge is refused: nothing could be
+    /// cleared round it there.
+    #[test]
+    fn a_shape_touching_the_sheets_edge_is_refused() {
+        use crate::region::Region;
+        use cad_values::Vec2;
+        let shape = [Region {
+            outer: square(0.0, 0.0, 40.0, false),
+            holes: Vec::new(),
+        }];
+        let at = |x0: f64| (Vec2::new(x0, -20.0), Vec2::new(100.0, 60.0));
+        assert_eq!(
+            inlay_male_regions_to(&shape, at(0.0)),
+            Err(InlayError::PlugAtSheetEdge)
+        );
+        assert!(inlay_male_regions_to(&shape, at(-1.0)).is_ok());
     }
 }
