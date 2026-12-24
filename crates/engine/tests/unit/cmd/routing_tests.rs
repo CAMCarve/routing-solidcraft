@@ -4741,6 +4741,35 @@ fn a_drill_bank_drills_rows_with_the_machines_head() {
     }
 }
 
+/// The flip that mirrors Y turns a head's rows round, never the head: ten holes along Y from 20 to
+/// 308 on a 400 mm sheet run from 92 to 380 turned over, and the head still stands towards Y+ from
+/// its first drill.
+#[test]
+fn a_drill_head_along_y_keeps_its_direction_on_a_sheet_turned_end_over_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    let router = starter_machine::GENERIC_GRBL_ROUTER;
+    let head = json!({"direction": "y_plus", "offset_y": -50.0});
+    machines::edit_in(&mut crate::session(), &json!({"machine": router, "drill_bank": head}), dir.path()).unwrap();
+    setup_in(&mut s, json!({"machine": router}), dir.path());
+    let job = json!({"width": 200.0, "height": 400.0, "thickness": 18.0, "job_type": "double_sided", "flip": "end_over_end"});
+    run(&mut s, "routing.job_setup", job);
+    run(&mut s, "routing.tool.add", json!({"name": "Pins", "kind": "drill", "diameter": 5.0}));
+    let sketch = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Holes"}))["sketch"].as_u64().unwrap();
+    for k in 0..10 {
+        run(&mut s, "sketch.circle.center", json!({"center": [40.0, 20.0 + 32.0 * f64::from(k)], "radius": 2.5}));
+    }
+    run(&mut s, "sketch.finish", json!({}));
+    let made =
+        run(&mut s, "routing.toolpath.drill_bank", json!({"tool": "Pins", "sources": all_profiles(sketch), "depth": 10.0, "material_side": 2}));
+    assert_eq!(made["toolpath"]["kind"]["direction"], "y_plus");
+    let program = run(&mut s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    // The first drills at 92 and 252, and the spindle 50 mm further.
+    let mut at: Vec<&str> = program.lines().filter(|l| l.starts_with("G0 X40.0000")).collect();
+    at.sort_unstable();
+    assert_eq!(at, ["G0 X40.0000 Y142.0000", "G0 X40.0000 Y302.0000"], "{program}");
+}
+
 /// The state `routing.list` reports for toolpath `id`.
 fn state_of(s: &mut Session, id: u64) -> String {
     let listed = run(s, "routing.list", json!({}));
