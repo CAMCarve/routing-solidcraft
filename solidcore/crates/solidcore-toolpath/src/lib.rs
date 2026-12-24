@@ -134,7 +134,7 @@ pub use relief::{
     roughing, roughing_until, Bounds, FinishPattern, FinishSpec, RasterDir, ReliefOpError,
     RoughPattern, RoughSpec,
 };
-pub use straight_inlay::{straight_inlay, StraightInlay, StraightInlaySpec};
+pub use straight_inlay::{straight_inlay, StraightInlay, StraightInlayError, StraightInlaySpec};
 pub use tabs::{
     apply_ramped_tabs, apply_tabs, ring_length, tab_centres, tab_intervals, tab_slope, TabShape,
 };
