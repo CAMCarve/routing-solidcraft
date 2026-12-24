@@ -125,6 +125,112 @@ pub enum RoutingSpindleStart {
     None,
 }
 
+/// Which way a drill head's other spindles stand from its first, as the machine sees them.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingHeadDirection {
+    /// Towards higher X.
+    XPlus,
+    /// Towards lower X.
+    XMinus,
+    /// Towards higher Y.
+    YPlus,
+    /// Towards lower Y.
+    YMinus,
+}
+
+/// A machine's drill head as `routing.machine.add` and `.edit` take it: each field optional.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub struct RoutingDrillHeadParams {
+    /// How many spindles it has, 2 to 32 (5 for a new head).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_spindles_schema")]
+    pub spindles: Option<u32>,
+    /// From one spindle to the next, mm (32 for a new head).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub spacing: Option<f64>,
+    /// Which way the others stand from the first (`x_plus` for a new head).
+    #[serde(default)]
+    pub direction: Option<RoutingHeadDirection>,
+    /// The first spindle's X from the router's own spindle, mm. 0 when the controller keeps the
+    /// head's place itself.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_mm_schema")]
+    pub offset_x: Option<f64>,
+    /// The first spindle's Y from the router's own spindle, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_mm_schema")]
+    pub offset_y: Option<f64>,
+}
+
+/// A machine's drill head: several drills that go down together.
+#[derive(Clone, PartialEq, Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RoutingDrillHeadState {
+    /// How many spindles it has.
+    pub spindles: u32,
+    /// From one spindle to the next, mm.
+    pub spacing: f64,
+    /// Which way the others stand from the first.
+    pub direction: RoutingHeadDirection,
+    /// The first spindle's X from the router's own, mm.
+    pub offset_x: f64,
+    /// The first spindle's Y from the router's own, mm.
+    pub offset_y: f64,
+}
+
+fn optional_spindles_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "A count, 2 to 32.",
+        "type": ["integer", "null"],
+        "minimum": 2,
+        "maximum": 32
+    })
+}
+
+/// The letter a program turns a rotary axis by.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingRotaryWord {
+    /// `A`, an axis along X on most machines.
+    A,
+    /// `B`.
+    B,
+}
+
+/// A machine's rotary axis as `routing.machine.add` and `.edit` take it: each field optional.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+#[schemars(deny_unknown_fields)]
+pub struct RoutingRotaryParams {
+    /// The letter the program turns it by (`a` for a new axis). It lies along X.
+    #[serde(default)]
+    pub word: Option<RoutingRotaryWord>,
+    /// The fastest it turns, degrees a minute; 0: not known, so the tool's feed is always kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_turning_speed_schema")]
+    pub max_speed: Option<f64>,
+}
+
+/// A machine's rotary axis, along X.
+#[derive(Clone, PartialEq, Debug, Deserialize, Serialize, JsonSchema)]
+pub struct RoutingRotaryState {
+    /// The letter the program turns it by.
+    pub word: RoutingRotaryWord,
+    /// The fastest it turns, degrees a minute, or `null` when not known.
+    pub max_speed: Option<f64>,
+}
+
+fn optional_turning_speed_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "Degrees a minute, 0 or more (0: not known).",
+        "type": ["number", "null"],
+        "minimum": 0
+    })
+}
+
 /// The controller the G-code is written for.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -1516,6 +1622,14 @@ pub struct MachineAddParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_feed_schema")]
     pub max_feed: Option<f64>,
+    /// The head of several drills beside the router's spindle, for `routing.toolpath.drill_bank`:
+    /// the fields given go over what the machine has; `null`: it has none.
+    #[serde(default)]
+    pub drill_bank: Option<RoutingDrillHeadParams>,
+    /// The rotary axis the work can be turned on, for `routing.toolpath.rounding`: the fields given
+    /// go over what the machine has; `null`: it has none.
+    #[serde(default)]
+    pub rotary: Option<RoutingRotaryParams>,
     /// The default tool library: its file name in the tool library folder, without
     /// `.json`, which several machines may share; an empty string clears it.
     #[serde(default)]
@@ -1621,6 +1735,14 @@ pub struct MachineEditParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_positive_feed_schema")]
     pub max_feed: Option<f64>,
+    /// The head of several drills beside the router's spindle, for `routing.toolpath.drill_bank`:
+    /// the fields given go over what the machine has; `null`: it has none.
+    #[serde(default)]
+    pub drill_bank: Option<RoutingDrillHeadParams>,
+    /// The rotary axis the work can be turned on, for `routing.toolpath.rounding`: the fields given
+    /// go over what the machine has; `null`: it has none.
+    #[serde(default)]
+    pub rotary: Option<RoutingRotaryParams>,
     /// The default tool library: its file name in the tool library folder, without
     /// `.json`, which several machines may share; an empty string clears it.
     #[serde(default)]
@@ -1694,6 +1816,12 @@ pub struct MachineState {
     pub max_rpm: Option<f64>,
     /// The fastest the machine feeds (mm/min), or `null` when not known.
     pub max_feed: Option<f64>,
+    /// The head of several drills beside the router's spindle, or `null`.
+    #[serde(default)]
+    pub drill_bank: Option<RoutingDrillHeadState>,
+    /// The rotary axis the work can be turned on, or `null`.
+    #[serde(default)]
+    pub rotary: Option<RoutingRotaryState>,
     /// The default tool library: its file name, or `null` for the design's own.
     pub library: Option<String>,
 }
@@ -2937,6 +3065,118 @@ pub struct ToolpathDrillParams {
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub start_depth: Option<f64>,
     /// The order the shapes are cut in; a shape inside another is always cut before it.
+    #[serde(default)]
+    pub order: Option<RoutingCutOrder>,
+}
+
+/// Parameters for `routing.toolpath.rounding`: a rounding toolpath created or updated, as
+/// `routing.toolpath.profile` takes its own (the same create-or-update shape). It cuts the job's
+/// material, so it takes no sources.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathRoundingParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Rounding N"; taken on update: must
+    /// be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The flat end mill it cuts with: a design tool's id, name or number on the job's machine.
+    /// Required on create; absent on update: the toolpath keeps its tool.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// The finished diameter, mm: at most the blank's side, which is what a create without it takes.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub diameter: Option<f64>,
+    /// Where the stretch turned round starts, from the blank's lower X end, mm (a create: 10).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_x: Option<f64>,
+    /// How long that stretch is, mm: at least the tool's diameter (a create: to 10 mm from the
+    /// blank's other end).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub length: Option<f64>,
+    /// Left on all round, mm, 0 or more.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub allowance: Option<f64>,
+}
+
+/// Parameters for `routing.toolpath.drill_bank`: a drill bank toolpath created or updated, as
+/// `routing.toolpath.profile` takes its own (the same create-or-update shape).
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathDrillBankParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Drill Bank N"; taken on update: must
+    /// be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The tool it cuts with: a design tool's id, name or number on the job's machine. Required
+    /// on create; absent on update: the toolpath keeps its tool.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// What it cuts, by persistent reference. Required on create (at least one); absent on
+    /// update: the toolpath keeps its sources. The head drills the circles its sources pick (a `profiles` source with no loops: every circle of
+    /// the sketch) that are its drills' size and stand in rows it fits; the others are left out, and
+    /// counted in the warnings.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2 (side 2 is drawn as seen
+    /// from above with side 1 up, and turned over to be cut). Absent on create: 1; on update:
+    /// kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
+    /// Depth of each hole below the top, mm, more than 0.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub depth: Option<f64>,
+    /// Depth of each peck, mm, 0 or more (0: drill in one go). A hole may not ask for more than 1,000 pecks.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub peck: Option<f64>,
+    /// After each peck: true lifts clear of the hole, false lifts `retract_gap` to break the chip.
+    #[serde(default)]
+    pub full_retract: Option<bool>,
+    /// The short retract's lift, and the gap above the last peck the tool comes back down to
+    /// quickly, mm: above 0, at most 10 (default 0.5).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub retract_gap: Option<f64>,
+    /// Pause at the bottom of each hole, seconds.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_seconds_schema")]
+    pub dwell_s: Option<f64>,
+    /// Pause after every peck too, not only at the bottom (default false).
+    #[serde(default)]
+    pub dwell_each_peck: Option<bool>,
+    /// How many spindles the head has, 2 to 32; every one goes down at each plunge. A create without
+    /// it takes the head of the job's machine.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_spindles_schema")]
+    pub spindles: Option<u32>,
+    /// From one spindle to the next, mm, more than the drills' diameter.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub spacing: Option<f64>,
+    /// Which way the other spindles stand from the first, as the machine sees them.
+    #[serde(default)]
+    pub direction: Option<RoutingHeadDirection>,
+    /// How far below the material's top the cut starts, mm: its depths are measured from there.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub start_depth: Option<f64>,
+    /// The order of the plunges.
     #[serde(default)]
     pub order: Option<RoutingCutOrder>,
 }
@@ -4292,4 +4532,96 @@ pub struct ToolpathPhotoVcarveParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub start_depth: Option<f64>,
+}
+
+/// How a laser picture's shades are burned.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingPictureShading {
+    /// The power follows the shade.
+    Grayscale,
+    /// Dots at one power, scattered: the closer, the darker.
+    Dots,
+    /// Dots at one power in a regular pattern.
+    Pattern,
+}
+
+/// Parameters for `routing.toolpath.laser_picture`: a laser picture toolpath created or updated, the
+/// same create-or-update shape as `routing.toolpath.profile`. A canvas's picture burned by a laser,
+/// line by line.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathLaserPictureParams {
+    /// The toolpath to update, by its id. Absent: a new toolpath is created.
+    #[serde(default)]
+    pub id: Option<u64>,
+    /// The toolpath's name. Absent on create: the next free "Laser Picture N"; taken on update:
+    /// must be no other toolpath's.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The laser it burns with: a design tool's id, name or number on the job's machine. Required
+    /// on create; absent on update: kept.
+    #[serde(default)]
+    pub tool: Option<String>,
+    /// What it cuts: one `canvas` source. Required on create; absent on update: kept.
+    #[serde(default)]
+    pub sources: Option<Vec<RoutingSourceRef>>,
+    /// The face of the material it cuts on a double-sided job: 1 or 2 (side 2 is drawn as seen
+    /// from above with side 1 up, and turned over to be cut). Absent on create: 1; on update:
+    /// kept.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_side_schema")]
+    pub material_side: Option<u8>,
+    /// The copies the toolpath cuts of itself, in a grid. A create without it cuts one; an update
+    /// without it keeps what the toolpath has.
+    #[serde(default)]
+    pub copies: Option<RoutingCopiesParams>,
+    /// The picture's width on the stock, mm (more than 0); the height follows its proportions.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub width: Option<f64>,
+    /// The picture's lower-left corner's X on the stock, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_mm_schema")]
+    pub x: Option<f64>,
+    /// The picture's lower-left corner's Y on the stock, mm.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_finite_mm_schema")]
+    pub y: Option<f64>,
+    /// Swap black and white.
+    #[serde(default)]
+    pub invert: Option<bool>,
+    /// The distance between lines, and the size of a dot, mm (at least 0.02; default 0.1).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_positive_mm_schema")]
+    pub line_spacing: Option<f64>,
+    /// The lines' angle from X, degrees, counter-clockwise (default 0).
+    #[serde(default)]
+    pub line_angle_deg: Option<f64>,
+    /// How shades are burned (default `grayscale`).
+    #[serde(default)]
+    pub shading: Option<RoutingPictureShading>,
+    /// The power for black, and for every dot, percent (0: the tool's own).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_override_percent_schema")]
+    pub power_pct: Option<f64>,
+    /// The power for the lightest shade that burns, percent, with `grayscale` (default 0; at most
+    /// the power for black).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_override_percent_schema")]
+    pub min_power_pct: Option<f64>,
+    /// The feed, mm/min (0: the tool's own).
+    #[serde(default)]
+    pub feed: Option<f64>,
+    /// The head runs on this far, the laser off, before and after each stretch, mm (at most 100;
+    /// default 2).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub overscan: Option<f64>,
+    /// Burn every other line running back (default true).
+    #[serde(default)]
+    pub both_ways: Option<bool>,
+    /// Cross long runs of white at full speed (default true).
+    #[serde(default)]
+    pub skip_white: Option<bool>,
 }

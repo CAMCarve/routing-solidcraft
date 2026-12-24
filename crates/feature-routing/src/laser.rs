@@ -126,6 +126,78 @@ pub fn laser_tool() -> Tool {
     Tool { kind: ToolKind::Laser, diameter: 0.1, feed: 300.0, power_pct: 100.0, passes: 2, flutes: 1, ..Tool::default() }
 }
 
+/// How a laser picture's dark parts are burned darker than its light ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PictureShading {
+    /// The power follows the shade.
+    #[default]
+    Grayscale,
+    /// Dots at one power, scattered, the closer the darker.
+    Dots,
+    /// Dots at one power in a regular pattern.
+    Pattern,
+}
+
+/// Laser picture: a canvas's picture burned line by line.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct LaserPictureParams {
+    pub tool: Tool,
+    #[serde(flatten)]
+    pub place: crate::image::ImagePlace,
+    /// Between lines, and the size of a dot along them, mm.
+    pub line_spacing: f64,
+    /// The lines' angle from X, degrees.
+    pub line_angle_deg: f64,
+    pub shading: PictureShading,
+    /// This toolpath's power, percent (0: the tool's own): black's, and every dot's.
+    pub power_pct: f64,
+    /// The power of the lightest shade that burns, percent, with [`PictureShading::Grayscale`].
+    pub min_power_pct: f64,
+    /// This toolpath's feed, mm/min (0: the tool's own).
+    pub feed: f64,
+    /// How far the head runs on, the laser off, before and after each stretch, mm.
+    pub overscan: f64,
+    /// Every other line is burned running back.
+    pub both_ways: bool,
+    /// Long runs of white are crossed at full speed.
+    pub skip_white: bool,
+}
+
+impl Default for LaserPictureParams {
+    fn default() -> Self {
+        LaserPictureParams {
+            tool: laser_tool(),
+            place: crate::image::ImagePlace::default(),
+            line_spacing: 0.1,
+            line_angle_deg: 0.0,
+            shading: PictureShading::Grayscale,
+            power_pct: 0.0,
+            min_power_pct: 0.0,
+            feed: 0.0,
+            overscan: 2.0,
+            both_ways: true,
+            skip_white: true,
+        }
+    }
+}
+
+impl LaserPictureParams {
+    /// The tool as this toolpath burns with it: its own power and feed where it has them, and once
+    /// over, however many passes the tool takes to cut.
+    pub(crate) fn burning_tool(&self) -> Tool {
+        let mut tool = Tool { passes: 1, ..self.tool.clone() };
+        if self.power_pct > 0.0 {
+            tool.power_pct = self.power_pct;
+        }
+        if self.feed > 0.0 {
+            tool.feed = self.feed;
+        }
+        tool
+    }
+}
+
 /// The laser's output settings (Machine Setup › Laser). Written for the xTool D1 Pro; any GRBL-
 /// family controller - GRBL, grblHAL, FluidNC - in laser mode ($32=1) reads the same, and only that
 /// family: Ruida DSP, Trocen, galvo and vendor protocols are out of scope

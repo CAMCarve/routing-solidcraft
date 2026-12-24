@@ -88,6 +88,7 @@ impl CopyGrid {
     pub fn repeat(&self, toolpath: &Toolpath) -> Toolpath {
         let mut all = Toolpath {
             passes: Vec::with_capacity(toolpath.passes.len().saturating_mul(self.count())),
+            powers: Vec::new(),
             ..toolpath.clone()
         };
         for by in self.offsets() {
@@ -97,6 +98,7 @@ impl CopyGrid {
             };
             copy.shift(Vec3::new(by.x, by.y, 0.0));
             all.passes.append(&mut copy.passes);
+            all.powers.extend_from_slice(&toolpath.powers);
         }
         all
     }

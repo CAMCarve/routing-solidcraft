@@ -655,6 +655,8 @@ pub struct Post {
     pub arcs: bool,
     /// How the controller wants it spelled: comments, pauses, dwells, line numbers.
     pub syntax: Syntax,
+    /// The axis the work is turned on, for the toolpaths that turn it.
+    pub rotary: crate::MachineRotary,
 }
 
 impl Post {
@@ -690,6 +692,7 @@ impl Post {
             plunge_z: None,
             arcs: true,
             syntax: Syntax::GRBL,
+            rotary: crate::MachineRotary::default(),
         }
     }
 
@@ -698,6 +701,7 @@ impl Post {
         let job = setup.job;
         let dz = job.map_or(0.0, |j| j.z_shift());
         let z_zero = job.map_or(ZZero::Surface, |j| j.z_zero);
+        let rotary = setup.machine_entry.as_ref().and_then(|m| m.rotary).unwrap_or_default();
         match setup.machine {
             None => {
                 // A design with a Job Setup but no Machine Setup still cuts from the default
@@ -715,6 +719,7 @@ impl Post {
                     surface_z: dz,
                     spindle_start: SpindleStart::Pause,
                     units: m.units,
+                    rotary,
                     ..Post::plain(fallback_safe_z)
                 }
             }
@@ -731,6 +736,7 @@ impl Post {
                 plunge_z: m.plunge_gap.map(|g| g + dz),
                 arcs: true,
                 syntax: m.dialect.syntax(),
+                rotary,
             },
         }
     }

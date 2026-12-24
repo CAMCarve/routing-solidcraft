@@ -144,7 +144,12 @@ pub(crate) fn has_laser(app: &SolveApp) -> bool {
     app.session.doc.routing.as_ref().is_some_and(|r| {
         r.setup.laser.is_some()
             || r.tools.tools.iter().any(|t| t.geometry.kind == solidcraft_engine::feature_routing::ToolKind::Laser)
-            || r.job.toolpaths.iter().any(|tp| matches!(tp.kind, solidcraft_engine::feature_routing::Kind::LaserProfile(_)))
+            || r.job.toolpaths.iter().any(|tp| {
+                matches!(
+                    tp.kind,
+                    solidcraft_engine::feature_routing::Kind::LaserProfile(_) | solidcraft_engine::feature_routing::Kind::LaserPicture(_)
+                )
+            })
     })
 }
 

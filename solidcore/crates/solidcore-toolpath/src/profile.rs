@@ -612,6 +612,9 @@ pub fn profile_lines(
         dwell_each_peck: false,
         warnings,
         notes,
+        powers: Vec::new(),
+        also_at: Vec::new(),
+        turning: None,
     })
 }
 

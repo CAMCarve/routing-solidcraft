@@ -520,13 +520,16 @@ fn new_menu(ui: &mut egui::Ui, action: &mut Option<Action>) {
             ("routing.toolpath.pocket", tr!("cmd.routing.toolpath.pocket")),
             ("routing.toolpath.straight_inlay", tr!("cmd.routing.toolpath.straight_inlay")),
             ("routing.toolpath.drill", tr!("cmd.routing.toolpath.drill")),
+            ("routing.toolpath.drill_bank", tr!("cmd.routing.toolpath.drill_bank")),
             ("routing.toolpath.keyhole", tr!("cmd.routing.toolpath.keyhole")),
             ("routing.toolpath.chamfer", tr!("cmd.routing.toolpath.chamfer")),
+            ("routing.toolpath.rounding", tr!("cmd.routing.toolpath.rounding")),
             ("routing.toolpath.quick_engrave", tr!("cmd.routing.toolpath.quick_engrave")),
             ("routing.toolpath.fluting", tr!("cmd.routing.toolpath.fluting")),
             ("routing.toolpath.prism", tr!("cmd.routing.toolpath.prism")),
             ("routing.toolpath.thread_mill", tr!("cmd.routing.toolpath.thread_mill")),
             ("routing.toolpath.laser_profile", tr!("cmd.routing.toolpath.laser_profile")),
+            ("routing.toolpath.laser_picture", tr!("cmd.routing.toolpath.laser_picture")),
         ] {
             new_item(ui, cmd, label, action);
         }
@@ -925,6 +928,8 @@ fn kind_word(kind: &Kind) -> &'static str {
         Kind::Profile(_) => tr!("cmd.routing.toolpath.profile"),
         Kind::Pocket(_) => tr!("cmd.routing.toolpath.pocket"),
         Kind::Drill(_) => tr!("cmd.routing.toolpath.drill"),
+        Kind::DrillBank(_) => tr!("cmd.routing.toolpath.drill_bank"),
+        Kind::Rounding(_) => tr!("cmd.routing.toolpath.rounding"),
         Kind::KeyholeSlot(_) => tr!("cmd.routing.toolpath.keyhole"),
         Kind::Chamfer(_) => tr!("cmd.routing.toolpath.chamfer"),
         Kind::Vcarve { .. } => tr!("cmd.routing.toolpath.vcarve"),
@@ -938,6 +943,7 @@ fn kind_word(kind: &Kind) -> &'static str {
         Kind::Finishing3d(_) => tr!("cmd.routing.toolpath.finishing_3d"),
         Kind::PhotoVcarve(_) => tr!("cmd.routing.toolpath.photo_vcarve"),
         Kind::LaserProfile(_) => tr!("cmd.routing.toolpath.laser_profile"),
+        Kind::LaserPicture(_) => tr!("cmd.routing.toolpath.laser_picture"),
     }
 }
 

@@ -260,6 +260,9 @@ pub fn pocket_tools(
             dwell_each_peck: false,
             warnings: Vec::new(),
             notes,
+            powers: Vec::new(),
+            also_at: Vec::new(),
+            turning: None,
         });
     }
     if out.iter().all(|t| t.passes.is_empty()) {
