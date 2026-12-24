@@ -3223,8 +3223,8 @@ mod tests {
         );
         assert_eq!(
             toolpaths.len(),
-            16,
-            "the panel's button, every 2D kind, the V-carve, the two inlays, the two 3D kinds, Photo V-carve and the laser"
+            17,
+            "the panel's button, every 2D kind, the V-carve, the two inlays, the two 3D kinds, Photo V-carve and the laser's two"
         );
         let (output, _) = layout("ROUTING", "OUTPUT", &specs).unwrap();
         assert_eq!(output.iter().map(|c| c.id).collect::<Vec<_>>(), ["routing.toolpath.regenerate", "routing.export_gcode"]);

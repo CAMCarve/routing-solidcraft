@@ -5563,6 +5563,51 @@ fn photo_vcarve_grooves_follow_the_dark() {
     assert!(points.iter().filter(|p| p[0] > 22.0).all(|p| p[2] > -0.01), "nothing cut over the white half");
 }
 
+/// A laser burns the picture's black half in a line a millimetre at the toolpath's own power, passing
+/// the white half by, and the exported program never moves Z. It is computed on the worker, listed up
+/// to date, cut again in copies and kept through an update of one field.
+#[test]
+fn a_laser_picture_burns_the_dark() {
+    let (mut s, id) = picture_session();
+    run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 60.0, "thickness": 3.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1, "feed": 3000.0, "power_pct": 80.0, "passes": 3}));
+    let cmd = "routing.toolpath.laser_picture";
+    let made =
+        run(&mut s, cmd, json!({"tool": "Diode", "sources": picture(id), "width": 40, "x": 5, "y": 5, "line_spacing": 1.0, "power_pct": 50.0}));
+    assert_eq!(made["toolpath"]["name"], "Laser Picture 1");
+    let key = made["toolpath"]["id"].clone();
+    let shown = run(&mut s, "routing.toolpath.paths", json!({"toolpath": key.to_string()}));
+    assert_eq!(shown["ops"][0]["passes"].as_array().map(Vec::len), Some(20), "a line a millimetre");
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!(run(&mut s, "routing.list", json!({}))["toolpaths"][0]["state"], "up_to_date");
+
+    let program = |s: &mut Session| run(s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    let plain = program(&mut s);
+    assert!(!plain.lines().any(|l| l.starts_with('G') && l.contains(" Z")), "no Z");
+    // Half of 1000 on the black half's 20 lines; the runs beside them are off.
+    assert_eq!(plain.lines().filter(|l| l.ends_with(" S500")).count(), 20, "{plain}");
+    let lit: Vec<[f64; 3]> = g1_points(&plain);
+    assert!(lit.iter().all(|p| p[0] < 5.0 + 23.0), "the white half is passed by");
+
+    // One field changes alone; dots keep the power.
+    let dots = run(&mut s, cmd, json!({"id": key, "shading": "dots", "copies": {"columns": 1, "rows": 2, "spacing_y": 22.0}}));
+    assert_eq!((&dots["toolpath"]["kind"]["shading"], &dots["toolpath"]["kind"]["power_pct"]), (&json!("dots"), &json!(50.0)));
+    assert_eq!(program(&mut s).lines().filter(|l| l.ends_with(" S500")).count(), 40, "both copies have their power");
+
+    // Not a laser, too fine, too much power, a lowest above it, or no picture.
+    for (bad, why) in [
+        (json!({"tool": "V"}), "Laser"),
+        (json!({"line_spacing": 0.01}), "0.02"),
+        (json!({"shading": "grayscale", "min_power_pct": 60.0}), "lowest power"),
+        (json!({"overscan": 500.0}), "overscan"),
+    ] {
+        let mut p = json!({"id": key});
+        p.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+        let said = refuse(&mut s, cmd, p);
+        assert!(said.contains(why), "{said}");
+    }
+}
+
 /// Photo V-carve's grooves at an angle, cross-hatched, and alongside a drawn line given beside the
 /// canvas, through the command.
 #[test]
@@ -5760,6 +5805,7 @@ fn an_image_toolpath_cuts_one_canvas_and_only_it_does() {
 #[test]
 fn hostile_image_params_never_panic() {
     let (mut s, id) = picture_session();
+    run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1}));
     for (cmd, tool, bad) in [
         ("routing.toolpath.roughing_3d", "Flat", json!({"image": {"width": 0}})),
         ("routing.toolpath.roughing_3d", "Flat", json!({"image": {"width": -5}})),
@@ -5778,6 +5824,14 @@ fn hostile_image_params_never_panic() {
         ("routing.toolpath.photo_vcarve", "V", json!({"direction": "z"})),
         ("routing.toolpath.photo_vcarve", "V", json!({"width": 1e308})),
         ("routing.toolpath.photo_vcarve", "Flat", json!({})),
+        ("routing.toolpath.laser_picture", "Diode", json!({"width": 1e308})),
+        ("routing.toolpath.laser_picture", "Diode", json!({"line_spacing": 1e-300})),
+        ("routing.toolpath.laser_picture", "Diode", json!({"line_angle_deg": 1e300})),
+        ("routing.toolpath.laser_picture", "Diode", json!({"overscan": -1.0})),
+        ("routing.toolpath.laser_picture", "Diode", json!({"shading": "gray"})),
+        ("routing.toolpath.laser_picture", "Diode", json!({"power_pct": 1e-300, "min_power_pct": 1e-300})),
+        ("routing.toolpath.laser_picture", "Diode", json!({"feed": "fast"})),
+        ("routing.toolpath.laser_picture", "Flat", json!({})),
     ] {
         let before = serde_json::to_string(&*s.doc).expect("the design serializes");
         let mut p = json!({"tool": tool, "sources": picture(id)});

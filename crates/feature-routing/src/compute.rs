@@ -2113,15 +2113,19 @@ mod image_tests {
     /// inside the sheet are not.
     #[test]
     fn a_laser_picture_says_what_the_machine_needs() {
+        // A mid gray: half_black has no shades between.
+        let gray = Gray { w: 1, h: 1, px: vec![u16::MAX / 2] };
+        let mut place = laser_photo();
+        place.place.width = 20.0;
         let notes = |shading, dynamic_power: bool, x: f64| {
-            let mut p = LaserPictureParams { shading, ..laser_photo() };
+            let mut p = LaserPictureParams { shading, ..place.clone() };
             p.place.x = x;
             let setup = Setup {
                 job: Some(crate::JobSetup { width: 100.0, height: 100.0, thickness: 18.0, ..Default::default() }),
                 laser: Some(crate::LaserSetup { dynamic_power, ..Default::default() }),
                 ..Setup::default()
             };
-            crate::checks::check_lasers(&burned(p, &half_black()), &setup).into_iter().map(|c| c.text).collect::<Vec<_>>()
+            crate::checks::check_lasers(&burned(p, &gray), &setup).into_iter().map(|c| c.text).collect::<Vec<_>>()
         };
         assert!(notes(PictureShading::Grayscale, true, 20.0).is_empty());
         assert!(notes(PictureShading::Dots, false, 20.0).is_empty());
