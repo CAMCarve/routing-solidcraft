@@ -11,8 +11,12 @@
 //! lasers is written by [`laser_gcode`], with [`material_comment`], and [`lasers_within`] refuses a
 //! laser's cut that runs past the material, where a router's is only warned about.
 
+use std::ops::Range;
+
+use cad_values::{Vec2, Vec3};
+use solidcore_toolpath::{Toolpath, merged_order};
+
 use crate::checks::Check;
-use cad_values::Vec3;
 
 use crate::gcode::{Op, check_against, check_tools, job_gcode_notes, laser_gcode};
 use crate::setup::{JobSetup, MachineSetup, Post, Setup, Side, ToolChange};
@@ -177,6 +181,19 @@ pub fn export_files(
     job_name: &str,
     numbered: bool,
 ) -> Result<(Vec<ExportFile>, Vec<Check>), RoutingError> {
+    export_merged(ops, &[], setup, split, job_name, numbered)
+}
+
+/// [`export_files`] with merged toolpaths among `ops`, each under its merge's name: every range in
+/// `shortest` is a merge's operations, all of one tool and side, cut by the shortest travel.
+pub fn export_merged(
+    ops: Vec<(String, Op, Side)>,
+    shortest: &[Range<usize>],
+    setup: &Setup,
+    split: Split,
+    job_name: &str,
+    numbered: bool,
+) -> Result<(Vec<ExportFile>, Vec<Check>), RoutingError> {
     require_job(setup)?;
     let Some(job) = &setup.job else {
         return err("this design has no Job Setup: set the material's size and where X0 Y0 is (Job Setup), then export");
@@ -215,10 +232,16 @@ pub fn export_files(
         warnings.extend(machine_speeds(&all, m, machine_name(setup, m)));
     }
     for &side in sides {
-        let (names, mut mine): (Vec<String>, Vec<Op>) = ops.iter().filter(|(_, _, s)| *s == side).map(|(n, o, _)| (n.clone(), o.clone())).unzip();
+        let on_side = || ops.iter().enumerate().filter(|(_, (_, _, s))| *s == side);
+        let places: Vec<usize> = on_side().map(|(i, _)| i).collect();
+        let (mut names, mut mine): (Vec<String>, Vec<Op>) = on_side().map(|(_, (n, o, _))| (n.clone(), o.clone())).unzip();
         let mut these = check_tools(&mine);
         these.extend(check_against(&mine, job));
         place_side(&mut mine, job, side);
+        // After the checks, which look at whole operations.
+        if !shortest.is_empty() {
+            (names, mine) = by_shortest_travel(names, mine, &places, shortest, &mut these);
+        }
         // The post carries the home itself: a design with no Machine Setup saved still gets the
         // default machine's home and return (`Post::from_setup`, owner 2026-12-16), the same post
         // the panel's estimate is built from, so the file's head estimate and the panel agree.
@@ -276,6 +299,61 @@ pub fn export_files(
         warnings.extend(these);
     }
     Ok((files, warnings))
+}
+
+/// Each of the `shortest` runs of `ops` (named by `places`, their places in the whole export) in the
+/// order of the shortest travel: an operation for each stretch of one toolpath, under its name. A
+/// run of too many pieces stays as listed, and `said` says so.
+fn by_shortest_travel(
+    names: Vec<String>,
+    ops: Vec<Op>,
+    places: &[usize],
+    shortest: &[Range<usize>],
+    said: &mut Vec<Check>,
+) -> (Vec<String>, Vec<Op>) {
+    let run_of = |i: usize| places.get(i).and_then(|p| shortest.iter().position(|r| r.contains(p)));
+    let (mut out_names, mut out): (Vec<String>, Vec<Op>) = (Vec::new(), Vec::new());
+    let mut i = 0;
+    while let (Some(op), Some(name)) = (ops.get(i), names.get(i)) {
+        let run = run_of(i);
+        let end = (i + 1..ops.len()).find(|&j| run.is_none() || run_of(j) != run).unwrap_or(ops.len());
+        let group = ops.get(i..end).unwrap_or_default();
+        i = end;
+        // From where the tool is by then; the first cut of all starts at X0 Y0.
+        let last = out.last().and_then(|o: &Op| o.toolpath.passes.last()).and_then(|p| p.moves.last());
+        let from = last.map_or(Vec2::new(0.0, 0.0), |m| Vec2::new(m.to.x, m.to.y));
+        let paths: Vec<(&Toolpath, f64)> = group.iter().map(|o| (&o.toolpath, o.tool.diameter / 2.0)).collect();
+        let order = if group.len() > 1 { merged_order(&paths, from) } else { None };
+        if group.len() > 1 && order.is_none() {
+            said.push(Check::note(format!(
+                "{name} has too many separate cuts to order by the shortest travel: its toolpaths are cut one after another"
+            )));
+        }
+        match order {
+            Some(order) => {
+                for piece in order {
+                    let Some(whole) = group.get(piece.toolpath) else { continue };
+                    let toolpath = Toolpath {
+                        passes: whole.toolpath.passes.get(piece.passes).unwrap_or_default().to_vec(),
+                        dwell_s: whole.toolpath.dwell_s,
+                        dwell_each_peck: whole.toolpath.dwell_each_peck,
+                        ..Toolpath::default()
+                    };
+                    out_names.push(name.clone());
+                    out.push(Op { name: whole.name.clone(), tool: whole.tool.clone(), toolpath });
+                }
+            }
+            None if group.len() > 1 => {
+                out_names.extend(std::iter::repeat_n(name.clone(), group.len()));
+                out.extend(group.iter().cloned());
+            }
+            None => {
+                out_names.push(name.clone());
+                out.push(op.clone());
+            }
+        }
+    }
+    (out_names, out)
 }
 
 /// With M6 tool changes a tool number picks the tool in the machine's changer, so two tools under
@@ -460,6 +538,39 @@ mod tests {
         let mut ops = vec![op_at("A", Vec3::new(60.0, 45.0, -6.0))];
         place(&mut ops, &job);
         assert_eq!(ops[0].toolpath.passes[0].moves[0].to, Vec3::new(50.0, 25.0, -6.0));
+    }
+
+    /// Two toolpaths over the same two places, 50 mm apart: by the shortest travel both are cut at
+    /// the first place before the second, one tool loaded once, each at its own speed, and the head
+    /// lists each once with its deepest cut.
+    #[test]
+    fn a_merge_by_shortest_travel_finishes_a_place_before_the_next() {
+        let path = |name: &str, rpm: f64, z: f64| {
+            let line = |x: f64| Pass { moves: [x, x + 2.0].map(|x| Move { to: Vec3::new(x, 10.0, z), rapid: false }).to_vec() };
+            let toolpath = Toolpath { passes: vec![line(10.0), line(60.0)], ..Toolpath::default() };
+            ("Both".to_string(), Op { name: name.into(), tool: Tool { rpm, ..Tool::default() }, toolpath }, Side::One)
+        };
+        let ops = || vec![path("Pocket", 10_000.0, -1.0), path("Outline", 12_000.0, -3.0)];
+        let job = JobSetup { width: 100.0, height: 50.0, thickness: 18.0, ..JobSetup::default() };
+        let setup = Setup { job: Some(job), ..Setup::default() };
+        let program = |shortest: &[Range<usize>]| {
+            let (files, _) = export_merged(ops(), shortest, &setup, Split::Toolpath, "Job", true).unwrap();
+            assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Both.nc"]);
+            files[0].gcode.clone()
+        };
+        let cut = |g: &str| -> Vec<String> {
+            g.lines().filter_map(|l| l.split("-- ").nth(1).and_then(|l| l.split(" --").next())).map(str::to_string).collect()
+        };
+        let listed = program(&[]);
+        assert_eq!(cut(&listed), ["Pocket", "Outline"]);
+        let shortest = program(std::slice::from_ref(&(0..2)));
+        assert_eq!(cut(&shortest), ["Pocket", "Outline", "Pocket", "Outline"], "{shortest}");
+        assert_eq!(shortest.matches("==== tool").count(), 1);
+        assert_eq!((shortest.matches("S10000").count(), shortest.matches("S12000").count()), (2, 2), "{shortest}");
+        for head in ["Pocket - ", "Outline - "] {
+            assert_eq!(shortest.matches(head).count(), 1, "{shortest}");
+        }
+        assert!(shortest.contains("deepest 1.000 mm") && shortest.contains("deepest 3.000 mm"), "{shortest}");
     }
 
     #[test]

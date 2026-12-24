@@ -4557,6 +4557,17 @@ fn hostile_toolpath_list_params_never_panic() {
         ("routing.toolpath.move", json!({"toolpath": "A", "to": -1})),
         ("routing.toolpath.move", json!({"toolpath": "A", "to": 0.5})),
         ("routing.toolpath.move", json!({"toolpath": "A", "to": "first"})),
+        ("routing.toolpath.merge", json!({})),
+        ("routing.toolpath.merge", json!({"toolpaths": "A"})),
+        ("routing.toolpath.merge", json!({"toolpaths": ["A"]})),
+        ("routing.toolpath.merge", json!({"toolpaths": ["A", "a"]})),
+        ("routing.toolpath.merge", json!({"toolpaths": ["A", "Missing"]})),
+        ("routing.toolpath.merge", json!({"toolpaths": ["A", "B"], "name": "b"})),
+        ("routing.toolpath.merge", json!({"toolpaths": ["A", "B"], "order": "best"})),
+        ("routing.toolpath.merge", json!({"toolpaths": ["A", "B"], "id": 5})),
+        ("routing.toolpath.unmerge", json!({})),
+        ("routing.toolpath.unmerge", json!({"merge": "A"})),
+        ("routing.toolpath.unmerge", json!({"merge": [1]})),
         ("routing.toolpath.delete", json!({})),
         ("routing.toolpath.delete", json!({"toolpath": [1]})),
         ("routing.toolpath.delete", json!({"toolpath": 99999})),
@@ -4564,6 +4575,69 @@ fn hostile_toolpath_list_params_never_panic() {
     ] {
         refuse(&mut s, cmd, p);
     }
+}
+
+/// The names of the files an export writes and the first one's program.
+fn exported(s: &mut Session, p: Value) -> (Vec<String>, String) {
+    let r = run(s, "routing.export_gcode", p);
+    let files = r["files"].as_array().unwrap();
+    (files.iter().map(|f| f["name"].as_str().unwrap().to_string()).collect(), files[0]["gcode"].as_str().unwrap().to_string())
+}
+
+/// Toolpaths merged are cut in one go, in one file, at the first one's place, and stay toolpaths of
+/// their own: changed, turned off, deleted and undone like any other.
+#[test]
+fn merged_toolpaths_are_cut_in_one_go() {
+    let (mut s, sketch) = routed_session();
+    for (name, depth) in [("A", 3.0), ("B", 4.0), ("C", 5.0)] {
+        run(&mut s, "routing.toolpath.profile", json!({"name": name, "tool": "Bit", "sources": all_profiles(sketch), "depth": depth}));
+    }
+    assert_eq!(exported(&mut s, json!({})).0, ["1 A.nc", "2 B.nc", "3 C.nc"]);
+    let r = run(&mut s, "routing.toolpath.merge", json!({"toolpaths": ["C", "A"], "name": "Both"}));
+    assert_eq!((&r["merge"]["name"], &r["merge"]["order"], &r["merge"]["why"]), (&json!("Both"), &json!("listed"), &Value::Null));
+    assert_eq!(order(&mut s), ["A", "C", "B"], "together, where the first is");
+    let (files, program) = exported(&mut s, json!({}));
+    assert_eq!(files, ["1 Both.nc", "2 B.nc"]);
+    // One tool load and one spindle start for the two, each under its own name.
+    assert_eq!((program.matches("==== tool").count(), program.matches("M3 S").count()), (1, 1), "{program}");
+    assert!(program.find("-- A --").unwrap() < program.find("-- C --").unwrap());
+
+    // Another in, by the merge's name; the order changed; the rest as it was.
+    let id = r["merge"]["id"].as_u64().unwrap();
+    refuse(&mut s, "routing.toolpath.merge", json!({"toolpaths": ["B", "C"]}));
+    let r = run(&mut s, "routing.toolpath.merge", json!({"id": "both", "toolpaths": ["A", "B", "C"], "order": "shortest"}));
+    assert_eq!((r["merge"]["id"].as_u64(), &r["merge"]["name"]), (Some(id), &json!("Both")));
+    assert_eq!(exported(&mut s, json!({})).0, ["Both.nc"]);
+    // No toolpath takes its name.
+    refuse(&mut s, "routing.toolpath.rename", json!({"toolpath": "A", "name": "both"}));
+
+    // One left on is a toolpath like any other.
+    for name in ["A", "B"] {
+        run(&mut s, "routing.toolpath.enable", json!({"toolpath": name, "enabled": false}));
+    }
+    assert_eq!(exported(&mut s, json!({})).0, ["C.nc"]);
+    for name in ["A", "B"] {
+        run(&mut s, "routing.toolpath.enable", json!({"toolpath": name, "enabled": true}));
+    }
+
+    // Another tool since: said in the list, and the export refuses until it is put right.
+    run(&mut s, "routing.tool.add", json!({"name": "Other", "kind": "end_mill", "diameter": 3.0}));
+    let b = run(&mut s, "routing.list", json!({}))["toolpaths"].as_array().unwrap().iter().find(|t| t["name"] == "B").unwrap()["id"].clone();
+    run(&mut s, "routing.toolpath.profile", json!({"id": b, "tool": "Other"}));
+    let why = run(&mut s, "routing.list", json!({}))["merges"][0]["why"].as_str().unwrap().to_string();
+    assert!(why.contains("cuts with"), "{why}");
+    assert!(refuse(&mut s, "routing.export_gcode", json!({})).contains("Both can't be cut in one go"));
+    run(&mut s, "edit.undo", json!({}));
+
+    // Two deleted: the merge goes with the second, and undo brings it back.
+    run(&mut s, "routing.toolpath.delete", json!({"toolpath": "A"}));
+    assert_eq!(run(&mut s, "routing.list", json!({}))["merges"][0]["toolpaths"].as_array().unwrap().len(), 2);
+    run(&mut s, "routing.toolpath.delete", json!({"toolpath": "B"}));
+    assert_eq!(run(&mut s, "routing.list", json!({}))["merges"], Value::Null);
+    run(&mut s, "edit.undo", json!({}));
+    run(&mut s, "routing.toolpath.unmerge", json!({"merge": id}));
+    assert_eq!(run(&mut s, "routing.list", json!({}))["merges"], Value::Null);
+    assert_eq!(exported(&mut s, json!({})).0, ["1 B.nc", "2 C.nc"]);
 }
 
 /// The state `routing.list` reports for toolpath `id`.

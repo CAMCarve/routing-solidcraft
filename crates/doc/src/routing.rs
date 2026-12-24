@@ -68,6 +68,15 @@ pub(crate) fn on_load(d: &mut Document) -> Result<()> {
             return Err(DocError::Invalid("damaged design: a toolpath's fingerprint is not 64 hex digits".into()));
         }
     }
+    if job.job.merges.len() > MAX_TOOLPATHS {
+        return Err(DocError::Invalid(format!(
+            "damaged design: a routing job has too many merges: {} (the most is {MAX_TOOLPATHS})",
+            job.job.merges.len()
+        )));
+    }
+    if job.job.repair_merges() {
+        d.load_warnings.push("routing: merged toolpaths named a toolpath the job lacks or one twice; it was taken out of the merge".into());
+    }
     let mut seen = std::collections::BTreeSet::new();
     for toolpath in &mut job.job.toolpaths {
         if seen.insert(toolpath.id.0) {
@@ -261,7 +270,7 @@ mod tests {
                     LibTool { id: "t2".into(), name: "60 degree v-bit".into(), ..Default::default() },
                 ],
             },
-            job: Job { toolpaths: every_kind() },
+            job: Job { toolpaths: every_kind(), ..Job::default() },
         });
         doc
     }

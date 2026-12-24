@@ -115,6 +115,7 @@ pub mod dialogs_routing_3d;
 pub mod dialogs_routing_export;
 pub mod dialogs_routing_machine;
 pub mod dialogs_routing_material;
+pub mod dialogs_routing_merge;
 pub mod dialogs_routing_setup;
 pub mod dialogs_routing_tool;
 pub mod dialogs_routing_vcarve;

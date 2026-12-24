@@ -129,6 +129,11 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
                 crate::dialogs_routing_2d::open_edit(app, id);
             }
         }
+        "ui.toolpathMerge" => {
+            if let Some(id) = id_of(p, "toolpath") {
+                crate::dialogs_routing_merge::open(app, id);
+            }
+        }
         "ui.toolpathDelete" => {
             if let Some(id) = id_of(p, "toolpath") {
                 crate::routing_confirm::delete_toolpath(app, id);

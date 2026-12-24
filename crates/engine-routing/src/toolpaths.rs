@@ -1413,7 +1413,8 @@ fn tool_kind_name(kind: ToolKind) -> &'static str {
     }
 }
 
-/// A name as given: trimmed, not empty, not too long, and no other toolpath's (any case).
+/// A name as given: trimmed, not empty, not too long, and no other toolpath's or merge's (any
+/// case): each can be a file's name.
 pub(crate) fn checked_name(name: &str, job: &Job, except: Option<ToolpathId>, cmd: &str) -> Result<String> {
     if name.is_empty() {
         return Err(bad(cmd, "`name` must not be empty"));
@@ -1423,6 +1424,9 @@ pub(crate) fn checked_name(name: &str, job: &Job, except: Option<ToolpathId>, cm
     }
     if job.toolpaths.iter().any(|t| Some(t.id) != except && t.name.trim().eq_ignore_ascii_case(name)) {
         return Err(bad(cmd, format!("the job already has a toolpath named `{name}`")));
+    }
+    if job.merges.iter().any(|m| m.name.trim().eq_ignore_ascii_case(name)) {
+        return Err(bad(cmd, format!("the job already has merged toolpaths named `{name}`")));
     }
     Ok(name.to_string())
 }
