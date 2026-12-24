@@ -55,7 +55,7 @@ Areas that touch are cut as one, round the outside of them all.
 
 The view draws the toolpath over the sketch. Look at it before going on: it must run beside the
 plate's edges, never across it. If something about the cut looks wrong, such as a depth past the sheet,
-the form says so at its end.
+the form says so above its settings.
 
 ## 6. Export
 

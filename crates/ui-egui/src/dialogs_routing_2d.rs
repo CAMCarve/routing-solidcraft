@@ -2056,6 +2056,10 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
         // opens without previewing.
         fields.push(Field::toggle("preview", tr!("routing.3d.preview"), &mut s.preview).target("dialog:routing_2d:preview"));
     }
+    // Above the sections, where it shows without scrolling.
+    if let Some(warning) = app.preview.warning.as_deref().filter(|_| previews) {
+        fields.push(Field::warning("routing_2d_warning", warning).target("dialog:routing_2d:warning"));
+    }
     for (sec, children) in def.sections.iter().zip(buckets) {
         if !children.is_empty() {
             let (id, open) = match FOLDED.iter().find(|(id, _)| *id == sec.id) {
@@ -2093,10 +2097,6 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
             children.push(Field::hint("filter_said", said).target("dialog:routing_2d:filter_said"));
         }
         fields.push(Field::section("source_filter", tr!("routing.2d.filter"), false, children));
-    }
-    // Last, as a refusal is, so nothing above moves while a number is typed.
-    if let Some(warning) = app.preview.warning.as_deref().filter(|_| previews) {
-        fields.push(Field::warning("routing_2d_warning", warning).target("dialog:routing_2d:warning"));
     }
     host.show(fields);
     if select {
