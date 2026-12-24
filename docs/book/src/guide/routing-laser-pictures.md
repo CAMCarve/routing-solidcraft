@@ -1,6 +1,6 @@
 # Pictures with a laser
 
-**Laser Picture is experimental**: it has not been tried on every laser. Read [your first laser
+**Laser Picture is experimental**: it has not been tried on a real laser yet. Read [your first laser
 job](routing-first-laser-job.md) first, and burn a small piece of scrap before the real one.
 
 Laser Picture burns a picture into the material line by line, darker where the picture is darker.
@@ -25,7 +25,7 @@ Laser Picture burns a picture into the material line by line, darker where the p
   laser's spot, 0.1 mm for many diode lasers. Half the spacing takes four times the moves.
 - **Overscan** runs the head on with the laser off, so that it burns at an even speed right to the
   picture's edge. Leave that much room round the picture on the machine.
-- **Burn both ways** is quicker. If upright edges come out jagged, turn it off.
+- **Burn both ways** is quicker. If upright edges come out jagged or doubled, turn it off.
 - **Cross white at full speed** skips long white parts.
 
 The picture is burned once, however many passes the laser is set to cut with. A picture can take a

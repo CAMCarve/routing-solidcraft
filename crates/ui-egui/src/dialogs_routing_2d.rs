@@ -252,6 +252,9 @@ const FOLDED: &[(&str, &str)] = &[
 ];
 const HOLES: &str = "routing_2d:holes";
 const HEAD: &str = "routing_2d:head";
+/// The spindles a drill head may have.
+const FEWEST_SPINDLES: u32 = *BANK_SPINDLES.start();
+const MOST_SPINDLES: u32 = *BANK_SPINDLES.end();
 const SIDE: &str = "routing_2d:side";
 const COPIES: &str = "routing_2d:copies";
 
@@ -555,7 +558,7 @@ const DRILL_BANK_SECTIONS: &[Section] = &[
         HEAD,
         "routing.head.section",
         &[
-            row("spindles", "routing.head.spindles", Input::Count(*BANK_SPINDLES.start(), *BANK_SPINDLES.end())),
+            row("spindles", "routing.head.spindles", Input::Count(FEWEST_SPINDLES, MOST_SPINDLES)),
             row("spacing", "routing.head.spacing", Input::Length(0.01, 1000.0)),
             Row { help: Some("routing.head.direction_help"), ..row("direction", "routing.head.direction", Input::Choice(HEAD_DIRECTIONS)) },
         ],

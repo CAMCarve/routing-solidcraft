@@ -4663,7 +4663,11 @@ fn a_drill_bank_drills_rows_with_the_machines_head() {
     assert!(edit(json!({"machine": starter_machine::XTOOL_D1_PRO, "drill_bank": {}})).unwrap_err().to_string().contains("spindle"));
 
     setup_in(&mut s, json!({"machine": router}), dir.path());
-    run(&mut s, "routing.job_setup", json!({"width": 500.0, "height": 200.0, "thickness": 18.0, "job_type": "double_sided"}));
+    run(
+        &mut s,
+        "routing.job_setup",
+        json!({"width": 500.0, "height": 200.0, "thickness": 18.0, "job_type": "double_sided", "flip": "side_over_side"}),
+    );
     run(&mut s, "routing.tool.add", json!({"name": "Pins", "kind": "drill", "diameter": 5.0}));
     let sketch = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Holes"}))["sketch"].as_u64().unwrap();
     let mut hole = |x: f64, y: f64, r: f64| run(&mut s, "sketch.circle.center", json!({"center": [x, y], "radius": r}));
