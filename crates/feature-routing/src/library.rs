@@ -141,6 +141,9 @@ pub struct Geometry {
     /// Keyhole bit: the neck's diameter above the head, mm.
     #[serde(skip_serializing_if = "is_zero")]
     pub neck_diameter: f64,
+    /// Drag knife: how far the blade's tip trails the holder's axis, mm.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub blade_offset: f64,
     pub flutes: u32,
     /// Cutting length, mm (0: not known).
     pub flute_length: f64,
@@ -156,6 +159,7 @@ impl Default for Geometry {
             tip_radius: 0.0,
             corner_radius: 0.0,
             neck_diameter: 0.0,
+            blade_offset: 0.0,
             flutes: 2,
             flute_length: 0.0,
         }
@@ -387,6 +391,7 @@ impl LibTool {
             tip_radius: g.tip_radius,
             corner_radius: g.corner_radius,
             neck_diameter: g.neck_diameter,
+            blade_offset: g.blade_offset,
             flutes: g.flutes,
             flute_length: g.flute_length,
             feed: c.feed,
@@ -977,6 +982,20 @@ fn first_starter() -> Library {
         units: Some(crate::setup::JobUnits::In),
     };
     lib.groups.push(Group { name: "Keyhole Bits".into(), tools: vec![keyhole] });
+    // A drag knife for card, vinyl and thin foam, which no starter material is: it has no cutting
+    // data, so a job asks for the user's own before it cuts.
+    let drag_knife = LibTool {
+        id: starter_tool::DRAG_KNIFE_0_25_MM.into(),
+        name: "Drag knife, 0.25 mm offset".into(),
+        notes: "A 45 degree blade trailing 0.25 mm in a 1/4 in holder: check the offset against your own. Add cutting data for the card, \
+                vinyl or foam you cut; it cuts with the spindle off"
+            .into(),
+        geometry: Geometry { kind: ToolKind::DragKnife, diameter: 6.35, blade_offset: 0.25, flutes: 1, ..Geometry::default() },
+        cutting: Vec::new(),
+        numbers: vec![Number { machine: ROUTER.to_string(), number: number + 2, ..Number::default() }],
+        units: None,
+    };
+    lib.groups.push(Group { name: "Drag Knives".into(), tools: vec![drag_knife] });
     // A diode laser, for Laser Profile: an xTool D1 Pro's 10 W module cutting 3 mm sheet. Starting
     // points well short of the maker's figures; a diode doesn't cut clear acrylic or metal.
     let laser_rows = [("Softwood", 300.0, 2), ("Hardwood", 200.0, 3), ("MDF", 240.0, 3)];
@@ -1207,6 +1226,7 @@ mod tests {
             ToolKind::ThreadMill,
             ToolKind::Laser,
             ToolKind::Keyhole,
+            ToolKind::DragKnife,
         ];
         // A match with no catch-all: a new kind stops this compiling until it is listed in
         // `every`, and then fails the test until the starter set has a tool of it.
@@ -1220,7 +1240,8 @@ mod tests {
                 | ToolKind::Drill
                 | ToolKind::ThreadMill
                 | ToolKind::Laser
-                | ToolKind::Keyhole => {}
+                | ToolKind::Keyhole
+                | ToolKind::DragKnife => {}
             }
         }
         let lib = starter();
@@ -1414,7 +1435,7 @@ mod tests {
         assert_eq!(row("3 mm drill", "Hardwood").rpm, 8000.0);
         assert_eq!(row("6 mm drill", "MDF").plunge_feed, 1220.0);
         // A keyhole bit is for wood alone, and has no metal or plastic rows.
-        for (_, t) in lib.tools().filter(|(_, t)| !matches!(t.geometry.kind, ToolKind::Laser | ToolKind::Keyhole)) {
+        for (_, t) in lib.tools().filter(|(_, t)| !matches!(t.geometry.kind, ToolKind::Laser | ToolKind::Keyhole | ToolKind::DragKnife)) {
             let soft = row(&t.name, "Softwood");
             let al = row(&t.name, "Aluminium");
             assert!(al.feed < soft.feed && al.pass_depth < soft.pass_depth, "{}: aluminium is cut gently", t.name);

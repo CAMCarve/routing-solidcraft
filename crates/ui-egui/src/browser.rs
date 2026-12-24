@@ -3913,6 +3913,7 @@ pub(crate) fn toolpath_icon(kind: &solidcraft_engine::feature_routing::Kind) -> 
         Kind::Pocket(_) => "routing_pocket",
         Kind::Drill(_) => "routing_drill",
         Kind::KeyholeSlot(_) => "routing_keyhole",
+        Kind::DragKnife(_) => "routing_drag_knife",
         Kind::Chamfer(_) => "routing_chamfer",
         Kind::Inlay { .. } => "routing_inlay",
         Kind::StraightInlay { .. } => "routing_straight_inlay",

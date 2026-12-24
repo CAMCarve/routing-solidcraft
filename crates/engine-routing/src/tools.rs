@@ -254,6 +254,9 @@ fn apply_fields(t: &mut LibTool, p: &Value, tools: &ToolSnapshot, pair: &JobPair
     if let Some(v) = nonnegative("neck_diameter")? {
         t.geometry.neck_diameter = v;
     }
+    if let Some(v) = nonnegative("blade_offset")? {
+        t.geometry.blade_offset = v;
+    }
     if let Some(v) = nonnegative("corner_radius")? {
         t.geometry.corner_radius = v;
     }
@@ -346,6 +349,12 @@ fn check_shape(t: &LibTool, cmd: &str) -> Result<()> {
             cmd,
             format!("{}: a keyhole bit needs a neck narrower than its {} mm head, and the head's height as its flute length", t.name, g.diameter),
         ));
+    }
+    if g.kind == ToolKind::DragKnife && !(g.blade_offset > 0.0) {
+        return Err(bad(cmd, format!("{}: a drag knife needs its blade offset, how far the blade's tip trails the holder's axis", t.name)));
+    }
+    if g.kind == ToolKind::DragKnife && t.cutting.iter().any(|c| c.rpm != 0.0) {
+        return Err(bad(cmd, format!("{}: a drag knife cuts with the spindle off: set its spindle speed to 0", t.name)));
     }
     check_tool(t).map_err(|e| bad(cmd, e.0))
 }
@@ -491,6 +500,7 @@ pub(crate) fn tool_state(t: &LibTool) -> ToolState {
         tip_diameter: g.tip_diameter,
         tip_radius: g.tip_radius,
         neck_diameter: g.neck_diameter,
+        blade_offset: g.blade_offset,
         corner_radius: g.corner_radius,
         flutes: g.flutes,
         flute_length: g.flute_length,

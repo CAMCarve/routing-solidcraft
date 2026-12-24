@@ -1000,3 +1000,37 @@ mod tests {
         assert_eq!(v.bit_angle_deg, 60.0);
     }
 }
+
+/// A drag knife's cut along the picked curves, open and closed.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct DragKnifeParams {
+    /// The drag knife.
+    pub tool: Tool,
+    /// How far the blade goes in, mm.
+    pub depth: f64,
+    /// A turn sharper than this many degrees is made with a swivel: the blade turns in place.
+    pub swivel_angle_deg: f64,
+    /// How far a closed curve is cut past its start, so its start is cut through, mm.
+    pub overcut: f64,
+    /// How many times each curve is cut, at the same depth.
+    pub passes: u32,
+    /// How far below the material's top the cut starts, mm; its depth is measured from there.
+    pub start_depth: f64,
+    /// The order the curves are cut in.
+    pub order: CutOrder,
+}
+
+impl Default for DragKnifeParams {
+    fn default() -> Self {
+        DragKnifeParams {
+            tool: Tool { kind: ToolKind::DragKnife, diameter: 6.35, blade_offset: 0.25, rpm: 0.0, ..Tool::default() },
+            depth: 0.3,
+            swivel_angle_deg: 30.0,
+            overcut: 1.0,
+            passes: 1,
+            start_depth: 0.0,
+            order: CutOrder::Optimized,
+        }
+    }
+}

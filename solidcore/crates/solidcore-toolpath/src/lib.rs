@@ -49,6 +49,7 @@ mod curve;
 mod cutter;
 mod depth;
 mod display;
+mod drag_knife;
 mod drill;
 mod engrave;
 mod estimate;
@@ -90,6 +91,7 @@ pub use curve::{
 pub use cutter::{Cutter, CutterError, CutterShape};
 pub use depth::{depths_of, pass_depths, Passes, PassesError};
 pub use display::{display_segments, Segment, Stroke};
+pub use drag_knife::{drag_knife, DragKnifeError, DragKnifeSpec, MAX_DRAG_PASSES};
 pub use drill::{drill, DrillError, DrillSpec, MAX_RETRACT_GAP, RETRACT_GAP};
 pub use engrave::{cut_width, quick_engrave, EngraveError, EngraveSpec, Fill, MAX_ENGRAVE_PASSES};
 pub use estimate::{duration_text, estimate, DwellWord, Estimate, EstimateError, RAPID};

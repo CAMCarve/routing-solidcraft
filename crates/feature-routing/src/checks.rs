@@ -93,6 +93,7 @@ pub fn what_changed(was: &Tool, now: &Tool) -> Option<String> {
         ("at its corner radius", " mm", was.corner_radius, now.corner_radius),
         ("at its tip radius", " mm", was.tip_radius, now.tip_radius),
         ("at its neck", " mm", was.neck_diameter, now.neck_diameter),
+        ("in blade offset", " mm", was.blade_offset, now.blade_offset),
         ("in flute length", " mm", was.flute_length, now.flute_length),
     ];
     let said: Vec<String> = sizes

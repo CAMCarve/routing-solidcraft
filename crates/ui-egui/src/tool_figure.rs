@@ -21,6 +21,8 @@ pub struct Spec {
     pub tip_radius: f64,
     /// A keyhole bit's neck above its head; 0 for other tools.
     pub neck_diameter: f64,
+    /// A drag knife's blade offset; 0 for other tools.
+    pub blade_offset: f64,
     pub corner_radius: f64,
     /// Cutting length; 0 when not known, and the figure draws a schematic body instead.
     pub flute_length: f64,
@@ -174,6 +176,14 @@ pub fn show(ui: &mut egui::Ui, spec: &Spec) {
             let head = egui::Rect::from_min_max(egui::pos2(axis - body_w / 2.0, body_top), egui::pos2(axis + body_w / 2.0, baseline));
             painter.rect(head, t.radius_sm as f32, fill, egui::Stroke::new(1.5, ink), egui::StrokeKind::Inside);
         }
+        ToolKind::DragKnife => {
+            // The holder, and the blade below it, its tip trailing the axis by the offset.
+            let holder = egui::Rect::from_min_max(egui::pos2(axis - body_w / 2.0, body_top), egui::pos2(axis + body_w / 2.0, baseline - 10.0));
+            painter.rect(holder, t.radius_sm as f32, fill, egui::Stroke::new(1.5, ink), egui::StrokeKind::Inside);
+            let trail = ((spec.blade_offset as f32) * scale).clamp(3.0, body_w);
+            let blade = [egui::pos2(axis - 2.0, baseline - 10.0), egui::pos2(axis + 2.0, baseline - 10.0), egui::pos2(axis - trail, baseline)];
+            painter.add(egui::Shape::convex_polygon(blade.to_vec(), fill, egui::Stroke::new(1.5, ink)));
+        }
         ToolKind::Laser => {
             // The nozzle, the beam down to the work, and the work's surface.
             let nozzle_w = diameter * 0.8 * scale;
@@ -201,8 +211,11 @@ pub fn show(ui: &mut egui::Ui, spec: &Spec) {
         painter.line_segment([egui::pos2(x, body_top), egui::pos2(x, baseline)], egui::Stroke::new(1.0, t.form_dim));
         let length = number(spec.flute_length, spec.decimals);
         // A keyhole bit's cutting length is its head's height.
-        let label =
-            if spec.kind == ToolKind::Keyhole { tr!("routing_tools_panel.head", length = &length) } else { tr!("routing_tools_panel.flute", length = &length) };
+        let label = if spec.kind == ToolKind::Keyhole {
+            tr!("routing_tools_panel.head", length = &length)
+        } else {
+            tr!("routing_tools_panel.flute", length = &length)
+        };
         let galley = painter.layout_no_wrap(label, egui::FontId::monospace(t.font_small), t.form_dim);
         painter.galley(egui::pos2(x + 6.0, (body_top + baseline) / 2.0 - galley.size().y / 2.0), galley, t.form_dim);
     }

@@ -42,6 +42,7 @@ pub const POCKET: &str = "routing.toolpath.pocket";
 pub const STRAIGHT_INLAY: &str = "routing.toolpath.straight_inlay";
 pub const DRILL: &str = "routing.toolpath.drill";
 pub const KEYHOLE: &str = "routing.toolpath.keyhole";
+pub const DRAG_KNIFE: &str = "routing.toolpath.drag_knife";
 pub const CHAMFER: &str = "routing.toolpath.chamfer";
 pub const QUICK_ENGRAVE: &str = "routing.toolpath.quick_engrave";
 pub const FLUTING: &str = "routing.toolpath.fluting";
@@ -469,6 +470,18 @@ const STRAIGHT_INLAY_SECTIONS: &[Section] = &[
 ];
 
 /// A keyhole slot: how deep, how long and which way, from each circle's centre.
+const DRAG_KNIFE_SECTIONS: &[Section] = &[
+    cut(&[
+        Row { help: Some("routing.drag_knife.depth_help"), ..row("depth", "ui.depth", Input::Length(0.0, MOST)) },
+        START_DEPTH_ROW,
+        Row { help: Some("routing.drag_knife.swivel_help"), ..row("swivel_angle_deg", "routing.drag_knife.swivel", Input::Angle(0.0, 179.0)) },
+        Row { help: Some("routing.drag_knife.overcut_help"), ..row("overcut", "routing.drag_knife.overcut", Input::Length(0.0, MOST)) },
+        Row { help: Some("routing.drag_knife.passes_help"), ..row("passes", "routing.drag_knife.passes", Input::Count(1, 10)) },
+        ORDER_ROW,
+    ]),
+    side_section(),
+];
+
 const KEYHOLE_SECTIONS: &[Section] = &[
     cut(&[
         Row { help: Some("routing.keyhole.depth_help"), ..row("depth", "ui.depth", Input::Length(0.0, MOST)) },
@@ -720,6 +733,18 @@ const KINDS: &[KindDef] = &[
         default: || Kind::KeyholeSlot(Default::default()),
     },
     KindDef {
+        command: DRAG_KNIFE,
+        title: "cmd.routing.toolpath.drag_knife",
+        sections: DRAG_KNIFE_SECTIONS,
+        source: Source::Curves,
+        clear: false,
+        preview_toggle: false,
+        more: None,
+        starts: false,
+        tabs: false,
+        default: || Kind::DragKnife(Default::default()),
+    },
+    KindDef {
         command: CHAMFER,
         title: "cmd.routing.toolpath.chamfer",
         sections: CHAMFER_SECTIONS,
@@ -808,6 +833,7 @@ pub(crate) fn def_of_kind(kind: &Kind) -> Option<&'static KindDef> {
         Kind::StraightInlay { .. } => STRAIGHT_INLAY,
         Kind::Drill(_) => DRILL,
         Kind::KeyholeSlot(_) => KEYHOLE,
+        Kind::DragKnife(_) => DRAG_KNIFE,
         Kind::Chamfer(_) => CHAMFER,
         Kind::QuickEngrave(_) => QUICK_ENGRAVE,
         Kind::Fluting(_) => FLUTING,
@@ -2353,6 +2379,7 @@ mod tests {
             .session
             .execute("routing.tool.add", &json!({"name": "KH", "kind": "keyhole", "diameter": 9.525, "neck_diameter": 4.7625, "flute_length": 3.175}))
             .unwrap();
+        h.app.session.execute("routing.tool.add", &json!({"name": "Knife", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.25})).unwrap();
         h.app
             .session
             .execute("routing.tool.add", &json!({"name": "Laser", "kind": "laser", "diameter": 0.1, "feed": 600.0, "power_pct": 100.0, "passes": 1}))
@@ -2412,13 +2439,14 @@ mod tests {
     /// A design tool's name that suits the kind, the first of the design's the engine accepts.
     fn tool_for(def: &KindDef) -> &'static str {
         let accepts = def.accepts();
-        for name in ["Bit", "V", "Drill", "TM", "Laser", "KH"] {
+        for name in ["Bit", "V", "Drill", "TM", "Laser", "KH", "Knife"] {
             let kind = match name {
                 "Bit" => ToolKind::EndMill,
                 "V" => ToolKind::VBit,
                 "Drill" => ToolKind::Drill,
                 "Laser" => ToolKind::Laser,
                 "KH" => ToolKind::Keyhole,
+                "Knife" => ToolKind::DragKnife,
                 _ => ToolKind::ThreadMill,
             };
             if accepts.contains(&kind) {
@@ -2840,6 +2868,27 @@ mod tests {
         let params = json!({"tool": "KH", "sources": sources, "name": "Hangers", "depth": 6.0, "length": 15.0, "angle_deg": 45.0, "start_depth": 0.5,
             "order": "left_to_right"});
         crate::dialogs_routing_2d::reopens_unchanged(&mut h, KEYHOLE, &params);
+    }
+
+    /// A drag knife's form has its own rows, offers only drag knives, and opens again on every value
+    /// its toolpath holds.
+    #[test]
+    fn a_drag_knife_form_cuts_curves_and_opens_on_them() {
+        let (mut h, part) = routed();
+        h.app.start(DRAG_KNIFE);
+        h.frames(3);
+        let s = form(&h);
+        assert_eq!(
+            (s.value_of("swivel_angle_deg"), s.value_of("overcut"), s.value_of("passes")),
+            (Some(json!(30.0)), Some(json!(1.0)), Some(json!(1)))
+        );
+        assert!(handle_at("dialog:routing_2d:swivel_angle_deg").is_some() && handle_at("dialog:routing_2d:overcut").is_some());
+        let offered: Vec<String> = tool_options(&h.app, s.def).into_iter().map(|t| t.name).collect();
+        assert_eq!(offered, ["Knife"], "only the drag knife");
+        let sources = json!([{"type": "profiles", "sketch": part, "loops": []}]);
+        let params = json!({"tool": "Knife", "sources": sources, "name": "Card", "depth": 0.4, "swivel_angle_deg": 20.0, "overcut": 2.0,
+            "passes": 2, "start_depth": 0.5, "order": "left_to_right"});
+        crate::dialogs_routing_2d::reopens_unchanged(&mut h, DRAG_KNIFE, &params);
     }
 
     /// More shapes than one source may pick (64) make a toolpath all the same, and its form opens

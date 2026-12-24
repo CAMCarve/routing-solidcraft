@@ -92,6 +92,8 @@ pub struct EditTool {
     pub tip_radius: f64,
     /// A keyhole bit's neck, mm.
     pub neck_diameter: f64,
+    /// A drag knife's blade offset, mm.
+    pub blade_offset: f64,
     /// The tool's number on the job's machine.
     pub number: u32,
     pub notes: String,
@@ -144,7 +146,8 @@ fn has_shape(kind: ToolKind, key: &str) -> bool {
         "tip_radius" => kind == ToolKind::TaperedBallNose,
         "corner_radius" => kind == ToolKind::BullNose,
         "neck_diameter" => kind == ToolKind::Keyhole,
-        "flutes" | "flute_length" => kind != ToolKind::Laser,
+        "blade_offset" => kind == ToolKind::DragKnife,
+        "flutes" | "flute_length" => !matches!(kind, ToolKind::Laser | ToolKind::DragKnife),
         _ => true,
     }
 }
@@ -186,6 +189,7 @@ impl EditTool {
             corner_radius: tool.geometry.corner_radius,
             tip_radius: tool.geometry.tip_radius,
             neck_diameter: tool.geometry.neck_diameter,
+            blade_offset: tool.geometry.blade_offset,
             number: tool.number_on(machine).unwrap_or_else(|| next_free_number(tools, machine)),
             notes: tool.notes.clone(),
             units,
@@ -283,6 +287,7 @@ impl EditTool {
             ("corner_radius", json!(self.corner_radius)),
             ("tip_radius", json!(self.tip_radius)),
             ("neck_diameter", json!(self.neck_diameter)),
+            ("blade_offset", json!(self.blade_offset)),
         ] {
             if has_shape(self.kind, key) {
                 p.insert(key.into(), value);
@@ -332,6 +337,7 @@ fn key_label(key: &str) -> &'static str {
         "corner_radius" => "routing_tool.corner_radius",
         "tip_radius" => "routing_tool.tip_radius",
         "neck_diameter" => "routing_tool.neck_diameter",
+        "blade_offset" => "routing_tool.blade_offset",
         "number" => "routing_tool.number",
         "feed" => "routing_tool.feed",
         "plunge_feed" => "routing_tool.plunge_feed",
@@ -386,6 +392,7 @@ pub fn open_create(app: &mut SolveApp, kind: Option<ToolKind>) {
         corner_radius: geometry.corner_radius,
         tip_radius: geometry.tip_radius,
         neck_diameter: geometry.neck_diameter,
+        blade_offset: geometry.blade_offset,
         number: next_free_number(&routing.tools, routing.setup.machine_key()),
         notes: String::new(),
         units,
@@ -439,6 +446,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
         tip_diameter: s.tip_diameter / mm,
         tip_radius: s.tip_radius / mm,
         neck_diameter: s.neck_diameter / mm,
+        blade_offset: s.blade_offset / mm,
         corner_radius: s.corner_radius / mm,
         flute_length: s.flute_length / mm,
         unit: unit_name(s.units),
@@ -469,6 +477,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
         "manage",
         "units",
         "neck_diameter",
+        "blade_offset",
     ];
     let targets: Vec<String> = keys.iter().map(|k| format!("{prefix}{k}")).collect();
     // One vector of fields, each borrowing its own row of the form: a `Vec::new` followed by the
@@ -534,6 +543,8 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
             .target(&targets[8]),
         Field::numeric(keys[22], Numeric::BoundedLength(tr!("routing_tool.neck_diameter"), &mut s.neck_diameter, unit, decimals, 0.0..=1e6, 0.1))
             .target(&targets[22]),
+        Field::numeric(keys[23], Numeric::BoundedLength(tr!("routing_tool.blade_offset"), &mut s.blade_offset, unit, decimals, 0.0..=1e6, 0.05))
+            .target(&targets[23]),
         Field::text(keys[10], tr!("routing_tool.notes"), &mut s.notes, "").target(&targets[10]),
         Field::content("heading_cutting", Content::Heading(cutting_label.as_str())),
         Field::content(
@@ -583,7 +594,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut EditTool) {
 const UNITS: [JobUnits; 2] = [JobUnits::Mm, JobUnits::In];
 
 /// The sizes only some kinds have.
-const SHAPES: [&str; 7] = ["angle_deg", "tip_diameter", "flutes", "flute_length", "corner_radius", "tip_radius", "neck_diameter"];
+const SHAPES: [&str; 8] = ["angle_deg", "tip_diameter", "flutes", "flute_length", "corner_radius", "tip_radius", "neck_diameter", "blade_offset"];
 
 /// A unit as the length field names it.
 fn unit_name(units: JobUnits) -> &'static str {
@@ -820,6 +831,7 @@ mod tests {
             (ToolKind::TaperedBallNose, &["angle_deg", "flutes", "flute_length", "tip_radius"]),
             (ToolKind::Laser, &[]),
             (ToolKind::Keyhole, &["flutes", "flute_length", "neck_diameter"]),
+            (ToolKind::DragKnife, &["blade_offset"]),
         ] {
             open_create(&mut h.app, Some(kind));
             h.frames(3);
@@ -965,6 +977,7 @@ mod tests {
             corner_radius: 0.0,
             tip_radius: 0.0,
             neck_diameter: 0.0,
+            blade_offset: 0.0,
             number: 1,
             notes: String::new(),
             units: JobUnits::In,

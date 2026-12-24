@@ -340,6 +340,7 @@ rigid_group	false
 rollback	false
 rotate_member	false
 routing_chamfer	false
+routing_drag_knife	false
 routing_drill	false
 routing_export_gcode	false
 routing_finishing_3d	false
@@ -491,6 +492,7 @@ thread	false
 timeline_2d	false
 timeline_play	false
 timeline_stop	false
+tool_drag_knife	false
 tool_keyhole	false
 torus	false
 trace	false

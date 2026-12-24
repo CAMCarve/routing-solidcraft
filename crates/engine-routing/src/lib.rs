@@ -46,10 +46,10 @@ use solidcraft_engine::schema::routing::{
     MaterialResult, MaterialsImported, MaterialsRestored, RoutingDatum, RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingJobType,
     RoutingJobUnits, RoutingLaserSetupParams, RoutingLaserSetupState, RoutingModelPosition, RoutingResolution, RoutingSpindleStart,
     RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams,
-    ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathKeyholeParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams,
-    ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams, ToolpathPrismParams,
-    ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathStraightInlayParams,
-    ToolpathThreadMillParams, ToolpathVcarveParams,
+    ToolResult, ToolpathChamferParams, ToolpathDragKnifeParams, ToolpathDrillParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams,
+    ToolpathInlayParams, ToolpathKeyholeParams, ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams,
+    ToolpathPocketParams, ToolpathPrismParams, ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved,
+    ToolpathStraightInlayParams, ToolpathThreadMillParams, ToolpathVcarveParams,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
 use solidcraft_engine::{EngineError, Result, Session};
@@ -106,6 +106,7 @@ const DUPLICATE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::Tool
 const EXPORT_GCODE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ExportGcodeParams> = TypedContract::new();
 const TOOLPATH_DRILL_CONTRACT: TypedContract<ToolpathDrillParams> = TypedContract::new();
 const TOOLPATH_KEYHOLE_CONTRACT: TypedContract<ToolpathKeyholeParams> = TypedContract::new();
+const TOOLPATH_DRAG_KNIFE_CONTRACT: TypedContract<ToolpathDragKnifeParams> = TypedContract::new();
 const TOOLPATH_THREAD_MILL_CONTRACT: TypedContract<ToolpathThreadMillParams> = TypedContract::new();
 const TOOLPATH_CHAMFER_CONTRACT: TypedContract<ToolpathChamferParams> = TypedContract::new();
 const TOOLPATH_VCARVE_CONTRACT: TypedContract<ToolpathVcarveParams> = TypedContract::new();
@@ -261,6 +262,19 @@ pub static COMMANDS: &[CommandSpec] = &[
              fields: depth? (mm > 0, at least the bit's head height, its cutting length), length? (mm > 0, at most 1,000), angle_deg? \
              (degrees anticlockwise from +X; 90: up), start_depth? (mm >= 0), order? (as routing.toolpath.profile's). The bit plunges to \
              the full depth in one go, runs the slot and back, and lifts out where it went in",
+        ),
+    CommandSpec::new(toolpaths::DRAG_KNIFE, "Drag Knife", solidcraft_engine::checked!("routing.toolpath.drag_knife", toolpaths::run_drag_knife))
+        .icon("routing_drag_knife")
+        .contract(&TOOLPATH_DRAG_KNIFE_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "a drag knife's cut along picked curves, open and closed, created or updated -> toolpath (as routing.toolpath.profile \
+             returns); the same create/update shape, `curves` or `profiles` sources as routing.toolpath.quick_engrave's, a drag knife \
+             (its blade_offset is how far the tip trails the axis); kind fields: depth? (mm > 0), swivel_angle_deg? (0..180: a \
+             sharper turn swivels the blade in place), overcut? (mm, at least the blade offset: how far a closed curve runs on past \
+             its start), passes? (1..10: each curve cut again, lifting between), start_depth? (mm >= 0), order? (as \
+             routing.toolpath.profile's). The blade is taken to point along +X when the toolpath starts, and is turned back to +X \
+             at its end",
         ),
     CommandSpec::new(
         toolpaths::THREAD_MILL,
@@ -732,8 +746,8 @@ pub static COMMANDS: &[CommandSpec] = &[
 /// What `routing.tool.add` takes; `.edit` takes the same.
 const TOOL_FIELDS_HELP: &str = "every field optional -> tool (the new tool's id), tools (the design's tools); name? (unique; \
      default \"New tool\", \"New tool 2\", ...), notes?, kind? (end_mill|ball_nose|bull_nose|tapered_ball_nose|v_bit|drill|\
-     thread_mill|laser; default end_mill), units? (mm|in, display only), sizes in mm: diameter? (> 0), angle_deg? (0..180), \
-     tip_diameter?/tip_radius?/corner_radius?/neck_diameter?/flute_length? (>= 0; a keyhole bit: a neck narrower than its head, and its head height as flute_length), flutes? (1..64), number? (1..9999 on the job's machine, \
+     thread_mill|laser|keyhole|drag_knife; default end_mill), units? (mm|in, display only), sizes in mm: diameter? (> 0), angle_deg? (0..180), \
+     tip_diameter?/tip_radius?/corner_radius?/neck_diameter?/blade_offset?/flute_length? (>= 0; a keyhole bit: a neck narrower than its head, and its head height as flute_length; a drag knife: a blade_offset above 0, and rpm 0), flutes? (1..64), number? (1..9999 on the job's machine, \
      unique; default the next free); cutting data for the job's machine and material? (a material's name; default the job's): pass_depth? (mm > 0), stepover? \
      (0.05..0.95 of the diameter), rpm?, feed?, plunge_feed? (mm/min > 0), power_pct? (0..100), passes? (1..100), air_assist?; \
      without them the tool has no cutting data and G-code export refuses it; a material's first are given whole, as for \
@@ -1689,5 +1703,10 @@ enum_pair!(model_position, model_position_out, RoutingModelPosition, ModelPositi
 enum_pair!(gcode_units, gcode_units_out, RoutingGcodeUnits, Units { Mm, Inch });
 enum_pair!(tool_change, tool_change_out, RoutingToolChange, ToolChange { Pause, M6 });
 enum_pair!(spindle_start, spindle_start_out, RoutingSpindleStart, SpindleStart { Pause, Wait, None });
-enum_pair!(tool_kind, tool_kind_out, RoutingToolKind, ToolKind { EndMill, BallNose, BullNose, TaperedBallNose, VBit, Drill, ThreadMill, Laser, Keyhole });
+enum_pair!(
+    tool_kind,
+    tool_kind_out,
+    RoutingToolKind,
+    ToolKind { EndMill, BallNose, BullNose, TaperedBallNose, VBit, Drill, ThreadMill, Laser, Keyhole, DragKnife }
+);
 enum_pair!(dialect, dialect_out, RoutingDialect, Dialect { Grbl, Mach, Masso, LinuxCnc, Marlin });

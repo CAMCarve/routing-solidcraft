@@ -7,11 +7,11 @@
 
 use cad_values::{Vec2, Vec3};
 use solidcore_toolpath::{
-    BallChamferSpec, Bounds, ChamferSpec, Clearing, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, KeyholeSpec, LaserSpec, LeadSpec, LineAt, Pass,
-    Passes, Path, PocketSpec, PrismSpec, ProfileSpec, Region, StraightInlaySpec, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec,
-    ball_chamfer, chamfer, chamfer_depth, depths_of, drill, flute, inlay, inlay_plug_shift, keyhole, laser_profile, layer_step, order_circles,
-    order_paths, order_regions, outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, straight_inlay, thread_mill,
-    vcarve_regions,
+    BallChamferSpec, Bounds, ChamferSpec, Clearing, DragKnifeSpec, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, KeyholeSpec, LaserSpec, LeadSpec,
+    LineAt, Pass, Passes, Path, PocketSpec, PrismSpec, ProfileSpec, Region, StraightInlaySpec, ThreadSpec, ToolSpec, Toolpath, VBitSpec,
+    VCarveResult, VCarveSpec, ball_chamfer, chamfer, chamfer_depth, depths_of, drag_knife, drill, flute, inlay, inlay_plug_shift, keyhole,
+    laser_profile, layer_step, order_circles, order_paths, order_regions, outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop,
+    straight_inlay, thread_mill, vcarve_regions,
 };
 
 use solidcore_toolpath::{
@@ -24,9 +24,9 @@ use crate::image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
 use crate::job::InlayPart;
 use crate::laser::{LaserFill, LaserParams, PassOrder};
 use crate::ops::{
-    ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DrillParams, EdgePass, EngraveParams, Fill, FluteParams, FluteRamp, InlayParams,
-    KeyholeParams, Lead, OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt, StraightInlayParams, TabShape,
-    ThreadParams, VCarveParams,
+    ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DragKnifeParams, DrillParams, EdgePass, EngraveParams, Fill, FluteParams,
+    FluteRamp, InlayParams, KeyholeParams, Lead, OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, StartAt,
+    StraightInlayParams, TabShape, ThreadParams, VCarveParams,
 };
 use crate::relief::{Boundary, DepthOrder, FinishParams, FinishPattern, RasterDir, ReliefSource, RoughParams, RoughPattern};
 use crate::setup::Setup;
@@ -140,7 +140,7 @@ pub fn needs(kind: &Kind) -> Needs {
             Needs::Regions
         }
         Kind::Drill(_) | Kind::ThreadMill(_) | Kind::KeyholeSlot(_) => Needs::Circles,
-        Kind::QuickEngrave(_) | Kind::Fluting(_) => Needs::Lines,
+        Kind::QuickEngrave(_) | Kind::Fluting(_) | Kind::DragKnife(_) => Needs::Lines,
         // A 3D toolpath made from an image reads the image, not a body.
         Kind::Roughing3d(RoughParams { image: None, .. }) | Kind::Finishing3d(FinishParams { image: None, .. }) => Needs::Model,
         Kind::Roughing3d(_) | Kind::Finishing3d(_) | Kind::PhotoVcarve(_) => Needs::Image,
@@ -309,6 +309,20 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
             if p.peck > 0.0 {
                 passes_within(pass_count(p.depth, p.peck), "pecks", "drill deeper pecks or shallower")?;
             }
+        }
+        Kind::DragKnife(p) => {
+            p.tool.validate("drag knife")?;
+            if p.tool.kind != ToolKind::DragKnife {
+                return err("a drag knife toolpath is cut with a drag knife: its blade swivels to follow the cut");
+            }
+            if !(p.overcut >= p.tool.blade_offset && p.overcut.is_finite()) {
+                return err(format!(
+                    "the overcut must be at least the blade offset ({} mm), or a closed shape's start isn't cut through",
+                    p.tool.blade_offset
+                ));
+            }
+            spec_drag(p).validate(false).map_err(|e| RoutingError(e.to_string()))?;
+            distances(&[("start_depth", p.start_depth)])?;
         }
         Kind::KeyholeSlot(p) => {
             p.tool.validate("keyhole slot")?;
@@ -1008,6 +1022,14 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
             let ops = single(name, &p.tool, drill(circles, &spec_drill(p)).map_err(|e| RoutingError(e.to_string()))?)?;
             from_depth(ops, p.start_depth)
         }
+        Kind::DragKnife(p) => {
+            let (paths, _) = geometry.lines(kind.label())?;
+            let paths = in_order(paths, p.order, order_paths);
+            // A drag knife cuts with the spindle off: a speed of 0 writes M5.
+            let tool = Tool { rpm: 0.0, ..p.tool.clone() };
+            let ops = single(name, &tool, drag_knife(&paths, &spec_drag(p)).map_err(|e| RoutingError(e.to_string()))?)?;
+            from_depth(ops, p.start_depth)
+        }
         Kind::KeyholeSlot(p) => {
             let circles = geometry.circles(kind.label())?;
             let ops = single(name, &p.tool, keyhole(circles, &spec_keyhole(p)).map_err(|e| RoutingError(e.to_string()))?)?;
@@ -1686,6 +1708,11 @@ fn spec_drill(p: &DrillParams) -> DrillSpec {
     }
 }
 
+/// The drag knife's parameters as the operation's spec: the offset is the tool's.
+fn spec_drag(p: &DragKnifeParams) -> DragKnifeSpec {
+    DragKnifeSpec { offset: p.tool.blade_offset, depth: p.depth, swivel_angle_deg: p.swivel_angle_deg, overcut: p.overcut, passes: p.passes }
+}
+
 /// The keyhole slot's parameters as the operation's spec: the head's height is the bit's cutting
 /// length.
 fn spec_keyhole(p: &KeyholeParams) -> KeyholeSpec {
@@ -2335,6 +2362,30 @@ mod setup_tests {
             assert_eq!(narrow.len(), 1);
             assert!(narrow[0].toolpath.warnings[0].contains("does not fit"), "{:?}", narrow[0].toolpath.warnings);
         }
+    }
+
+    /// A drag knife: a closed square cut from the middle of its first side with the spindle off, on
+    /// past its start; a tool that isn't a drag knife and an overcut shorter than the offset refused.
+    #[test]
+    fn a_drag_knife_cuts_with_the_spindle_off() {
+        let square = Path { points: vec![Vec2::new(0.0, 0.0), Vec2::new(20.0, 0.0), Vec2::new(20.0, 20.0), Vec2::new(0.0, 20.0)], closed: true };
+        let paths = [square];
+        let kind = |p: DragKnifeParams| Kind::DragKnife(p);
+        let ops = compute(&kind(DragKnifeParams::default()), "Card", &Geometry::Lines { paths: &paths, regions: &[] }).unwrap();
+        assert_eq!(ops.len(), 1);
+        assert_eq!(ops[0].tool.rpm, 0.0);
+        let first = ops[0].toolpath.passes[0].moves[0].to;
+        assert!((first.x - 10.25).abs() < 1e-9 && first.y.abs() < 1e-9 && (first.z + 0.3).abs() < 1e-9, "{first:?}");
+        assert!(ops[0].toolpath.notes.iter().any(|n| n.contains("+X")));
+        let refused = |p: DragKnifeParams, says: &str| {
+            let e = check(&kind(p)).unwrap_err();
+            assert!(e.0.contains(says), "{}", e.0);
+        };
+        refused(DragKnifeParams { tool: Tool { diameter: 6.0, ..Tool::default() }, ..DragKnifeParams::default() }, "drag knife");
+        refused(DragKnifeParams { overcut: 0.1, ..DragKnifeParams::default() }, "overcut");
+        let mut no_offset = DragKnifeParams::default();
+        no_offset.tool.blade_offset = 0.0;
+        refused(no_offset, "blade offset");
     }
 
     /// Keyhole slots: one pass a circle, plunged at its centre, run out and back; the start depth
