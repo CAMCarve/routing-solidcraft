@@ -25,6 +25,7 @@ use crate::ops::{
     StraightInlayParams, ThreadParams, VCarveParams,
 };
 use crate::relief::{Boundary, FinishParams, ReliefSource, RoughParams};
+use crate::rounding::RoundingParams;
 use crate::setup::Side;
 use crate::source::{CurvePoint, SourceRef};
 use crate::tool::{Tool, ToolKind};
@@ -76,6 +77,8 @@ pub enum Kind {
     LaserProfile(LaserParams),
     LaserPicture(LaserPictureParams),
     DrillBank(DrillBankParams),
+    /// A square blank turned round on a rotary axis.
+    Rounding(RoundingParams),
     /// A straight-sided inlay: a pocket and its plug, both pocketed with `pocket`'s end mill.
     /// `pocket.depth` is the pocket's depth.
     StraightInlay {
@@ -185,6 +188,7 @@ impl Kind {
             Kind::LaserProfile(p) => &p.tool,
             Kind::LaserPicture(p) => &p.tool,
             Kind::DrillBank(p) => &p.tool,
+            Kind::Rounding(p) => &p.tool,
             Kind::StraightInlay { pocket, .. } => &pocket.tool,
         }
     }
@@ -228,6 +232,7 @@ impl Kind {
             Kind::LaserProfile(p) => &mut p.tool,
             Kind::LaserPicture(p) => &mut p.tool,
             Kind::DrillBank(p) => &mut p.tool,
+            Kind::Rounding(p) => &mut p.tool,
             Kind::StraightInlay { pocket, .. } => &mut pocket.tool,
         }
     }
@@ -257,7 +262,8 @@ impl Kind {
             Kind::Pocket(_) => &[EndMill, BullNose],
             // A bull nose's rounded bottom edge would leave a fillet in the pocket's floor that
             // keeps the plug's square edge from seating.
-            Kind::StraightInlay { .. } => &[EndMill],
+            // Its flat end leaves the round.
+            Kind::StraightInlay { .. } | Kind::Rounding(_) => &[EndMill],
             Kind::Drill(_) | Kind::DrillBank(_) => &[Drill, EndMill],
             Kind::QuickEngrave(_) => &[VBit, EndMill],
             Kind::Fluting(_) => &[BallNose, VBit, EndMill],
@@ -284,6 +290,7 @@ impl Kind {
             Kind::LaserProfile(_) => "Laser Profile",
             Kind::LaserPicture(_) => "Laser Picture",
             Kind::DrillBank(_) => "Drill Bank",
+            Kind::Rounding(_) => "Rounding",
             Kind::StraightInlay { .. } => "Straight inlay",
         }
     }
@@ -311,7 +318,7 @@ impl Kind {
             Kind::Prism(p) => p.start_depth,
             Kind::ThreadMill(p) => p.start_depth,
             Kind::PhotoVcarve(p) => p.start_depth,
-            Kind::Roughing3d(_) | Kind::Finishing3d(_) | Kind::LaserProfile(_) | Kind::LaserPicture(_) => 0.0,
+            Kind::Roughing3d(_) | Kind::Finishing3d(_) | Kind::LaserProfile(_) | Kind::LaserPicture(_) | Kind::Rounding(_) => 0.0,
         }
     }
     /// The places picked on curves that the cut depends on.

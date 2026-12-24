@@ -93,6 +93,9 @@ pub fn cannot_merge(toolpaths: &[&ToolpathDef]) -> Option<String> {
     if let Some(tp) = toolpaths.iter().find(|tp| tp.kind.tools().len() > 1) {
         return Some(format!("{} cuts with more than one tool, and merged toolpaths share one", tp.name));
     }
+    if let Some(tp) = toolpaths.iter().find(|tp| matches!(tp.kind, crate::job::Kind::Rounding(_))) {
+        return Some(format!("{} turns the blank round, and is cut on its own", tp.name));
+    }
     let head = |tp: &ToolpathDef| matches!(tp.kind, crate::job::Kind::DrillBank(_));
     rest.iter().find_map(|tp| {
         if head(tp) != head(first) {

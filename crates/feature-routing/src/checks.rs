@@ -3,6 +3,7 @@
 //! them is quiet about what another says.
 
 use crate::export::{machine_name, machine_speeds, machine_travel};
+use crate::rounding::check_rotary;
 use crate::tool::fmt_num;
 use crate::{JobSetup, Op, Setup, Tool, ToolSnapshot, ToolpathDef, check_against, check_tools};
 
@@ -38,6 +39,7 @@ pub fn toolpath_checks(ops: &[Op], setup: &Setup) -> Vec<Check> {
         out.extend(check_against(ops, &job));
     }
     out.extend(check_lasers(ops, setup));
+    out.extend(check_rotary(ops, setup));
     if let Some(m) = &setup.machine_entry {
         let all: Vec<&Op> = ops.iter().collect();
         let name = machine_name(setup, m);

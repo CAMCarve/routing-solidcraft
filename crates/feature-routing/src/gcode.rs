@@ -313,6 +313,18 @@ pub fn job_gcode_notes(ops: &[Op], title: &str, post: &Post, only_tool: Option<&
             out.line(&format!("G0 X{:.4} Y{:.4}", u(first.x), u(first.y)));
             let mut at = Vec3::new(first.x, first.y, post.safe_z);
             out.comment(&format!("pass {}", i + 1));
+            if let Some(turning) = &o.toolpath.turning {
+                // From a flat face up, and back to it after whole turns: called 0 again, so no
+                // angle grows from pass to pass and nothing is wound back.
+                let a = post.rotary.word.letter();
+                out.line(&format!("G0 {a}0"));
+                for line in crate::rounding::turned_pass(turning, i, pass, &o.tool, post.rotary, u) {
+                    out.line(&line);
+                }
+                out.line(&format!("G0 Z{safe}"));
+                out.line(&format!("G92 {a}0"));
+                continue;
+            }
             let mut k = 0;
             while k < pass.moves.len() {
                 let m = &pass.moves[k];
@@ -636,7 +648,8 @@ pub fn check_tools(ops: &[Op]) -> Vec<Check> {
     ops.iter()
         .flat_map(|o| {
             let too_deep = o.tool.max_cut_depth().and_then(|max| {
-                let deepest = o.toolpath.deepest();
+                // Beside work that turns, from its corners.
+                let deepest = o.toolpath.deepest() + crate::rounding::above(o);
                 (deepest > max + 1e-6)
                     .then(|| Check::serious(format!("{} cuts {:.2} mm deep; the {} only reaches {:.2} mm", o.name, deepest, o.tool.name(), max)))
             });

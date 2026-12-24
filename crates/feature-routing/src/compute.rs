@@ -10,7 +10,7 @@ use solidcore_toolpath::{
     BallChamferSpec, Bounds, ChamferSpec, Clearing, DrillSpec, EngraveSpec, FluteSpec, InlaySpec, LaserSpec, LeadSpec, LineAt, Pass, Passes, Path,
     PocketSpec, PrismSpec, ProfileSpec, Region, StraightInlaySpec, ThreadSpec, ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec, ball_chamfer,
     chamfer, chamfer_depth, depths_of, drill, drill_bank, flute, inlay, inlay_plug_shift, inlay_sheet_gap, laser_profile, layer_step, order_circles,
-    order_paths, order_regions, outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, straight_inlay, thread_mill,
+    order_paths, order_regions, outline_of, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, rounding, straight_inlay, thread_mill,
     vcarve_regions,
 };
 
@@ -32,7 +32,7 @@ use crate::relief::{Boundary, DepthOrder, FinishParams, FinishPattern, RasterDir
 use crate::setup::Setup;
 use crate::source::CurvePoint;
 use crate::tool::ToolKind;
-use crate::{Kind, Op, RoutingError, Tool, err};
+use crate::{JobSetup, Kind, Op, RoutingError, Tool, err};
 use crate::{LaserPictureParams, PictureShading};
 
 /// What a toolpath cuts, resolved from its [`SourceRef`]s by the caller: the kind says which
@@ -64,6 +64,8 @@ pub enum Geometry<'a> {
         /// The material's rectangle.
         sheet: Option<(Vec2, Vec2)>,
     },
+    /// The job's material itself (`None`: no Job Setup), which nothing is picked for.
+    Blank(Option<&'a JobSetup>),
     /// Chained sketch lines, and the closed regions among them: fluting follows the open lines,
     /// quick engrave follows every line and fills the regions when asked.
     Lines {
@@ -131,6 +133,8 @@ pub enum Needs {
     Model,
     /// A canvas's picture ([`Geometry::Image`]).
     Image,
+    /// Nothing picked: the job's material ([`Geometry::Blank`]).
+    Blank,
 }
 
 /// The geometry a kind cuts.
@@ -142,6 +146,7 @@ pub fn needs(kind: &Kind) -> Needs {
         }
         Kind::Drill(_) | Kind::DrillBank(_) | Kind::ThreadMill(_) => Needs::Circles,
         Kind::QuickEngrave(_) | Kind::Fluting(_) => Needs::Lines,
+        Kind::Rounding(_) => Needs::Blank,
         // A 3D toolpath made from an image reads the image, not a body.
         Kind::Roughing3d(RoughParams { image: None, .. }) | Kind::Finishing3d(FinishParams { image: None, .. }) => Needs::Model,
         Kind::Roughing3d(_) | Kind::Finishing3d(_) | Kind::PhotoVcarve(_) | Kind::LaserPicture(_) => Needs::Image,
@@ -306,6 +311,7 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
             check_drilling(&p.drilling())?;
             p.spec(spec_drill(&p.drilling())).validate().map_err(|e| RoutingError(e.to_string()))?;
         }
+        Kind::Rounding(p) => p.check()?,
         Kind::Chamfer(p) => {
             p.tool.validate("chamfer")?;
             distances(&[("start_depth", p.start_depth)])?;
@@ -1047,6 +1053,10 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
             let circles = geometry.circles(kind.label())?;
             let drilled = drill_bank(circles, &p.spec(spec_drill(&p.drilling())));
             from_depth(single(name, &p.tool, drilled.map_err(|e| RoutingError(e.to_string()))?)?, p.start_depth)
+        }
+        Kind::Rounding(p) => {
+            let Geometry::Blank(job) = geometry else { return err("rounding cuts the job's material") };
+            single(name, &p.tool, rounding(&p.in_blank(*job)?).map_err(|e| RoutingError(e.to_string()))?)
         }
         Kind::ThreadMill(p) => {
             let circles = in_order(geometry.circles(kind.label())?, p.order, order_circles);
