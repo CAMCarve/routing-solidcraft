@@ -535,6 +535,7 @@ const KEYHOLE_SECTIONS: &[Section] = &[
         ORDER_ROW,
     ]),
     side_section(),
+    copies_section(),
 ];
 
 const DRILL_SECTIONS: &[Section] = &[
