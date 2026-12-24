@@ -101,8 +101,8 @@ mod tests {
     use serde_json::{Value, json};
     use solidcraft_feature_routing::{
         CanvasId, ChamferParams, DrillParams, EngraveParams, FINGERPRINT_HEX_LEN, Fingerprint, FinishParams, FluteParams, InlayParams, InlayPart,
-        JobSetup, Kind, LaserParams, LibTool, MAX_CURVES_PER_LOOP, MAX_LOOPS, MachineSetup, PhotoParams, PocketParams, PrismParams, ProfileParams,
-        RoughParams, SourceRef, ThreadParams, Tool, ToolpathDef, ToolpathId, VCarveParams,
+        JobSetup, Kind, LaserParams, LibTool, MAX_CURVES_PER_LOOP, MAX_LOOPS, MachineSetup, Merge, MergeOrder, PhotoParams, PocketParams,
+        PrismParams, ProfileParams, RoughParams, SourceRef, ThreadParams, Tool, ToolpathDef, ToolpathId, VCarveParams,
     };
 
     use super::*;
@@ -347,6 +347,7 @@ mod tests {
                         kind: Kind::Drill(DrillParams::default()),
                     },
                 ],
+                ..Job::default()
             },
             ..Default::default()
         });
@@ -397,6 +398,7 @@ mod tests {
                         kind: Kind::Profile(ProfileParams::default()),
                     })
                     .collect(),
+                ..Job::default()
             },
             ..Default::default()
         });
@@ -509,6 +511,7 @@ mod tests {
                     inputs: None,
                     kind: Kind::Profile(ProfileParams::default()),
                 }],
+                ..Job::default()
             },
             ..Default::default()
         });
@@ -604,6 +607,7 @@ mod tests {
                         kind: Kind::Drill(DrillParams::default()),
                     },
                 ],
+                ..Job::default()
             },
             ..Default::default()
         });
@@ -616,5 +620,24 @@ mod tests {
         assert_ne!(renumbered.id, ToolpathId(7), "the repeat is renumbered");
         assert_eq!(renumbered.name, "Third");
         assert_eq!(renumbered.inputs, Some(third), "the renumbered toolpath keeps its own fingerprint");
+    }
+
+    /// A design keeps its merges; a file's merge that names a toolpath the job lacks loses it, and
+    /// says so. The merge's id is one of the design's: the next new thing gets another.
+    #[test]
+    fn merged_toolpaths_come_back_and_a_wrong_one_is_put_right() {
+        let mut doc = Document::new("Routed");
+        let merge =
+            |ids: &[u64]| Merge { id: 90, name: "Both".into(), toolpaths: ids.iter().map(|i| ToolpathId(*i)).collect(), order: MergeOrder::Shortest };
+        doc.routing = Some(RoutingJob { job: Job { toolpaths: every_kind(), merges: vec![merge(&[2, 1])] }, ..Default::default() });
+        let mut back = Document::from_json(&doc.to_json()).unwrap();
+        assert_eq!(back.routing.as_ref().unwrap().job.merges, [merge(&[2, 1])]);
+        assert!(back.load_warnings.is_empty(), "{:?}", back.load_warnings);
+        assert_eq!(back.allocate_id().unwrap(), 91);
+
+        doc.routing.as_mut().unwrap().job.merges = vec![merge(&[2, 1, 5_000])];
+        let back = Document::from_json(&doc.to_json()).unwrap();
+        assert_eq!(back.routing.unwrap().job.merges, [merge(&[2, 1])]);
+        assert!(back.load_warnings.iter().any(|w| w.contains("merge")), "{:?}", back.load_warnings);
     }
 }

@@ -561,7 +561,7 @@ mod tests {
             files[0].gcode.clone()
         };
         let cut = |g: &str| -> Vec<String> {
-            g.lines().filter_map(|l| l.split("-- ").nth(1).and_then(|l| l.split(" --").next())).map(str::to_string).collect()
+            g.lines().filter_map(|l| l.split("--").nth(1).filter(|n| n.starts_with(' ')).map(str::trim)).map(str::to_string).collect()
         };
         let listed = program(&[]);
         assert_eq!(cut(&listed), ["Pocket", "Outline"]);
