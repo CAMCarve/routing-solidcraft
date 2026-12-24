@@ -159,6 +159,7 @@ mod font_literals_tests;
 pub mod fonts;
 pub mod forms_prototype;
 pub(crate) mod routing_confirm;
+pub(crate) mod routing_export_ask;
 pub(crate) mod routing_form_tools;
 pub mod routing_machine_pick;
 pub mod routing_machines_panel;
@@ -1113,7 +1114,7 @@ pub struct SolveApp {
     /// The toolpath form put aside while a tool is made for it (`routing_form_tools`).
     pub(crate) routing_form_aside: Option<routing_form_tools::Aside>,
     /// An export whose serious warnings are being asked about (`dialogs_routing_export`).
-    pub(crate) routing_export_ask: Option<dialogs_routing_export::Ask>,
+    pub(crate) routing_export_ask: Option<routing_export_ask::Ask>,
     /// A drawing view being drawn on a worker (see [`drawing_jobs`]).
     drawing_job: Option<drawing_jobs::Drawing>,
     /// A drawing being read for the Insert SVG/DXF window, on a worker (see
@@ -6939,7 +6940,7 @@ impl SolveApp {
         file_load::show(self, ui.ctx());
         // A file's import options are asked on Home too, where Open and Import start.
         import_options::show(self, ui.ctx());
-        dialogs_routing_export::show_ask(self, ui.ctx());
+        routing_export_ask::show(self, ui.ctx());
         routing_confirm::show(self, ui.ctx());
         insert_design_options::show(self, ui.ctx());
         revision_dialog::show(self, ui.ctx());

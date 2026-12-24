@@ -22,8 +22,8 @@ use solidcraft_engine::doc::routing_place::{part_outside_material, shown_setup};
 use crate::SolveApp;
 use crate::dialogs::Kind;
 use crate::dialogs::tool_body::ToolBody;
+use crate::routing_export_ask::Ask;
 use crate::tool_form::Field;
-use crate::ui_kit;
 
 /// The engine's `files` values, in the choice's order: one file per toolpath, one per tool, one
 /// for the job.
@@ -292,7 +292,7 @@ fn left_reasons(app: &SolveApp, left: &[u64], reply: Option<&Value>) -> String {
 }
 
 /// Run the engine's export over `form` into `path`, and say how it went. With a serious warning
-/// nothing is written: the warnings are shown first ([`show_ask`]).
+/// nothing is written: the warnings are shown first ([`crate::routing_export_ask`]).
 fn write(app: &mut SolveApp, form: &RoutingExport, path: &str) {
     let mut p = params(form, path);
     p["hold_serious"] = json!(true);
@@ -304,48 +304,6 @@ fn write(app: &mut SolveApp, form: &RoutingExport, path: &str) {
         }
         Ok(r) => report(app, path, &r),
         Err(e) => app.set_status(e.to_string(), true),
-    }
-}
-
-/// An export that has not been written yet, because of what its toolpaths do: the form and folder
-/// it was asked with, the design it read, and its serious warnings.
-pub(crate) struct Ask {
-    form: RoutingExport,
-    path: String,
-    session: u64,
-    revision: u64,
-    serious: Vec<String>,
-}
-
-/// The window with an export's serious warnings, while one waits for its answer: Export Anyway
-/// writes the files, Cancel writes nothing. It waits while another tab's design is shown.
-pub(crate) fn show_ask(app: &mut SolveApp, ctx: &egui::Context) {
-    let Some(ask) = app.routing_export_ask.take_if(|a| a.session == app.session.uid) else { return };
-    let t = solidcraft_theme::Tokens::get();
-    let (closed, action) = ui_kit::Window::new(egui::Id::unique("sc_routing_export_ask"), "warning", tr!("routing_export.ask_title"))
-        .actions(tr!("routing_export.ask_ok"), tr!("ui.cancel"), None)
-        .cards(1.5)
-        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-        .show(ctx, true, |ui| {
-            ui_kit::text(ui, tr!("routing_export.ask_text"), ui_kit::Text::Note("routing_export_ask:text"));
-            egui::ScrollArea::vertical().max_height(t.form_card_width).show(ui, |ui| {
-                for (i, w) in ask.serious.iter().enumerate() {
-                    ui_kit::text(ui, w, ui_kit::Text::Error(&format!("routing_export_ask:{i}")));
-                }
-            });
-        });
-    match action {
-        // The design changed under the window: its checks are read again.
-        ui_kit::Action::Ok if app.session.revision != ask.revision => start(app, ask.form, ask.path),
-        ui_kit::Action::Ok => match app.run("routing.export_gcode", params(&ask.form, &ask.path)) {
-            Ok(r) => report(app, &ask.path, &r),
-            Err(e) => app.set_status(e.to_string(), true),
-        },
-        ui_kit::Action::None if !closed => app.routing_export_ask = Some(ask),
-        _ => {
-            ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-            app.set_localized_status(tr!("routing_export.not_written").to_string(), false);
-        }
     }
 }
 
