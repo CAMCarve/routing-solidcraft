@@ -4590,6 +4590,7 @@ fn exported(s: &mut Session, p: Value) -> (Vec<String>, String) {
 #[test]
 fn merged_toolpaths_are_cut_in_one_go() {
     let (mut s, sketch) = routed_session();
+    run(&mut s, "routing.job_setup", json!({"width": 200.0, "height": 200.0, "thickness": 18.0}));
     for (name, depth) in [("A", 3.0), ("B", 4.0), ("C", 5.0)] {
         run(&mut s, "routing.toolpath.profile", json!({"name": name, "tool": "Bit", "sources": all_profiles(sketch), "depth": depth}));
     }

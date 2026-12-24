@@ -572,13 +572,25 @@ fn shaded_pass(out: &mut Out, pass: &solidcore_toolpath::Pass, powers: &[u8], fu
     }
 }
 
+/// A laser picture's operation with each pass, one straight run at one feed, as its ends alone: it
+/// takes the same time, and the window reads that of a million moves at once. Any other as it is.
+fn ends_only(op: &Op) -> Op {
+    if op.toolpath.powers.is_empty() {
+        return op.clone();
+    }
+    let ends = |p: &solidcore_toolpath::Pass| p.moves.first().into_iter().chain(p.moves.last()).copied().collect();
+    let passes = op.toolpath.passes.iter().map(|p| solidcore_toolpath::Pass { moves: ends(p) }).collect();
+    Op { name: op.name.clone(), tool: op.tool.clone(), toolpath: Toolpath { passes, ..Toolpath::default() } }
+}
+
 /// How long `ops` take as a G-code program of their own, as the exporter writes it with this setup.
 /// No placement first (the module header says why); the writer's refusal of a feed makes this a
 /// `Result`.
 pub fn estimate_ops(ops: &[Op], setup: &crate::Setup) -> Result<Estimate, RoutingError> {
     // A job of nothing but lasers is estimated from the laser program, in GRBL's spelling.
     if !ops.is_empty() && ops.iter().all(|o| o.tool.is_laser()) {
-        let program = laser_gcode(ops, "", &setup.laser_or_default(), &[])?;
+        let ops: Vec<Op> = ops.iter().map(ends_only).collect();
+        let program = laser_gcode(&ops, "", &setup.laser_or_default(), &[])?;
         return Ok(estimate(&program, DwellWord::PSeconds, RAPID).unwrap_or_default());
     }
     let post = Post::from_setup(setup, crate::setup::MachineSetup::default().safe_z);

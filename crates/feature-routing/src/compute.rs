@@ -2081,6 +2081,10 @@ mod image_tests {
         assert_eq!(lines[..2], ["G0 X-2 Y0.5", "G1 X0 Y0.5 S0 F1500"], "{program}");
         assert!(lines[2].ends_with(" S400"), "{lines:?}");
         assert_eq!(program.matches(" F1500").count(), 20, "a feed a line");
+        // The window's time, worked out from the lines' ends, is the program's.
+        let whole = solidcore_toolpath::estimate(&program, solidcore_toolpath::DwellWord::PSeconds, solidcore_toolpath::RAPID).unwrap();
+        let quick = crate::estimate_ops(&ops, &Setup::default()).unwrap();
+        assert!(whole.seconds > 10.0 && (whole.seconds - quick.seconds).abs() < 1e-6 * whole.seconds, "{} {}", whole.seconds, quick.seconds);
         assert!(program.contains("1 pass, 40% at 1500 mm/min"), "{program}");
         assert!(!program.contains('Z') || program.lines().filter(|l| l.contains('Z')).all(|l| l.starts_with('(')));
     }
@@ -2093,8 +2097,8 @@ mod image_tests {
         let words = |job: JobSetup, side: Side, merged: bool| {
             let setup = Setup { job: Some(job), ..Setup::default() };
             let ops: Vec<_> = burned(laser_photo(), &half_black()).into_iter().map(|o| ("Photo".to_string(), o, side)).collect();
-            let shortest: &[std::ops::Range<usize>] = if merged { &[0..1] } else { &[] };
-            let (files, _) = crate::export::export_merged(ops, shortest, &setup, crate::export::Split::Job, "job", false).unwrap();
+            let shortest: Vec<_> = merged.then_some(0..1).into_iter().collect();
+            let (files, _) = crate::export::export_merged(ops, &shortest, &setup, crate::export::Split::Job, "job", false).unwrap();
             let program = files.into_iter().map(|f| f.gcode).collect::<String>();
             let mut words: Vec<String> =
                 program.lines().filter(|l| l.starts_with("G1")).flat_map(|l| l.split(' ')).filter(|w| w.starts_with('S')).map(String::from).collect();
