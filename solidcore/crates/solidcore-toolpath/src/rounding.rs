@@ -23,8 +23,10 @@ const MAX_BLANK: f64 = 100_000.0;
 pub struct RoundingSpec {
     /// The end mill; its step-over is how far it moves along the axis a turn.
     pub tool: ToolSpec,
-    /// The blank's square side, mm.
-    pub side: f64,
+    /// The blank's size in Y, mm.
+    pub across: f64,
+    /// Its thickness, mm: about the same. Z 0 is on its top, so the axis is half of it under that.
+    pub thick: f64,
     /// The axis's Y.
     pub center_y: f64,
     /// Where the stretch turned round starts, its lower X, mm: the tool's edge stays inside.
@@ -134,11 +136,6 @@ impl Turning {
     }
 }
 
-/// How far a square blank's corners stand above its top face as it turns, mm.
-pub fn corner_height(side: f64) -> f64 {
-    side * (std::f64::consts::SQRT_2 - 1.0) / 2.0
-}
-
 impl RoundingSpec {
     /// Whether the blank can be turned round with these.
     pub fn validate(&self) -> Result<(), RoundingError> {
@@ -146,14 +143,15 @@ impl RoundingSpec {
             .validate("rounding")
             .map_err(RoundingError::Tool)?;
         let sized = |v: f64| v > 0.0 && v <= MAX_BLANK;
-        if !(sized(self.side)
+        if !(sized(self.across)
+            && sized(self.thick)
             && sized(self.to_x - self.from_x)
             && self.from_x.abs() <= MAX_BLANK
             && self.center_y.abs() <= MAX_BLANK)
         {
             return Err(RoundingError::Blank);
         }
-        if !(self.diameter > 0.0 && self.diameter <= self.side + 1e-9) {
+        if !(self.diameter > 0.0 && self.diameter <= self.across.min(self.thick) + 1e-9) {
             return Err(RoundingError::Diameter);
         }
         if self.to_x - self.from_x < self.tool.diameter {
@@ -167,7 +165,7 @@ impl RoundingSpec {
 
     /// The radius of the blank's corners.
     fn corners(&self) -> f64 {
-        self.side * std::f64::consts::FRAC_1_SQRT_2
+        det::hypot(self.across, self.thick) / 2.0
     }
 
     fn levels(&self) -> f64 {
@@ -186,13 +184,13 @@ impl RoundingSpec {
 /// and goes round once more there; the next level winds back.
 pub fn rounding(p: &RoundingSpec) -> Result<Toolpath, RoundingError> {
     p.validate()?;
-    let (axis_z, inset) = (-p.side / 2.0, p.tool.radius());
+    let (axis_z, inset) = (-p.thick / 2.0, p.tool.radius());
     let ends = [p.from_x + inset, p.to_x - inset];
     let turns = p.turns_along();
     let mut out = Toolpath::default();
     let mut turning = Turning {
         axis: Vec2::new(p.center_y, axis_z),
-        above: corner_height(p.side),
+        above: p.corners() + axis_z,
         ..Turning::default()
     };
     let mut outer = p.corners();
@@ -243,7 +241,8 @@ mod tests {
                 feed: 1000.0,
                 ..ToolSpec::default()
             },
-            side: 50.0,
+            across: 50.0,
+            thick: 50.0,
             center_y: 25.0,
             from_x: 10.0,
             to_x: 110.0,
@@ -299,6 +298,35 @@ mod tests {
             (floor + 5.0).abs() < 1e-9,
             "20 mm from the axis, 5 mm under the face"
         );
+    }
+
+    /// A blank a little off square still comes out at its diameter: the axis is half its thickness
+    /// under the top, and the corners are where its two sizes put them.
+    #[test]
+    fn a_blank_off_square_is_turned_about_its_own_middle() {
+        for (across, thick) in [(50.0, 49.6), (49.6, 50.0)] {
+            let t = rounding(&RoundingSpec {
+                across,
+                thick,
+                ..spec()
+            })
+            .unwrap();
+            let turning = t.turning.as_ref().unwrap();
+            assert!((turning.axis.y + thick / 2.0).abs() < 1e-12);
+            let floor = t.passes.last().unwrap().moves.last().unwrap().to.z;
+            assert!(
+                (floor + thick / 2.0 - 20.0).abs() < 1e-9,
+                "20 mm from the axis: {floor}"
+            );
+            assert!((turning.radius[0] - det::hypot(across, thick) / 2.0).abs() < 1e-12);
+            assert!((turning.above - turning.radius[0] + thick / 2.0).abs() < 1e-12);
+        }
+        let too_big = RoundingSpec {
+            thick: 49.6,
+            diameter: 49.8,
+            ..spec()
+        };
+        assert_eq!(rounding(&too_big).unwrap_err(), RoundingError::Diameter);
     }
 
     /// Once round at 1000 mm/min over the corners' 35.355 mm: 222.14 mm, 0.2221 minutes. With the
@@ -361,7 +389,7 @@ mod tests {
         };
         assert_eq!(with(&|p| p.diameter = 51.0), RoundingError::Diameter);
         assert_eq!(with(&|p| p.diameter = 0.0), RoundingError::Diameter);
-        assert_eq!(with(&|p| p.side = f64::NAN), RoundingError::Blank);
+        assert_eq!(with(&|p| p.across = f64::NAN), RoundingError::Blank);
         assert_eq!(with(&|p| p.to_x = 5.0), RoundingError::Blank);
         assert_eq!(with(&|p| p.to_x = 19.0), RoundingError::TooShort);
         assert_eq!(

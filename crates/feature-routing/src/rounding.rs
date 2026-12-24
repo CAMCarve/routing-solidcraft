@@ -100,14 +100,15 @@ impl RoundingParams {
             return err("the stretch to round starts at the blank's end or inside it: 0 mm or more");
         }
         let side = self.diameter + 2.0 * self.allowance;
-        self.spec(side, 0.0, 0.0).validate().map_err(|e| RoutingError(e.to_string()))
+        self.spec([side, side], 0.0, 0.0).validate().map_err(|e| RoutingError(e.to_string()))
     }
 
-    fn spec(&self, side: f64, center_y: f64, left: f64) -> RoundingSpec {
+    fn spec(&self, [across, thick]: [f64; 2], center_y: f64, left: f64) -> RoundingSpec {
         let from_x = left + self.start_x;
         RoundingSpec {
             tool: tool_spec(&self.tool),
-            side,
+            across,
+            thick,
             center_y,
             from_x,
             to_x: from_x + self.length,
@@ -134,8 +135,7 @@ impl RoundingParams {
         if self.start_x + self.length > job.width + 1e-6 {
             return err(format!("the stretch to round runs past the blank's end: the blank is {} mm long in X", fmt_num(job.width)));
         }
-        // The larger, so the corners are never higher than the first level expects.
-        Ok(self.spec(across.max(thick), job.y + across / 2.0, job.x))
+        Ok(self.spec([across, thick], job.y + across / 2.0, job.x))
     }
 }
 
@@ -326,6 +326,9 @@ mod tests {
             op(p, &j).map(|_| ()).map_err(|e| e.0)
         };
         assert!(with(&|_, j| j.thickness = 49.6).is_ok());
+        // Its floor is 20 mm from its own middle: 4.8 mm under the top.
+        let thin = op(params(), &JobSetup { thickness: 49.6, ..job() }).unwrap();
+        assert!((thin.toolpath.deepest() - 4.8).abs() < 1e-9);
         assert!(with(&|_, j| j.thickness = 49.0).unwrap_err().contains("50 mm in Y and 49 mm thick"));
         assert!(with(&|p, _| p.length = 111.0).unwrap_err().contains("past the blank's end"));
         assert!(with(&|p, _| p.allowance = 5.1).unwrap_err().contains("at most the blank's side"));

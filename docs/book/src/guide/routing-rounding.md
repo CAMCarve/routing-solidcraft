@@ -39,11 +39,15 @@ blank in one turn.
   rotary axis at all; grblHAL and FluidNC can have one, but check that yours takes `G93`. If the
   blank turns far too fast or too slowly, stop: your controller doesn't.
 - Put the blank in with a flat face up, set the axis to 0 there, and set Z zero on that face.
+- The square ends are what the chuck and the tailstock hold. Centre the blank in them: whatever it is off
+  centre, the round is too, and the corners swing higher on one side.
 - Set Y zero so that the tool stands exactly over the axis. The path runs along the blank's middle.
 - Check that the end mill reaches from the corners down to the finished round. SolidCraft warns when its
   flute length is too short.
 - After each level the program calls the axis's place 0 again (`G92`), after whole turns, so the same
-  face is up. The axis never winds back.
+  face is up. The axis never winds back. That offset can stay in the controller after the program: it is
+  always whole turns, so it moves nothing. The program doesn't clear it, because clearing `G92` would
+  also clear an X, Y or Z zero set that way.
 
 ## Limits
 
