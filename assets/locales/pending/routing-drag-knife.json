@@ -1,0 +1,80 @@
+{
+  "en": {
+    "cmd.routing.toolpath.drag_knife": "Drag Knife",
+    "help.routing.toolpath.drag_knife": "Cuts card, vinyl or thin foam along the picked curves with a drag knife. The holder runs ahead of the cut by the blade's offset, and turns the blade in place at sharp corners.",
+    "routing.drag_knife.depth_help": "How far the blade goes in: just through the sheet, into a backing board.",
+    "routing.drag_knife.swivel": "Swivel angle",
+    "routing.drag_knife.swivel_help": "A turn sharper than this turns the blade in place at the corner; gentler turns it follows round.",
+    "routing.drag_knife.overcut": "Overcut",
+    "routing.drag_knife.overcut_help": "How far a closed shape is cut past its start, so its start is cut through. At least the blade offset.",
+    "routing.drag_knife.passes": "Passes",
+    "routing.drag_knife.passes_help": "Cut each curve again at the same depth, for thick card.",
+    "routing_tool.kind.drag_knife": "Drag knife",
+    "routing_tool.blade_offset": "Blade offset"
+  },
+  "ar": {
+    "cmd.routing.toolpath.drag_knife": "سكين سحب",
+    "help.routing.toolpath.drag_knife": "يقطع الورق المقوى أو الفينيل أو الإسفنج الرقيق على طول المنحنيات المختارة بسكين سحب. يسبق الحاملُ القطعَ بمقدار إزاحة الشفرة، ويدير الشفرة في مكانها عند الزوايا الحادة.",
+    "routing.drag_knife.depth_help": "مدى دخول الشفرة: عبر الصفيحة بالكاد، إلى لوح سند.",
+    "routing.drag_knife.swivel": "زاوية الدوران",
+    "routing.drag_knife.swivel_help": "المنعطف الأحدّ من هذه الزاوية يدير الشفرة في مكانها عند الزاوية؛ وما هو ألطف تتبعه الشفرة.",
+    "routing.drag_knife.overcut": "تجاوز القطع",
+    "routing.drag_knife.overcut_help": "مدى قطع الشكل المغلق بعد نقطة بدايته، لتنقطع البداية تمامًا. لا يقل عن إزاحة الشفرة.",
+    "routing.drag_knife.passes": "المرات",
+    "routing.drag_knife.passes_help": "اقطع كل منحنى مرة أخرى بالعمق نفسه، للورق المقوى السميك.",
+    "routing_tool.kind.drag_knife": "سكين سحب",
+    "routing_tool.blade_offset": "إزاحة الشفرة"
+  },
+  "he": {
+    "cmd.routing.toolpath.drag_knife": "סכין גרירה",
+    "help.routing.toolpath.drag_knife": "חותך קרטון, ויניל או קצף דק לאורך העקומות שנבחרו בסכין גרירה. המחזיק מקדים את החיתוך בהיסט הלהב, ומסובב את הלהב במקום בפינות חדות.",
+    "routing.drag_knife.depth_help": "כמה עמוק הלהב נכנס: בדיוק דרך הגיליון, אל לוח תמיכה.",
+    "routing.drag_knife.swivel": "זווית סיבוב",
+    "routing.drag_knife.swivel_help": "פנייה חדה מזו מסובבת את הלהב במקום בפינה; פניות מתונות יותר הוא עוקב אחריהן.",
+    "routing.drag_knife.overcut": "חיתוך יתר",
+    "routing.drag_knife.overcut_help": "כמה רחוק צורה סגורה נחתכת מעבר לתחילתה, כדי שהתחלתה תיחתך עד הסוף. לפחות היסט הלהב.",
+    "routing.drag_knife.passes": "מעברים",
+    "routing.drag_knife.passes_help": "חתוך כל עקומה שוב באותו עומק, לקרטון עבה.",
+    "routing_tool.kind.drag_knife": "סכין גרירה",
+    "routing_tool.blade_offset": "היסט להב"
+  },
+  "ja": {
+    "cmd.routing.toolpath.drag_knife": "ドラッグナイフ",
+    "help.routing.toolpath.drag_knife": "選んだ曲線に沿って、ドラッグナイフで厚紙、ビニール、薄いフォームを切ります。ホルダーは刃のオフセット分だけ切断の先を進み、鋭い角では刃をその場で回します。",
+    "routing.drag_knife.depth_help": "刃が入る深さ: シートをちょうど抜けて下敷きの板まで。",
+    "routing.drag_knife.swivel": "旋回角度",
+    "routing.drag_knife.swivel_help": "これより鋭い曲がりでは角で刃をその場で回します。緩い曲がりは刃がそのまま追従します。",
+    "routing.drag_knife.overcut": "オーバーカット",
+    "routing.drag_knife.overcut_help": "閉じた形状を始点からさらに切り進む長さ。始点を切り離すためで、刃のオフセット以上にします。",
+    "routing.drag_knife.passes": "パス数",
+    "routing.drag_knife.passes_help": "厚い厚紙のために、各曲線を同じ深さでもう一度切ります。",
+    "routing_tool.kind.drag_knife": "ドラッグナイフ",
+    "routing_tool.blade_offset": "刃のオフセット"
+  },
+  "vi": {
+    "cmd.routing.toolpath.drag_knife": "Dao kéo",
+    "help.routing.toolpath.drag_knife": "Cắt bìa, decal hoặc xốp mỏng dọc các đường cong đã chọn bằng dao kéo. Đầu giữ dao đi trước đường cắt một khoảng bằng độ lệch lưỡi, và xoay lưỡi tại chỗ ở các góc gắt.",
+    "routing.drag_knife.depth_help": "Lưỡi dao cắm sâu bao nhiêu: vừa xuyên qua tấm, vào tấm lót.",
+    "routing.drag_knife.swivel": "Góc xoay",
+    "routing.drag_knife.swivel_help": "Khúc rẽ gắt hơn góc này sẽ xoay lưỡi tại chỗ ở góc; khúc rẽ thoải hơn thì lưỡi tự đi theo.",
+    "routing.drag_knife.overcut": "Cắt lố",
+    "routing.drag_knife.overcut_help": "Hình kín được cắt quá điểm bắt đầu bao xa, để điểm bắt đầu đứt hẳn. Ít nhất bằng độ lệch lưỡi.",
+    "routing.drag_knife.passes": "Số lượt",
+    "routing.drag_knife.passes_help": "Cắt lại mỗi đường cong ở cùng độ sâu, cho bìa dày.",
+    "routing_tool.kind.drag_knife": "Dao kéo",
+    "routing_tool.blade_offset": "Độ lệch lưỡi"
+  },
+  "zh": {
+    "cmd.routing.toolpath.drag_knife": "拖刀",
+    "help.routing.toolpath.drag_knife": "用拖刀沿所选曲线切割卡纸、乙烯基贴膜或薄泡沫。刀座按刀片偏移量走在切口前方，在急转角处让刀片原地转向。",
+    "routing.drag_knife.depth_help": "刀片切入的深度：刚好切穿板材，切进垫板。",
+    "routing.drag_knife.swivel": "转向角",
+    "routing.drag_knife.swivel_help": "比此角更急的转弯会在拐角处让刀片原地转向；较缓的转弯刀片会自行跟随。",
+    "routing.drag_knife.overcut": "过切",
+    "routing.drag_knife.overcut_help": "闭合形状越过起点继续切割的距离，使起点完全切断。至少为刀片偏移量。",
+    "routing.drag_knife.passes": "遍数",
+    "routing.drag_knife.passes_help": "以相同深度再切一遍每条曲线，用于厚卡纸。",
+    "routing_tool.kind.drag_knife": "拖刀",
+    "routing_tool.blade_offset": "刀片偏移"
+  }
+}

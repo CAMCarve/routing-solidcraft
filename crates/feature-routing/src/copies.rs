@@ -4,7 +4,7 @@
 use cad_geom::Aabb2;
 use cad_values::Vec2;
 use serde::{Deserialize, Serialize};
-use solidcore_toolpath::{CopyGrid, cut_width};
+use solidcore_toolpath::{CopyGrid, MAX_PICTURE_MOVES, cut_width};
 
 use crate::compute::{MAX_MOVES, tool_spec, vbit_spec};
 use crate::{Kind, Op, RoutingError, Setup, ToolKind, TurnOver, err};
@@ -65,6 +65,9 @@ impl Copies {
                 return err(format!("the {what} spacing must be between -{MAX_SPACING_MM} and {MAX_SPACING_MM} mm"));
             }
         }
+        if count > 1 && matches!(kind, Kind::Rounding(_)) {
+            return err("rounding turns the whole blank, so it can't be copied");
+        }
         // Its background is cleared to the edges of the sheet, so there is no room for another.
         let to_edge = match kind {
             Kind::Inlay { inlay, .. } => inlay.plug_to_edge,
@@ -88,9 +91,11 @@ impl Copies {
         let count = grid.count();
         let moves: usize = ops.iter().flat_map(|o| &o.toolpath.passes).map(|p| p.moves.len()).sum();
         let total = moves.saturating_mul(count);
-        if total > MAX_MOVES {
+        // A laser's picture takes far more moves than a cut.
+        let most = if ops.iter().any(|o| !o.toolpath.powers.is_empty()) { MAX_PICTURE_MOVES } else { MAX_MOVES };
+        if total > most {
             return err(format!(
-                "one copy is {moves} moves and there are {count} copies, {total} in all, more than the {MAX_MOVES} a toolpath may ask for; cut fewer copies"
+                "one copy is {moves} moves and there are {count} copies, {total} in all, more than the {most} a toolpath may ask for; cut fewer copies"
             ));
         }
         let cut = ops.iter().map(cut_box).fold(Aabb2::EMPTY, |all, b| all.union(&b));
@@ -116,7 +121,7 @@ impl Copies {
 
 /// The box an operation cuts, seen from above, with the width its tool cuts at its depth.
 fn cut_box(op: &Op) -> Aabb2 {
-    let b = op.toolpath.cut_bounds();
+    let b = op.cut_bounds();
     if b.is_empty() {
         return b;
     }

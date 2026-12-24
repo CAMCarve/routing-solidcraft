@@ -3,6 +3,7 @@
 //! them is quiet about what another says.
 
 use crate::export::{machine_name, machine_speeds, machine_travel};
+use crate::rounding::check_rotary;
 use crate::tool::fmt_num;
 use crate::{JobSetup, Op, Setup, Tool, ToolSnapshot, ToolpathDef, check_against, check_tools};
 
@@ -37,6 +38,8 @@ pub fn toolpath_checks(ops: &[Op], setup: &Setup) -> Vec<Check> {
     if setup.job.is_some() {
         out.extend(check_against(ops, &job));
     }
+    out.extend(check_lasers(ops, setup));
+    out.extend(check_rotary(ops, setup));
     if let Some(m) = &setup.machine_entry {
         let all: Vec<&Op> = ops.iter().collect();
         let name = machine_name(setup, m);
@@ -44,6 +47,33 @@ pub fn toolpath_checks(ops: &[Op], setup: &Setup) -> Vec<Check> {
         let bare = JobSetup { width: 0.0, height: 0.0, thickness: 0.0, ..job };
         out.extend(machine_travel(&all, &bare, setup.machine_or_default().safe_z, m, name));
         out.extend(machine_speeds(&all, m, name));
+    }
+    out
+}
+
+/// What to know before a laser burns: shades with a power that doesn't follow the speed, and the
+/// room the overscan needs past the material's edges.
+pub(crate) fn check_lasers(ops: &[Op], setup: &Setup) -> Vec<Check> {
+    let mut out = Vec::new();
+    for o in ops.iter().filter(|o| o.tool.is_laser()) {
+        let shaded = o.toolpath.powers.iter().flatten().any(|p| !matches!(*p, 0 | u8::MAX));
+        if shaded && !setup.laser_or_default().dynamic_power {
+            out.push(Check::note(format!(
+                "{}: the power is constant (M3), so the ends of lines burn darker, where the head slows down: use M4 in Machine Setup if the laser takes it",
+                o.name
+            )));
+        }
+        if let Some((min, max)) = setup.job.as_ref().and_then(|j| j.sheet()) {
+            // A cut along the very edge has its line half its width outside.
+            let past = o.toolpath.runs_past(min, max);
+            if past > o.tool.diameter / 2.0 + 1e-3 {
+                out.push(Check::note(format!(
+                    "{}: the head runs {} mm past the edge of the material with the laser off: leave that much room on the machine",
+                    o.name,
+                    fmt_num((past * 100.0).round() / 100.0)
+                )));
+            }
+        }
     }
     out
 }
@@ -92,6 +122,8 @@ pub fn what_changed(was: &Tool, now: &Tool) -> Option<String> {
         ("at its flat tip", " mm", was.tip_diameter, now.tip_diameter),
         ("at its corner radius", " mm", was.corner_radius, now.corner_radius),
         ("at its tip radius", " mm", was.tip_radius, now.tip_radius),
+        ("at its neck", " mm", was.neck_diameter, now.neck_diameter),
+        ("in blade offset", " mm", was.blade_offset, now.blade_offset),
         ("in flute length", " mm", was.flute_length, now.flute_length),
     ];
     let said: Vec<String> = sizes

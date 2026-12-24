@@ -50,17 +50,22 @@ mod curve;
 mod cutter;
 mod depth;
 mod display;
+mod drag_knife;
 mod drill;
+mod drill_bank;
 mod engrave;
 mod estimate;
 mod flute;
 mod heightmap;
 mod image;
 mod inlay;
+mod keyhole;
 mod laser;
+mod laser_picture;
 mod lead;
 mod medial;
 mod merged;
+mod moulding;
 mod offset;
 mod on_curve;
 mod on_top;
@@ -73,6 +78,7 @@ mod ramp;
 mod region;
 mod relief;
 mod rest;
+mod rounding;
 mod sketch_carve;
 mod straight_inlay;
 mod strokes;
@@ -83,7 +89,10 @@ mod toolpath;
 mod turn;
 mod vcarve;
 
-pub use arcs::{arc_offsets, fit_arc, ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_TOLERANCE_MM};
+pub use arcs::{
+    arc_offsets, arc_writes_whole, fit_arc, ARC_MAX_RADIUS_MM, ARC_MIN_STEPS, ARC_RADII_AGREE_MM,
+    ARC_TOLERANCE_MM,
+};
 pub use chamfer::{
     ball_chamfer, chamfer, chamfer_depth, BallChamferSpec, ChamferError, ChamferSpec, LineAt,
     VBitError, VBitSpec, MAX_BALL_PASSES, MAX_OVERCUT,
@@ -95,7 +104,12 @@ pub use curve::{
 pub use cutter::{Cutter, CutterError, CutterShape};
 pub use depth::{depths_of, pass_depths, Passes, PassesError};
 pub use display::{display_segments, Segment, Stroke};
+pub use drag_knife::{drag_knife, DragKnifeError, DragKnifeSpec, MAX_DRAG_PASSES};
 pub use drill::{drill, DrillError, DrillSpec, MAX_RETRACT_GAP, RETRACT_GAP};
+pub use drill_bank::{
+    bank_plan, drill_bank, BankDir, BankPlan, DrillBankError, DrillBankSpec, BANK_SPINDLES,
+    MAX_BANK_SPACING,
+};
 pub use engrave::{cut_width, quick_engrave, EngraveError, EngraveSpec, Fill, MAX_ENGRAVE_PASSES};
 pub use estimate::{duration_text, estimate, DwellWord, Estimate, EstimateError, RAPID};
 pub use flute::{flute, FluteError, FluteRamp, FluteSpec};
@@ -109,13 +123,22 @@ pub use inlay::{
     inlay, inlay_male_regions, inlay_male_regions_to, inlay_plug_shift, inlay_sheet_gap,
     InlayError, InlaySpec, INLAY_PLUG_GAP,
 };
+pub use keyhole::{keyhole, KeyholeError, KeyholeSpec, MAX_SLOT_LENGTH};
 pub use laser::{
     laser_dark, laser_profile, LaserError, LaserFill, LaserSpec, PassOrder, LASER_DARK_Z,
     MAX_REPEATS,
 };
+pub use laser_picture::{
+    laser_picture, LaserPictureError, LaserPictureSpec, Shading, MAX_PICTURE_DOTS,
+    MAX_PICTURE_MOVES, MAX_PICTURE_OVERSCAN, MIN_PICTURE_SPACING,
+};
 pub use lead::{LeadShape, LeadSpec};
 pub use medial::{max_inscribed_radius, TriangulationError};
 pub use merged::{merged_order, MergedPiece, MAX_ORDERED_PIECES};
+pub use moulding::{
+    moulding_finish, moulding_map, moulding_section, past_foot, MouldingError, MouldingSide,
+    MouldingSpec, Rail, Section, MAX_MOULDING_PASSES,
+};
 pub use offset::{concentric_loops, inset, side_loops, Side, ToolSpec};
 pub use on_curve::{crossings, evenly_placed, nearest_place, place_at, polyline, Place};
 pub use on_top::{boxes_overlap, OnTop};
@@ -141,6 +164,7 @@ pub use relief::{
     roughing, roughing_until, Bounds, FinishPattern, FinishSpec, RasterDir, ReliefOpError,
     RoughPattern, RoughSpec,
 };
+pub use rounding::{rounding, RoundingError, RoundingSpec, Turning, MAX_TURNS};
 pub use sketch_carve::{
     sketch_carve, Hatch, SketchError, SketchSpec, MAX_SKETCH_LAYERS, MAX_SKETCH_MOVES,
     MAX_SKETCH_STROKES,

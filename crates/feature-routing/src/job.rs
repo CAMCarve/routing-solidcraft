@@ -15,15 +15,18 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::copies::Copies;
+use crate::drill_bank::DrillBankParams;
 use crate::fingerprint::Fingerprint;
 use crate::image::{ImagePlace, PhotoParams};
-use crate::laser::LaserParams;
+use crate::laser::{LaserParams, LaserPictureParams};
 use crate::merge::Merge;
+use crate::moulding::MouldingParams;
 use crate::ops::{
-    ChamferParams, ChamferSize, DrillParams, EngraveParams, FluteParams, InlayParams, PassesBy, PocketParams, PrismParams, ProfileParams,
-    SketchHatch, SketchParams, StartAt, StraightInlayParams, TextureParams, ThreadParams, VCarveParams,
+    ChamferParams, ChamferSize, DragKnifeParams, DrillParams, EngraveParams, FluteParams, InlayParams, KeyholeParams, PassesBy, PocketParams,
+    PrismParams, ProfileParams, SketchHatch, SketchParams, StartAt, StraightInlayParams, TextureParams, ThreadParams, VCarveParams,
 };
 use crate::relief::{Boundary, FinishParams, ReliefSource, RoughParams};
+use crate::rounding::RoundingParams;
 use crate::setup::Side;
 use crate::source::{CurvePoint, SourceRef};
 use crate::tool::{Tool, ToolKind};
@@ -73,6 +76,10 @@ pub enum Kind {
     Finishing3d(FinishParams),
     PhotoVcarve(PhotoParams),
     LaserProfile(LaserParams),
+    LaserPicture(LaserPictureParams),
+    DrillBank(DrillBankParams),
+    /// A square blank turned round on a rotary axis.
+    Rounding(RoundingParams),
     /// A straight-sided inlay: a pocket and its plug, both pocketed with `pocket`'s end mill.
     /// `pocket.depth` is the pocket's depth.
     StraightInlay {
@@ -80,8 +87,15 @@ pub enum Kind {
         pocket: PocketParams,
         part: InlayPart,
     },
+    /// Keyhole slots for hanging, one from each picked circle's centre.
+    KeyholeSlot(KeyholeParams),
     /// Short scoops of a round-nosed bit in rows across the picked shapes.
     Texture(TextureParams),
+    /// A drawn cross-section swept along the picked rails, roughed and finished as a surface.
+    Moulding(MouldingParams),
+    /// A drag knife's cut along the picked curves: the blade trails the axis, and swivels in place
+    /// at sharp turns.
+    DragKnife(DragKnifeParams),
     /// The look of a pencil sketch: short wandering V-bit strokes along the picked lines.
     SketchCarve(SketchParams),
 }
@@ -184,8 +198,14 @@ impl Kind {
             Kind::Finishing3d(p) => &p.tool,
             Kind::PhotoVcarve(p) => &p.tool,
             Kind::LaserProfile(p) => &p.tool,
+            Kind::LaserPicture(p) => &p.tool,
+            Kind::DrillBank(p) => &p.tool,
+            Kind::Rounding(p) => &p.tool,
             Kind::StraightInlay { pocket, .. } => &pocket.tool,
+            Kind::KeyholeSlot(p) => &p.tool,
             Kind::Texture(p) => &p.tool,
+            Kind::Moulding(p) => &p.tool,
+            Kind::DragKnife(p) => &p.tool,
             Kind::SketchCarve(p) => &p.tool,
         }
     }
@@ -196,6 +216,7 @@ impl Kind {
             Kind::Vcarve { clear_tool, params, .. } | Kind::Inlay { clear_tool, params, .. } => (clear_tool.as_ref(), &params.more_clear_tools),
             Kind::Pocket(p) | Kind::StraightInlay { pocket: p, .. } => (None, &p.more_tools),
             Kind::Finishing3d(p) => (None, &p.more_tools),
+            Kind::Moulding(p) => (p.rough_tool.as_ref(), &[]),
             _ => (None, &[]),
         };
         std::iter::once(self.tool()).chain(clearing).chain(more).collect()
@@ -208,6 +229,7 @@ impl Kind {
             }
             Kind::Pocket(p) | Kind::StraightInlay { pocket: p, .. } => std::iter::once(&mut p.tool).chain(&mut p.more_tools).collect(),
             Kind::Finishing3d(p) => std::iter::once(&mut p.tool).chain(&mut p.more_tools).collect(),
+            Kind::Moulding(p) => std::iter::once(&mut p.tool).chain(&mut p.rough_tool).collect(),
             other => vec![other.tool_mut()],
         }
     }
@@ -227,8 +249,14 @@ impl Kind {
             Kind::Finishing3d(p) => &mut p.tool,
             Kind::PhotoVcarve(p) => &mut p.tool,
             Kind::LaserProfile(p) => &mut p.tool,
+            Kind::LaserPicture(p) => &mut p.tool,
+            Kind::DrillBank(p) => &mut p.tool,
+            Kind::Rounding(p) => &mut p.tool,
             Kind::StraightInlay { pocket, .. } => &mut pocket.tool,
+            Kind::KeyholeSlot(p) => &mut p.tool,
             Kind::Texture(p) => &mut p.tool,
+            Kind::Moulding(p) => &mut p.tool,
+            Kind::DragKnife(p) => &mut p.tool,
             Kind::SketchCarve(p) => &mut p.tool,
         }
     }
@@ -240,6 +268,9 @@ impl Kind {
             Kind::Profile(p) => Some(p.depth),
             Kind::Pocket(p) | Kind::StraightInlay { pocket: p, .. } => Some(p.depth),
             Kind::Drill(p) => Some(p.depth),
+            Kind::DrillBank(p) => Some(p.depth),
+            Kind::KeyholeSlot(p) => Some(p.depth),
+            Kind::DragKnife(p) => Some(p.depth),
             Kind::QuickEngrave(p) => Some(p.depth),
             Kind::Fluting(p) => Some(p.depth),
             Kind::PhotoVcarve(p) => Some(p.max_depth),
@@ -259,14 +290,19 @@ impl Kind {
             Kind::Pocket(_) => &[EndMill, BullNose],
             // A bull nose's rounded bottom edge would leave a fillet in the pocket's floor that
             // keeps the plug's square edge from seating.
-            Kind::StraightInlay { .. } => &[EndMill],
-            Kind::Drill(_) => &[Drill, EndMill],
+            // Its flat end leaves the round.
+            Kind::StraightInlay { .. } | Kind::Rounding(_) => &[EndMill],
+            Kind::Drill(_) | Kind::DrillBank(_) => &[Drill, EndMill],
             Kind::QuickEngrave(_) => &[VBit, EndMill],
             Kind::Fluting(_) => &[BallNose, VBit, EndMill],
             Kind::ThreadMill(_) => &[ThreadMill],
             Kind::Roughing3d(_) | Kind::Finishing3d(_) => &[EndMill, BallNose, BullNose, TaperedBallNose],
-            Kind::LaserProfile(_) => &[Laser],
+            Kind::LaserProfile(_) | Kind::LaserPicture(_) => &[Laser],
+            Kind::KeyholeSlot(_) => &[Keyhole],
             Kind::Texture(_) => &[BallNose, BullNose, TaperedBallNose],
+            // The finish; the roughing tool is checked on its own.
+            Kind::Moulding(_) => &[BallNose, TaperedBallNose],
+            Kind::DragKnife(_) => &[DragKnife],
             Kind::SketchCarve(_) => &[VBit],
         }
     }
@@ -286,8 +322,14 @@ impl Kind {
             Kind::Finishing3d(_) => "3D Finishing",
             Kind::PhotoVcarve(_) => "Photo V-carve",
             Kind::LaserProfile(_) => "Laser Profile",
+            Kind::LaserPicture(_) => "Laser Picture",
+            Kind::DrillBank(_) => "Drill Bank",
+            Kind::Rounding(_) => "Rounding",
             Kind::StraightInlay { .. } => "Straight inlay",
+            Kind::KeyholeSlot(_) => "Keyhole slot",
             Kind::Texture(_) => "Texture",
+            Kind::Moulding(_) => "Moulding",
+            Kind::DragKnife(_) => "Drag knife",
             Kind::SketchCarve(_) => "Sketch carving",
         }
     }
@@ -308,6 +350,9 @@ impl Kind {
             Kind::Profile(p) => p.start_depth,
             Kind::Pocket(p) | Kind::StraightInlay { pocket: p, .. } => p.start_depth,
             Kind::Drill(p) => p.start_depth,
+            Kind::DrillBank(p) => p.start_depth,
+            Kind::KeyholeSlot(p) => p.start_depth,
+            Kind::DragKnife(p) => p.start_depth,
             Kind::Chamfer(p) => p.start_depth,
             Kind::QuickEngrave(p) => p.start_depth,
             Kind::Fluting(p) => p.start_depth,
@@ -315,8 +360,9 @@ impl Kind {
             Kind::ThreadMill(p) => p.start_depth,
             Kind::PhotoVcarve(p) => p.start_depth,
             Kind::Texture(p) => p.start_depth,
+            Kind::Moulding(p) => p.start_depth,
             Kind::SketchCarve(p) => p.start_depth,
-            Kind::Roughing3d(_) | Kind::Finishing3d(_) | Kind::LaserProfile(_) => 0.0,
+            Kind::Roughing3d(_) | Kind::Finishing3d(_) | Kind::LaserProfile(_) | Kind::LaserPicture(_) | Kind::Rounding(_) => 0.0,
         }
     }
     /// The places picked on curves that the cut depends on.
@@ -348,7 +394,17 @@ impl Kind {
                     params.start_at = StartAt::default();
                 }
             }
+            // A sketch id means nothing in another design: the moulding asks for its section again.
+            Kind::Moulding(p) => p.section_sketch = None,
             _ => {}
+        }
+    }
+    /// The sketch a toolpath reads besides its sources: a moulding's section. Its geometry is an
+    /// input, and losing it needs attention as a lost source does.
+    pub fn section_sketch(&self) -> Option<u64> {
+        match self {
+            Kind::Moulding(p) => p.section_sketch,
+            _ => None,
         }
     }
     /// Where a 3D toolpath's tool may go.
@@ -427,6 +483,8 @@ impl Kind {
             Kind::Fluting(_) => &["ramp_pct"],
             // Without a fill, its spacing and angle.
             Kind::LaserProfile(l) if l.fill == crate::LaserFill::None => &["fill_spacing", "fill_angle_deg"],
+            // The least power, read only where the power follows the shade.
+            Kind::LaserPicture(p) if p.shading != crate::PictureShading::Grayscale => &["min_power_pct"],
             // The line angle, read only by grooves at an angle.
             Kind::PhotoVcarve(p) if p.direction != crate::LineDir::Angle => &["line_angle_deg"],
             // The size the chamfer is not given by, and the face angle a V-bit sets itself.
@@ -490,6 +548,7 @@ impl Kind {
             Kind::Roughing3d(p) => p.image.as_ref().map(|i| &i.place),
             Kind::Finishing3d(p) => p.image.as_ref().map(|i| &i.place),
             Kind::PhotoVcarve(p) => Some(&p.place),
+            Kind::LaserPicture(p) => Some(&p.place),
             _ => None,
         }
     }
@@ -515,6 +574,8 @@ impl Kind {
         t.flute_length = lib.flute_length;
         t.corner_radius = lib.corner_radius;
         t.tip_radius = lib.tip_radius;
+        t.neck_diameter = lib.neck_diameter;
+        t.blade_offset = lib.blade_offset;
         if lib.kind == ToolKind::TaperedBallNose {
             t.angle_deg = lib.angle_deg;
         }
@@ -733,6 +794,22 @@ mod tests {
         assert_eq!((kind.label(), kind.depth(), kind.start_depth()), ("Sketch carving", Some(1.0), 0.5));
         let saved = serde_json::to_value(&kind).unwrap();
         assert_eq!((saved["type"].as_str(), saved["hatch"].as_str()), (Some("sketch_carve"), Some("none")));
+        let back: Kind = serde_json::from_value(saved).unwrap();
+        assert_eq!(back, kind);
+    }
+
+    /// A keyhole slot is cut with a keyhole bit alone, to its depth from its start; its tool saves
+    /// its neck, and a tool without one saves none.
+    #[test]
+    fn a_keyhole_slot_is_cut_with_a_keyhole_bit() {
+        let kind = Kind::KeyholeSlot(KeyholeParams { depth: 7.0, start_depth: 0.5, ..KeyholeParams::default() });
+        assert_eq!(kind.accepts(), &[ToolKind::Keyhole]);
+        assert_eq!(kind.label(), "Keyhole slot");
+        assert_eq!((kind.depth(), kind.start_depth()), (Some(7.0), 0.5));
+        let saved = serde_json::to_value(&kind).unwrap();
+        assert_eq!((saved["type"].as_str(), saved["tool"]["kind"].as_str()), (Some("keyhole_slot"), Some("keyhole")));
+        assert_eq!(saved["tool"]["neck_diameter"], 4.7625);
+        assert!(serde_json::to_value(Tool::default()).unwrap().get("neck_diameter").is_none(), "other tools save as they did");
         let back: Kind = serde_json::from_value(saved).unwrap();
         assert_eq!(back, kind);
     }

@@ -3912,6 +3912,10 @@ pub(crate) fn toolpath_icon(kind: &solidcraft_engine::feature_routing::Kind) -> 
         Kind::Profile(_) => "routing_profile",
         Kind::Pocket(_) => "routing_pocket",
         Kind::Drill(_) => "routing_drill",
+        Kind::DrillBank(_) => "routing_drill_bank",
+        Kind::Rounding(_) => "routing_rounding",
+        Kind::KeyholeSlot(_) => "routing_keyhole",
+        Kind::DragKnife(_) => "routing_drag_knife",
         Kind::Chamfer(_) => "routing_chamfer",
         Kind::Inlay { .. } => "routing_inlay",
         Kind::StraightInlay { .. } => "routing_straight_inlay",
@@ -3923,7 +3927,9 @@ pub(crate) fn toolpath_icon(kind: &solidcraft_engine::feature_routing::Kind) -> 
         Kind::Finishing3d(_) => "routing_finishing_3d",
         Kind::PhotoVcarve(_) => "routing_photo_vcarve",
         Kind::LaserProfile(_) => "routing_laser",
+        Kind::LaserPicture(_) => "routing_laser_picture",
         Kind::Texture(_) => "routing_texture",
+        Kind::Moulding(_) => "routing_moulding",
         Kind::SketchCarve(_) => "routing_sketch_carve",
     }
 }

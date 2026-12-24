@@ -481,7 +481,8 @@ fn a_new_tool_takes_defaults_a_free_name_and_the_next_number() {
     let r = run(&mut s, "routing.tool.add", json!({}));
     // A new tool's id is a hidden GUID, not made from its name.
     let first = r["tool"].as_str().unwrap().to_string();
-    assert!(first.len() == 26 && !first.contains("new"), "{first}");
+    // "tool" can't turn up by chance: the GUIDs' letters leave out o and l.
+    assert!(first.len() == 26 && !first.contains("tool"), "{first}");
     let t = &r["tools"][0];
     assert_eq!(t["id"], first.as_str());
     assert_eq!(t["name"], "New tool");
@@ -4643,6 +4644,188 @@ fn merged_toolpaths_are_cut_in_one_go() {
     assert_eq!(exported(&mut s, json!({})).0, ["1 C.nc", "2 B.nc"]);
 }
 
+/// A row of twelve 5 mm holes and one of three, 32 mm apart, and one of 8 mm that would lengthen
+/// the first, drilled by a machine's head of five: three plunges, the last going back into three
+/// holes, and the rest left out and counted. A new toolpath takes the machine's head; the export
+/// moves the router's spindle, and refuses a machine whose head has changed until the toolpath is
+/// set to it. On side 2 the head stands as it did.
+#[test]
+fn a_drill_bank_drills_rows_with_the_machines_head() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    let head = json!({"spindles": 5, "spacing": 32.0, "direction": "x_plus", "offset_x": -100.0, "offset_y": 0.0});
+    let edit = |p: Value| machines::edit_in(&mut crate::session(), &p, dir.path());
+    let router = starter_machine::GENERIC_GRBL_ROUTER;
+    let r = edit(json!({"machine": router, "drill_bank": {"offset_x": -100.0}})).unwrap();
+    assert_eq!(r["machines"][0]["drill_bank"], head, "the 32 mm system's, with the field given");
+    for bad in [json!({"spindles": 1}), json!({"spindles": 33}), json!({"spacing": 0.0}), json!({"offset_x": 1e9}), json!({"pitch": 32})] {
+        assert!(edit(json!({"machine": router, "drill_bank": bad})).is_err(), "{bad}");
+    }
+    assert!(edit(json!({"machine": starter_machine::XTOOL_D1_PRO, "drill_bank": {}})).unwrap_err().to_string().contains("spindle"));
+
+    setup_in(&mut s, json!({"machine": router}), dir.path());
+    run(
+        &mut s,
+        "routing.job_setup",
+        json!({"width": 500.0, "height": 200.0, "thickness": 18.0, "job_type": "double_sided", "flip": "side_over_side"}),
+    );
+    run(&mut s, "routing.tool.add", json!({"name": "Pins", "kind": "drill", "diameter": 5.0}));
+    let sketch = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Holes"}))["sketch"].as_u64().unwrap();
+    let mut hole = |x: f64, y: f64, r: f64| run(&mut s, "sketch.circle.center", json!({"center": [x, y], "radius": r}));
+    for k in 0..12 {
+        hole(20.0 + 32.0 * f64::from(k), 40.0, 2.5);
+    }
+    for k in 0..3 {
+        hole(20.0 + 32.0 * f64::from(k), 120.0, 2.5);
+    }
+    hole(404.0, 40.0, 4.0);
+    run(&mut s, "sketch.finish", json!({}));
+
+    let cmd = "routing.toolpath.drill_bank";
+    let made = run(&mut s, cmd, json!({"tool": "Pins", "sources": all_profiles(sketch), "depth": 10.0, "peck": 0.0}));
+    let kind = &made["toolpath"]["kind"];
+    assert_eq!((&kind["spindles"], &kind["spacing"], &kind["direction"]), (&json!(5), &json!(32.0), &json!("x_plus")));
+    let id = made["toolpath"]["id"].clone();
+    let paths = |s: &mut Session| run(s, "routing.toolpath.paths", json!({"toolpath": id.to_string()}));
+    let shown = paths(&mut s);
+    let xs = |shown: &Value| -> Vec<i64> {
+        let passes = shown["ops"][0]["passes"].as_array().unwrap();
+        let mut xs: Vec<i64> = passes.iter().map(|p| p["moves"][0]["to"][0].as_f64().unwrap().round() as i64).collect();
+        xs.sort_unstable();
+        xs
+    };
+    assert_eq!(xs(&shown), [20, 180, 244], "{shown}");
+    let said = shown.to_string();
+    assert!(
+        said.contains("3 of the 16 picked holes are not in a row") && said.contains("1 of the 16 picked holes are not the drills' 5 mm"),
+        "{said}"
+    );
+
+    // The spindle is 100 mm to the right of the first drill; X0 is the material's corner.
+    let program = run(&mut s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    for x in [120, 280, 344] {
+        assert!(program.contains(&format!("G0 X{x}.0000 Y40.0000")), "{x}: {program}");
+    }
+
+    // On side 2 the 500 mm sheet is turned over: the first row runs from 128 to 480 there, and the
+    // head still stands towards X+.
+    run(&mut s, cmd, json!({"id": id, "material_side": 2}));
+    let program = run(&mut s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    for x in [228, 388, 452] {
+        assert!(program.contains(&format!("G0 X{x}.0000 Y40.0000")), "{x}: {program}");
+    }
+    run(&mut s, cmd, json!({"id": id, "material_side": 1}));
+
+    // The machine's head changes: the job says so, and takes it with an update. The toolpath stays
+    // as it was made, and the export refuses until it is set to the new head.
+    edit(json!({"machine": router, "drill_bank": {"spindles": 6}})).unwrap();
+    assert_eq!(setup_in(&mut s, json!({}), dir.path())["machine_link"]["changed"], true);
+    let r = setup_in(&mut s, json!({"update": true}), dir.path());
+    assert_eq!(r["machine_link"]["changed"], false);
+    assert!(refuse(&mut s, "routing.export_gcode", json!({})).contains("it is for a head of 5 spindles 32 mm apart towards X+"));
+    run(&mut s, cmd, json!({"id": id, "spindles": 6}));
+    run(&mut s, "routing.export_gcode", json!({}));
+    assert_eq!(xs(&paths(&mut s)), [20, 212]);
+
+    // Nothing the head can't drill, and no drill wider than the spacing.
+    for (bad, why) in [
+        (json!({"spindles": 1}), "spindles"),
+        (json!({"spindles": 33}), "spindles"),
+        (json!({"spacing": 4.0}), "spacing"),
+        (json!({"depth": -1.0}), "depth"),
+        (json!({"direction": "up"}), "direction"),
+    ] {
+        let mut p = json!({"id": id});
+        p.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+        let said = refuse(&mut s, cmd, p);
+        assert!(said.contains(why), "{said}");
+    }
+}
+
+/// A square blank turned round: no sources, the job's material its default, and the file only for a
+/// machine that can turn it.
+#[test]
+fn rounding_turns_the_jobs_blank_on_the_machines_axis() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    let edit = |p: Value| machines::edit_in(&mut crate::session(), &p, dir.path());
+    let router = starter_machine::GENERIC_GRBL_ROUTER;
+    let cmd = "routing.toolpath.rounding";
+    setup_in(&mut s, json!({"machine": router, "safe_z": 15.0}), dir.path());
+    run(
+        &mut s,
+        "routing.tool.add",
+        json!({"name": "Mill", "kind": "end_mill", "diameter": 10.0, "pass_depth": 5.0, "stepover": 0.4, "feed": 1000.0}),
+    );
+    run(&mut s, "routing.job_setup", json!({"width": 120.0, "height": 50.0, "thickness": 50.0}));
+    let made = run(&mut s, cmd, json!({"tool": "Mill"}));
+    let (id, kind) = (made["toolpath"]["id"].clone(), &made["toolpath"]["kind"]);
+    assert_eq!((&kind["diameter"], &kind["start_x"], &kind["length"]), (&json!(50.0), &json!(10.0), &json!(100.0)), "{made}");
+    run(&mut s, cmd, json!({"id": id, "diameter": 40.0}));
+    // Four levels, each 26 turns the tool stands over the axis for.
+    let shown = run(&mut s, "routing.toolpath.paths", json!({"toolpath": id.to_string()}));
+    let passes = shown["ops"][0]["passes"].as_array().unwrap();
+    assert_eq!(passes.iter().map(|p| p["moves"].as_array().unwrap().len()).collect::<Vec<_>>(), [27; 4]);
+    run(&mut s, "routing.toolpath.regenerate", json!({"toolpath": id, "wait": true}));
+    let id_n = id.as_u64().unwrap();
+    assert_eq!(state_of(&mut s, id_n), "up_to_date");
+
+    // The machine has no axis until it is given one, which the job takes with an update.
+    assert!(refuse(&mut s, "routing.export_gcode", json!({})).contains("has none"));
+    let r = edit(json!({"machine": router, "rotary": {"max_speed": 3600.0}})).unwrap();
+    assert_eq!(r["machines"][0]["rotary"], json!({"word": "a", "max_speed": 3600.0}));
+    for bad in [json!({"max_speed": -1.0}), json!({"word": "c"}), json!({"speed": 1})] {
+        assert!(edit(json!({"machine": router, "rotary": bad})).is_err(), "{bad}");
+    }
+    assert_eq!(setup_in(&mut s, json!({}), dir.path())["machine_link"]["changed"], true);
+    setup_in(&mut s, json!({"update": true}), dir.path());
+    setup_in(&mut s, json!({"safe_z": 15.0}), dir.path());
+    let program = run(&mut s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    assert_eq!(program.matches("A9360.000").count(), 4, "{program}");
+    assert_eq!(program.matches("G92 A0").count(), 4);
+    let r = edit(json!({"machine": router, "rotary": null})).unwrap();
+    assert_eq!(r["machines"][0]["rotary"], Value::Null);
+
+    // Another blank makes it out of date; a blank that isn't square is refused when it is computed.
+    run(&mut s, "routing.job_setup", json!({"width": 130.0}));
+    assert_eq!(state_of(&mut s, id_n), "stale");
+    run(&mut s, "routing.job_setup", json!({"thickness": 40.0}));
+    assert!(refuse(&mut s, "routing.toolpath.paths", json!({"toolpath": id.to_string()})).contains("square blank"));
+
+    let picked = json!({"tool": "Mill", "sources": [{"type": "body", "name": "Block"}]});
+    assert!(refuse(&mut s, cmd, picked).contains("sources"));
+    assert!(refuse(&mut s, cmd, json!({"id": id, "copies": {"columns": 2}})).contains("copies"));
+}
+
+/// The flip that mirrors Y turns a head's rows round, never the head: ten holes along Y from 20 to
+/// 308 on a 400 mm sheet run from 92 to 380 turned over, and the head still stands towards Y+ from
+/// its first drill.
+#[test]
+fn a_drill_head_along_y_keeps_its_direction_on_a_sheet_turned_end_over_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = crate::session();
+    let router = starter_machine::GENERIC_GRBL_ROUTER;
+    let head = json!({"direction": "y_plus", "offset_y": -50.0});
+    machines::edit_in(&mut crate::session(), &json!({"machine": router, "drill_bank": head}), dir.path()).unwrap();
+    setup_in(&mut s, json!({"machine": router}), dir.path());
+    let job = json!({"width": 200.0, "height": 400.0, "thickness": 18.0, "job_type": "double_sided", "flip": "end_over_end"});
+    run(&mut s, "routing.job_setup", job);
+    run(&mut s, "routing.tool.add", json!({"name": "Pins", "kind": "drill", "diameter": 5.0}));
+    let sketch = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Holes"}))["sketch"].as_u64().unwrap();
+    for k in 0..10 {
+        run(&mut s, "sketch.circle.center", json!({"center": [40.0, 20.0 + 32.0 * f64::from(k)], "radius": 2.5}));
+    }
+    run(&mut s, "sketch.finish", json!({}));
+    let made =
+        run(&mut s, "routing.toolpath.drill_bank", json!({"tool": "Pins", "sources": all_profiles(sketch), "depth": 10.0, "material_side": 2}));
+    assert_eq!(made["toolpath"]["kind"]["direction"], "y_plus");
+    let program = run(&mut s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    // The first drills at 92 and 252, and the spindle 50 mm further.
+    let mut at: Vec<&str> = program.lines().filter(|l| l.starts_with("G0 X40.0000") && !l.contains('Z')).collect();
+    at.sort_unstable();
+    assert_eq!(at, ["G0 X40.0000 Y142.0000", "G0 X40.0000 Y302.0000"], "{program}");
+}
+
 /// The state `routing.list` reports for toolpath `id`.
 fn state_of(s: &mut Session, id: u64) -> String {
     let listed = run(s, "routing.list", json!({}));
@@ -5003,6 +5186,92 @@ fn an_inlay_plug_clears_out_to_the_sheet_edge_when_asked() {
     assert!(why.contains("own sheet"), "{why}");
 }
 
+/// A moulding: a cove drawn in a sketch of its own, run round the rectangle with the ball. The
+/// finish goes as deep as the cove and little farther out than its width and the ball's radius; a
+/// section sketch the design doesn't have, a missing section and a flat finishing tool are
+/// refused.
+#[test]
+fn a_moulding_runs_its_section_round_the_shape() {
+    let (mut s, _, rect, _) = shapes_session();
+    let cove = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Cove"}))["sketch"].as_u64().expect("a sketch id");
+    run(&mut s, "sketch.line", json!({"points": [[100, 0], [102, -0.5], [104, -2], [106, -6]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let moulding = json!({"tool": "Ball", "sources": all_profiles(rect), "section_sketch": cove, "stepover": 0.25, "name": "Edge"});
+    let ops = computed_ops(&mut s, "routing.toolpath.moulding", moulding.clone());
+    assert_eq!(ops.len(), 1);
+    // The section, the ball's radius and a sample of the map past its foot, at most.
+    let reach = 6.0 + 6.35 * 0.5 * 1.25 + 0.05;
+    let (x0, x1, y0, y1, z0, _) = extents(&ops[0]);
+    assert!(x0 >= -reach && x1 <= 20.0 + reach, "{x0}..{x1}");
+    assert!(y0 >= -reach && y1 <= 10.0 + reach, "{y0}..{y1}");
+    assert!((-6.05..=-5.0).contains(&z0), "{z0}");
+    let with = |extra: Value| {
+        let mut p = moulding.clone();
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        p
+    };
+    let why = refuse(&mut s, "routing.toolpath.moulding", with(json!({"section_sketch": 99_999})));
+    assert!(why.contains("no sketch with id"), "{why}");
+    let mut bare = moulding.clone();
+    bare.as_object_mut().unwrap().remove("section_sketch");
+    let why = refuse(&mut s, "routing.toolpath.moulding", bare);
+    assert!(why.contains("no section"), "{why}");
+    run(&mut s, "routing.tool.add", json!({"name": "Flat", "kind": "end_mill", "diameter": 6.0}));
+    refuse(&mut s, "routing.toolpath.moulding", with(json!({"tool": "Flat"})));
+}
+
+/// A moulding follows its section's sketch: editing it makes the toolpath stale, deleting it asks
+/// for attention, and a template brings no section. It is cut on side 1 only, and a material that
+/// fits the part leaves room for the section and the ball past its foot.
+#[test]
+fn a_moulding_follows_its_section_sketch() {
+    let (mut s, _, rect, _) = shapes_session();
+    let cove = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Cove"}))["sketch"].as_u64().expect("a sketch id");
+    run(&mut s, "sketch.line", json!({"points": [[100, 0], [102, -0.5], [104, -2], [106, -6]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    let made = run(
+        &mut s,
+        "routing.toolpath.moulding",
+        json!({"tool": "Ball", "sources": all_profiles(rect), "section_sketch": cove, "stepover": 0.25, "name": "Edge"}),
+    );
+    let id = made["toolpath"]["id"].as_u64().unwrap();
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!(state_of(&mut s, id), "up_to_date");
+
+    // Room for the 6 mm section and the 6.35 mm ball past its foot, round the 20 x 10 rectangle.
+    let j = run(&mut s, "routing.job_setup", json!({"fit_to_part": true}))["job"].clone();
+    let (w, h) = (j["width"].as_f64().unwrap(), j["height"].as_f64().unwrap());
+    assert!(w >= 20.0 + 2.0 * (6.0 + 6.35) && h >= 10.0 + 2.0 * (6.0 + 6.35), "{w} x {h}");
+
+    // On side 2 of a two-sided job it is refused when computed, saying why.
+    run(&mut s, "routing.job_setup", json!({"job_type": "double_sided", "flip": "side_over_side"}));
+    run(&mut s, "routing.toolpath.moulding", json!({"id": id, "material_side": 2}));
+    let why = s.execute("routing.toolpath.paths", &json!({"toolpath": id})).unwrap_err().to_string();
+    assert!(why.contains("cut on side 1"), "{why}");
+    run(&mut s, "routing.toolpath.moulding", json!({"id": id, "material_side": 1}));
+    run(&mut s, "routing.job_setup", json!({"job_type": "single_sided"}));
+
+    // A template keeps the settings but not the section: the loaded one asks for it.
+    let template = run(&mut s, "routing.template.save", json!({"toolpaths": ["Edge"]}))["template"].clone();
+    assert!(template["toolpaths"][0]["section_sketch"].is_null(), "{template}");
+    let loaded = run(&mut s, "routing.template.load", json!({"template": template, "sources": all_profiles(rect)}));
+    let from_template = loaded["toolpaths"][0]["id"].as_u64().unwrap();
+    assert_eq!(state_of(&mut s, from_template), "needs_attention");
+
+    // Editing the section makes the toolpath stale.
+    run(&mut s, "sketch.edit", json!({"sketch": "Cove"}));
+    run(&mut s, "sketch.line", json!({"points": [[106, -6], [108, -6]]}));
+    run(&mut s, "sketch.finish", json!({}));
+    assert_eq!(state_of(&mut s, id), "stale");
+
+    // Deleting it asks for attention, saying what is gone.
+    run(&mut s, "timeline.delete", json!({"feature": "Cove"}));
+    assert_eq!(state_of(&mut s, id), "needs_attention");
+    let listed = run(&mut s, "routing.list", json!({}));
+    let why = listed["toolpaths"].as_array().unwrap().iter().find(|t| t["id"] == id).unwrap()["why"].clone();
+    assert!(why.as_str().is_some_and(|w| w.contains("section sketch")), "{why}");
+}
+
 /// A texture: scoops over the rectangle, none deeper than the depth and none outside the
 /// rectangle inset by the width the ball cuts at that depth; the same seed the same scoops, another
 /// seed others; a spread past 1 and a flat end mill refused.
@@ -5058,6 +5327,74 @@ fn sketch_carving_strokes_along_the_lines() {
     refuse(&mut s, "routing.toolpath.sketch_carve", with(json!({"spacing": 7.0})));
     refuse(&mut s, "routing.toolpath.sketch_carve", with(json!({"layers": 6})));
     refuse(&mut s, "routing.toolpath.sketch_carve", with(json!({"tool": "Ball"})));
+}
+
+/// Keyhole slots: one from each circle's centre, at the depth, run the length at the angle and
+/// back. A keyhole bit only, its neck narrower than its head, and a slot at least as deep as the
+/// head is tall.
+#[test]
+fn keyhole_slots_run_from_each_circle() {
+    let (mut s, holes, _, _) = shapes_session();
+    run(&mut s, "routing.tool.add", json!({"name": "KH", "kind": "keyhole", "diameter": 9.525, "neck_diameter": 4.7625, "flute_length": 3.175}));
+    let slot = json!({"tool": "KH", "sources": all_profiles(holes), "depth": 6.0, "length": 12.0, "angle_deg": 90.0, "name": "Hang", "order": "left_to_right"});
+    let ops = computed_ops(&mut s, "routing.toolpath.keyhole", slot.clone());
+    assert_eq!(ops.len(), 1);
+    // The circles' centres are (10, 10) and (40, 10): each slot runs up to y = 22.
+    let (x0, x1, y0, y1, z0, _) = extents(&ops[0]);
+    assert!((x0 - 10.0).abs() < 1e-6 && (x1 - 40.0).abs() < 1e-6, "{x0}..{x1}");
+    assert!((y0 - 10.0).abs() < 1e-6 && (y1 - 22.0).abs() < 1e-6, "{y0}..{y1}");
+    assert!((z0 + 6.0).abs() < 1e-6, "{z0}");
+    let with = |extra: Value| {
+        let mut p = slot.clone();
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        p
+    };
+    // Shallower than the head: no lip.
+    refuse(&mut s, "routing.toolpath.keyhole", with(json!({"depth": 2.0})));
+    refuse(&mut s, "routing.toolpath.keyhole", with(json!({"length": 0.0})));
+    // A drill is no keyhole bit.
+    refuse(&mut s, "routing.toolpath.keyhole", with(json!({"tool": "Drill3"})));
+    // A keyhole bit with no neck, or one as wide as its head, is refused.
+    refuse(&mut s, "routing.tool.add", json!({"name": "KH2", "kind": "keyhole", "diameter": 9.525, "neck_diameter": 9.525, "flute_length": 3.175}));
+    refuse(&mut s, "routing.tool.add", json!({"name": "KH3", "kind": "keyhole", "diameter": 9.525, "flute_length": 3.175}));
+}
+
+/// A drag knife round the rectangle: the axis runs the blade offset ahead of the cut, overshooting
+/// each corner by it, with the spindle off; a tool with a spindle speed, one without an offset, an
+/// overcut shorter than the offset and a tool that isn't a drag knife are refused.
+#[test]
+fn a_drag_knife_runs_ahead_of_its_cut() {
+    let (mut s, _, rect, _) = shapes_session();
+    run(&mut s, "routing.tool.add", json!({"name": "Knife", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.5}));
+    let cut = json!({"tool": "Knife", "sources": all_profiles(rect), "depth": 0.4, "name": "Card"});
+    let ops = computed_ops(&mut s, "routing.toolpath.drag_knife", cut.clone());
+    assert_eq!(ops.len(), 1);
+    // The rectangle is 20 by 10: each corner is overshot by 0.5.
+    let (x0, x1, y0, y1, z0, z1) = extents(&ops[0]);
+    assert!((x0 + 0.5).abs() < 1e-6 && (x1 - 20.5).abs() < 1e-6, "{x0}..{x1}");
+    assert!((y0 + 0.5).abs() < 1e-6 && (y1 - 10.5).abs() < 1e-6, "{y0}..{y1}");
+    assert!((z0 + 0.4).abs() < 1e-6 && (z1 + 0.4).abs() < 1e-6, "{z0}..{z1}");
+    let with = |extra: Value| {
+        let mut p = cut.clone();
+        p.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        p
+    };
+    refuse(&mut s, "routing.toolpath.drag_knife", with(json!({"overcut": 0.2})));
+    refuse(&mut s, "routing.toolpath.drag_knife", with(json!({"passes": 11})));
+    refuse(&mut s, "routing.toolpath.drag_knife", with(json!({"tool": "Drill3"})));
+    refuse(&mut s, "routing.tool.add", json!({"name": "Knife2", "kind": "drag_knife", "diameter": 6.35}));
+    refuse(&mut s, "routing.tool.add", json!({"name": "Knife3", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.5, "rpm": 12000.0}));
+
+    // Cutting data with its feeds alone: no speed or pass depth is asked for, and the speed is 0.
+    let knife = json!({"name": "Knife4", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.5, "feed": 1500.0, "plunge_feed": 600.0});
+    let r = run(&mut s, "routing.tool.add", knife);
+    let t = r["tools"].as_array().unwrap().iter().find(|t| t["name"] == "Knife4").unwrap();
+    assert_eq!((t["cutting"][0]["feed"].as_f64(), t["cutting"][0]["rpm"].as_f64()), (Some(1500.0), Some(0.0)), "{t}");
+    run(
+        &mut s,
+        "routing.tool.add",
+        json!({"name": "Knife5", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.5, "feed": 900.0, "plunge_feed": 300.0, "rpm": 0.0}),
+    );
 }
 
 /// A straight inlay: the rectangle pocketed with an end mill, and its mirrored plug left standing
@@ -5622,6 +5959,51 @@ fn photo_vcarve_grooves_follow_the_dark() {
     assert!(points.iter().filter(|p| p[0] > 22.0).all(|p| p[2] > -0.01), "nothing cut over the white half");
 }
 
+/// A laser burns the picture's black half in a line a millimetre at the toolpath's own power, passing
+/// the white half by, and the exported program never moves Z. It is computed on the worker, listed up
+/// to date, cut again in copies and kept through an update of one field.
+#[test]
+fn a_laser_picture_burns_the_dark() {
+    let (mut s, id) = picture_session();
+    run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 60.0, "thickness": 3.0}));
+    run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1, "feed": 3000.0, "power_pct": 80.0, "passes": 3}));
+    let cmd = "routing.toolpath.laser_picture";
+    let made =
+        run(&mut s, cmd, json!({"tool": "Diode", "sources": picture(id), "width": 40, "x": 5, "y": 5, "line_spacing": 1.0, "power_pct": 50.0}));
+    assert_eq!(made["toolpath"]["name"], "Laser Picture 1");
+    let key = made["toolpath"]["id"].clone();
+    let shown = run(&mut s, "routing.toolpath.paths", json!({"toolpath": key.to_string()}));
+    assert_eq!(shown["ops"][0]["passes"].as_array().map(Vec::len), Some(20), "a line a millimetre");
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!(run(&mut s, "routing.list", json!({}))["toolpaths"][0]["state"], "up_to_date");
+
+    let program = |s: &mut Session| run(s, "routing.export_gcode", json!({"files": "job"}))["files"][0]["gcode"].as_str().unwrap().to_string();
+    let plain = program(&mut s);
+    assert!(!plain.lines().any(|l| l.starts_with('G') && l.contains(" Z")), "no Z");
+    // Half of 1000 on the black half's 20 lines; the runs beside them are off.
+    assert_eq!(plain.lines().filter(|l| l.ends_with(" S500")).count(), 20, "{plain}");
+    let lit: Vec<[f64; 3]> = g1_points(&plain);
+    assert!(lit.iter().all(|p| p[0] < 5.0 + 23.0), "the white half is passed by");
+
+    // One field changes alone; dots keep the power.
+    let dots = run(&mut s, cmd, json!({"id": key, "shading": "dots", "copies": {"columns": 1, "rows": 2, "spacing_y": 22.0}}));
+    assert_eq!((&dots["toolpath"]["kind"]["shading"], &dots["toolpath"]["kind"]["power_pct"]), (&json!("dots"), &json!(50.0)));
+    assert_eq!(program(&mut s).lines().filter(|l| l.ends_with(" S500")).count(), 40, "both copies have their power");
+
+    // Not a laser, too fine, too much power, a lowest above it, or no picture.
+    for (bad, why) in [
+        (json!({"tool": "V"}), "Laser"),
+        (json!({"line_spacing": 0.01}), "0.02"),
+        (json!({"shading": "grayscale", "min_power_pct": 60.0}), "lowest power"),
+        (json!({"overscan": 500.0}), "overscan"),
+    ] {
+        let mut p = json!({"id": key});
+        p.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+        let said = refuse(&mut s, cmd, p);
+        assert!(said.contains(why), "{said}");
+    }
+}
+
 /// Photo V-carve's grooves at an angle, cross-hatched, and alongside a drawn line given beside the
 /// canvas, through the command.
 #[test]
@@ -5819,6 +6201,7 @@ fn an_image_toolpath_cuts_one_canvas_and_only_it_does() {
 #[test]
 fn hostile_image_params_never_panic() {
     let (mut s, id) = picture_session();
+    run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1}));
     // A misspelled field is refused by name, not dropped.
     for cmd in ["routing.toolpath.roughing_3d", "routing.toolpath.finishing_3d"] {
         let said = refuse(&mut s, cmd, json!({"tool": "Ball", "sources": picture(id), "image": {"widht": 10}}));
@@ -5842,6 +6225,14 @@ fn hostile_image_params_never_panic() {
         ("routing.toolpath.photo_vcarve", "V", json!({"direction": "z"})),
         ("routing.toolpath.photo_vcarve", "V", json!({"width": 1e308})),
         ("routing.toolpath.photo_vcarve", "Flat", json!({})),
+        ("routing.toolpath.laser_picture", "Diode", json!({"width": 1e308})),
+        ("routing.toolpath.laser_picture", "Diode", json!({"line_spacing": 1e-300})),
+        ("routing.toolpath.laser_picture", "Diode", json!({"line_angle_deg": 1e300})),
+        ("routing.toolpath.laser_picture", "Diode", json!({"overscan": -1.0})),
+        ("routing.toolpath.laser_picture", "Diode", json!({"shading": "gray"})),
+        ("routing.toolpath.laser_picture", "Diode", json!({"power_pct": 1e-300, "min_power_pct": 1e-300})),
+        ("routing.toolpath.laser_picture", "Diode", json!({"feed": "fast"})),
+        ("routing.toolpath.laser_picture", "Flat", json!({})),
     ] {
         let before = serde_json::to_string(&*s.doc).expect("the design serializes");
         let mut p = json!({"tool": tool, "sources": picture(id)});

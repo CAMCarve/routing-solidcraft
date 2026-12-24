@@ -38,7 +38,9 @@ fn the_starter_tools_are_on_the_starter_machines_and_materials() {
             assert_eq!(m.name, name, "{}", t.name);
             assert_eq!((m.laser, m.spindle), (laser, !laser), "{} on {name}", t.name);
         };
-        assert!(!t.cutting.is_empty() && !t.numbers.is_empty(), "{}", t.name);
+        // The drag knife has no starter material to cut: card, vinyl and foam aren't starters.
+        let no_material = t.geometry.kind == ToolKind::DragKnife;
+        assert!((no_material || !t.cutting.is_empty()) && !t.numbers.is_empty(), "{}", t.name);
         for c in &t.cutting {
             on(&c.machine, c.machine_id.as_deref());
             assert_eq!(c.material_id.as_deref(), materials.find(&c.material).map(|m| m.id.as_str()), "{}: {}", t.name, c.material);

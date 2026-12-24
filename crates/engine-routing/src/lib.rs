@@ -43,19 +43,20 @@ use solidcraft_engine::schema::routing::{
     MachineEditParams, MachineExportParams, MachineImportParams, MachineLinkState, MachineListParams, MachineListed, MachineReset, MachineResult,
     MachineSetting, MachineSetupParams, MachineSetupResult, MachineSetupState, MachinesExported, MachinesImported, MachinesRestored,
     MaterialAddParams, MaterialCopyParams, MaterialDeleteParams, MaterialEditParams, MaterialImportParams, MaterialListParams, MaterialListed,
-    MaterialResult, MaterialsImported, MaterialsRestored, RoutingDatum, RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingJobType,
-    RoutingJobUnits, RoutingLaserSetupParams, RoutingLaserSetupState, RoutingModelPosition, RoutingResolution, RoutingSpindleStart,
-    RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams,
-    ToolResult, ToolpathChamferParams, ToolpathDrillParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams,
-    ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams, ToolpathPrismParams,
-    ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathSaved, ToolpathSketchCarveParams,
-    ToolpathStraightInlayParams, ToolpathTextureParams, ToolpathThreadMillParams, ToolpathVcarveParams,
+    MaterialResult, MaterialsImported, MaterialsRestored, RoutingDatum, RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingHeadDirection,
+    RoutingJobType, RoutingJobUnits, RoutingLaserSetupParams, RoutingLaserSetupState, RoutingModelPosition, RoutingResolution, RoutingRotaryWord,
+    RoutingSpindleStart, RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams,
+    ToolEditParams, ToolResult, ToolpathChamferParams, ToolpathDragKnifeParams, ToolpathDrillBankParams, ToolpathDrillParams, ToolpathEntry,
+    ToolpathFinishing3dParams, ToolpathFlutingParams, ToolpathInlayParams, ToolpathKeyholeParams, ToolpathLaserPictureParams,
+    ToolpathLaserProfileParams, ToolpathMouldingParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams, ToolpathPocketParams,
+    ToolpathPrismParams, ToolpathProfileParams, ToolpathQuickEngraveParams, ToolpathRoughing3dParams, ToolpathRoundingParams, ToolpathSaved,
+    ToolpathSketchCarveParams, ToolpathStraightInlayParams, ToolpathTextureParams, ToolpathThreadMillParams, ToolpathVcarveParams,
 };
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::{
-    Datum, Dialect, Flip, JobSetup, JobType, JobUnits, LaserSetup, Machine, MachineSetup, Machines, ModelPosition, Resolution, SpindleStart,
-    ToolChange, ToolKind, Units, ZZero,
+    Datum, Dialect, Flip, HeadDirection, JobSetup, JobType, JobUnits, LaserSetup, Machine, MachineSetup, Machines, ModelPosition, Resolution,
+    RotaryWord, SpindleStart, ToolChange, ToolKind, Units, ZZero,
 };
 
 const JOB_SETUP: &str = "routing.job_setup";
@@ -88,6 +89,7 @@ const MACHINE_DELETE_CONTRACT: TypedContract<MachineDeleteParams> = TypedContrac
 const MACHINE_IMPORT_CONTRACT: TypedContract<MachineImportParams> = TypedContract::new();
 const MACHINE_EXPORT_CONTRACT: TypedContract<MachineExportParams> = TypedContract::new();
 const TOOLPATH_PROFILE_CONTRACT: TypedContract<ToolpathProfileParams> = TypedContract::new();
+const TOOLPATH_LASER_PICTURE_CONTRACT: TypedContract<ToolpathLaserPictureParams> = TypedContract::new();
 const TOOLPATH_LASER_PROFILE_CONTRACT: TypedContract<ToolpathLaserProfileParams> = TypedContract::new();
 const TOOLPATH_POCKET_CONTRACT: TypedContract<ToolpathPocketParams> = TypedContract::new();
 const TOOLPATH_PLACES_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathPlacesParams> = TypedContract::new();
@@ -106,7 +108,11 @@ const DUPLICATE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::Tool
 const MERGE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathMergeParams> = TypedContract::new();
 const UNMERGE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathUnmergeParams> = TypedContract::new();
 const EXPORT_GCODE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ExportGcodeParams> = TypedContract::new();
+const TOOLPATH_DRILL_BANK_CONTRACT: TypedContract<ToolpathDrillBankParams> = TypedContract::new();
+const TOOLPATH_ROUNDING_CONTRACT: TypedContract<ToolpathRoundingParams> = TypedContract::new();
 const TOOLPATH_DRILL_CONTRACT: TypedContract<ToolpathDrillParams> = TypedContract::new();
+const TOOLPATH_KEYHOLE_CONTRACT: TypedContract<ToolpathKeyholeParams> = TypedContract::new();
+const TOOLPATH_DRAG_KNIFE_CONTRACT: TypedContract<ToolpathDragKnifeParams> = TypedContract::new();
 const TOOLPATH_THREAD_MILL_CONTRACT: TypedContract<ToolpathThreadMillParams> = TypedContract::new();
 const TOOLPATH_CHAMFER_CONTRACT: TypedContract<ToolpathChamferParams> = TypedContract::new();
 const TOOLPATH_VCARVE_CONTRACT: TypedContract<ToolpathVcarveParams> = TypedContract::new();
@@ -116,6 +122,7 @@ const TOOLPATH_TEXTURE_CONTRACT: TypedContract<ToolpathTextureParams> = TypedCon
 const TOOLPATH_SKETCH_CARVE_CONTRACT: TypedContract<ToolpathSketchCarveParams> = TypedContract::new();
 const TOOLPATH_PRISM_CONTRACT: TypedContract<ToolpathPrismParams> = TypedContract::new();
 const TOOLPATH_ROUGHING_3D_CONTRACT: TypedContract<ToolpathRoughing3dParams> = TypedContract::new();
+const TOOLPATH_MOULDING_CONTRACT: TypedContract<ToolpathMouldingParams> = TypedContract::new();
 const TOOLPATH_FINISHING_3D_CONTRACT: TypedContract<ToolpathFinishing3dParams> = TypedContract::new();
 const TOOLPATH_PHOTO_VCARVE_CONTRACT: TypedContract<ToolpathPhotoVcarveParams> = TypedContract::new();
 const TOOLPATH_QUICK_ENGRAVE_CONTRACT: TypedContract<ToolpathQuickEngraveParams> = TypedContract::new();
@@ -242,6 +249,31 @@ pub static COMMANDS: &[CommandSpec] = &[
              reach), edge_pass? (first|last|none: a raster's lap of the edge), ramp_distance? (mm; 0: by ramp_angle_deg), order? \
              (as routing.toolpath.profile's)",
         ),
+    CommandSpec::new(toolpaths::DRILL_BANK, "Drill Bank", solidcraft_engine::checked!("routing.toolpath.drill_bank", toolpaths::run_drill_bank))
+        .icon("routing_drill_bank")
+        .contract(&TOOLPATH_DRILL_BANK_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "a drill bank toolpath, created or updated -> toolpath (as routing.toolpath.profile returns): rows of circles drilled by \
+             the machine's drill head, every spindle in a hole at each plunge; circles of another size than the drills, and rows \
+             shorter than the head, are left out and counted in the warnings; kind fields: spindles? (2 to 32), spacing? (mm > the \
+             drills' diameter), direction? (x_plus|x_minus|y_plus|y_minus: where the others stand from the first) (a create takes \
+             the three from the job's machine; the export refuses a machine whose head is another), depth? (mm > 0), peck? (mm; 0: in \
+             one go), full_retract?, retract_gap? (mm, up to 10), dwell_s?, dwell_each_peck?, start_depth? (mm), order? \
+             (as_selected|optimized|left_to_right|bottom_to_top|grid)",
+        ),
+    CommandSpec::new(toolpaths::ROUNDING, "Rounding", solidcraft_engine::checked!("routing.toolpath.rounding", toolpaths::run_rounding))
+        .icon("routing_rounding")
+        .contract(&TOOLPATH_ROUNDING_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "a rounding toolpath, created or updated -> toolpath (as routing.toolpath.profile returns): the job's square blank \
+             turned round on the machine's rotary axis under a flat end mill, level by level; no sources, it cuts the job's \
+             material (Y size and thickness the same, single sided, Z zero on its top); id?, name?, tool; kind fields: diameter? \
+             (the finished one, mm; a create: the blank's side), start_x? (mm from the blank's lower X end), length? (mm; a create: \
+             all but 10 mm at each end), allowance? (mm left all round); the export needs a machine with a rotary axis and a \
+             clearance height 2 mm above the turning corners",
+        ),
     CommandSpec::new(toolpaths::DRILL, "Drilling", solidcraft_engine::checked!("routing.toolpath.drill", toolpaths::run_drill))
         .icon("routing_drill")
         .contract(&TOOLPATH_DRILL_CONTRACT)
@@ -253,6 +285,30 @@ pub static COMMANDS: &[CommandSpec] = &[
              go; at most 1,000 pecks a hole), full_retract?, retract_gap? (mm, above 0 to 10; default 0.5: the short retract's lift and \
              the gap above the last peck), dwell_s? (0..600), dwell_each_peck? (bool: pause after every peck, not only at the bottom), min_diameter?/max_diameter? (mm >= 0; 0: no limit), \
              start_depth? (mm >= 0), order? (as routing.toolpath.profile's)",
+        ),
+    CommandSpec::new(toolpaths::KEYHOLE, "Keyhole Slot", solidcraft_engine::checked!("routing.toolpath.keyhole", toolpaths::run_keyhole))
+        .icon("routing_keyhole")
+        .contract(&TOOLPATH_KEYHOLE_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "keyhole slots for hanging, created or updated -> toolpath (as routing.toolpath.profile returns); the same create/update \
+             shape, sources picking circles as routing.toolpath.drill's (a slot starts at each circle's centre), a keyhole bit; kind \
+             fields: depth? (mm > 0, at least the bit's head height, its cutting length), length? (mm > 0, at most 1,000), angle_deg? \
+             (degrees anticlockwise from +X; 90: up), start_depth? (mm >= 0), order? (as routing.toolpath.profile's). The bit plunges to \
+             the full depth in one go, runs the slot and back, and lifts out where it went in",
+        ),
+    CommandSpec::new(toolpaths::DRAG_KNIFE, "Drag Knife", solidcraft_engine::checked!("routing.toolpath.drag_knife", toolpaths::run_drag_knife))
+        .icon("routing_drag_knife")
+        .contract(&TOOLPATH_DRAG_KNIFE_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "a drag knife's cut along picked curves, open and closed, created or updated -> toolpath (as routing.toolpath.profile \
+             returns); the same create/update shape, `curves` or `profiles` sources as routing.toolpath.quick_engrave's, a drag knife \
+             (its blade_offset is how far the tip trails the axis); kind fields: depth? (mm > 0), swivel_angle_deg? (0..180: a \
+             sharper turn swivels the blade in place), overcut? (mm, at least the blade offset: how far a closed curve runs on past \
+             its start), passes? (1..10: each curve cut again, lifting between), start_depth? (mm >= 0), order? (as \
+             routing.toolpath.profile's). The blade is taken to point along +X when the toolpath starts, and is turned back to +X \
+             at its end",
         ),
     CommandSpec::new(
         toolpaths::THREAD_MILL,
@@ -398,6 +454,21 @@ pub static COMMANDS: &[CommandSpec] = &[
          max_depth? (mm >= 0; 0: where grooves meet), min_depth? (mm >= 0), direction? (x|y|angle|follow; follow: grooves alongside a \
          drawn line, its `curves` given as sources beside the canvas, joining end to end), line_angle_deg? (degrees from X, with \
          angle), cross_hatch? (bool: a second set at 90 degrees; not with follow), lift_length? (mm >= 0), start_depth? (mm >= 0)",
+    ),
+    CommandSpec::new(
+        toolpaths::LASER_PICTURE,
+        "Laser Picture (experimental)",
+        solidcraft_engine::checked!("routing.toolpath.laser_picture", toolpaths::run_laser_picture),
+    )
+    .icon("routing_laser_picture")
+    .contract(&TOOLPATH_LASER_PICTURE_CONTRACT)
+    .output(output_schema_for::<ToolpathSaved>)
+    .params(
+        "a laser picture toolpath, created or updated -> toolpath (as routing.toolpath.profile returns); one `canvas` source; a \
+         laser; kind fields: width? (mm > 0), x?, y? (the picture's lower-left corner, mm), invert?, line_spacing? (mm >= 0.02), \
+         line_angle_deg? (degrees from X), shading? (grayscale: the power follows the shade|dots|pattern: dots at one power), \
+         power_pct? (black's; 0: the tool's own), min_power_pct? (the lightest shade's, with grayscale), feed? (mm/min; 0: the \
+         tool's own), overscan? (mm, 0 to 100), both_ways? (bool), skip_white? (bool)",
     ),
     CommandSpec::new(toolpaths::PRISM, "Prism", solidcraft_engine::checked!("routing.toolpath.prism", toolpaths::run_prism))
         .icon("routing_prism")
@@ -720,13 +791,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("routing_machine_list")
         .contract(&MACHINE_LIST_CONTRACT)
         .output(output_schema_for::<MachineListed>)
-        .params("no parameters -> file, machines: [{id, name, notes, spindle, laser, dialect, units, tool_change, spindle_start, spindle_delay_s, safe_z, plunge_gap, home_x, home_y, home_z, return_home, laser_setup: {s_max, dynamic_power, enable_steppers, air_assist_codes, return_home}, travel_x, travel_y, travel_z, max_rpm, max_feed, library}], design_machine, starter_error (why the file could not be made, or null); the first call makes the user's machine library with the starter machines in it")
+        .params("no parameters -> file, machines: [{id, name, notes, spindle, laser, dialect, units, tool_change, spindle_start, spindle_delay_s, safe_z, plunge_gap, home_x, home_y, home_z, return_home, laser_setup: {s_max, dynamic_power, enable_steppers, air_assist_codes, return_home}, travel_x, travel_y, travel_z, max_rpm, max_feed, drill_bank: {spindles, spacing, direction, offset_x, offset_y} or null, rotary: {word, max_speed} or null, library}], design_machine, starter_error (why the file could not be made, or null); the first call makes the user's machine library with the starter machines in it")
         .read_only(),
     CommandSpec::new(machines::ADD, "New Machine", solidcraft_engine::checked!("routing.machine.add", machines::run_add))
         .icon("routing_machine_add")
         .contract(&MACHINE_ADD_CONTRACT)
         .output(output_schema_for::<MachineResult>)
-        .params("name (no other machine's), id? (keep a machine a design holds under the id it links by; refused when another machine has it; default a new one), notes?, spindle? (bool: it has a router's spindle), laser? (bool: it has a laser — a machine has one, the other or both), dialect? (grbl|mach|masso|linux_cnc|marlin), units? (mm|inch; null: the job's units), tool_change? (pause|m6), spindle_start? (pause|wait|none; null: follows the wait), spindle_delay_s? (0..600), safe_z? (the clearance Z1, mm > 0), plunge_gap? (the plunge Z2, mm >= 0, not above Z1; null: plunges from the clearance), home_x?, home_y?, home_z? (mm > 0), return_home?, laser_setup? (the laser's settings: s_max 1..100000, dynamic_power, enable_steppers, air_assist_codes, return_home; null: the defaults), travel_x?, travel_y?, travel_z? (mm > 0; null: no limit), max_rpm?, max_feed? (above 0; null: no limit), library? (a tool library's file name, which several machines may share; empty clears) -> machine (its id), machines; adds it to the user's machine library, not the design")
+        .params("name (no other machine's), id? (keep a machine a design holds under the id it links by; refused when another machine has it; default a new one), notes?, spindle? (bool: it has a router's spindle), laser? (bool: it has a laser — a machine has one, the other or both), dialect? (grbl|mach|masso|linux_cnc|marlin), units? (mm|inch; null: the job's units), tool_change? (pause|m6), spindle_start? (pause|wait|none; null: follows the wait), spindle_delay_s? (0..600), safe_z? (the clearance Z1, mm > 0), plunge_gap? (the plunge Z2, mm >= 0, not above Z1; null: plunges from the clearance), home_x?, home_y?, home_z? (mm > 0), return_home?, laser_setup? (the laser's settings: s_max 1..100000, dynamic_power, enable_steppers, air_assist_codes, return_home; null: the defaults), travel_x?, travel_y?, travel_z? (mm > 0; null: no limit), max_rpm?, max_feed? (above 0; null: no limit), drill_bank? (a head of several drills that go down together: spindles 2..32, spacing mm, direction x_plus|x_minus|y_plus|y_minus: where the others stand from the first, offset_x, offset_y: the first from the router's spindle, mm; null: none), rotary? (an axis along X the work turns on: word a|b, max_speed degrees a minute, 0: not known; null: none), library? (a tool library's file name, which several machines may share; empty clears) -> machine (its id), machines; adds it to the user's machine library, not the design")
         .noundo(),
     CommandSpec::new(machines::EDIT, "Edit Machine", solidcraft_engine::checked!("routing.machine.edit", machines::run_edit))
         .icon("routing_machine_edit")
@@ -764,13 +835,25 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<MachinesRestored>)
         .params("no parameters -> added, skipped: [{name, held_by}] (another machine has its name), machines; adds the starter machines the library lacks and changes none it has")
         .noundo(),
+    CommandSpec::new(toolpaths::MOULDING, "Moulding", solidcraft_engine::checked!("routing.toolpath.moulding", toolpaths::run_moulding))
+        .icon("routing_moulding")
+        .contract(&TOOLPATH_MOULDING_CONTRACT)
+        .output(output_schema_for::<ToolpathSaved>)
+        .params(
+            "a moulding, created or updated -> toolpath (as routing.toolpath.profile returns); `profiles` and/or `curves` sources: \
+             the rails the section runs along; a ball nose or tapered ball nose finishes; kind fields: section_sketch (a sketch \
+             feature's id: its one open line is the section, x away from the rail, y up, its top the material's top; required to \
+             compute), rough_tool? (an end mill or ball nose; null: none), side? (outside|inside: of a closed rail; right|left of \
+             an open one), stepover? (0..1 of the finishing tool's diameter; default 0.1), allowance? (mm >= 0; default 0.3), \
+             resolution? (mm >= 0; 0: chosen), step? (mm > 0), start_depth? (mm >= 0); side 1 only",
+        ),
 ];
 
 /// What `routing.tool.add` takes; `.edit` takes the same.
 const TOOL_FIELDS_HELP: &str = "every field optional -> tool (the new tool's id), tools (the design's tools); name? (unique; \
      default \"New tool\", \"New tool 2\", ...), notes?, kind? (end_mill|ball_nose|bull_nose|tapered_ball_nose|v_bit|drill|\
-     thread_mill|laser; default end_mill), units? (mm|in, display only), sizes in mm: diameter? (> 0), angle_deg? (0..180), \
-     tip_diameter?/tip_radius?/corner_radius?/flute_length? (>= 0), flutes? (1..64), number? (1..9999 on the job's machine, \
+     thread_mill|laser|keyhole|drag_knife; default end_mill), units? (mm|in, display only), sizes in mm: diameter? (> 0), angle_deg? (0..180), \
+     tip_diameter?/tip_radius?/corner_radius?/neck_diameter?/blade_offset?/flute_length? (>= 0; a keyhole bit: a neck narrower than its head, and its head height as flute_length; a drag knife: a blade_offset above 0, and rpm 0), flutes? (1..64), number? (1..9999 on the job's machine, \
      unique; default the next free); cutting data for the job's machine and material? (a material's name; default the job's): pass_depth? (mm > 0), stepover? \
      (0.05..0.95 of the diameter), rpm?, feed?, plunge_feed? (mm/min > 0), power_pct? (0..100), passes? (1..100), air_assist?; \
      without them the tool has no cutting data and G-code export refuses it; a material's first are given whole, as for \
@@ -1219,7 +1302,11 @@ fn machine_link_state(setup: &solidcraft_feature_routing::Setup, db: Option<&Mac
             // machine that follows the job's units never reads as changed by them.
             machine.units = live.units.unwrap_or(job_units);
             let laser = live.laser_setup;
-            ALL_SETTINGS.iter().any(|s| overridden(*s, &machine, &laser, snap, job_units))
+            // The drill head and the rotary axis are the machine's alone, no settings of the job's: an
+            // `update` takes them.
+            live.drill_bank != snap.drill_bank
+                || live.rotary != snap.rotary
+                || ALL_SETTINGS.iter().any(|s| overridden(*s, &machine, &laser, snap, job_units))
         }
         _ => false,
     };
@@ -1729,5 +1816,12 @@ enum_pair!(model_position, model_position_out, RoutingModelPosition, ModelPositi
 enum_pair!(gcode_units, gcode_units_out, RoutingGcodeUnits, Units { Mm, Inch });
 enum_pair!(tool_change, tool_change_out, RoutingToolChange, ToolChange { Pause, M6 });
 enum_pair!(spindle_start, spindle_start_out, RoutingSpindleStart, SpindleStart { Pause, Wait, None });
-enum_pair!(tool_kind, tool_kind_out, RoutingToolKind, ToolKind { EndMill, BallNose, BullNose, TaperedBallNose, VBit, Drill, ThreadMill, Laser });
+enum_pair!(head_direction, head_direction_out, RoutingHeadDirection, HeadDirection { XPlus, XMinus, YPlus, YMinus });
+enum_pair!(rotary_word, rotary_word_out, RoutingRotaryWord, RotaryWord { A, B });
+enum_pair!(
+    tool_kind,
+    tool_kind_out,
+    RoutingToolKind,
+    ToolKind { EndMill, BallNose, BullNose, TaperedBallNose, VBit, Drill, ThreadMill, Laser, Keyhole, DragKnife }
+);
 enum_pair!(dialect, dialect_out, RoutingDialect, Dialect { Grbl, Mach, Masso, LinuxCnc, Marlin });

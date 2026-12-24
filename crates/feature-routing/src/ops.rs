@@ -389,6 +389,46 @@ impl Default for DrillParams {
     }
 }
 
+/// Keyhole slots for hanging, one from each picked circle's centre.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct KeyholeParams {
+    /// The keyhole bit.
+    pub tool: Tool,
+    /// The depth of the slot's floor, mm: at least the bit's head height.
+    pub depth: f64,
+    /// The slot's length, from the circle's centre to the far end's, mm.
+    pub length: f64,
+    /// The slot's direction, degrees anticlockwise from +X: 90 runs it up, for hanging.
+    pub angle_deg: f64,
+    /// How far below the material's top the cut starts, mm; its depth is measured from there.
+    pub start_depth: f64,
+    /// The order the slots are cut in.
+    pub order: CutOrder,
+}
+
+impl Default for KeyholeParams {
+    fn default() -> Self {
+        KeyholeParams {
+            tool: Tool {
+                kind: ToolKind::Keyhole,
+                diameter: 9.525,
+                neck_diameter: 4.7625,
+                flute_length: 3.175,
+                feed: 600.0,
+                plunge_feed: 250.0,
+                rpm: 16000.0,
+                ..Tool::default()
+            },
+            depth: 8.0,
+            length: 12.0,
+            angle_deg: 90.0,
+            start_depth: 0.0,
+            order: CutOrder::Optimized,
+        }
+    }
+}
+
 /// A chamfer along a region's edges, with a V-bit.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
@@ -1066,5 +1106,39 @@ mod tests {
         let v: VCarveParams = serde_json::from_str(r#"{"max_depth":1.0}"#).unwrap();
         assert_eq!(v.max_depth, 1.0);
         assert_eq!(v.bit_angle_deg, 60.0);
+    }
+}
+
+/// A drag knife's cut along the picked curves, open and closed.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct DragKnifeParams {
+    /// The drag knife.
+    pub tool: Tool,
+    /// How far the blade goes in, mm.
+    pub depth: f64,
+    /// A turn sharper than this many degrees is made with a swivel: the blade turns in place.
+    pub swivel_angle_deg: f64,
+    /// How far a closed curve is cut past its start, so its start is cut through, mm.
+    pub overcut: f64,
+    /// How many times each curve is cut, at the same depth.
+    pub passes: u32,
+    /// How far below the material's top the cut starts, mm; its depth is measured from there.
+    pub start_depth: f64,
+    /// The order the curves are cut in.
+    pub order: CutOrder,
+}
+
+impl Default for DragKnifeParams {
+    fn default() -> Self {
+        DragKnifeParams {
+            tool: Tool { kind: ToolKind::DragKnife, diameter: 6.35, blade_offset: 0.25, rpm: 0.0, ..Tool::default() },
+            depth: 0.3,
+            swivel_angle_deg: 30.0,
+            overcut: 1.0,
+            passes: 1,
+            start_depth: 0.0,
+            order: CutOrder::Optimized,
+        }
     }
 }

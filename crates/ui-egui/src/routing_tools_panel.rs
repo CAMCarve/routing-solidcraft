@@ -36,7 +36,7 @@ use solidcraft_theme::Tokens;
 pub(crate) const TITLE_KEY: &str = "cmd.routing.library.list";
 
 /// The cutter kinds, in the engine's own order: the panel groups its rows by them in this order.
-/// The eight cutter kinds, in the order the panel groups them and the Edit Tool form's create
+/// The ten cutter kinds, in the order the panel groups them and the Edit Tool form's create
 /// mode offers them.
 pub(crate) const KINDS: &[ToolKind] = &[
     ToolKind::EndMill,
@@ -47,6 +47,8 @@ pub(crate) const KINDS: &[ToolKind] = &[
     ToolKind::Drill,
     ToolKind::ThreadMill,
     ToolKind::Laser,
+    ToolKind::Keyhole,
+    ToolKind::DragKnife,
 ];
 
 /// The label key of a cutter kind, shared with the Edit Tool form's Kind row.
@@ -60,6 +62,8 @@ pub(crate) fn kind_key(kind: ToolKind) -> &'static str {
         ToolKind::Drill => "routing_tool.kind.drill",
         ToolKind::ThreadMill => "routing_tool.kind.thread_mill",
         ToolKind::Laser => "routing_tool.kind.laser",
+        ToolKind::Keyhole => "routing_tool.kind.keyhole",
+        ToolKind::DragKnife => "routing_tool.kind.drag_knife",
     }
 }
 
@@ -74,6 +78,8 @@ pub(crate) fn kind_id(kind: ToolKind) -> &'static str {
         ToolKind::Drill => "drill",
         ToolKind::ThreadMill => "thread_mill",
         ToolKind::Laser => "laser",
+        ToolKind::Keyhole => "keyhole",
+        ToolKind::DragKnife => "drag_knife",
     }
 }
 
@@ -89,6 +95,8 @@ pub(crate) fn kind_icon(kind: ToolKind) -> &'static str {
         ToolKind::Drill => "tool_drill",
         ToolKind::ThreadMill => "tool_thread_mill",
         ToolKind::Laser => "tool_laser",
+        ToolKind::Keyhole => "tool_keyhole",
+        ToolKind::DragKnife => "tool_drag_knife",
     }
 }
 

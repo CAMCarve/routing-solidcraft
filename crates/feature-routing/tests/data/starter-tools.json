@@ -1165,6 +1165,99 @@
       ]
     },
     {
+      "name": "Keyhole Bits",
+      "tools": [
+        {
+          "id": "7cgyahwyvt8y7rfafkrvhz75sh",
+          "name": "3/8 in keyhole bit",
+          "notes": "3/8 in head 1/8 in tall on a 3/16 in neck: check these against your own bit. Wood only; feeds are starting points, check on scrap",
+          "geometry": {
+            "kind": "keyhole",
+            "diameter": 9.525,
+            "angle_deg": 90.0,
+            "tip_diameter": 0.0,
+            "tip_radius": 0.0,
+            "corner_radius": 0.0,
+            "neck_diameter": 4.7625,
+            "flutes": 2,
+            "flute_length": 3.175
+          },
+          "cutting": [
+            {
+              "material": "Softwood",
+              "material_id": "2anxve8vy19mdabdsn165kgjme",
+              "machine": "Generic GRBL router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
+              "pass_depth": 12.0,
+              "stepover": 0.4,
+              "rpm": 16000.0,
+              "feed": 600.0,
+              "plunge_feed": 250.0
+            },
+            {
+              "material": "Hardwood",
+              "material_id": "7wte2gn5jm8mnrw3jps0ctjs7t",
+              "machine": "Generic GRBL router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
+              "pass_depth": 12.0,
+              "stepover": 0.4,
+              "rpm": 16000.0,
+              "feed": 450.0,
+              "plunge_feed": 200.0
+            },
+            {
+              "material": "MDF",
+              "material_id": "7sgd2sw88q9herhx1wytm9knmr",
+              "machine": "Generic GRBL router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
+              "pass_depth": 12.0,
+              "stepover": 0.4,
+              "rpm": 16000.0,
+              "feed": 600.0,
+              "plunge_feed": 250.0
+            }
+          ],
+          "numbers": [
+            {
+              "machine": "Generic GRBL router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
+              "number": 14
+            }
+          ],
+          "units": "in"
+        }
+      ]
+    },
+    {
+      "name": "Drag Knives",
+      "tools": [
+        {
+          "id": "513y970bk99fat4dr5bc90s84v",
+          "name": "Drag knife, 0.25 mm offset",
+          "notes": "A 45 degree blade trailing 0.25 mm in a 1/4 in holder: check the offset against your own. Add cutting data for the card, vinyl or foam you cut; it cuts with the spindle off",
+          "geometry": {
+            "kind": "drag_knife",
+            "diameter": 6.35,
+            "angle_deg": 90.0,
+            "tip_diameter": 0.0,
+            "tip_radius": 0.0,
+            "corner_radius": 0.0,
+            "blade_offset": 0.25,
+            "flutes": 1,
+            "flute_length": 0.0
+          },
+          "cutting": [],
+          "numbers": [
+            {
+              "machine": "Generic GRBL router",
+              "machine_id": "57b7a4wnzj80rss4xxrk7c4s19",
+              "number": 15
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "Lasers",
       "tools": [
         {

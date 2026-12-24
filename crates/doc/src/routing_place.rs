@@ -10,9 +10,10 @@
 use std::collections::BTreeSet;
 
 use cad_geom::Aabb2;
+use cad_geom::profile::Seg2Geom as _;
 use cad_values::{Seg2, Vec2, Vec3};
 use solidcraft_feature_routing::compute::{Needs, model_footprint, needs};
-use solidcraft_feature_routing::{Job, OnTop, Setup, SourceRef, ToolpathDef, boxes_overlap};
+use solidcraft_feature_routing::{Job, Kind, MouldingSide, OnTop, Setup, SourceRef, ToolpathDef, boxes_overlap};
 use solidcraft_sketch::CurveKind;
 
 use crate::canvas::{Canvas, canvas_object_id};
@@ -75,11 +76,32 @@ fn cut_box(model: &ModelState, canvases: &[Canvas], setup: &Setup, job: &Job) ->
                     tp.name
                 )
             })?;
-            one = one.union(&b);
+            one = one.union(&moulding_reach(model, tp).map_or(b, |by| b.inflated(by)));
         }
         cut = cut.union(&tp.copies.map_or(one, |c| c.grid().bounds(one)));
     }
     Ok(cut)
+}
+
+/// How far a moulding's cut reaches past its rails: the section's width, the finishing tool's
+/// diameter, and a sample of the map the ball stands clear of (the resolution set, else an eighth
+/// of the diameter, more than the map chooses). `None` for the other kinds, and for a moulding
+/// cut inside closed shapes alone, which stays within them; a section not picked or gone counts as
+/// none.
+fn moulding_reach(model: &ModelState, tp: &ToolpathDef) -> Option<f64> {
+    let Kind::Moulding(p) = &tp.kind else { return None };
+    let closed_only = tp.sources.iter().all(|s| matches!(s, SourceRef::Profiles { .. }));
+    if p.side == MouldingSide::Inside && closed_only {
+        return None;
+    }
+    let ss = p.section_sketch.and_then(|id| model.sketch(id));
+    let xs = ss.into_iter().flat_map(|ss| (0..ss.sketch.curves.len()).flat_map(|i| ss.sketch.segs(i)));
+    // Sampled, so an arc's bulge counts.
+    let (lo, hi) = xs
+        .flat_map(|seg| (0..=16).map(move |k| seg.point_at(f64::from(k) / 16.0).x))
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), x| (lo.min(x), hi.max(x)));
+    let width = if hi >= lo { hi - lo } else { 0.0 };
+    Some(width + p.tool.diameter + p.resolution.max(p.tool.diameter / 8.0))
 }
 
 /// The part seen from above; `None` with no toolpaths. What the toolpaths cut counts whether

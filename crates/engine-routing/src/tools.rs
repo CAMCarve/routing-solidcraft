@@ -251,6 +251,12 @@ fn apply_fields(t: &mut LibTool, p: &Value, tools: &ToolSnapshot, pair: &JobPair
     if let Some(v) = nonnegative("tip_radius")? {
         t.geometry.tip_radius = v;
     }
+    if let Some(v) = nonnegative("neck_diameter")? {
+        t.geometry.neck_diameter = v;
+    }
+    if let Some(v) = nonnegative("blade_offset")? {
+        t.geometry.blade_offset = v;
+    }
     if let Some(v) = nonnegative("corner_radius")? {
         t.geometry.corner_radius = v;
     }
@@ -280,7 +286,16 @@ fn apply_fields(t: &mut LibTool, p: &Value, tools: &ToolSnapshot, pair: &JobPair
         }
         v => v,
     };
-    let rpm = positive("rpm")?;
+    // A drag knife runs with the spindle off: its speed is 0, or left out.
+    let drag = t.geometry.kind == ToolKind::DragKnife;
+    let rpm = if drag {
+        match opt_num(p, "rpm", cmd)? {
+            Some(v) if v != 0.0 => return Err(bad(cmd, "a drag knife cuts with the spindle off: its `rpm` is 0")),
+            v => v,
+        }
+    } else {
+        positive("rpm")?
+    };
     let feed = positive("feed")?;
     let plunge_feed = positive("plunge_feed")?;
     let power_pct = match opt_num(p, "power_pct", cmd)? {
@@ -295,6 +310,9 @@ fn apply_fields(t: &mut LibTool, p: &Value, tools: &ToolSnapshot, pair: &JobPair
         // What a material's first data must hold: what the cut's load and heat depend on.
         let whole: &[(&str, bool)] = if t.geometry.kind == ToolKind::Laser {
             &[("feed", feed.is_some()), ("power_pct", power_pct.is_some()), ("passes", passes.is_some())]
+        } else if drag {
+            // No speed, and no pass depth: the blade goes in once, to the toolpath's depth.
+            &[("feed", feed.is_some()), ("plunge_feed", plunge_feed.is_some())]
         } else {
             &[("pass_depth", pass_depth.is_some()), ("rpm", rpm.is_some()), ("feed", feed.is_some()), ("plunge_feed", plunge_feed.is_some())]
         };
@@ -307,6 +325,9 @@ fn apply_fields(t: &mut LibTool, p: &Value, tools: &ToolSnapshot, pair: &JobPair
         set(&mut c.pass_depth, pass_depth);
         set(&mut c.stepover, stepover);
         set(&mut c.rpm, rpm);
+        if drag {
+            c.rpm = 0.0;
+        }
         set(&mut c.feed, feed);
         set(&mut c.plunge_feed, plunge_feed);
         set(&mut c.power_pct, power_pct);
@@ -337,6 +358,18 @@ fn check_shape(t: &LibTool, cmd: &str) -> Result<()> {
     }
     if g.kind == ToolKind::TaperedBallNose && g.tip_radius > g.diameter / 2.0 {
         return Err(bad(cmd, format!("{}: the tip radius must be at most half the diameter ({} mm)", t.name, g.diameter / 2.0)));
+    }
+    if g.kind == ToolKind::Keyhole && !(g.neck_diameter > 0.0 && g.neck_diameter < g.diameter && g.flute_length > 0.0) {
+        return Err(bad(
+            cmd,
+            format!("{}: a keyhole bit needs a neck narrower than its {} mm head, and the head's height as its flute length", t.name, g.diameter),
+        ));
+    }
+    if g.kind == ToolKind::DragKnife && !(g.blade_offset > 0.0) {
+        return Err(bad(cmd, format!("{}: a drag knife needs its blade offset, how far the blade's tip trails the holder's axis", t.name)));
+    }
+    if g.kind == ToolKind::DragKnife && t.cutting.iter().any(|c| c.rpm != 0.0) {
+        return Err(bad(cmd, format!("{}: a drag knife cuts with the spindle off: set its spindle speed to 0", t.name)));
     }
     check_tool(t).map_err(|e| bad(cmd, e.0))
 }
@@ -481,6 +514,8 @@ pub(crate) fn tool_state(t: &LibTool) -> ToolState {
         angle_deg: g.angle_deg,
         tip_diameter: g.tip_diameter,
         tip_radius: g.tip_radius,
+        neck_diameter: g.neck_diameter,
+        blade_offset: g.blade_offset,
         corner_radius: g.corner_radius,
         flutes: g.flutes,
         flute_length: g.flute_length,

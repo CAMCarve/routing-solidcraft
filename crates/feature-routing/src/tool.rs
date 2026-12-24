@@ -26,6 +26,12 @@ pub enum ToolKind {
     ThreadMill,
     /// A laser: `diameter` is its kerf; it cuts with `power_pct` in `passes` at `feed`.
     Laser,
+    /// A keyhole bit: a head of `diameter` and `flute_length` tall on a narrower neck
+    /// (`neck_diameter`), which undercuts a slot for a screw head to hang in.
+    Keyhole,
+    /// A drag knife: a blade that swivels freely, its tip trailing the holder's axis by
+    /// `blade_offset`; `diameter` is the holder's. It cuts with the spindle off.
+    DragKnife,
 }
 
 /// A cutter and the speeds it runs at.
@@ -58,6 +64,12 @@ pub struct Tool {
     pub corner_radius: f64,
     /// Tapered ball nose: radius of the ball tip, mm.
     pub tip_radius: f64,
+    /// Keyhole bit: the neck's diameter above the head, mm.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub neck_diameter: f64,
+    /// Drag knife: how far the blade's tip trails the holder's axis, mm.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub blade_offset: f64,
     /// The machine's tool number, from the tool library (None: numbered in running order).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub number: Option<u32>,
@@ -117,6 +129,8 @@ impl Default for Tool {
             flute_length: 0.0,
             corner_radius: 0.0,
             tip_radius: 0.0,
+            neck_diameter: 0.0,
+            blade_offset: 0.0,
             number: None,
             library_name: None,
             tool_id: None,
@@ -161,12 +175,22 @@ impl Tool {
     /// The deepest cut the tool can make: its flute length, and for a V-bit with a known diameter
     /// the depth at which it is full width. None when neither is known.
     pub fn max_cut_depth(&self) -> Option<f64> {
+        // A keyhole bit's head is meant to go below the surface: its reach is the neck's length,
+        // which the tool doesn't hold.
+        if self.kind == ToolKind::Keyhole {
+            return None;
+        }
         let mut m = if self.flute_length > 0.0 { Some(self.flute_length) } else { None };
         if self.kind == ToolKind::VBit && self.diameter > self.tip_diameter && self.tan_half() > 0.0 {
             let full = (self.diameter - self.tip_diameter) / (2.0 * self.tan_half());
             m = Some(m.map_or(full, |x: f64| x.min(full)));
         }
         m
+    }
+    /// A keyhole bit's head height (its cutting length); 0 for any other tool, whose cutting length
+    /// is not part of its shape.
+    pub fn keyhole_head(&self) -> f64 {
+        if self.kind == ToolKind::Keyhole { self.flute_length } else { 0.0 }
     }
     /// A name that tells tools apart in the job ("6.35 mm end mill").
     pub fn name(&self) -> String {
@@ -181,6 +205,8 @@ impl Tool {
             ToolKind::Drill => format!("{} mm drill", fmt_num(self.diameter)),
             ToolKind::ThreadMill => format!("{} mm thread mill", fmt_num(self.diameter)),
             ToolKind::Laser => format!("laser ({} mm kerf)", fmt_num(self.diameter)),
+            ToolKind::Keyhole => format!("{} mm keyhole bit", fmt_num(self.diameter)),
+            ToolKind::DragKnife => format!("drag knife ({} mm offset)", fmt_num(self.blade_offset)),
             ToolKind::VBit if self.tip_diameter > 0.0 => {
                 format!("{}deg V-bit ({} mm flat tip)", fmt_num(self.angle_deg), fmt_num(self.tip_diameter))
             }
@@ -200,7 +226,10 @@ impl Tool {
     }
     /// Whether this and `other` cut the same shape: one kind of tool, of the same sizes.
     pub fn same_shape(&self, other: &Tool) -> bool {
-        let shape = |t: &Tool| [t.diameter, t.angle_deg, t.tip_diameter, t.corner_radius, t.tip_radius].map(f64::to_bits);
+        let shape = |t: &Tool| {
+            [t.diameter, t.angle_deg, t.tip_diameter, t.corner_radius, t.tip_radius, t.neck_diameter, t.keyhole_head(), t.blade_offset]
+                .map(f64::to_bits)
+        };
         self.kind == other.kind && shape(self) == shape(other)
     }
     /// The limits every operation reads. Infinity is refused too. Two checks are only here, as no
@@ -240,6 +269,14 @@ impl Tool {
         if self.kind == ToolKind::TaperedBallNose && !(self.tip_radius > 0.0 && self.tip_radius.is_finite() && (0.1..90.0).contains(&self.angle_deg))
         {
             return bad("a tapered ball nose needs a tip radius above 0 and a taper angle between 0.1 and 90 degrees");
+        }
+        if self.kind == ToolKind::Keyhole
+            && !(self.neck_diameter > 0.0 && self.neck_diameter < self.diameter && self.flute_length > 0.0 && self.flute_length.is_finite())
+        {
+            return bad("a keyhole bit needs a neck narrower than its head, and the head's height (its cutting length)");
+        }
+        if self.kind == ToolKind::DragKnife && !(self.blade_offset > 0.0 && self.blade_offset.is_finite()) {
+            return bad("a drag knife needs its blade offset: how far the blade's tip trails the holder's axis, above 0");
         }
         if !(self.feed > 0.0 && self.feed.is_finite() && self.plunge_feed > 0.0 && self.plunge_feed.is_finite()) {
             return bad("feeds must be positive");
