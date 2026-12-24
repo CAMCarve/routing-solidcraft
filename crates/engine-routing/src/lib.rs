@@ -43,8 +43,8 @@ use solidcraft_engine::schema::routing::{
     MachineEditParams, MachineExportParams, MachineImportParams, MachineLinkState, MachineListParams, MachineListed, MachineReset, MachineResult,
     MachineSetting, MachineSetupParams, MachineSetupResult, MachineSetupState, MachinesExported, MachinesImported, MachinesRestored,
     MaterialAddParams, MaterialCopyParams, MaterialDeleteParams, MaterialEditParams, MaterialImportParams, MaterialListParams, MaterialListed,
-    MaterialResult, MaterialsImported, MaterialsRestored, RoutingDatum, RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingJobType,
-    RoutingJobUnits, RoutingLaserSetupParams, RoutingLaserSetupState, RoutingModelPosition, RoutingResolution, RoutingSpindleStart,
+    MaterialResult, MaterialsImported, MaterialsRestored, RoutingDatum, RoutingDialect, RoutingFlip, RoutingGcodeUnits, RoutingHeadDirection,
+    RoutingJobType, RoutingJobUnits, RoutingLaserSetupParams, RoutingLaserSetupState, RoutingModelPosition, RoutingResolution, RoutingSpindleStart,
     RoutingToolChange, RoutingToolKind, RoutingToolpathState, RoutingZZero, ToolAddParams, ToolCopyParams, ToolDeleteParams, ToolEditParams,
     ToolResult, ToolpathChamferParams, ToolpathDrillBankParams, ToolpathDrillParams, ToolpathEntry, ToolpathFinishing3dParams, ToolpathFlutingParams,
     ToolpathInlayParams, ToolpathLaserPictureParams, ToolpathLaserProfileParams, ToolpathPaths, ToolpathPathsParams, ToolpathPhotoVcarveParams,
@@ -54,8 +54,8 @@ use solidcraft_engine::schema::routing::{
 use solidcraft_engine::schema::{TypedContract, output_schema_for};
 use solidcraft_engine::{EngineError, Result, Session};
 use solidcraft_feature_routing::{
-    Datum, Dialect, Flip, JobSetup, JobType, JobUnits, LaserSetup, Machine, MachineSetup, Machines, ModelPosition, Resolution, SpindleStart,
-    ToolChange, ToolKind, Units, ZZero,
+    Datum, Dialect, Flip, HeadDirection, JobSetup, JobType, JobUnits, LaserSetup, Machine, MachineSetup, Machines, ModelPosition, Resolution,
+    SpindleStart, ToolChange, ToolKind, Units, ZZero,
 };
 
 const JOB_SETUP: &str = "routing.job_setup";
