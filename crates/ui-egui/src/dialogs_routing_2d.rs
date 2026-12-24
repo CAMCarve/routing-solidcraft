@@ -1898,6 +1898,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
     // Which rows show, and each row's choice labels and target, worked out before the loop:
     // `shown` reads the slots the loop borrows, and a field's labels and target must outlive it.
     let shown: Vec<bool> = flat_rows(def).map(|r| s.shown(app, r)).collect();
+    let previews = s.previews();
     // The further tools' pickers, each on the kept ones and the design's; the last, on "none",
     // is where another is added.
     let more_opts = more_options(app, def);
@@ -2054,6 +2055,10 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingToolpath) {
         // The 3D kinds compute nothing until this is on: their computes are slow, and the dialog
         // opens without previewing.
         fields.push(Field::toggle("preview", tr!("routing.3d.preview"), &mut s.preview).target("dialog:routing_2d:preview"));
+    }
+    // Above the sections, where it shows without scrolling.
+    if let Some(warning) = app.preview.warning.as_deref().filter(|_| previews) {
+        fields.push(Field::warning("routing_2d_warning", warning).target("dialog:routing_2d:warning"));
     }
     for (sec, children) in def.sections.iter().zip(buckets) {
         if !children.is_empty() {
@@ -3105,6 +3110,28 @@ mod tests {
         assert!(least.fold(f64::INFINITY, f64::min) > 10.0, "no cut inside either circle");
         let Some((_, inputs)) = edit(&h.app, id) else { panic!("the toolpath opens") };
         assert_eq!(inputs[0].items, picks);
+    }
+
+    /// A form says what the export would ask about, while it is still open: a cut deeper than the
+    /// material by more than a through cut goes past it. A cut within the material says nothing.
+    #[test]
+    fn a_form_warns_of_what_the_export_asks_about() {
+        let (mut h, sketch) = routed();
+        for (depth, warns) in [(10.0, false), (25.0, true)] {
+            let p = json!({"tool": "Bit", "sources": [{"type": "profiles", "sketch": sketch, "loops": []}], "depth": depth});
+            let made = h.app.session.execute(PROFILE, &p).unwrap();
+            assert!(open_edit(&mut h.app, made["toolpath"]["id"].as_u64().unwrap()));
+            h.settle();
+            assert!(h.app.preview.error.is_none(), "{:?}", h.app.preview.error);
+            let said = h.app.preview.warning.clone();
+            assert_eq!(said.is_some(), warns, "{depth} mm: {said:?}");
+            assert_eq!(crate::scenario::handle_at("dialog:routing_2d:warning").is_some(), warns, "{depth} mm");
+            if let Some(said) = said {
+                assert!(said.contains("7.00 mm into the bed"), "{said}");
+            }
+            h.app.dialog = None;
+            h.frames(2);
+        }
     }
 
     /// Lines are picked in the same box as closed shapes, and an open one is cut on the side
