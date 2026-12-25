@@ -1,6 +1,7 @@
 //! Places on a drawn curve, as a share of its length: how a start point or a tab picked in the
 //! view stays where it was picked when the curve is moved, turned or stretched.
 
+use cad_geom::ring::Ring;
 use cad_geom::vec_geom::Vec2Geom;
 use cad_values::{Seg2, Vec2};
 
@@ -227,6 +228,46 @@ pub fn path_off_rings(path: &Path, rings: &[Vec<Vec2>], tol: f64) -> Vec<Path> {
             closed: false,
         })
         .collect()
+}
+
+/// How long the parts of `line` within `tol` of any of `rings` are, mm: [`off_rings`]' complement.
+pub fn length_on_rings(line: &[Vec2], rings: &[Vec<Vec2>], tol: f64) -> f64 {
+    let long = |pts: &[Vec2]| {
+        pts.iter()
+            .zip(pts.iter().skip(1))
+            .map(|(a, b)| a.dist(*b))
+            .sum::<f64>()
+    };
+    let off: f64 = off_rings(line, rings, tol).iter().map(|p| long(p)).sum();
+    (long(line) - off).max(0.0)
+}
+
+/// Whether `line` lies within `ring`, a closed loop, its first point not repeated: each of its
+/// points inside it or within `tol` of its edge.
+pub fn within_ring(line: &[Vec2], ring: &[Vec2], tol: f64) -> bool {
+    let bounds = |pts: &[Vec2]| {
+        pts.iter().fold(
+            (
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ),
+            |(x0, y0, x1, y1), p| (x0.min(p.x), y0.min(p.y), x1.max(p.x), y1.max(p.y)),
+        )
+    };
+    let (a, b) = (bounds(line), bounds(ring));
+    if a.0 < b.0 - tol || a.1 < b.1 - tol || a.2 > b.2 + tol || a.3 > b.3 + tol {
+        return false;
+    }
+    let edge = Ring::new(ring.to_vec());
+    line.iter().all(|p| {
+        edge.contains(*p)
+            || ring
+                .iter()
+                .zip(ring.iter().cycle().skip(1))
+                .any(|(q, r)| seg_dist(*p, *q, *r) <= tol)
+    })
 }
 
 /// The ring edges, sorted into square cells, so a segment is tested only against the edges near it.
@@ -478,6 +519,46 @@ mod tests {
         assert!(!found[0].closed);
         assert!(found[0].points.first().unwrap().dist(Vec2::new(0.0, 3.0)) < 1e-9);
         assert!(found[0].points.last().unwrap().dist(Vec2::new(0.0, 7.0)) < 1e-9);
+    }
+
+    #[test]
+    fn the_length_on_rings_is_what_off_rings_leaves() {
+        let square = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(20.0, 0.0),
+            Vec2::new(20.0, 10.0),
+            Vec2::new(0.0, 10.0),
+        ];
+        let along = [Vec2::new(5.0, 0.0), Vec2::new(30.0, 0.0)];
+        assert!((length_on_rings(&along, std::slice::from_ref(&square), 0.01) - 15.0).abs() < 1e-9);
+        let across = [Vec2::new(-5.0, 5.0), Vec2::new(25.0, 5.0)];
+        assert!(length_on_rings(&across, &[square], 0.01).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_line_within_a_ring_may_run_along_it() {
+        let square = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(20.0, 0.0),
+            Vec2::new(20.0, 10.0),
+            Vec2::new(0.0, 10.0),
+        ];
+        let half = [
+            Vec2::new(0.0, 0.0),
+            Vec2::new(20.0, 0.0),
+            Vec2::new(20.0, 5.0),
+            Vec2::new(0.0, 5.0),
+            Vec2::new(0.0, 0.0),
+        ];
+        assert!(within_ring(&half, &square, 0.01));
+        let past = [Vec2::new(5.0, 5.0), Vec2::new(25.0, 5.0)];
+        assert!(!within_ring(&past, &square, 0.01));
+        let beside = [
+            Vec2::new(20.0, 0.0),
+            Vec2::new(30.0, 0.0),
+            Vec2::new(30.0, 10.0),
+        ];
+        assert!(!within_ring(&beside, &square, 0.01));
     }
 
     #[test]

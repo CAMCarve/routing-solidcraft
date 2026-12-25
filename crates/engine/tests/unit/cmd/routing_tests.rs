@@ -3075,6 +3075,106 @@ fn a_profile_on_the_line_follows_the_joined_outline() {
     assert!(lap, "one closed lap round the outer edges: {}", paths["ops"][0]);
 }
 
+/// Two rectangles drawn side by side meet four line ends at each end of the side they share, so
+/// their picked edges chain into no loop. The shapes they close are found all the same and each is
+/// cut outside on its own; a picked line that closes no shape is cut as Open lines says, with a
+/// warning when the side asked is outside or inside.
+#[test]
+fn picked_edges_that_dont_chain_are_cut_as_the_shapes_they_close() {
+    let (mut s, sketch, profiles) = drawn_session(&[
+        ("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [20, 20]})),
+        ("sketch.rectangle.two_point", json!({"p0": [20, 0], "p1": [40, 20]})),
+        ("sketch.line", json!({"points": [[60, 0], [80, 0]]})),
+    ]);
+    assert_eq!(profiles.len(), 2, "{profiles:?}");
+    let seen = run(&mut s, "sketch.inspect", json!({"sketch": sketch}));
+    let all: Vec<Value> = seen["curves"].as_array().unwrap().iter().map(|c| c["id"].clone()).collect();
+    let mut rects: Vec<Value> = Vec::new();
+    for id in profiles.iter().flat_map(|p| p.as_array().unwrap().clone()) {
+        if !rects.contains(&id) {
+            rects.push(id);
+        }
+    }
+    let r = 3.175 / 2.0;
+    let laps = |s: &mut Session, curves: &[Value], name: &str| -> Value {
+        let source = json!([{"type": "curves", "sketch": sketch, "curves": curves}]);
+        let made = run(s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": source, "depth": 3.0, "side": "outside", "name": name}));
+        let paths = run(s, "routing.toolpath.paths", json!({"toolpath": made["toolpath"]["id"].to_string()}));
+        paths["ops"][0].clone()
+    };
+    let span = |pass: &Value| -> (f64, f64, f64, f64) {
+        let xy: Vec<(f64, f64)> =
+            pass["moves"].as_array().unwrap().iter().map(|m| (m["to"][0].as_f64().unwrap(), m["to"][1].as_f64().unwrap())).collect();
+        let x0 = xy.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+        let x1 = xy.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+        let y0 = xy.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+        let y1 = xy.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+        (x0, x1, y0, y1)
+    };
+    // The rectangles' edges alone: two laps, each a tool radius outside its own rectangle.
+    let op = laps(&mut s, &rects, "Edges");
+    let passes = op["passes"].as_array().unwrap();
+    assert_eq!(passes.len(), 2, "a lap round each rectangle: {op}");
+    let mut spans: Vec<(f64, f64, f64, f64)> = passes.iter().map(span).collect();
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for ((x0, x1, y0, y1), left) in spans.iter().zip([0.0, 20.0]) {
+        assert!((x0 - (left - r)).abs() < 1e-3 && (x1 - (left + 20.0 + r)).abs() < 1e-3, "{x0}..{x1} for the rectangle at x = {left}");
+        assert!((y0 + r).abs() < 1e-3 && (y1 - (20.0 + r)).abs() < 1e-3, "{y0}..{y1}");
+    }
+    // Cut outside each, the laps run into the other rectangle, which the spacing check says; no
+    // line is left open.
+    let warnings = op["warnings"].as_array().unwrap();
+    assert!(warnings.iter().any(|w| w.as_str().unwrap().contains("cuts into the next shape")), "{warnings:?}");
+    assert!(!warnings.iter().any(|w| w.as_str().unwrap().contains("are open") || w.as_str().unwrap().contains("is open")), "{warnings:?}");
+    // A circle inside the left rectangle, and one touching its left side from outside, all edges
+    // picked: each circle closes on itself and is cut once, outside it; the rectangles are still
+    // found, the left one without the circle as a hole, so nothing is cut inside the circle.
+    let (mut s2, sketch2, _) = drawn_session(&[
+        ("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [20, 20]})),
+        ("sketch.rectangle.two_point", json!({"p0": [20, 0], "p1": [40, 20]})),
+        ("sketch.circle.center", json!({"center": [10, 10], "radius": 4})),
+        ("sketch.circle.center", json!({"center": [-10, 10], "radius": 10})),
+    ]);
+    let seen = run(&mut s2, "sketch.inspect", json!({"sketch": sketch2}));
+    let every: Vec<Value> = seen["curves"].as_array().unwrap().iter().map(|c| c["id"].clone()).collect();
+    let source = json!([{"type": "curves", "sketch": sketch2, "curves": every}]);
+    let made = run(&mut s2, "routing.toolpath.profile", json!({"tool": "Bit", "sources": source, "depth": 3.0, "side": "outside"}));
+    let paths = run(&mut s2, "routing.toolpath.paths", json!({"toolpath": made["toolpath"]["id"].to_string()}));
+    let passes = paths["ops"][0]["passes"].as_array().unwrap();
+    assert_eq!(passes.len(), 4, "two rectangles and two circles: {}", paths["ops"][0]);
+    let small: Vec<(f64, f64, f64, f64)> = passes.iter().map(span).filter(|(x0, x1, _, _)| *x0 > 1.0 && *x1 < 19.0).collect();
+    assert_eq!(small.len(), 1, "the inner circle cut once: {small:?}");
+    let (x0, x1, ..) = small[0];
+    assert!((x0 - (6.0 - r)).abs() < 0.05 && (x1 - (14.0 + r)).abs() < 0.05, "outside the inner circle: {x0}..{x1}");
+    // A plate drawn as two rectangles side by side, with a window in the left one drawn the same
+    // way: the window's two rectangles, inside the plate's, are found and cut too.
+    let (mut s3, sketch3, _) = drawn_session(&[
+        ("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [20, 20]})),
+        ("sketch.rectangle.two_point", json!({"p0": [20, 0], "p1": [40, 20]})),
+        ("sketch.rectangle.two_point", json!({"p0": [5, 5], "p1": [10, 15]})),
+        ("sketch.rectangle.two_point", json!({"p0": [10, 5], "p1": [15, 15]})),
+    ]);
+    let seen = run(&mut s3, "sketch.inspect", json!({"sketch": sketch3}));
+    let every: Vec<Value> = seen["curves"].as_array().unwrap().iter().map(|c| c["id"].clone()).collect();
+    let source = json!([{"type": "curves", "sketch": sketch3, "curves": every}]);
+    let made = run(&mut s3, "routing.toolpath.profile", json!({"tool": "Bit", "sources": source, "depth": 3.0, "side": "outside"}));
+    let paths = run(&mut s3, "routing.toolpath.paths", json!({"toolpath": made["toolpath"]["id"].to_string()}));
+    let passes = paths["ops"][0]["passes"].as_array().unwrap();
+    assert_eq!(passes.len(), 4, "the plate's two rectangles and the window's two: {}", paths["ops"][0]);
+    let inner = passes.iter().map(span).filter(|(x0, x1, _, _)| *x0 > 1.0 && *x1 < 19.0).count();
+    assert_eq!(inner, 2, "the window's two rectangles, each cut: {}", paths["ops"][0]);
+    // A laser profile, which cuts only closed shapes, cuts the two as well.
+    run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1, "feed": 300.0}));
+    let edges = json!([{"type": "curves", "sketch": sketch, "curves": rects}]);
+    let ops = computed_ops(&mut s, "routing.toolpath.laser_profile", json!({"tool": "Diode", "sources": edges, "bridges": 0}));
+    assert_eq!(ops[0]["passes"].as_array().unwrap().len(), 2, "{}", ops[0]);
+    // With the open line too: it is cut on the line, and the warning says so.
+    let op = laps(&mut s, &all, "With the line");
+    assert_eq!(op["passes"].as_array().unwrap().len(), 3, "{op}");
+    let warnings = op["warnings"].as_array().unwrap();
+    assert!(warnings.iter().any(|w| w.as_str().unwrap().contains("1 picked line is open")), "{warnings:?}");
+}
+
 #[test]
 fn profile_inside_and_on_follow_the_region() {
     // A 40 x 20 rectangle at (30, 15) on a sketch of its own: inside, the tool centre runs one
