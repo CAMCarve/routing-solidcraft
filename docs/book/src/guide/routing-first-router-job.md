@@ -53,11 +53,11 @@ edge and inside the hole. The hole is cut first, while the sheet still holds the
 You can click a shape's edges in place of its area. Edges that join end to end are one closed shape.
 Areas that touch are cut as one, round the outside of them all, whichever side you choose, so the
 lines between them aren't cut. To cut a line between two areas too, add a second Profile that picks
-only that line, with **Open lines** left at *On the line*. Picked edges are cut as you pick them and
+only that line, with the side *On*. Picked edges are cut as you pick them and
 never joined to the areas. Where they don't join end to end, as where two rectangles drawn side by
 side share a corner, the shapes they close are still found, and each is cut on its own. A picked
-line that closes no shape is cut as **Open lines** says, and the form warns when you asked for
-*Outside* or *Inside*.
+line left open is cut as **Open lines** says, and the form warns when you asked for *Outside* or
+*Inside*.
 
 The view draws the toolpath over the sketch. Look at it before going on: it must run beside the
 plate's edges, never across it. If something about the cut looks wrong, such as a depth past the sheet,

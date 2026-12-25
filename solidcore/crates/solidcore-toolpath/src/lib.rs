@@ -141,7 +141,8 @@ pub use moulding::{
 };
 pub use offset::{concentric_loops, inset, side_loops, Side, ToolSpec};
 pub use on_curve::{
-    crossings, evenly_placed, length_on_rings, nearest_place, off_rings, place_at, polyline, Place,
+    crossings, evenly_placed, length_on_rings, nearest_place, off_rings, place_at, polyline,
+    within_ring, Place,
 };
 pub use on_top::{boxes_overlap, OnTop};
 pub use order::{cutting_order, order_circles, order_paths, order_regions, CutOrder, Stop};

@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use cad_values::{Region2, Vec3};
 use solidcore_toolpath::{
     ChainError, Gray, OnTop, Path, Region, SketchProfile, TurnOver, chain_paths, crossings, evenly_placed, inked_profiles, inked_regions,
-    length_on_rings, nearest_place, off_rings, place_at, polyline,
+    length_on_rings, nearest_place, off_rings, place_at, polyline, within_ring,
 };
 use solidcraft_doc::ModelState;
 use solidcraft_doc::canvas::{Canvas, canvas_object_id, object_canvas_id};
@@ -1922,10 +1922,12 @@ fn outlines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<R
 }
 
 /// The shapes picked lines close where they don't chain into a loop, as where two rectangles drawn
-/// side by side share a corner and four line ends meet: the sketch's profiles whose curves are all
-/// picked and none of whose outline lies on a loop the lines did close. Each is a shape of its own,
-/// never joined to another, the nested ones left out as `inked_regions` leaves them. Also returns
-/// their edges, holes too, which the lines left over are cut off.
+/// side by side share a corner and four line ends meet: the sketch's profiles whose outer curves
+/// are all picked, each cut round its outer loop as a shape of its own, never joined to another
+/// (a hole is cut only as the loop its own lines close). A profile is left out when it lies within
+/// a loop the lines did close and runs along it: that loop is already cut, or the profile is a
+/// piece of it a line across it makes. Also returns the shapes' outlines, which the lines left
+/// over are cut off.
 fn shapes_among(
     ss: &solidcraft_doc::SolvedSketch,
     source: &SourceRef,
@@ -1934,14 +1936,19 @@ fn shapes_among(
 ) -> Result<(Vec<Region>, Vec<Vec<cad_values::Vec2>>)> {
     let picked = picked_curves(ss, source);
     let ids: Vec<&str> = picked.iter().filter_map(|ci| ss.sketch.curves.get(*ci)).map(|c| c.id.as_str()).collect();
+    let covered = |outer: &[cad_values::Vec2]| {
+        closed
+            .iter()
+            .any(|ring| within_ring(outer, ring, SOURCE_STEP) && length_on_rings(outer, std::slice::from_ref(ring), SOURCE_STEP) > SOURCE_STEP)
+    };
     let shapes: Vec<SketchProfile> = ss
         .profiles
         .iter()
-        .filter(|pr| pr.outer_curves.iter().chain(pr.hole_curves.iter().flatten()).all(|id| ids.contains(&id.as_str())))
-        .map(sketch_profile)
-        .filter(|sp| length_on_rings(&polyline(&sp.outer, SOURCE_STEP), closed, SOURCE_STEP) <= SOURCE_STEP)
+        .filter(|pr| pr.outer_curves.iter().all(|id| ids.contains(&id.as_str())))
+        .map(|pr| SketchProfile { holes: Vec::new(), ..sketch_profile(pr) })
+        .filter(|sp| !covered(&polyline(&sp.outer, SOURCE_STEP)))
         .collect();
-    let edges = shapes.iter().flat_map(|sp| std::iter::once(&sp.outer).chain(&sp.holes)).map(|segs| polyline(segs, SOURCE_STEP)).collect();
+    let edges = shapes.iter().map(|sp| polyline(&sp.outer, SOURCE_STEP)).collect();
     let (found, _skipped) = inked_regions(&shapes, SOURCE_STEP).map_err(|e| bad(cmd, format!("sketch `{}`: {e}", ss.name)))?;
     Ok((found, edges))
 }

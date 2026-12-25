@@ -3125,7 +3125,27 @@ fn picked_edges_that_dont_chain_are_cut_as_the_shapes_they_close() {
     // line is left open.
     let warnings = op["warnings"].as_array().unwrap();
     assert!(warnings.iter().any(|w| w.as_str().unwrap().contains("cuts into the next shape")), "{warnings:?}");
-    assert!(!warnings.iter().any(|w| w.as_str().unwrap().contains("closes no shape")), "{warnings:?}");
+    assert!(!warnings.iter().any(|w| w.as_str().unwrap().contains("are open") || w.as_str().unwrap().contains("is open")), "{warnings:?}");
+    // A circle inside the left rectangle, and one touching its left side from outside, all edges
+    // picked: each circle closes on itself and is cut once, outside it; the rectangles are still
+    // found, the left one without the circle as a hole, so nothing is cut inside the circle.
+    let (mut s2, sketch2, _) = drawn_session(&[
+        ("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [20, 20]})),
+        ("sketch.rectangle.two_point", json!({"p0": [20, 0], "p1": [40, 20]})),
+        ("sketch.circle.center", json!({"center": [10, 10], "radius": 4})),
+        ("sketch.circle.center", json!({"center": [-10, 10], "radius": 10})),
+    ]);
+    let seen = run(&mut s2, "sketch.inspect", json!({"sketch": sketch2}));
+    let every: Vec<Value> = seen["curves"].as_array().unwrap().iter().map(|c| c["id"].clone()).collect();
+    let source = json!([{"type": "curves", "sketch": sketch2, "curves": every}]);
+    let made = run(&mut s2, "routing.toolpath.profile", json!({"tool": "Bit", "sources": source, "depth": 3.0, "side": "outside"}));
+    let paths = run(&mut s2, "routing.toolpath.paths", json!({"toolpath": made["toolpath"]["id"].to_string()}));
+    let passes = paths["ops"][0]["passes"].as_array().unwrap();
+    assert_eq!(passes.len(), 4, "two rectangles and two circles: {}", paths["ops"][0]);
+    let small: Vec<(f64, f64, f64, f64)> = passes.iter().map(span).filter(|(x0, x1, _, _)| *x0 > 1.0 && *x1 < 19.0).collect();
+    assert_eq!(small.len(), 1, "the inner circle cut once: {small:?}");
+    let (x0, x1, ..) = small[0];
+    assert!((x0 - (6.0 - r)).abs() < 0.05 && (x1 - (14.0 + r)).abs() < 0.05, "outside the inner circle: {x0}..{x1}");
     // A laser profile, which cuts only closed shapes, cuts the two as well.
     run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1, "feed": 300.0}));
     let edges = json!([{"type": "curves", "sketch": sketch, "curves": rects}]);
@@ -3135,7 +3155,7 @@ fn picked_edges_that_dont_chain_are_cut_as_the_shapes_they_close() {
     let op = laps(&mut s, &all, "With the line");
     assert_eq!(op["passes"].as_array().unwrap().len(), 3, "{op}");
     let warnings = op["warnings"].as_array().unwrap();
-    assert!(warnings.iter().any(|w| w.as_str().unwrap().contains("1 picked line closes no shape")), "{warnings:?}");
+    assert!(warnings.iter().any(|w| w.as_str().unwrap().contains("1 picked line is open")), "{warnings:?}");
 }
 
 #[test]

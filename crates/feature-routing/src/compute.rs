@@ -1188,7 +1188,7 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
                 }
                 Err(e) => return Err(e),
             };
-            // A picked line that closes no shape has no outside or inside: say where it is cut.
+            // A picked line left open has no outside or inside: say where it is cut.
             if !lines.is_empty() && !matches!(p.side, Side::On) {
                 let side = if matches!(p.side, Side::Inside) { "inside" } else { "outside" };
                 let at = match p.open_side {
@@ -1196,8 +1196,12 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
                     OpenSide::Left => "on its left",
                     OpenSide::Right => "on its right",
                 };
-                let what = if lines.len() == 1 { "1 picked line closes".to_string() } else { format!("{} picked lines close", lines.len()) };
-                toolpath.warnings.push(format!("{what} no shape, so it is cut {at}, as Open lines says, not {side}"));
+                let what = if lines.len() == 1 {
+                    "1 picked line is open, so it is".to_string()
+                } else {
+                    format!("{} picked lines are open, so they are", lines.len())
+                };
+                toolpath.warnings.push(format!("{what} cut {at}, as Open lines says, not {side}"));
             }
             from_depth(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }], p.start_depth)
         }
