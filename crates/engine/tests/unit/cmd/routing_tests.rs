@@ -3012,10 +3012,10 @@ fn a_pocket_of_profiles_that_meet_at_a_corner_keeps_both() {
     assert!(nearest(&cuts, [25.0, 15.0]) > 1.5875 && nearest(&cuts, [15.0, 25.0]) > 1.5875, "nor in the other two");
 }
 
-/// A profile on the line follows each picked outline as drawn, the line two rectangles share
-/// included: only a cut beside the line joins touching shapes.
+/// A profile on the line follows the joined outline of touching shapes, as beside the line: the
+/// line two rectangles share is not cut.
 #[test]
-fn a_profile_toolpath_still_follows_each_touching_profile() {
+fn a_profile_on_the_line_follows_the_joined_outline() {
     let (mut s, sketch, profiles) = drawn_session(&[
         ("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [40, 20]})),
         ("sketch.line", json!({"points": [[20, 0], [20, 20]]})),
@@ -3024,7 +3024,27 @@ fn a_profile_toolpath_still_follows_each_touching_profile() {
     let source = json!([{"type": "profiles", "sketch": sketch, "loops": profiles}]);
     let made = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": source, "depth": 3.0, "side": "on", "ramp_angle_deg": 0.0}));
     let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": made["toolpath"]["id"].to_string()}));
-    assert_eq!(paths["ops"][0]["passes"].as_array().unwrap().len(), 2, "a lap round each rectangle");
+    let op = &paths["ops"][0];
+    assert_eq!(op["passes"].as_array().unwrap().len(), 1, "one lap round both rectangles: {op}");
+    let (xmin, xmax, ymin, ymax, _, _) = extents(op);
+    assert!(xmin.abs() < 1e-6 && (xmax - 40.0).abs() < 1e-6, "{xmin}, {xmax}");
+    assert!(ymin.abs() < 1e-6 && (ymax - 20.0).abs() < 1e-6, "{ymin}, {ymax}");
+    // Every cut lies on the outer outline: none runs down the shared line at x = 20.
+    for m in op["passes"][0]["moves"].as_array().unwrap().iter().filter(|m| m["rapid"] != true) {
+        let (x, y) = (m["to"][0].as_f64().unwrap(), m["to"][1].as_f64().unwrap());
+        let on_edge = x.abs() < 1e-6 || (x - 40.0).abs() < 1e-6 || y.abs() < 1e-6 || (y - 20.0).abs() < 1e-6;
+        assert!(on_edge, "a cut inside the outline at ({x}, {y})");
+    }
+    // A laser on the line follows the same joined outline: nothing is burnt down the shared line.
+    run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1, "feed": 300.0}));
+    let laser = json!({"tool": "Diode", "sources": source, "side": "on", "bridges": 0});
+    let made = run(&mut s, "routing.toolpath.laser_profile", laser);
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": made["toolpath"]["id"].to_string()}));
+    let burns = paths["ops"][0]["passes"].as_array().unwrap().iter().flat_map(|p| p["moves"].as_array().unwrap().clone());
+    for m in burns.filter(|m| m["rapid"] != true) {
+        let (x, y) = (m["to"][0].as_f64().unwrap(), m["to"][1].as_f64().unwrap());
+        assert!(!(x > 1.0 && x < 39.0 && y > 1.0 && y < 19.0), "a burn inside the outline at ({x}, {y})");
+    }
 }
 
 #[test]
@@ -5395,6 +5415,64 @@ fn a_drag_knife_runs_ahead_of_its_cut() {
         "routing.tool.add",
         json!({"name": "Knife5", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.5, "feed": 900.0, "plunge_feed": 300.0, "rpm": 0.0}),
     );
+}
+
+/// Touching shapes picked for a drag knife are cut out along their joined outline: the line two
+/// rectangles share is not cut. Picked as curves, every line is cut as drawn.
+#[test]
+fn a_drag_knife_cuts_touching_shapes_out_along_their_joined_outline() {
+    let (mut s, sketch, profiles) = drawn_session(&[
+        ("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [40, 20]})),
+        ("sketch.line", json!({"points": [[20, 0], [20, 20]]})),
+    ]);
+    assert_eq!(profiles.len(), 2, "{profiles:?}");
+    run(&mut s, "routing.tool.add", json!({"name": "Knife", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.5}));
+    let shapes = json!([{"type": "profiles", "sketch": sketch, "loops": profiles}]);
+    let ops = computed_ops(&mut s, "routing.toolpath.drag_knife", json!({"tool": "Knife", "sources": shapes, "depth": 0.4}));
+    let cuts = |op: &Value| -> Vec<(f64, f64)> {
+        let moves = op["passes"].as_array().unwrap().iter().flat_map(|p| p["moves"].as_array().unwrap().iter());
+        moves.filter(|m| m["rapid"] != true).map(|m| (m["to"][0].as_f64().unwrap(), m["to"][1].as_f64().unwrap())).collect()
+    };
+    assert_eq!(ops[0]["passes"].as_array().unwrap().len(), 1, "one cut round both rectangles: {}", ops[0]);
+    // The blade swings round each corner by its offset, so the cut keeps within 0.5 mm of the
+    // outline; none runs down the shared line at x = 20.
+    let inside = |&(x, y): &(f64, f64)| x > 1.0 && x < 39.0 && y > 1.0 && y < 19.0;
+    assert!(!cuts(&ops[0]).iter().any(inside), "a cut inside the outline: {:?}", cuts(&ops[0]));
+    // The same lines picked as curves: the shared line is cut too.
+    let mut ids: Vec<Value> = Vec::new();
+    for id in profiles.iter().flat_map(|p| p.as_array().unwrap().clone()) {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    let curves = json!([{"type": "curves", "sketch": sketch, "curves": ids}]);
+    let ops = computed_ops(&mut s, "routing.toolpath.drag_knife", json!({"tool": "Knife", "sources": curves, "depth": 0.4, "name": "Lines"}));
+    assert!(cuts(&ops[0]).iter().any(inside), "the shared line is cut when picked as a curve");
+    // The two rectangles in two sources, as the window splits a large pick: still joined.
+    let split: Vec<Value> = profiles.iter().map(|p| json!({"type": "profiles", "sketch": sketch, "loops": [p]})).collect();
+    let ops = computed_ops(&mut s, "routing.toolpath.drag_knife", json!({"tool": "Knife", "sources": split, "depth": 0.4, "name": "Split"}));
+    assert_eq!(ops[0]["passes"].as_array().unwrap().len(), 1, "one cut round both: {}", ops[0]);
+    assert!(!cuts(&ops[0]).iter().any(inside), "a cut inside the outline: {:?}", cuts(&ops[0]));
+}
+
+/// A drag knife given a whole sketch cuts its shapes out along their outline and its open lines as
+/// drawn; a sketch of open lines alone is cut too.
+#[test]
+fn a_drag_knife_given_a_whole_sketch_cuts_its_open_lines_too() {
+    let (mut s, sketch, _) = drawn_session(&[
+        ("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [20, 10]})),
+        ("sketch.line", json!({"points": [[30, 0], [50, 0]]})),
+    ]);
+    run(&mut s, "routing.tool.add", json!({"name": "Knife", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.5}));
+    let ops = computed_ops(&mut s, "routing.toolpath.drag_knife", json!({"tool": "Knife", "sources": all_profiles(sketch), "depth": 0.4}));
+    let passes = ops[0]["passes"].as_array().unwrap();
+    assert_eq!(passes.len(), 2, "the rectangle and the line: {}", ops[0]);
+    let (x0, x1, ..) = extents(&ops[0]);
+    assert!((x1 - 50.0).abs() < 0.6 && x0 < 0.0, "{x0}..{x1}");
+    let (mut s, sketch, _) = drawn_session(&[("sketch.line", json!({"points": [[0, 0], [40, 0], [40, 20]]}))]);
+    run(&mut s, "routing.tool.add", json!({"name": "Knife", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.5}));
+    let ops = computed_ops(&mut s, "routing.toolpath.drag_knife", json!({"tool": "Knife", "sources": all_profiles(sketch), "depth": 0.4}));
+    assert_eq!(ops[0]["passes"].as_array().unwrap().len(), 1, "the open line alone: {}", ops[0]);
 }
 
 /// A straight inlay: the rectangle pocketed with an end mill, and its mirrored plug left standing
