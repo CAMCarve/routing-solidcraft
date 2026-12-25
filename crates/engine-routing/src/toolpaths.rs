@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use cad_values::{Region2, Vec3};
 use solidcore_toolpath::{
     ChainError, Gray, OnTop, Path, Region, SketchProfile, TurnOver, chain_paths, crossings, evenly_placed, inked_profiles, inked_regions,
-    nearest_place, place_at, polyline,
+    nearest_place, path_off_rings, place_at, polyline,
 };
 use solidcraft_doc::ModelState;
 use solidcraft_doc::canvas::{Canvas, canvas_object_id, object_canvas_id};
@@ -2216,8 +2216,8 @@ fn lines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<Path
 
 /// What a drag knife cuts of its `profiles` sources: the shapes they pick cut out along their
 /// joined outline, all sources together, so no line between two that touch is cut, even when the
-/// window split one sketch's pick into several sources. A source picking a whole sketch also cuts
-/// its open lines, the ones that bound no shape, as drawn.
+/// window split one sketch's pick into several sources. A source picking a whole sketch also cuts,
+/// as drawn, every piece of its lines that lies on no shape's edge.
 fn knife_outlines(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Path>> {
     let mut shaped: Vec<&SourceRef> = Vec::new();
     let mut paths = Vec::new();
@@ -2229,16 +2229,24 @@ fn knife_outlines(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec
         }
         let ss = sketch_of(model, tp, source, cmd)?;
         let top = on_top(ss, tp, cmd)?;
-        let bounding = |id: &str| ss.profiles.iter().any(|pr| pr.outer_curves.iter().chain(pr.hole_curves.iter().flatten()).any(|c| c == id));
-        let open: Vec<cad_values::Seg2> = picked_curves(ss, source)
-            .into_iter()
-            .filter(|ci| ss.sketch.curves.get(*ci).is_some_and(|c| !bounding(&c.id)))
-            .flat_map(|ci| ss.sketch.segs(ci))
+        // Every shape's edges, holes too: what the outlines cut, or what lies between two shapes
+        // that touch, which is left uncut. A line within the flattening step of an edge counts as
+        // on it, so one leaving an edge at a shallow angle starts being cut a little way along.
+        let edges: Vec<Vec<cad_values::Vec2>> = ss
+            .profiles
+            .iter()
+            .map(|pr| region_profile(&pr.region))
+            .flat_map(|sp| std::iter::once(sp.outer).chain(sp.holes))
+            .map(|segs| polyline(&segs, SOURCE_STEP))
             .collect();
-        paths.extend(chain_paths(&open, SOURCE_STEP).iter().map(|q| top.path(q)));
+        let segs: Vec<cad_values::Seg2> = picked_curves(ss, source).into_iter().flat_map(|ci| ss.sketch.segs(ci)).collect();
+        let before = paths.len();
+        for line in chain_paths(&segs, SOURCE_STEP) {
+            paths.extend(path_off_rings(&line, &edges, SOURCE_STEP).iter().map(|piece| top.path(piece)));
+        }
         if !ss.profiles.is_empty() {
             shaped.push(source);
-        } else if open.is_empty() {
+        } else if paths.len() == before {
             return Err(bad(cmd, format!("{}: sketch '{}' has no lines to cut", tp.name, ss.name)));
         }
     }
