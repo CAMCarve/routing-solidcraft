@@ -1173,7 +1173,7 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
             let mut probe = spec.clone();
             probe.tool.pass_depth = p.depth;
             probe.passes = Passes::Tool;
-            let toolpath = match cut(&probe) {
+            let mut toolpath = match cut(&probe) {
                 Ok(one) => {
                     within_budget(&one, passes)?;
                     if passes == 1 { one } else { cut(&spec)? }
@@ -1188,6 +1188,17 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
                 }
                 Err(e) => return Err(e),
             };
+            // A picked line that closes no shape has no outside or inside: say where it is cut.
+            if !lines.is_empty() && !matches!(p.side, Side::On) {
+                let side = if matches!(p.side, Side::Inside) { "inside" } else { "outside" };
+                let at = match p.open_side {
+                    OpenSide::On => "on the line",
+                    OpenSide::Left => "on its left",
+                    OpenSide::Right => "on its right",
+                };
+                let what = if lines.len() == 1 { "1 picked line closes".to_string() } else { format!("{} picked lines close", lines.len()) };
+                toolpath.warnings.push(format!("{what} no shape, so it is cut {at}, as Open lines says, not {side}"));
+            }
             from_depth(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }], p.start_depth)
         }
         Kind::Pocket(p) => {

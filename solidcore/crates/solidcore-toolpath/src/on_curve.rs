@@ -186,6 +186,18 @@ pub fn off_rings(line: &[Vec2], rings: &[Vec<Vec2>], tol: f64) -> Vec<Vec<Vec2>>
     out
 }
 
+/// How long the parts of `line` within `tol` of any of `rings` are, mm: [`off_rings`]' complement.
+pub fn length_on_rings(line: &[Vec2], rings: &[Vec<Vec2>], tol: f64) -> f64 {
+    let long = |pts: &[Vec2]| {
+        pts.iter()
+            .zip(pts.iter().skip(1))
+            .map(|(a, b)| a.dist(*b))
+            .sum::<f64>()
+    };
+    let off: f64 = off_rings(line, rings, tol).iter().map(|p| long(p)).sum();
+    (long(line) - off).max(0.0)
+}
+
 /// How far `m` is from the segment `p`–`q`.
 fn seg_dist(m: Vec2, p: Vec2, q: Vec2) -> f64 {
     let s = q - p;
@@ -292,6 +304,20 @@ mod tests {
         // A side itself, and a line with no rings at all.
         assert!(off_rings(&square[..2], &[square.clone()], 0.01).is_empty());
         assert_eq!(off_rings(&line, &[], 0.01), vec![line.to_vec()]);
+    }
+
+    #[test]
+    fn the_length_on_rings_is_what_off_rings_leaves() {
+        let square = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(20.0, 0.0),
+            Vec2::new(20.0, 10.0),
+            Vec2::new(0.0, 10.0),
+        ];
+        let along = [Vec2::new(5.0, 0.0), Vec2::new(30.0, 0.0)];
+        assert!((length_on_rings(&along, &[square.clone()], 0.01) - 15.0).abs() < 1e-9);
+        let across = [Vec2::new(-5.0, 5.0), Vec2::new(25.0, 5.0)];
+        assert!(length_on_rings(&across, &[square], 0.01).abs() < 1e-9);
     }
 
     #[test]

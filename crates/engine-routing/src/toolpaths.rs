@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use cad_values::{Region2, Vec3};
 use solidcore_toolpath::{
     ChainError, Gray, OnTop, Path, Region, SketchProfile, TurnOver, chain_paths, crossings, evenly_placed, inked_profiles, inked_regions,
-    nearest_place, off_rings, place_at, polyline,
+    length_on_rings, nearest_place, off_rings, place_at, polyline,
 };
 use solidcraft_doc::ModelState;
 use solidcraft_doc::canvas::{Canvas, canvas_object_id, object_canvas_id};
@@ -1893,7 +1893,8 @@ fn curve_on_top(model: &ModelState, sketch: u64, curve: &str) -> Option<Vec<cad_
 
 /// What a profile, a V-carve or a laser profile cuts: the closed shapes its sources pick, those of
 /// one sketch that touch joined into the outline they make together, and the open
-/// lines of those a profile picks as curves. Curves that close on themselves are shapes.
+/// lines of those a profile picks as curves. Curves that close on themselves are shapes, and so are
+/// the shapes picked curves close where they don't chain ([`shapes_among`]), each cut as picked.
 fn outlines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<Region>, Vec<Path>)> {
     let by_curve =
         |s: &&SourceRef| matches!(s, SourceRef::Curves { .. }) && matches!(tp.kind, Kind::Profile(_) | Kind::LaserProfile(_) | Kind::Moulding(_));
@@ -1907,16 +1908,42 @@ fn outlines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<R
         if segs.is_empty() {
             return Err(bad(cmd, format!("{}: sketch '{}' has no lines to cut", tp.name, ss.name)));
         }
-        for path in chain_paths(&segs, SOURCE_STEP) {
-            let path = top.path(&path);
-            if path.closed {
-                regions.push(Region { outer: path.points.into_iter().collect(), holes: Vec::new() });
-            } else {
-                lines.push(path);
-            }
+        let (closed, open): (Vec<Path>, Vec<Path>) = chain_paths(&segs, SOURCE_STEP).into_iter().partition(|p| p.closed);
+        let rings: Vec<Vec<cad_values::Vec2>> = closed.into_iter().map(|p| p.points).collect();
+        let (found, edges) = if open.is_empty() { (Vec::new(), Vec::new()) } else { shapes_among(ss, source, &rings, cmd)? };
+        regions.extend(rings.into_iter().map(|r| top.region(&Region { outer: r.into_iter().collect(), holes: Vec::new() })));
+        regions.extend(found.iter().map(|r| top.region(r)));
+        // What the found shapes don't take is cut as a line.
+        for line in open {
+            lines.extend(off_rings(&line.points, &edges, SOURCE_STEP).into_iter().map(|points| top.path(&Path { points, closed: false })));
         }
     }
     Ok((regions, lines))
+}
+
+/// The shapes picked lines close where they don't chain into a loop, as where two rectangles drawn
+/// side by side share a corner and four line ends meet: the sketch's profiles whose curves are all
+/// picked and none of whose outline lies on a loop the lines did close. Each is a shape of its own,
+/// never joined to another, the nested ones left out as `inked_regions` leaves them. Also returns
+/// their edges, holes too, which the lines left over are cut off.
+fn shapes_among(
+    ss: &solidcraft_doc::SolvedSketch,
+    source: &SourceRef,
+    closed: &[Vec<cad_values::Vec2>],
+    cmd: &str,
+) -> Result<(Vec<Region>, Vec<Vec<cad_values::Vec2>>)> {
+    let picked = picked_curves(ss, source);
+    let ids: Vec<&str> = picked.iter().filter_map(|ci| ss.sketch.curves.get(*ci)).map(|c| c.id.as_str()).collect();
+    let shapes: Vec<SketchProfile> = ss
+        .profiles
+        .iter()
+        .filter(|pr| pr.outer_curves.iter().chain(pr.hole_curves.iter().flatten()).all(|id| ids.contains(&id.as_str())))
+        .map(sketch_profile)
+        .filter(|sp| length_on_rings(&polyline(&sp.outer, SOURCE_STEP), closed, SOURCE_STEP) <= SOURCE_STEP)
+        .collect();
+    let edges = shapes.iter().flat_map(|sp| std::iter::once(&sp.outer).chain(&sp.holes)).map(|segs| polyline(segs, SOURCE_STEP)).collect();
+    let (found, _skipped) = inked_regions(&shapes, SOURCE_STEP).map_err(|e| bad(cmd, format!("sketch `{}`: {e}", ss.name)))?;
+    Ok((found, edges))
 }
 
 /// A moulding's section: the one open line drawn in its section sketch, in that sketch's own x and

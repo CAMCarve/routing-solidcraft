@@ -213,8 +213,9 @@ pub static COMMANDS: &[CommandSpec] = &[
              lead_radius? (mm), lead_out?, overcut? (mm >= 0), sharp_outside_corners?, sharp_inside_corners? (a V-bit's), ramp? \
              (smooth|zigzag|spiral), ramp_distance? (mm; 0: by ramp_angle_deg), ramp_on_lead?, open_side? (on|left|right of each \
              open line, as drawn); shapes picked from one sketch that touch are cut along the outline they make together, whichever \
-             the side; a `curves` source is cut as picked and never joined to other shapes: its lines join only where two ends \
-             meet, each closed loop is cut on the side asked, and each open line on or beside it as open_side says; the model's own checks before anything is saved, \
+             the side; a `curves` source is cut as picked and never joined to other shapes: each shape its lines close is cut \
+             on its own on the side asked, found even where they don't join end to end, and each line that closes none on or \
+             beside it as open_side says, with a warning when the side is outside or inside; the model's own checks before anything is saved, \
              a refusal leaving the design unchanged",
         ),
     CommandSpec::new(toolpaths::LASER_PROFILE, "Laser Profile (experimental)", solidcraft_engine::checked!("routing.toolpath.laser_profile", toolpaths::run_laser_profile))
