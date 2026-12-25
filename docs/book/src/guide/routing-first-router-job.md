@@ -51,7 +51,8 @@ One toolpath does both: *Outside* keeps the tool off the plate, so it runs round
 edge and inside the hole. The hole is cut first, while the sheet still holds the plate.
 
 You can click a shape's edges in place of its area. Edges that join end to end are one closed shape.
-Areas that touch are cut as one, round the outside of them all.
+Areas that touch are cut as one, round the outside of them all, on the line too: the lines between
+them aren't cut. Edges are cut as you pick them, so pick the edges to cut a line between two areas.
 
 The view draws the toolpath over the sketch. Look at it before going on: it must run beside the
 plate's edges, never across it. If something about the cut looks wrong, such as a depth past the sheet,
