@@ -2230,7 +2230,8 @@ fn knife_outlines(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec
         let ss = sketch_of(model, tp, source, cmd)?;
         let top = on_top(ss, tp, cmd)?;
         // Every shape's edges, holes too: what the outlines cut, or what lies between two shapes
-        // that touch, which is left uncut.
+        // that touch, which is left uncut. A line within the flattening step of an edge counts as
+        // on it, so one leaving an edge at a shallow angle starts being cut a little way along.
         let edges: Vec<Vec<cad_values::Vec2>> = ss
             .profiles
             .iter()
@@ -2245,12 +2246,27 @@ fn knife_outlines(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec
             if line.closed {
                 points.extend(points.first().copied());
             }
-            let pieces = off_rings(&points, &edges, SOURCE_STEP);
-            // A closed line that touches no shape stays one closed cut.
-            if line.closed && pieces.len() == 1 && pieces.first().is_some_and(|p| p.len() == points.len()) {
-                points.pop();
-                paths.push(top.path(&Path { points, closed: true }));
-                continue;
+            let mut pieces = off_rings(&points, &edges, SOURCE_STEP);
+            let same = |p: Option<&cad_values::Vec2>, q: Option<&cad_values::Vec2>| {
+                p.zip(q).is_some_and(|(p, q)| (p.x - q.x).abs() <= 1e-9 && (p.y - q.y).abs() <= 1e-9)
+            };
+            let starts = pieces.first().is_some_and(|p| same(p.first(), points.first()));
+            let ends = pieces.last().is_some_and(|p| same(p.last(), points.last()));
+            if line.closed && starts && ends {
+                // Nothing taken out: the closed line stays one closed cut, with its overcut.
+                if pieces.len() == 1 {
+                    let mut whole = pieces.remove(0);
+                    whole.pop();
+                    paths.push(top.path(&Path { points: whole, closed: true }));
+                    continue;
+                }
+                // The pieces either side of its start are one: cut them without a lift between.
+                if pieces.len() >= 2 {
+                    let first = pieces.remove(0);
+                    if let Some(last) = pieces.last_mut() {
+                        last.extend(first.into_iter().skip(1));
+                    }
+                }
             }
             paths.extend(pieces.into_iter().map(|piece| top.path(&Path { points: piece, closed: false })));
         }

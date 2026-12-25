@@ -130,9 +130,10 @@ pub fn off_rings(line: &[Vec2], rings: &[Vec<Vec2>], tol: f64) -> Vec<Vec<Vec2>>
                 .map(|(p, q)| (*p, *q))
         })
         .collect();
-    let near = |m: Vec2| edges.iter().any(|(p, q)| seg_dist(m, *p, *q) <= tol);
+    let grid = EdgeGrid::new(&edges, tol);
     let mut out: Vec<Vec<Vec2>> = Vec::new();
     let mut piece: Vec<Vec2> = Vec::new();
+    let mut near: Vec<usize> = Vec::new();
     for (a, b) in line.iter().zip(line.iter().skip(1)) {
         let (a, b) = (*a, *b);
         let r = b - a;
@@ -141,8 +142,10 @@ pub fn off_rings(line: &[Vec2], rings: &[Vec<Vec2>], tol: f64) -> Vec<Vec<Vec2>>
             continue;
         }
         // Where the segment meets the rings: each crossing, and each ring corner on it.
+        grid.near(a, b, &mut near);
         let mut ts = vec![0.0, 1.0];
-        for (p, q) in &edges {
+        for &i in &near {
+            let Some((p, q)) = edges.get(i) else { continue };
             let s = *q - *p;
             let turn = r.x * s.y - r.y * s.x;
             if turn.abs() > 1e-12 * d2.sqrt() * p.dist(*q) {
@@ -164,7 +167,12 @@ pub fn off_rings(line: &[Vec2], rings: &[Vec<Vec2>], tol: f64) -> Vec<Vec<Vec2>>
         ts.dedup_by(|x, y| (*x - *y).abs() * d2.sqrt() <= 1e-9);
         for (t0, t1) in ts.iter().zip(ts.iter().skip(1)) {
             let (from, to) = (a + r * *t0, a + r * *t1);
-            if near(a + r * ((t0 + t1) / 2.0)) {
+            let m = a + r * ((t0 + t1) / 2.0);
+            let on = near
+                .iter()
+                .filter_map(|i| edges.get(*i))
+                .any(|(p, q)| seg_dist(m, *p, *q) <= tol);
+            if on {
                 if piece.len() >= 2 {
                     out.push(std::mem::take(&mut piece));
                 }
@@ -184,6 +192,69 @@ pub fn off_rings(line: &[Vec2], rings: &[Vec<Vec2>], tol: f64) -> Vec<Vec<Vec2>>
         out.push(piece);
     }
     out
+}
+
+/// The ring edges, sorted into square cells, so a segment is tested only against the edges near it.
+struct EdgeGrid {
+    cell: f64,
+    cells: std::collections::HashMap<(i64, i64), Vec<usize>>,
+    tol: f64,
+}
+
+impl EdgeGrid {
+    /// The cells are about as wide as an edge is long on average, and no narrower than `tol`.
+    fn new(edges: &[(Vec2, Vec2)], tol: f64) -> Self {
+        let total: f64 = edges.iter().map(|(p, q)| p.dist(*q)).sum();
+        let mean = if edges.is_empty() {
+            1.0
+        } else {
+            total / edges.len() as f64
+        };
+        let cell = mean.max(tol * 4.0).max(1e-6);
+        let mut grid = EdgeGrid {
+            cell,
+            cells: std::collections::HashMap::new(),
+            tol,
+        };
+        for (i, (p, q)) in edges.iter().enumerate() {
+            for key in grid.keys(*p, *q) {
+                grid.cells.entry(key).or_default().push(i);
+            }
+        }
+        grid
+    }
+
+    /// The cells the box round `p`–`q`, widened by the tolerance, covers; none for a box too
+    /// large or not finite to sort.
+    fn keys(&self, p: Vec2, q: Vec2) -> Vec<(i64, i64)> {
+        let at = |v: f64| (v / self.cell).floor();
+        let (x0, x1) = (at(p.x.min(q.x) - self.tol), at(p.x.max(q.x) + self.tol));
+        let (y0, y1) = (at(p.y.min(q.y) - self.tol), at(p.y.max(q.y) + self.tol));
+        if !(x0.is_finite() && x1.is_finite() && y0.is_finite() && y1.is_finite())
+            || (x1 - x0 + 1.0) * (y1 - y0 + 1.0) > 1e6
+        {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for x in x0 as i64..=x1 as i64 {
+            for y in y0 as i64..=y1 as i64 {
+                out.push((x, y));
+            }
+        }
+        out
+    }
+
+    /// The edges in the cells round `a`–`b`, each once, into `out`.
+    fn near(&self, a: Vec2, b: Vec2, out: &mut Vec<usize>) {
+        out.clear();
+        for key in self.keys(a, b) {
+            if let Some(found) = self.cells.get(&key) {
+                out.extend(found);
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+    }
 }
 
 /// How far `m` is from the segment `p`–`q`.
@@ -223,6 +294,7 @@ pub fn evenly_placed(path: &Path, count: usize, spacing: f64, most: usize) -> Ve
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use cad_geom::det;
 
     fn corner() -> Vec<Vec2> {
         vec![
@@ -256,7 +328,7 @@ mod tests {
         ];
         let line = [Vec2::new(-5.0, 5.0), Vec2::new(25.0, 5.0)];
         // The square alone: the line crosses it, and all of it lies off the square's sides.
-        let found = off_rings(&line, &[square.clone()], 0.01);
+        let found = off_rings(&line, std::slice::from_ref(&square), 0.01);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(
             found[0].first().unwrap().dist(line[0]) < 1e-9
@@ -283,14 +355,41 @@ mod tests {
         );
         // A line along a side and past its corner keeps only the part past it.
         let along = [Vec2::new(5.0, 0.0), Vec2::new(30.0, 0.0)];
-        let found = off_rings(&along, &[square.clone()], 0.01);
+        let found = off_rings(&along, std::slice::from_ref(&square), 0.01);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(
             found[0][0].dist(Vec2::new(20.0, 0.0)) < 1e-9
                 && found[0][1].dist(Vec2::new(30.0, 0.0)) < 1e-9
         );
+        // Through a corner, and a zero-length segment along the way.
+        let corner = [
+            Vec2::new(-5.0, -5.0),
+            Vec2::new(-5.0, -5.0),
+            Vec2::new(5.0, 5.0),
+        ];
+        let found = off_rings(&corner, std::slice::from_ref(&square), 0.01);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].last().unwrap().dist(Vec2::new(5.0, 5.0)) < 1e-9);
+        // An arc flattened its own way, along a circle flattened another: it lies on it.
+        let circle: Vec<Vec2> = (0..360)
+            .map(|i| {
+                Vec2::new(
+                    10.0 * det::cos(f64::from(i) * 0.0174533),
+                    10.0 * det::sin(f64::from(i) * 0.0174533),
+                )
+            })
+            .collect();
+        let arc: Vec<Vec2> = (0..=45)
+            .map(|i| {
+                Vec2::new(
+                    10.0 * det::cos(f64::from(i) * 0.0349066),
+                    10.0 * det::sin(f64::from(i) * 0.0349066),
+                )
+            })
+            .collect();
+        assert!(off_rings(&arc, &[circle], 0.15).is_empty());
         // A side itself, and a line with no rings at all.
-        assert!(off_rings(&square[..2], &[square.clone()], 0.01).is_empty());
+        assert!(off_rings(&square[..2], std::slice::from_ref(&square), 0.01).is_empty());
         assert_eq!(off_rings(&line, &[], 0.01), vec![line.to_vec()]);
     }
 
