@@ -3146,6 +3146,23 @@ fn picked_edges_that_dont_chain_are_cut_as_the_shapes_they_close() {
     assert_eq!(small.len(), 1, "the inner circle cut once: {small:?}");
     let (x0, x1, ..) = small[0];
     assert!((x0 - (6.0 - r)).abs() < 0.05 && (x1 - (14.0 + r)).abs() < 0.05, "outside the inner circle: {x0}..{x1}");
+    // A plate drawn as two rectangles side by side, with a window in the left one drawn the same
+    // way: the window's two rectangles, inside the plate's, are found and cut too.
+    let (mut s3, sketch3, _) = drawn_session(&[
+        ("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [20, 20]})),
+        ("sketch.rectangle.two_point", json!({"p0": [20, 0], "p1": [40, 20]})),
+        ("sketch.rectangle.two_point", json!({"p0": [5, 5], "p1": [10, 15]})),
+        ("sketch.rectangle.two_point", json!({"p0": [10, 5], "p1": [15, 15]})),
+    ]);
+    let seen = run(&mut s3, "sketch.inspect", json!({"sketch": sketch3}));
+    let every: Vec<Value> = seen["curves"].as_array().unwrap().iter().map(|c| c["id"].clone()).collect();
+    let source = json!([{"type": "curves", "sketch": sketch3, "curves": every}]);
+    let made = run(&mut s3, "routing.toolpath.profile", json!({"tool": "Bit", "sources": source, "depth": 3.0, "side": "outside"}));
+    let paths = run(&mut s3, "routing.toolpath.paths", json!({"toolpath": made["toolpath"]["id"].to_string()}));
+    let passes = paths["ops"][0]["passes"].as_array().unwrap();
+    assert_eq!(passes.len(), 4, "the plate's two rectangles and the window's two: {}", paths["ops"][0]);
+    let inner = passes.iter().map(span).filter(|(x0, x1, _, _)| *x0 > 1.0 && *x1 < 19.0).count();
+    assert_eq!(inner, 2, "the window's two rectangles, each cut: {}", paths["ops"][0]);
     // A laser profile, which cuts only closed shapes, cuts the two as well.
     run(&mut s, "routing.tool.add", json!({"name": "Diode", "kind": "laser", "diameter": 0.1, "feed": 300.0}));
     let edges = json!([{"type": "curves", "sketch": sketch, "curves": rects}]);
