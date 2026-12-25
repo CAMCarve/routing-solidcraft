@@ -5582,6 +5582,14 @@ fn a_drag_knife_given_a_whole_sketch_cuts_its_open_lines_too() {
     assert!(on_line(-5.5, -4.0) && on_line(-1.0, 1.0), "the end left of the rectangle: {cut:?}");
     assert!(on_line(19.0, 21.0) && on_line(24.5, 25.5), "the end right of the rectangle: {cut:?}");
     assert!(!cut.iter().any(|(x, y)| *x > 1.0 && *x < 19.0 && *y > 1.0 && *y < 9.0), "a cut inside the outline: {cut:?}");
+    // A circle crossed by the line, away from the rectangle: the line splits it into two halves, so
+    // the circle is a shape's edge and the line's middle lies between them; only the line's ends
+    // outside it are cut, and the circle's outline once, as one closed cut.
+    let (mut s, sketch, _) =
+        drawn_session(&[("sketch.circle.center", json!({"center": [0, 0], "radius": 10})), ("sketch.line", json!({"points": [[-15, 0], [15, 0]]}))]);
+    run(&mut s, "routing.tool.add", json!({"name": "Knife", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.5}));
+    let ops = computed_ops(&mut s, "routing.toolpath.drag_knife", json!({"tool": "Knife", "sources": all_profiles(sketch), "depth": 0.4}));
+    assert_eq!(ops[0]["passes"].as_array().unwrap().len(), 3, "the circle and the line's two ends: {}", ops[0]);
     let (mut s, sketch, _) = drawn_session(&[("sketch.line", json!({"points": [[0, 0], [40, 0], [40, 20]]}))]);
     run(&mut s, "routing.tool.add", json!({"name": "Knife", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.5}));
     let ops = computed_ops(&mut s, "routing.toolpath.drag_knife", json!({"tool": "Knife", "sources": all_profiles(sketch), "depth": 0.4}));
