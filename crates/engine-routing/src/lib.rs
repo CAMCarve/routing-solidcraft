@@ -200,7 +200,7 @@ pub static COMMANDS: &[CommandSpec] = &[
             "a profile toolpath, created or updated -> toolpath (its id, name, kind as held, sources (count), state, why?); \
              id? (update the toolpath it names; absent: create), name? (create: default the next free \"Profile N\"; update: no \
              other toolpath's), tool (create: required, a design tool's id, name or number on the job's machine; update: keeps \
-             the toolpath's when absent), sources (create: required, at least one `profiles` source; update: keeps when absent); \
+             the toolpath's when absent), sources (create: required, at least one `profiles` or `curves` source; update: keeps when absent); \
              kind fields, each writing only the one given: depth? (mm > 0), side? (outside|inside|on), direction? \
              (climb|conventional), allowance? (mm, negative cuts into the part), ramp_angle_deg? (degrees; 0: plunge), tabs? \
              (count >= 0), tab_spacing? (mm >= 0), tab_shape? (flat|ramped), tab_avoid_corners?, tab_length? (mm > 0), \
@@ -212,7 +212,9 @@ pub static COMMANDS: &[CommandSpec] = &[
              picked), start_points? (for picked, as tab_points), lead? (none|straight|arc), lead_length? (mm), lead_angle_deg?, \
              lead_radius? (mm), lead_out?, overcut? (mm >= 0), sharp_outside_corners?, sharp_inside_corners? (a V-bit's), ramp? \
              (smooth|zigzag|spiral), ramp_distance? (mm; 0: by ramp_angle_deg), ramp_on_lead?, open_side? (on|left|right of each \
-             open line, as drawn); a `curves` source is cut too, its open lines along them or beside them; the model's own checks before anything is saved, \
+             open line, as drawn); shapes picked from one sketch that touch are cut along the outline they make together, whichever \
+             the side; a `curves` source is cut as picked and never joined to other shapes: its lines join only where two ends \
+             meet, each closed loop is cut on the side asked, and each open line on or beside it as open_side says; the model's own checks before anything is saved, \
              a refusal leaving the design unchanged",
         ),
     CommandSpec::new(toolpaths::LASER_PROFILE, "Laser Profile (experimental)", solidcraft_engine::checked!("routing.toolpath.laser_profile", toolpaths::run_laser_profile))
@@ -224,7 +226,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              a laser profile toolpath, created or updated -> toolpath (its id, name, kind as held, sources (count), state, why?); \
              id? (update the toolpath it names; absent: create), name? (create: default the next free \"Laser Profile N\"; update: no \
              other toolpath's), tool (create: required, a design laser's id, name or number on the job's machine; update: keeps \
-             the toolpath's when absent), sources (create: required, at least one `profiles` source; update: keeps when absent); \
+             the toolpath's when absent), sources (create: required, at least one `profiles` or `curves` source; update: keeps when absent); \
              kind fields, each writing only the one given: side? (outside|inside|on), allowance? (mm, negative cuts into the part), \
              order? (each_pass|each_shape), bridges? (count >= 0), bridge_spacing? (mm >= 0), bridge_length? (mm > 0 when bridges \
              are on), bridge_avoid_corners?, step? (mm > 0), lead? (none|straight|arc), lead_length? (mm), lead_angle_deg?, \
@@ -232,7 +234,8 @@ pub static COMMANDS: &[CommandSpec] = &[
              feed? (mm/min; 0: the tool's own), fill? (none|hatch|cross_hatch), fill_spacing? (mm > 0), fill_angle_deg?, \
              fill_only? (bool: the fill without the outline), overscan? (mm >= 0: the head runs on past each fill line's ends, \
              the laser off), repeats? (1..100: the whole toolpath over again), start_at? (outline|bottom_left|bottom|bottom_right|left|right|top_left|top|top_right: \
-             where each closed cut starts, so a square cut-out's lead starts along an edge with room); a `curves` source whose lines close is cut too; the tool must be a laser, and the cut has no depth — the power, the feed and the passes come off \
+             where each closed cut starts, so a square cut-out's lead starts along an edge with room); shapes picked from one sketch that touch are \
+             cut along the outline they make together; a `curves` source whose lines close is cut too, as picked; the tool must be a laser, and the cut has no depth — the power, the feed and the passes come off \
              the tool, which power_pct and feed may set over for this toolpath alone; the model's own checks before anything is \
              saved, a refusal leaving the design unchanged",
         ),
@@ -843,7 +846,7 @@ pub static COMMANDS: &[CommandSpec] = &[
         .output(output_schema_for::<ToolpathSaved>)
         .params(
             "a molding, created or updated -> toolpath (as routing.toolpath.profile returns); `profiles` and/or `curves` sources: \
-             the rails the section runs along; a ball nose or tapered ball nose finishes; kind fields: section_sketch (a sketch \
+             the rails the section runs along (shapes picked from one sketch that touch: the outline they make together; curves: as picked); a ball nose or tapered ball nose finishes; kind fields: section_sketch (a sketch \
              feature's id: its one open line is the section, x away from the rail, y up, its top the material's top; required to \
              compute), rough_tool? (an end mill or ball nose; null: none), side? (outside|inside: of a closed rail; right|left of \
              an open one), stepover? (0..1 of the finishing tool's diameter; default 0.1), allowance? (mm >= 0; default 0.3), \
