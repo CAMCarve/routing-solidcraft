@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use cad_values::{Region2, Vec3};
 use solidcore_toolpath::{
     ChainError, Gray, OnTop, Path, Region, SketchProfile, TurnOver, chain_paths, crossings, evenly_placed, inked_profiles, inked_regions,
-    nearest_place, off_rings, place_at, polyline,
+    nearest_place, path_off_rings, place_at, polyline,
 };
 use solidcraft_doc::ModelState;
 use solidcraft_doc::canvas::{Canvas, canvas_object_id, object_canvas_id};
@@ -2242,33 +2242,7 @@ fn knife_outlines(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec
         let segs: Vec<cad_values::Seg2> = picked_curves(ss, source).into_iter().flat_map(|ci| ss.sketch.segs(ci)).collect();
         let before = paths.len();
         for line in chain_paths(&segs, SOURCE_STEP) {
-            let mut points = line.points;
-            if line.closed {
-                points.extend(points.first().copied());
-            }
-            let mut pieces = off_rings(&points, &edges, SOURCE_STEP);
-            let same = |p: Option<&cad_values::Vec2>, q: Option<&cad_values::Vec2>| {
-                p.zip(q).is_some_and(|(p, q)| (p.x - q.x).abs() <= 1e-9 && (p.y - q.y).abs() <= 1e-9)
-            };
-            let starts = pieces.first().is_some_and(|p| same(p.first(), points.first()));
-            let ends = pieces.last().is_some_and(|p| same(p.last(), points.last()));
-            if line.closed && starts && ends {
-                // Nothing taken out: the closed line stays one closed cut, with its overcut.
-                if pieces.len() == 1 {
-                    let mut whole = pieces.remove(0);
-                    whole.pop();
-                    paths.push(top.path(&Path { points: whole, closed: true }));
-                    continue;
-                }
-                // The pieces either side of its start are one: cut them without a lift between.
-                if pieces.len() >= 2 {
-                    let first = pieces.remove(0);
-                    if let Some(last) = pieces.last_mut() {
-                        last.extend(first.into_iter().skip(1));
-                    }
-                }
-            }
-            paths.extend(pieces.into_iter().map(|piece| top.path(&Path { points: piece, closed: false })));
+            paths.extend(path_off_rings(&line, &edges, SOURCE_STEP).iter().map(|piece| top.path(piece)));
         }
         if !ss.profiles.is_empty() {
             shaped.push(source);

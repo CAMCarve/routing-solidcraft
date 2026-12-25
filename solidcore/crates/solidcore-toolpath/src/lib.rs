@@ -140,7 +140,9 @@ pub use moulding::{
     MouldingSpec, Rail, Section, MAX_MOULDING_PASSES,
 };
 pub use offset::{concentric_loops, inset, side_loops, Side, ToolSpec};
-pub use on_curve::{crossings, evenly_placed, nearest_place, off_rings, place_at, polyline, Place};
+pub use on_curve::{
+    crossings, evenly_placed, nearest_place, off_rings, path_off_rings, place_at, polyline, Place,
+};
 pub use on_top::{boxes_overlap, OnTop};
 pub use order::{cutting_order, order_circles, order_paths, order_regions, CutOrder, Stop};
 pub use passes::{joined_by_travel, ticks_along, with_direction_ticks, Tick};

@@ -194,10 +194,49 @@ pub fn off_rings(line: &[Vec2], rings: &[Vec<Vec2>], tol: f64) -> Vec<Vec<Vec2>>
     out
 }
 
+/// [`off_rings`] for a path: the pieces of it that lie on none of `rings`, each an open path. A
+/// closed path nothing is taken from stays as it is, closed; one that is split has its pieces
+/// either side of its start joined into one, so it is cut without a lift there.
+pub fn path_off_rings(path: &Path, rings: &[Vec<Vec2>], tol: f64) -> Vec<Path> {
+    let mut points = path.points.clone();
+    if path.closed {
+        points.extend(points.first().copied());
+    }
+    let mut pieces = off_rings(&points, rings, tol);
+    let same =
+        |p: Option<&Vec2>, q: Option<&Vec2>| p.zip(q).is_some_and(|(p, q)| p.dist(*q) <= 1e-9);
+    let starts = pieces
+        .first()
+        .is_some_and(|p| same(p.first(), points.first()));
+    let ends = pieces.last().is_some_and(|p| same(p.last(), points.last()));
+    if path.closed && starts && ends {
+        if pieces.len() == 1 {
+            return vec![path.clone()];
+        }
+        if pieces.len() >= 2 {
+            let first = pieces.remove(0);
+            if let Some(last) = pieces.last_mut() {
+                last.extend(first.into_iter().skip(1));
+            }
+        }
+    }
+    pieces
+        .into_iter()
+        .map(|points| Path {
+            points,
+            closed: false,
+        })
+        .collect()
+}
+
 /// The ring edges, sorted into square cells, so a segment is tested only against the edges near it.
 struct EdgeGrid {
     cell: f64,
     cells: std::collections::HashMap<(i64, i64), Vec<usize>>,
+    /// The edges too large to sort into cells, tested against every segment.
+    wide: Vec<usize>,
+    /// How many edges there are.
+    count: usize,
     tol: f64,
 }
 
@@ -214,26 +253,33 @@ impl EdgeGrid {
         let mut grid = EdgeGrid {
             cell,
             cells: std::collections::HashMap::new(),
+            wide: Vec::new(),
+            count: edges.len(),
             tol,
         };
         for (i, (p, q)) in edges.iter().enumerate() {
-            for key in grid.keys(*p, *q) {
-                grid.cells.entry(key).or_default().push(i);
+            match grid.keys(*p, *q) {
+                Some(keys) => {
+                    for key in keys {
+                        grid.cells.entry(key).or_default().push(i);
+                    }
+                }
+                None => grid.wide.push(i),
             }
         }
         grid
     }
 
-    /// The cells the box round `p`–`q`, widened by the tolerance, covers; none for a box too
-    /// large or not finite to sort.
-    fn keys(&self, p: Vec2, q: Vec2) -> Vec<(i64, i64)> {
+    /// The cells the box round `p`–`q`, widened by the tolerance, covers; `None` for a box too
+    /// large or not finite to sort, which [`EdgeGrid::near`] answers with every edge.
+    fn keys(&self, p: Vec2, q: Vec2) -> Option<Vec<(i64, i64)>> {
         let at = |v: f64| (v / self.cell).floor();
         let (x0, x1) = (at(p.x.min(q.x) - self.tol), at(p.x.max(q.x) + self.tol));
         let (y0, y1) = (at(p.y.min(q.y) - self.tol), at(p.y.max(q.y) + self.tol));
         if !(x0.is_finite() && x1.is_finite() && y0.is_finite() && y1.is_finite())
             || (x1 - x0 + 1.0) * (y1 - y0 + 1.0) > 1e6
         {
-            return Vec::new();
+            return None;
         }
         let mut out = Vec::new();
         for x in x0 as i64..=x1 as i64 {
@@ -241,16 +287,22 @@ impl EdgeGrid {
                 out.push((x, y));
             }
         }
-        out
+        Some(out)
     }
 
     /// The edges in the cells round `a`–`b`, each once, into `out`.
     fn near(&self, a: Vec2, b: Vec2, out: &mut Vec<usize>) {
         out.clear();
-        for key in self.keys(a, b) {
-            if let Some(found) = self.cells.get(&key) {
-                out.extend(found);
+        match self.keys(a, b) {
+            Some(keys) => {
+                for key in keys {
+                    if let Some(found) = self.cells.get(&key) {
+                        out.extend(found);
+                    }
+                }
+                out.extend(&self.wide);
             }
+            None => out.extend(0..self.count),
         }
         out.sort_unstable();
         out.dedup();
@@ -391,6 +443,41 @@ mod tests {
         // A side itself, and a line with no rings at all.
         assert!(off_rings(&square[..2], std::slice::from_ref(&square), 0.01).is_empty());
         assert_eq!(off_rings(&line, &[], 0.01), vec![line.to_vec()]);
+    }
+
+    #[test]
+    fn a_closed_path_split_at_its_start_is_cut_in_one_piece() {
+        let square = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(20.0, 0.0),
+            Vec2::new(20.0, 10.0),
+            Vec2::new(0.0, 10.0),
+        ];
+        let away = Path {
+            points: square.iter().map(|p| Vec2::new(p.x + 50.0, p.y)).collect(),
+            closed: true,
+        };
+        assert_eq!(
+            path_off_rings(&away, std::slice::from_ref(&square), 0.01),
+            vec![away.clone()]
+        );
+        // A square sharing the middle of its left side with a bar: one open piece, from the
+        // shared part's lower end through the start at (0, 0) and round to its upper end.
+        let bar = vec![
+            Vec2::new(-5.0, 3.0),
+            Vec2::new(0.0, 3.0),
+            Vec2::new(0.0, 7.0),
+            Vec2::new(-5.0, 7.0),
+        ];
+        let square_path = Path {
+            points: square.clone(),
+            closed: true,
+        };
+        let found = path_off_rings(&square_path, &[bar], 0.01);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(!found[0].closed);
+        assert!(found[0].points.first().unwrap().dist(Vec2::new(0.0, 3.0)) < 1e-9);
+        assert!(found[0].points.last().unwrap().dist(Vec2::new(0.0, 7.0)) < 1e-9);
     }
 
     #[test]
