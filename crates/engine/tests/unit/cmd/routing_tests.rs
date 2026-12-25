@@ -5455,8 +5455,8 @@ fn a_drag_knife_cuts_touching_shapes_out_along_their_joined_outline() {
     assert!(!cuts(&ops[0]).iter().any(inside), "a cut inside the outline: {:?}", cuts(&ops[0]));
 }
 
-/// A drag knife given a whole sketch cuts its shapes out along their outline and its open lines as
-/// drawn; a sketch of open lines alone is cut too.
+/// A drag knife given a whole sketch cuts its shapes out along their outline and, as drawn, every
+/// piece of its lines on no shape's edge; a sketch of open lines alone is cut too.
 #[test]
 fn a_drag_knife_given_a_whole_sketch_cuts_its_open_lines_too() {
     let (mut s, sketch, _) = drawn_session(&[
@@ -5469,6 +5469,28 @@ fn a_drag_knife_given_a_whole_sketch_cuts_its_open_lines_too() {
     assert_eq!(passes.len(), 2, "the rectangle and the line: {}", ops[0]);
     let (x0, x1, ..) = extents(&ops[0]);
     assert!((x1 - 50.0).abs() < 0.6 && x0 < 0.0, "{x0}..{x1}");
+    // A line across a 20 x 10 rectangle and 5 mm past each side: its two ends are cut, its middle,
+    // between the two halves it splits the rectangle into, is not.
+    let (mut s, sketch, _) = drawn_session(&[
+        ("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [20, 10]})),
+        ("sketch.line", json!({"points": [[-5, 5], [25, 5]]})),
+    ]);
+    run(&mut s, "routing.tool.add", json!({"name": "Knife", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.5}));
+    let ops = computed_ops(&mut s, "routing.toolpath.drag_knife", json!({"tool": "Knife", "sources": all_profiles(sketch), "depth": 0.4}));
+    let passes = ops[0]["passes"].as_array().unwrap();
+    assert_eq!(passes.len(), 3, "the outline and the two ends: {}", ops[0]);
+    let cut: Vec<(f64, f64)> = passes
+        .iter()
+        .flat_map(|p| p["moves"].as_array().unwrap().iter())
+        .filter(|m| m["rapid"] != true)
+        .map(|m| (m["to"][0].as_f64().unwrap(), m["to"][1].as_f64().unwrap()))
+        .collect();
+    // Each end is cut from its far end to within a blade offset (0.5 mm) or so of the rectangle's
+    // side: the holder runs that far off the blade's tip.
+    let on_line = |x0: f64, x1: f64| cut.iter().any(|(x, y)| (y - 5.0).abs() < 1e-6 && *x >= x0 && *x <= x1);
+    assert!(on_line(-5.5, -4.0) && on_line(-1.0, 1.0), "the end left of the rectangle: {cut:?}");
+    assert!(on_line(19.0, 21.0) && on_line(24.5, 25.5), "the end right of the rectangle: {cut:?}");
+    assert!(!cut.iter().any(|(x, y)| *x > 1.0 && *x < 19.0 && *y > 1.0 && *y < 9.0), "a cut inside the outline: {cut:?}");
     let (mut s, sketch, _) = drawn_session(&[("sketch.line", json!({"points": [[0, 0], [40, 0], [40, 20]]}))]);
     run(&mut s, "routing.tool.add", json!({"name": "Knife", "kind": "drag_knife", "diameter": 6.35, "blade_offset": 0.5}));
     let ops = computed_ops(&mut s, "routing.toolpath.drag_knife", json!({"tool": "Knife", "sources": all_profiles(sketch), "depth": 0.4}));

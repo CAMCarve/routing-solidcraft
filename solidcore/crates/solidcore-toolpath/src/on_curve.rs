@@ -117,6 +117,87 @@ pub fn crossings(line: &[Vec2], other: &[Vec2]) -> Vec<Place> {
     out
 }
 
+/// The pieces of `line` that lie on none of `rings`: `line` split wherever it meets a ring, the
+/// parts within `tol` of one left out, the rest in order. Each ring is a closed loop, its first
+/// point not repeated. What a cut along every drawn line still has to cut once the shapes those
+/// lines bound are cut along their outlines.
+pub fn off_rings(line: &[Vec2], rings: &[Vec<Vec2>], tol: f64) -> Vec<Vec<Vec2>> {
+    let edges: Vec<(Vec2, Vec2)> = rings
+        .iter()
+        .flat_map(|r| {
+            r.iter()
+                .zip(r.iter().cycle().skip(1))
+                .map(|(p, q)| (*p, *q))
+        })
+        .collect();
+    let near = |m: Vec2| edges.iter().any(|(p, q)| seg_dist(m, *p, *q) <= tol);
+    let mut out: Vec<Vec<Vec2>> = Vec::new();
+    let mut piece: Vec<Vec2> = Vec::new();
+    for (a, b) in line.iter().zip(line.iter().skip(1)) {
+        let (a, b) = (*a, *b);
+        let r = b - a;
+        let d2 = r.dot(r);
+        if d2 <= 0.0 {
+            continue;
+        }
+        // Where the segment meets the rings: each crossing, and each ring corner on it.
+        let mut ts = vec![0.0, 1.0];
+        for (p, q) in &edges {
+            let s = *q - *p;
+            let turn = r.x * s.y - r.y * s.x;
+            if turn.abs() > 1e-12 * d2.sqrt() * p.dist(*q) {
+                let ap = *p - a;
+                let t = (ap.x * s.y - ap.y * s.x) / turn;
+                let u = (ap.x * r.y - ap.y * r.x) / turn;
+                if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) {
+                    ts.push(t);
+                }
+            }
+            for c in [*p, *q] {
+                let t = ((c - a).dot(r) / d2).clamp(0.0, 1.0);
+                if (a + r * t).dist(c) <= tol {
+                    ts.push(t);
+                }
+            }
+        }
+        ts.sort_by(f64::total_cmp);
+        ts.dedup_by(|x, y| (*x - *y).abs() * d2.sqrt() <= 1e-9);
+        for (t0, t1) in ts.iter().zip(ts.iter().skip(1)) {
+            let (from, to) = (a + r * *t0, a + r * *t1);
+            if near(a + r * ((t0 + t1) / 2.0)) {
+                if piece.len() >= 2 {
+                    out.push(std::mem::take(&mut piece));
+                }
+                piece.clear();
+                continue;
+            }
+            if piece.last().is_none_or(|l| l.dist(from) > 1e-9) {
+                if piece.len() >= 2 {
+                    out.push(std::mem::take(&mut piece));
+                }
+                piece = vec![from];
+            }
+            piece.push(to);
+        }
+    }
+    if piece.len() >= 2 {
+        out.push(piece);
+    }
+    out
+}
+
+/// How far `m` is from the segment `p`–`q`.
+fn seg_dist(m: Vec2, p: Vec2, q: Vec2) -> f64 {
+    let s = q - p;
+    let l2 = s.dot(s);
+    let t = if l2 > 0.0 {
+        ((m - p).dot(s) / l2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p + s * t).dist(m)
+}
+
 /// Places evenly along a path, `count` of them, or one about every `spacing` mm when that is more
 /// than 0; at most `most`.
 pub fn evenly_placed(path: &Path, count: usize, spacing: f64, most: usize) -> Vec<Vec2> {
@@ -163,6 +244,54 @@ mod tests {
         );
         assert_eq!(place_at(&line, 7.0), Some(Vec2::new(10.0, 30.0)));
         assert_eq!(place_at(&line[..1], 0.5), None);
+    }
+
+    #[test]
+    fn a_line_across_a_square_keeps_only_its_ends() {
+        let square = vec![
+            Vec2::new(0.0, 0.0),
+            Vec2::new(20.0, 0.0),
+            Vec2::new(20.0, 10.0),
+            Vec2::new(0.0, 10.0),
+        ];
+        let line = [Vec2::new(-5.0, 5.0), Vec2::new(25.0, 5.0)];
+        // The square alone: the line crosses it, and all of it lies off the square's sides.
+        let found = off_rings(&line, &[square.clone()], 0.01);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0].first().unwrap().dist(line[0]) < 1e-9
+                && found[0].last().unwrap().dist(line[1]) < 1e-9
+        );
+        // The two halves the line splits it into: the middle lies on their sides, its ends don't.
+        let half = |y0: f64, y1: f64| {
+            vec![
+                Vec2::new(0.0, y0),
+                Vec2::new(20.0, y0),
+                Vec2::new(20.0, y1),
+                Vec2::new(0.0, y1),
+            ]
+        };
+        let found = off_rings(&line, &[half(0.0, 5.0), half(5.0, 10.0)], 0.01);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(
+            found[0][0].dist(Vec2::new(-5.0, 5.0)) < 1e-9
+                && found[0][1].dist(Vec2::new(0.0, 5.0)) < 1e-9
+        );
+        assert!(
+            found[1][0].dist(Vec2::new(20.0, 5.0)) < 1e-9
+                && found[1][1].dist(Vec2::new(25.0, 5.0)) < 1e-9
+        );
+        // A line along a side and past its corner keeps only the part past it.
+        let along = [Vec2::new(5.0, 0.0), Vec2::new(30.0, 0.0)];
+        let found = off_rings(&along, &[square.clone()], 0.01);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0][0].dist(Vec2::new(20.0, 0.0)) < 1e-9
+                && found[0][1].dist(Vec2::new(30.0, 0.0)) < 1e-9
+        );
+        // A side itself, and a line with no rings at all.
+        assert!(off_rings(&square[..2], &[square.clone()], 0.01).is_empty());
+        assert_eq!(off_rings(&line, &[], 0.01), vec![line.to_vec()]);
     }
 
     #[test]

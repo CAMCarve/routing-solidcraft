@@ -305,7 +305,7 @@ pub static COMMANDS: &[CommandSpec] = &[
             "a drag knife's cut along picked curves, open and closed, created or updated -> toolpath (as routing.toolpath.profile \
              returns); the same create/update shape, `curves` or `profiles` sources as routing.toolpath.quick_engrave's (picked \
              shapes are cut out along their joined outline, holes included, never a line between two that touch; picked curves \
-             as drawn; a whole sketch: its shapes so, and its open lines as drawn), a drag knife \
+             as drawn; a whole sketch: its shapes so, and every piece of its lines on no shape's edge as drawn), a drag knife \
              (its blade_offset is how far the tip trails the axis); kind fields: depth? (mm > 0), swivel_angle_deg? (0..180: a \
              sharper turn swivels the blade in place), overcut? (mm, at least the blade offset: how far a closed curve runs on past \
              its start), passes? (1..10: each curve cut again, lifting between), start_depth? (mm >= 0), order? (as \
