@@ -3013,7 +3013,7 @@ fn a_pocket_of_profiles_that_meet_at_a_corner_keeps_both() {
 }
 
 /// A profile on the line follows the joined outline of touching shapes, as beside the line: the
-/// line two rectangles share is not cut.
+/// line two rectangles share is not cut. Picked by their edges, the shapes are cut as picked.
 #[test]
 fn a_profile_on_the_line_follows_the_joined_outline() {
     let (mut s, sketch, profiles) = drawn_session(&[
@@ -3045,6 +3045,34 @@ fn a_profile_on_the_line_follows_the_joined_outline() {
         let (x, y) = (m["to"][0].as_f64().unwrap(), m["to"][1].as_f64().unwrap());
         assert!(!(x > 1.0 && x < 39.0 && y > 1.0 && y < 19.0), "a burn inside the outline at ({x}, {y})");
     }
+    // The same rectangles picked by their edges are cut as picked, never joined: the shared line
+    // at x = 20 is cut.
+    let mut ids: Vec<Value> = Vec::new();
+    for id in profiles.iter().flat_map(|p| p.as_array().unwrap().clone()) {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    let edges = json!([{"type": "curves", "sketch": sketch, "curves": ids}]);
+    let made = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": edges, "depth": 3.0, "side": "on", "ramp_angle_deg": 0.0}));
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": made["toolpath"]["id"].to_string()}));
+    // A pass of its own runs down x = 20, from one end of the line to the other.
+    let shared = paths["ops"][0]["passes"].as_array().unwrap().iter().any(|p| {
+        let ends: Vec<(f64, f64)> =
+            p["moves"].as_array().unwrap().iter().map(|m| (m["to"][0].as_f64().unwrap(), m["to"][1].as_f64().unwrap())).collect();
+        ends.iter().all(|(x, _)| (x - 20.0).abs() < 1e-6)
+            && ends.iter().any(|(_, y)| y.abs() < 1e-6)
+            && ends.iter().any(|(_, y)| (y - 20.0).abs() < 1e-6)
+    });
+    assert!(shared, "the shared line is cut when picked as an edge: {}", paths["ops"][0]);
+    // The outer edges still close into one lap of the 40 x 20 rectangle.
+    let lap = paths["ops"][0]["passes"].as_array().unwrap().iter().any(|p| {
+        let ends: Vec<(f64, f64)> =
+            p["moves"].as_array().unwrap().iter().map(|m| (m["to"][0].as_f64().unwrap(), m["to"][1].as_f64().unwrap())).collect();
+        let corner = |cx: f64, cy: f64| ends.iter().any(|(x, y)| (x - cx).abs() < 1e-6 && (y - cy).abs() < 1e-6);
+        corner(0.0, 20.0) && corner(40.0, 20.0) && corner(40.0, 0.0) && corner(0.0, 0.0)
+    });
+    assert!(lap, "one closed lap round the outer edges: {}", paths["ops"][0]);
 }
 
 #[test]
