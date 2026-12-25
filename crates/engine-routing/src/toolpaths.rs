@@ -2176,20 +2176,19 @@ fn circles_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<(ca
 
 /// The lines the toolpath's sources pick, chained end to end, with the closed regions among the
 /// sketch's profiles whose curves are all picked (what an engraving's fill fills). A drag knife's
-/// picked shapes are their joined outline instead.
+/// picked shapes are their joined outline instead ([`knife_outlines`]).
 fn lines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<Path>, Vec<Region>)> {
     if tp.sources.is_empty() {
         return Err(bad(cmd, format!("{}: the toolpath has no sources: pick what it cuts", tp.name)));
     }
     let mut paths = Vec::new();
     let mut regions = Vec::new();
+    let knife = matches!(tp.kind, Kind::DragKnife(_));
+    if knife {
+        paths = knife_outlines(model, tp, cmd)?;
+    }
     for source in &tp.sources {
-        // A drag knife cuts the shapes it picks out: their joined outline, never a line between two
-        // that touch. Its picked curves are cut as drawn.
-        if matches!(tp.kind, Kind::DragKnife(_)) && matches!(source, SourceRef::Profiles { .. }) {
-            let outlines = regions_from(model, tp, &[source], cmd)?;
-            let rings = outlines.iter().flat_map(|r| std::iter::once(&r.outer).chain(&r.holes));
-            paths.extend(rings.map(|ring| Path { points: ring.to_vec(), closed: true }));
+        if knife && matches!(source, SourceRef::Profiles { .. }) {
             continue;
         }
         let ss = sketch_of(model, tp, source, cmd)?;
@@ -2213,6 +2212,42 @@ fn lines_of(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<(Vec<Path
         regions.extend(found.iter().map(|r| top.region(r)));
     }
     Ok((paths, regions))
+}
+
+/// What a drag knife cuts of its `profiles` sources: the shapes they pick cut out along their
+/// joined outline, all sources together, so no line between two that touch is cut, even when the
+/// window split one sketch's pick into several sources. A source picking a whole sketch also cuts
+/// its open lines, the ones that bound no shape, as drawn.
+fn knife_outlines(model: &ModelState, tp: &ToolpathDef, cmd: &str) -> Result<Vec<Path>> {
+    let mut shaped: Vec<&SourceRef> = Vec::new();
+    let mut paths = Vec::new();
+    for source in &tp.sources {
+        let SourceRef::Profiles { loops, .. } = source else { continue };
+        if !loops.is_empty() {
+            shaped.push(source);
+            continue;
+        }
+        let ss = sketch_of(model, tp, source, cmd)?;
+        let top = on_top(ss, tp, cmd)?;
+        let bounding = |id: &str| ss.profiles.iter().any(|pr| pr.outer_curves.iter().chain(pr.hole_curves.iter().flatten()).any(|c| c == id));
+        let open: Vec<cad_values::Seg2> = picked_curves(ss, source)
+            .into_iter()
+            .filter(|ci| ss.sketch.curves.get(*ci).is_some_and(|c| !bounding(&c.id)))
+            .flat_map(|ci| ss.sketch.segs(ci))
+            .collect();
+        paths.extend(chain_paths(&open, SOURCE_STEP).iter().map(|q| top.path(q)));
+        if !ss.profiles.is_empty() {
+            shaped.push(source);
+        } else if open.is_empty() {
+            return Err(bad(cmd, format!("{}: sketch '{}' has no lines to cut", tp.name, ss.name)));
+        }
+    }
+    if !shaped.is_empty() {
+        let outlines = regions_from(model, tp, &shaped, cmd)?;
+        let rings = outlines.iter().flat_map(|r| std::iter::once(&r.outer).chain(&r.holes));
+        paths.extend(rings.map(|ring| Path { points: ring.to_vec(), closed: true }));
+    }
+    Ok(paths)
 }
 
 /// The regions the toolpath's sources resolve to now: every source a `profiles` source (the kinds

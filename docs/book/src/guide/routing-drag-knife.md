@@ -17,7 +17,9 @@ out for you.
 
 ## Making one
 
-Pick the curves to cut, open or closed, and the drag knife.
+Pick what to cut, and the drag knife. Picked shapes are cut out along their outline, their holes
+included. Shapes that touch are cut along the outline they make together, so the line between them
+isn't cut. Picked curves, open or closed, are cut as drawn, so pick the curves to cut every line.
 
 | Setting | What it does | New toolpath |
 |---|---|---|
