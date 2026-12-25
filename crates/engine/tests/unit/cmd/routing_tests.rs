@@ -3065,6 +3065,14 @@ fn a_profile_on_the_line_follows_the_joined_outline() {
             && ends.iter().any(|(_, y)| (y - 20.0).abs() < 1e-6)
     });
     assert!(shared, "the shared line is cut when picked as an edge: {}", paths["ops"][0]);
+    // The outer edges still close into one lap of the 40 x 20 rectangle.
+    let lap = paths["ops"][0]["passes"].as_array().unwrap().iter().any(|p| {
+        let ends: Vec<(f64, f64)> =
+            p["moves"].as_array().unwrap().iter().map(|m| (m["to"][0].as_f64().unwrap(), m["to"][1].as_f64().unwrap())).collect();
+        let corner = |cx: f64, cy: f64| ends.iter().any(|(x, y)| (x - cx).abs() < 1e-6 && (y - cy).abs() < 1e-6);
+        corner(0.0, 20.0) && corner(40.0, 20.0) && corner(40.0, 0.0) && corner(0.0, 0.0)
+    });
+    assert!(lap, "one closed lap round the outer edges: {}", paths["ops"][0]);
 }
 
 #[test]
