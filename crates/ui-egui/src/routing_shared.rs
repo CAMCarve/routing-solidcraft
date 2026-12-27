@@ -366,3 +366,11 @@ fn host_click(h: &mut crate::scenario::Harness, target: &crate::panel_runtime::H
     h.call("ui.click", serde_json::json!({"x": at.x, "y": at.y}));
     h.frames(3);
 }
+
+/// Whether a row of the Tools, Materials or Machines panel holds the keyboard. The app's own
+/// Delete and Backspace leave the design selection alone then: the row asks about its own item.
+pub(crate) fn a_list_has_keys(app: &crate::SolveApp) -> bool {
+    app.routing_tools_panel.as_ref().is_some_and(|d| d.rows_have_keys())
+        || app.routing_materials_panel.as_ref().is_some_and(|d| d.rows_have_keys())
+        || app.routing_machines_panel.as_ref().is_some_and(|d| d.rows_have_keys())
+}
