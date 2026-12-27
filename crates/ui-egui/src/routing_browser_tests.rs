@@ -439,8 +439,30 @@ fn the_estimates_are_worked_out_beside_the_window() {
     run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
     let ctx = egui::Context::default();
     crate::routing_facts::refresh(&mut h.app, &ctx);
-    assert!(!crate::routing_facts::settled(&h.app), "a worker is at it");
+    assert!(!crate::routing_facts::settled(&h.app), "the work is under way");
+    assert!(crate::routing_facts::on_worker(&h.app), "on a worker thread, not worked out in place");
     assert_eq!(crate::routing_facts::of(&h.app, id).and_then(|f| f.seconds), None, "no time on the window thread");
     settle(&mut h);
     assert!(crate::routing_facts::of(&h.app, id).and_then(|f| f.seconds).is_some_and(|s| s > 0.0), "the worker's time came in");
+}
+
+/// The export form opened while the times are still being worked out, with the Browser hidden,
+/// fills them in as they come: the facts follow the design from the routing tick, not from the
+/// Browser's drawing.
+#[test]
+fn the_export_form_fills_in_the_times_as_they_come() {
+    let (mut h, sketch) = single_sided();
+    profile(&mut h, sketch, "Outside", 4.0);
+    h.app.ui.show_browser = false;
+    crate::browser::close_shared_panel(&mut h.app, "browser");
+    settle(&mut h);
+    run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert!(crate::dialogs_routing_export::open(&mut h.app), "the form opens on the job");
+    let times = |h: &Harness| match h.app.dialog.as_ref().map(|d| &d.kind) {
+        Some(crate::dialogs::Kind::RoutingExport(form)) => form.rows.iter().map(|r| r.seconds).collect::<Vec<_>>(),
+        _ => panic!("the export form is open"),
+    };
+    assert_eq!(times(&h), [None], "not worked out yet when the form opened");
+    settle(&mut h);
+    assert!(times(&h)[0].is_some_and(|s| s > 0.0), "filled in once the worker answered: {:?}", times(&h));
 }

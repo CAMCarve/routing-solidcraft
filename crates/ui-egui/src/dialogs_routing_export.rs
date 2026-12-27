@@ -98,6 +98,18 @@ pub fn open(app: &mut SolveApp) -> bool {
     true
 }
 
+/// The open form's rows take the toolpaths' times as they come in from the worker, each frame: a
+/// time still being worked out when the form opened fills in, and one of an older revision goes.
+pub(crate) fn fill_times(app: &mut SolveApp) {
+    let Some(crate::dialogs::Kind::RoutingExport(form)) = app.dialog.as_ref().map(|d| &d.kind) else { return };
+    let times: Vec<Option<f64>> = form.rows.iter().map(|r| crate::routing_facts::current_of(app, r.id).and_then(|f| f.seconds)).collect();
+    if let Some(crate::dialogs::Kind::RoutingExport(form)) = app.dialog.as_mut().map(|d| &mut d.kind) {
+        for (row, seconds) in form.rows.iter_mut().zip(times) {
+            row.seconds = seconds;
+        }
+    }
+}
+
 /// Why the form cannot open on this design, when [`open`] returns false: the words the
 /// Toolpaths folder's greyed Export G-code… carries. A person who starts the command with
 /// nothing to export (the ribbon's G-code button) is told this in the status line, instead of the

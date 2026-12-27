@@ -3992,8 +3992,6 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
         }
         _ => return,
     };
-    let ctx = rows.ui().ctx().clone();
-    crate::routing_facts::refresh(app, &ctx);
     let key = TOOLPATHS;
     let start_open = rows_start_open(app);
     let open = is_open(app, key, start_open);

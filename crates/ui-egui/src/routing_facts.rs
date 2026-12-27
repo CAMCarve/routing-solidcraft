@@ -102,7 +102,7 @@ fn key_of(app: &SolveApp) -> Key {
 
 /// Brings the facts up to the design as it is now: takes a finished worker's answer, and when the
 /// design, its revision or the kept results changed, starts a worker on what needs working out.
-/// `ctx` gets a frame when the worker is done. Called each frame the Browser lists toolpaths.
+/// `ctx` gets a frame when the worker is done. Called each frame, by the routing tick.
 pub fn refresh(app: &mut SolveApp, ctx: &egui::Context) {
     let key = key_of(app);
     let mut facts = std::mem::take(&mut app.routing_facts);
@@ -141,6 +141,15 @@ pub(crate) fn settled(app: &SolveApp) -> bool {
     app.routing_facts.running.is_none() && app.routing_facts.key.as_ref() == Some(&key_of(app))
 }
 
+/// Whether the work under way is on a worker thread (not worked out in place).
+#[cfg(test)]
+pub(crate) fn on_worker(app: &SolveApp) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    return matches!(app.routing_facts.running, Some(Running { work: Underway::Worker(_), .. }));
+    #[cfg(target_arch = "wasm32")]
+    false
+}
+
 /// The finished worker's answer, with the key it was started for; nothing while it works.
 fn take_answer(facts: &mut Facts) -> Option<(Key, Answer)> {
     let running = facts.running.as_ref()?;
@@ -149,9 +158,9 @@ fn take_answer(facts: &mut Facts) -> Option<(Key, Answer)> {
         Underway::Worker(worker) => match worker.poll() {
             crate::starting::Poll::Running => return None,
             crate::starting::Poll::Done(answer) => Some(answer),
-            // It panicked (its crash report is written): nothing to take, and the next refresh
-            // plans the work again.
-            crate::starting::Poll::Failed => None,
+            // It panicked (its crash report is written): its toolpaths stay without a time until
+            // the design changes, rather than a new worker panicking each frame.
+            crate::starting::Poll::Failed => Some((Vec::new(), 0)),
         },
         Underway::Ready(_) => None,
     };

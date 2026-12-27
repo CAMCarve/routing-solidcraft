@@ -68,9 +68,17 @@ pub(crate) fn key(m: &Regenerating) -> String {
     format!("routing:{}", m.serial)
 }
 
+/// Each frame: the regeneration ([`regeneration`]), then the toolpaths' times and attention
+/// brought up to the design (worked out beside the window), and the export form's times with them.
+pub fn tick(app: &mut SolveApp, ctx: &egui::Context) {
+    regeneration(app, ctx);
+    crate::routing_facts::refresh(app, ctx);
+    crate::dialogs_routing_export::fill_times(app);
+}
+
 /// Take up a regeneration the session has under way (or finished and not yet adopted), keep the
 /// window drawing while one runs, and the frame it finishes, adopt its results into the design.
-pub fn tick(app: &mut SolveApp, ctx: &egui::Context) {
+fn regeneration(app: &mut SolveApp, ctx: &egui::Context) {
     if let Some(m) = &app.routing_regenerating {
         let theirs = m.session == app.session.uid;
         if m.job.finished() || !theirs {
