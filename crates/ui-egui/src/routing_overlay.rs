@@ -240,6 +240,29 @@ fn current(app: &SolveApp) -> Option<Arc<Cache>> {
     Some(fresh)
 }
 
+/// How one drawn toolpath looks: faint when its lines are not what the G-code would cut now, and
+/// marked when its Browser row says it needs attention.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Look {
+    pub faint: bool,
+    pub attention: bool,
+}
+
+/// The look of a drawn toolpath, from the state its Browser row shows ([`crate::browser::shown_state`]
+/// over its facts), so the row and its lines cannot disagree.
+fn look_of(app: &SolveApp, statuses: &[ToolpathStatus], d: &Drawn) -> Look {
+    let state = statuses.iter().find(|s| s.id == d.id).map_or(RowStatus::NeverComputed, |s| s.state);
+    let attention = crate::routing_facts::of(app, d.id).is_some_and(|f| f.attention);
+    Look { faint: !d.up_to_date, attention: crate::browser::shown_state(state, attention) == RowStatus::NeedsAttention }
+}
+
+/// Each toolpath drawn now and its look, in cutting order.
+#[cfg(test)]
+pub(crate) fn looks(app: &SolveApp) -> Vec<(u64, Look)> {
+    let Some(c) = current(app) else { return Vec::new() };
+    c.drawn.iter().map(|d| (d.id, look_of(app, &c.statuses, d))).collect()
+}
+
 /// The toolpaths drawn now: built when the design or the kept results change, else the last.
 pub(crate) fn drawn(app: &SolveApp) -> Arc<Vec<Drawn>> {
     current(app).map_or_else(Arc::default, |c| c.drawn.clone())
@@ -290,7 +313,9 @@ pub(crate) fn preview_serious(p: &Preview, cmds: &[(String, Value)]) -> Option<S
 /// highlighted over them, and the toolpath it edits is left out, so its design's own result is
 /// not drawn twice beside the preview's.
 pub(crate) fn draw(app: &SolveApp, painter: &Painter, proj: &Proj) {
-    let drawn = drawn(app);
+    let cache = current(app);
+    let drawn = cache.as_ref().map_or_else(Arc::default, |c| Arc::clone(&c.drawn));
+    let statuses = cache.as_ref().map_or_else(Arc::default, |c| Arc::clone(&c.statuses));
     let editing = match app.dialog.as_ref().map(|d| &d.kind) {
         Some(crate::dialogs::Kind::RoutingToolpath(s)) => s.id,
         _ => None,
@@ -317,13 +342,17 @@ pub(crate) fn draw(app: &SolveApp, painter: &Painter, proj: &Proj) {
             continue;
         }
         let is_sel = selected.contains(&d.id);
-        let faint = |c: egui::Color32| if d.up_to_date { c } else { c.gamma_multiply(0.35) };
+        let look = look_of(app, &statuses, d);
+        let faint = |c: egui::Color32| if look.faint { c.gamma_multiply(0.35) } else { c };
+        // A toolpath that needs attention cuts in the warning colour, and a warning sign marks
+        // where its cutting starts: the shape says it, not the colour alone.
+        let cut_ink = if look.attention { t.warning } else { t.accent };
         let ink = |c: egui::Color32| if is_sel { t.sel_edge } else { faint(c) };
         // A selected toolpath's lines thicken: the cuts and plunges by a full pixel, the thin
         // dashes by half, so the highlight reads without swallowing the drawing.
         let width = |base: f32, delta: f32| if is_sel { base + delta } else { base };
         let line = |s: Stroke| match s {
-            Stroke::Cut => Line::new(width(1.5, 1.0), ink(t.accent)),
+            Stroke::Cut => Line::new(width(1.5, 1.0), ink(cut_ink)),
             Stroke::Plunge => Line::new(width(1.5, 1.0), ink(t.preview_cut)),
             Stroke::Rapid => Line::new(width(1.0, 0.5), ink(t.construction_geom)),
         };
@@ -348,6 +377,11 @@ pub(crate) fn draw(app: &SolveApp, painter: &Painter, proj: &Proj) {
             for tick in ticks_along(&path, TICK_SPACING_PX as f64) {
                 draw_tick(painter, tick, tick_ink);
             }
+        }
+        if look.attention
+            && let Some(at) = rr.iter().find(|(stroke, points)| *stroke == Stroke::Cut && !points.is_empty()).map(|(_, points)| points[0])
+        {
+            draw_warning_sign(painter, at, faint(t.warning));
         }
     }
     if let Some((_, lines)) = preview {
@@ -381,6 +415,25 @@ fn draw_tick(painter: &Painter, tick: Tick, ink: egui::Color32) {
     let back = tip - dir * TICK_SIZE_PX;
     let side = egui::Vec2::new(-dir.y, dir.x) * TICK_SIZE_PX * 0.5;
     painter.add(Shape::line(vec![back + side, tip, back - side], Line::new(1.0, ink)));
+}
+
+/// The size of the warning sign over a toolpath that needs attention, pixels: fixed in screen
+/// space, as the ticks are.
+const SIGN_PX: f32 = 14.0;
+
+/// A warning sign, a filled triangle holding an exclamation mark, standing just above `at`.
+fn draw_warning_sign(painter: &Painter, at: Pos2, fill: egui::Color32) {
+    let base = at.y - 4.0;
+    let half = SIGN_PX * 0.5;
+    let top = base - SIGN_PX * 0.9;
+    let ink = egui::Color32::from_gray(20).gamma_multiply(fill.a() as f32 / 255.0);
+    painter.add(Shape::convex_polygon(
+        vec![Pos2::new(at.x, top), Pos2::new(at.x + half, base), Pos2::new(at.x - half, base)],
+        fill,
+        Line::new(1.0, ink),
+    ));
+    painter.add(Shape::line_segment([Pos2::new(at.x, top + 4.0), Pos2::new(at.x, base - 5.0)], Line::new(1.6, ink)));
+    painter.add(Shape::circle_filled(Pos2::new(at.x, base - 2.5), 0.9, ink));
 }
 
 /// The segments as screen polylines: each run of joined segments of one kind, projected. A point
@@ -528,6 +581,55 @@ mod tests {
         assert!(drawn(&h.app)[0].up_to_date);
         run(&mut h, "routing.toolpath.enable", json!({"toolpath": id, "enabled": false}));
         assert!(!drawn(&h.app)[0].up_to_date, "left out of the G-code, it shows faint: the eye hides it");
+    }
+
+    /// Frames until the facts the Browser's rows show (times, checks) are in.
+    fn facts_in(h: &mut Harness) {
+        for _ in 0..500 {
+            h.frames(1);
+            if crate::routing_facts::settled(&h.app) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the facts never came in");
+    }
+
+    /// The state the toolpath's Browser row shows.
+    fn row_state(h: &Harness, id: u64) -> RowStatus {
+        let status = statuses(&h.app).iter().find(|s| s.id == id).map(|s| s.state).unwrap();
+        crate::browser::shown_state(status, crate::routing_facts::of(&h.app, id).is_some_and(|f| f.attention))
+    }
+
+    /// A toolpath whose Browser row needs attention is drawn as needing attention: a profile
+    /// 25 mm deep in the 18 mm sheet, which the export warns reaches into the bed, though its
+    /// result is up to date. Up to date, stale and left out still draw as they did.
+    #[test]
+    fn a_toolpath_needing_attention_is_drawn_so() {
+        let (mut h, id) = routed(1);
+        let id = id.as_u64().unwrap();
+        let plain = Look { faint: false, attention: false };
+        let faint = Look { faint: true, attention: false };
+        run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
+        facts_in(&mut h);
+        assert_eq!(row_state(&h, id), RowStatus::UpToDate);
+        assert_eq!(looks(&h.app), vec![(id, plain)], "up to date");
+        run(&mut h, "routing.toolpath.profile", json!({"id": id, "depth": 25.0}));
+        run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
+        facts_in(&mut h);
+        assert_eq!(row_state(&h, id), RowStatus::NeedsAttention, "{:?}", crate::routing_facts::of(&h.app, id));
+        assert!(drawn(&h.app)[0].up_to_date, "its result is the design's as it is");
+        assert_eq!(looks(&h.app), vec![(id, Look { faint: false, attention: true })], "drawn as its row shows it");
+        run(&mut h, "routing.toolpath.profile", json!({"id": id, "depth": 2.0}));
+        facts_in(&mut h);
+        assert_eq!(row_state(&h, id), RowStatus::Stale);
+        assert_eq!(looks(&h.app), vec![(id, faint)], "stale");
+        run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
+        facts_in(&mut h);
+        assert_eq!(looks(&h.app), vec![(id, plain)], "up to date again");
+        run(&mut h, "routing.toolpath.enable", json!({"toolpath": id, "enabled": false}));
+        facts_in(&mut h);
+        assert_eq!(looks(&h.app), vec![(id, faint)], "left out of the G-code");
     }
 
     /// Side 2 is computed turned over (end over end about Y 25) and drawn back where it was
