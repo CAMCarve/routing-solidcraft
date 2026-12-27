@@ -160,14 +160,15 @@ pub mod fonts;
 pub mod forms_prototype;
 pub(crate) mod routing_confirm;
 pub(crate) mod routing_export_ask;
+pub(crate) mod routing_facts;
 pub(crate) mod routing_form_tools;
 pub mod routing_machine_pick;
 pub mod routing_machines_panel;
 pub mod routing_material_pick;
 pub mod routing_materials_panel;
-pub mod routing_panel;
 pub(crate) mod routing_places;
 pub(crate) mod routing_shared;
+pub(crate) mod routing_templates;
 pub mod routing_tools_panel;
 pub use solidcraft_ui_kit::frame;
 pub mod frame_rate;
@@ -1162,8 +1163,8 @@ pub struct SolveApp {
     pub design_report: Option<design_report::DesignReport>,
     /// The Bill of Materials window, when open.
     pub bom: Option<bom_panel::BomPanel>,
-    /// The Toolpaths panel, when open.
-    pub routing_panel: Option<routing_panel::ToolpathsPanel>,
+    /// What the Browser's Toolpaths folder says beyond each toolpath's state: times and attention.
+    pub routing_facts: routing_facts::Facts,
     /// The Tool Library panel, when open.
     pub routing_tools_panel: Option<routing_tools_panel::ToolsPanel>,
     /// The user's material database as last read, for the material pickers.
@@ -1758,7 +1759,7 @@ impl SolveApp {
             sketch_report: None,
             design_report: None,
             bom: None,
-            routing_panel: None,
+            routing_facts: Default::default(),
             routing_tools_panel: None,
             routing_materials: Vec::new(),
             routing_materials_panel: None,
@@ -4301,13 +4302,18 @@ impl SolveApp {
         if id == "routing.machine_setup" {
             routing_machine_pick::refresh(self);
         }
-        // The ribbon's Toolpaths button: the Toolpaths panel, not a reply nobody sees.
+        // Toolpaths, run from search: the Browser's Toolpaths folder, not a reply nobody sees.
         if id == "routing.list" {
-            if routing_panel::available(self) {
-                routing_panel::set_focus_pending(self, true);
-            } else {
-                routing_panel::open(self);
-            }
+            browser::reveal_toolpaths(self);
+            return;
+        }
+        // Templates, from the ribbon's Toolpaths menu: the file pickers of the Browser folder's menu.
+        if id == "routing.template.save" {
+            routing_templates::save(self);
+            return;
+        }
+        if id == "routing.template.load" {
+            routing_templates::load(self);
             return;
         }
         // The ribbon's Tool Libraries button: the Tool Library panel. `routing.library.list` is
@@ -4488,11 +4494,11 @@ impl SolveApp {
             self.last_command = Some((spec.id.to_string(), spec.label.to_string()));
         }
         // The ribbon's G-code button starts the export form, as the File menu's row and the
-        // Toolpaths panel's Export open it, and `ui.start` starts it: which toolpaths go and how
+        // Browser's Toolpaths folder open it, and `ui.start` starts it: which toolpaths go and how
         // the files are written are asked there. Left to the generic path it ran the engine
         // command with no `path` — the files computed, none written, the answer dropped — a
-        // button that looked dead. A design with nothing to export is told so, with the
-        // Toolpaths panel's own words.
+        // button that looked dead. A design with nothing to export is told so, in the words the
+        // Toolpaths folder's greyed Export G-code… carries.
         if id == "routing.export_gcode" {
             if !dialogs_routing_export::open(self) {
                 if let Some(why) = dialogs_routing_export::refusal(self) {

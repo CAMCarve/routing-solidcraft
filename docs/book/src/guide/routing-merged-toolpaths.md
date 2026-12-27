@@ -3,7 +3,7 @@
 Toolpaths that use the same tool can be cut in one go: one file, with no tool change and no stop
 between them.
 
-1. In the Toolpaths panel or the Browser, right-click one of the toolpaths and choose **Merge…**.
+1. In the Browser's Toolpaths folder, right-click one of the toolpaths and choose **Merge…**.
 2. Tick the others to cut with it. Only toolpaths that use the same tool on the same side are
    listed.
 3. Give the merge a name, pick the order, and press OK.

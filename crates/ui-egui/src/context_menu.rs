@@ -170,6 +170,8 @@ pub enum Target {
     Toolpath {
         id: u64,
     },
+    /// The Browser's Toolpaths folder: the whole job's actions.
+    Toolpaths,
     /// A tool in the Tool Library panel (its id).
     Tool {
         id: String,
@@ -890,6 +892,7 @@ pub fn items(app: &SolveApp, target: &Target) -> Vec<Item> {
         Target::Folder { component, folder, scope } => crate::browser::folder_items(app, *component, folder, scope),
         Target::Canvas { id } => crate::browser::canvas_items(app, *id),
         Target::Toolpath { id } => crate::browser::toolpath_items(app, *id),
+        Target::Toolpaths => crate::browser::toolpaths_folder_items(app),
         Target::Tool { id } => crate::browser::tool_items(app, id),
         Target::Material { id } => crate::routing_materials_panel::menu_items(app, id),
         Target::Machine { id } => crate::routing_machines_panel::menu_items(app, id),
@@ -4043,6 +4046,7 @@ pub fn check_target(app: &SolveApp, target: &Target) -> Result<(), String> {
         Target::ExplodedView { id } => doc.assembly.exploded.iter().any(|v| v.id == *id),
         Target::Canvas { id } => doc.canvases.iter().any(|c| c.id == *id),
         Target::Toolpath { id } => doc.routing.as_ref().is_some_and(|r| r.job.toolpaths.iter().any(|t| t.id.0 == *id)),
+        Target::Toolpaths => doc.routing.as_ref().is_some_and(|r| !r.job.toolpaths.is_empty()),
         Target::Tool { id } => doc.routing.as_ref().is_some_and(|r| r.tools.tools.iter().any(|t| t.id == *id)),
         Target::Material { id } => crate::routing_materials_panel::holds(app, id),
         Target::Machine { id } => crate::routing_machines_panel::holds(app, id),

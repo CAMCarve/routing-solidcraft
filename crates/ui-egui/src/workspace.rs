@@ -1151,9 +1151,8 @@ pub const SECTIONS: &[Section] = &[
     Section {
         tab: "ROUTING",
         panel: "TOOLPATHS",
-        promoted: 5,
+        promoted: 4,
         ids: &[
-            "routing.list",
             "routing.toolpath.profile",
             "routing.toolpath.pocket",
             "routing.toolpath.drill",
@@ -1177,6 +1176,8 @@ pub const SECTIONS: &[Section] = &[
             "routing.toolpath.texture",
             "routing.toolpath.moulding",
             "routing.toolpath.sketch_carve",
+            "routing.template.save",
+            "routing.template.load",
         ],
     },
     Section { tab: "ROUTING", panel: "OUTPUT", promoted: 2, ids: &["routing.toolpath.regenerate", "routing.export_gcode"] },
@@ -2740,8 +2741,6 @@ mod tests {
             assert!(
                 n <= 4
                     || (s.tab == "SKETCH" && ((s.panel == "CONSTRAIN" && n == 7) || (s.panel == "CREATE" && n == 5)))
-                    // The Toolpaths panel's own button leads the section, beside the four kinds.
-                    || (s.tab == "ROUTING" && s.panel == "TOOLPATHS" && n == 5)
                     // The Machines panel's button joins the setup commands, as the Material panel's
                     // does: the job's machine and the machine library are set up together.
                     || (s.tab == "ROUTING" && s.panel == "SETUP" && n == 5),
@@ -3226,12 +3225,12 @@ mod tests {
         let (toolpaths, n) = layout("ROUTING", "TOOLPATHS", &specs).unwrap();
         assert_eq!(
             toolpaths.iter().take(n).map(|c| c.id).collect::<Vec<_>>(),
-            ["routing.list", "routing.toolpath.profile", "routing.toolpath.pocket", "routing.toolpath.drill", "routing.toolpath.vcarve"]
+            ["routing.toolpath.profile", "routing.toolpath.pocket", "routing.toolpath.drill", "routing.toolpath.vcarve"]
         );
         assert_eq!(
             toolpaths.len(),
-            24,
-            "the panel's button, every 2D kind, the keyhole slot, the drag knife, the V-carve, the two inlays, the two 3D kinds, Photo V-carve, the laser's two, the texture, the moulding and sketch carving"
+            25,
+            "every 2D kind, the keyhole slot, the drag knife, the V-carve, the two inlays, the two 3D kinds, Photo V-carve, the laser's two, the texture, the moulding, sketch carving and the two templates"
         );
         let (output, _) = layout("ROUTING", "OUTPUT", &specs).unwrap();
         assert_eq!(output.iter().map(|c| c.id).collect::<Vec<_>>(), ["routing.toolpath.regenerate", "routing.export_gcode"]);
@@ -3250,7 +3249,6 @@ mod tests {
             "routing.machine.list",
             "routing.library.list",
             "routing.material.list",
-            "routing.list",
             "routing.toolpath.profile",
             "routing.export_gcode",
         ] {

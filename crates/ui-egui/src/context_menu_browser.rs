@@ -134,6 +134,22 @@ pub(crate) fn run(app: &mut SolveApp, item: &Item, p: &Value, bodies: &[String],
                 crate::dialogs_routing_merge::open(app, id);
             }
         }
+        // The Toolpaths folder's menu: the whole job's actions, each saying in the status line
+        // what it refused.
+        "ui.toolpathsRegenerate" => {
+            if let Err(e) = app.run("routing.toolpath.regenerate", json!({})) {
+                app.set_status(e, true);
+            }
+        }
+        "ui.toolpathsExport" => {
+            crate::dialogs_routing_export::open(app);
+        }
+        "ui.toolpathsAttention" => {
+            let ids = crate::routing_facts::needing_attention(app);
+            crate::browser::select_toolpaths(app, &ids);
+        }
+        "ui.toolpathsTemplateSave" => crate::routing_templates::save(app),
+        "ui.toolpathsTemplateLoad" => crate::routing_templates::load(app),
         "ui.toolpathDelete" => {
             if let Some(id) = id_of(p, "toolpath") {
                 crate::routing_confirm::delete_toolpath(app, id);

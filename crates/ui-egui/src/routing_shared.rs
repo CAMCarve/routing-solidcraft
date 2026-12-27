@@ -1,6 +1,6 @@
-//! The small pieces the two routing panels share: the job's material and machine chips, the text
-//! ellipsised to a row, and the number formatting both panels show. One implementation each, so the
-//! Toolpaths panel and the Tool Library panel draw them alike. The Tool Library and the Materials
+//! The small pieces the routing library panels share: the job's material and machine chips, the
+//! text ellipsised to a row, and the number formatting they show. One implementation each, so the
+//! panels draw them alike. The Tool Library and the Materials
 //! panel also share their group headers, their two-line rows and the keyboard on them; the Materials and
 //! the Machines panel the list they draw, and what they say of a command that changed several.
 
@@ -8,6 +8,9 @@ use serde_json::Value;
 use solidcraft_theme::Tokens;
 
 use crate::ui_kit::{self, BackingTooltipExt as _};
+
+/// The room egui gives a separator line, shared by the library panels' own lines.
+pub(crate) const SEPARATOR: f32 = 6.0;
 
 /// One of the job's chips: the material or the machine, or the field's name when the job has not
 /// set it.

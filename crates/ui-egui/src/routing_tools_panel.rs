@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 
 use crate::SolveApp;
-use crate::routing_panel::SEPARATOR;
+use crate::routing_shared::SEPARATOR;
 use crate::routing_shared::{Row, RowEvents, chip, group_header, menu_row, two_line_row};
 use crate::ui_kit;
 use solidcraft_engine::feature_routing::{CutMaterial, CuttingFit, JobUnits, LibTool, MachineKey, ToolKind};

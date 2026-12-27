@@ -183,6 +183,16 @@ pub(crate) fn reveal_joints(app: &mut SolveApp) {
     set_open(app, "c0/joints", true, true);
 }
 
+/// Show the Browser and open its Toolpaths folder: the Toolpaths command's place, run from search.
+pub(crate) fn reveal_toolpaths(app: &mut SolveApp) {
+    sync_reveals(app);
+    app.tree.search.clear();
+    app.ui.show_browser = true;
+    reveal_shared_panel(app, "browser");
+    set_open(app, "c0", true, true);
+    set_open(app, TOOLPATHS, rows_start_open(app), true);
+}
+
 /// What the last Find in Browser found.
 struct Found {
     /// The body, by its name in the world.
@@ -3986,16 +3996,48 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
     let start_open = rows_start_open(app);
     let open = is_open(app, key, start_open);
     let shown = !app.session.folder_hidden(TOOLPATHS);
+    // The folder row carries the job's total: the time of the toolpaths written to the G-code (its
+    // tooltip says what the time is), and a button that selects the toolpaths needing attention,
+    // named by their count.
+    let (seconds, unknown) = crate::routing_facts::total(app);
+    let total = seconds.map(solidcraft_engine::feature_routing::duration_text).unwrap_or_default();
+    let total_tip = (!total.is_empty()).then(|| match unknown {
+        0 => tr!("browser.toolpaths_total_tip", time = &total).to_string(),
+        n => tr!("browser.toolpaths_total_tip_partial", time = &total, count = &n.to_string()).to_string(),
+    });
+    let attention = crate::routing_facts::needing_attention(app);
+    let attention_tip = match attention.len() {
+        0 => String::new(),
+        1 => tr!("routing_panel.attention_one", count = "1").to_string(),
+        n => tr!("routing_panel.attention_many", count = &n.to_string()).to_string(),
+    };
     let r = node_row(
         rows,
         Spec { key, ..Default::default() },
-        Row { depth, fold: Some(open), eye: Some(shown), icon: "folder", label: "Toolpaths", dim: !shown, ..Default::default() },
+        Row {
+            depth,
+            fold: Some(open),
+            eye: Some(shown),
+            icon: "folder",
+            label: "Toolpaths",
+            handle: Some(key),
+            dim: !shown,
+            count: &total,
+            tip: total_tip.as_deref(),
+            action: (!attention.is_empty()).then_some(("warning", attention_tip.as_str())),
+            ..Default::default()
+        },
     );
-    if r.fold || r.clicked {
+    if r.action {
+        select_toolpaths(app, &attention);
+    } else if r.fold || r.clicked {
         toggle(app, key, start_open);
     }
     if r.eye {
         toggle_folder(app, TOOLPATHS);
+    }
+    if let Some(p) = r.secondary {
+        acts.menu = Some((p, Target::Toolpaths));
     }
     if !open {
         return;
@@ -4004,8 +4046,9 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
     for (id, name, icon, enabled, tool) in tps {
         let hidden = app.toolpath_eye.contains(&id);
         let status = statuses.iter().find(|s| s.id == id);
-        let state = status.map_or(crate::routing_overlay::RowStatus::NeverComputed, |s| s.state);
-        let tip = status.and_then(|s| s.why.clone()).map(|why| crate::ui_kit::StatusTip { warning: Some(why), ..Default::default() });
+        let fact = crate::routing_facts::of(app, id).cloned().unwrap_or_default();
+        let state = shown_state(status.map_or(crate::routing_overlay::RowStatus::NeverComputed, |s| s.state), fact.attention);
+        let tip = toolpath_tip(&tool, enabled, &fact);
         let key = format!("toolpath:{id}");
         // The row lights when the toolpath is selected — a panel row, a view click or another
         // Browser row picked it.
@@ -4027,7 +4070,7 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
                 secondary: &tool,
                 count: toolpath_word(state),
                 status: (state == crate::routing_overlay::RowStatus::NeedsAttention).then_some(Status::Warning),
-                status_tip: tip.as_ref(),
+                status_tip: Some(&tip),
                 ..Default::default()
             },
         );
@@ -4052,7 +4095,73 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
     }
 }
 
-/// Shows or hides a toolpath's lines in the view: the Browser's eye and the Toolpaths panel's.
+/// The state a toolpath's row shows: its computed state, or Needs attention when what it cuts,
+/// its tools or its merge ask for it although its result is up to date.
+pub(crate) fn shown_state(state: crate::routing_overlay::RowStatus, attention: bool) -> crate::routing_overlay::RowStatus {
+    use crate::routing_overlay::RowStatus;
+    match state {
+        RowStatus::UpToDate if attention => RowStatus::NeedsAttention,
+        state => state,
+    }
+}
+
+/// A toolpath row's tooltip: its tool and time, then why it needs attention, then the rest worth
+/// knowing (the material its cutting data is borrowed from, its merge, the export's other notes).
+pub(crate) fn toolpath_tip(tool: &str, enabled: bool, fact: &crate::routing_facts::Fact) -> crate::ui_kit::StatusTip {
+    let mut head = vec![tool.to_string()];
+    if let Some(seconds) = fact.seconds {
+        head.push(solidcraft_engine::feature_routing::duration_text(seconds));
+    }
+    if !enabled {
+        head.push(tr!("routing_panel.turned_off").to_string());
+    }
+    crate::ui_kit::StatusTip {
+        head: head.join(" · "),
+        warning: (!fact.reasons.is_empty()).then(|| fact.reasons.join("\n")),
+        tail: fact.notes.join("\n"),
+        ..Default::default()
+    }
+}
+
+/// Selects these toolpaths, and only these: the folder's attention button.
+pub(crate) fn select_toolpaths(app: &mut SolveApp, ids: &[u64]) {
+    let items: Vec<Value> = ids.iter().map(|id| json!({ "type": "toolpath", "id": id })).collect();
+    if let Err(e) = app.run("select.set", json!({ "items": items })) {
+        app.set_status(e, true);
+    }
+}
+
+/// The menu of the Toolpaths folder: the whole job's actions.
+pub fn toolpaths_folder_items(app: &SolveApp) -> Vec<Item> {
+    let Some(routing) = app.session.doc.routing.as_ref() else { return Vec::new() };
+    let statuses = crate::routing_overlay::statuses(app);
+    let stale = routing.job.toolpaths.iter().any(|tp| {
+        statuses.iter().find(|s| s.id == tp.id.0).is_none_or(|s| {
+            s.missing || matches!(s.state, crate::routing_overlay::RowStatus::Stale | crate::routing_overlay::RowStatus::NeverComputed)
+        })
+    });
+    let attention = crate::routing_facts::needing_attention(app);
+    let export_off = if routing.job.toolpaths.is_empty() {
+        Some(tr!("routing_panel.no_toolpaths").to_string())
+    } else if routing.setup.job.is_none() {
+        Some(tr!("routing_panel.no_job_setup").to_string())
+    } else {
+        None
+    };
+    vec![
+        Item::action("ui.toolpathsRegenerate", tr!("browser.toolpaths_regenerate_all"), "update")
+            .off_because((!stale).then(|| tr!("routing_panel.nothing_to_regenerate").to_string())),
+        Item::action("ui.toolpathsExport", tr!("browser.toolpaths_export"), "export").off_because(export_off),
+        Item::sep(),
+        Item::action("ui.toolpathsAttention", tr!("browser.toolpaths_select_attention"), "warning")
+            .off_because(attention.is_empty().then(|| tr!("browser.toolpaths_none_need_attention").to_string())),
+        Item::sep(),
+        Item::action("ui.toolpathsTemplateSave", tr!("browser.toolpaths_template_save"), "save").off_because(crate::routing_templates::save_off(app)),
+        Item::action("ui.toolpathsTemplateLoad", tr!("browser.toolpaths_template_load"), "open").off_because(crate::routing_templates::load_off(app)),
+    ]
+}
+
+/// Shows or hides a toolpath's lines in the view: the Browser's eye.
 pub(crate) fn toggle_toolpath_eye(app: &mut SolveApp, id: u64) {
     if !app.toolpath_eye.remove(&id) {
         app.toolpath_eye.insert(id);
