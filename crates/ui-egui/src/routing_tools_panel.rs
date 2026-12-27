@@ -714,7 +714,7 @@ fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) -> RowEvents {
             tool_row(&mut list, d, row);
         }
     }
-    let events = list.show(ui, &mut d.browser, d.picked.as_deref());
+    let events = list.show(ui, &mut d.browser, d.picked.as_deref(), app.dialog.is_some());
     for (key, open) in &events.folds {
         d.open_kinds.insert(key.clone(), *open);
     }
@@ -1119,6 +1119,30 @@ mod tests {
             "Enter opens the form: {:?}",
             h.app.dialog.as_ref().and_then(|d| d.error.clone())
         );
+    }
+
+    /// With the Edit form open, the keys are the form's: Backspace edits its field and asks about no
+    /// delete, and a second Enter is its OK, not the row opened again.
+    #[test]
+    fn an_open_form_keeps_enter_and_backspace() {
+        let mut h = tooled();
+        open_panel(&mut h);
+        h.frames(2);
+        let flat = h.app.session.execute("routing.list", &json!({})).unwrap()["tools"][0]["id"].as_str().unwrap().to_string();
+        h.step(&json!({"click": {"handle": format!("tool:{flat}")}})).unwrap();
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.frames(2);
+        let editing = |h: &Harness| matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::RoutingToolEdit(_)));
+        assert!(editing(&h), "Enter on the picked row opens its form");
+        h.step(&json!({"key": "Backspace"})).unwrap();
+        h.frames(2);
+        assert!(h.app.routing_confirm.is_none(), "Backspace in the form asks about no delete");
+        assert!(editing(&h), "the form stays");
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(!editing(&h), "the second Enter is the form's OK: {:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        assert_eq!(h.app.session.execute("routing.list", &json!({})).unwrap()["tools"].as_array().unwrap().len(), 3, "no tool was deleted");
     }
 
     /// The arrows walk the rows as they are drawn — in the kinds' grouped order, and never a

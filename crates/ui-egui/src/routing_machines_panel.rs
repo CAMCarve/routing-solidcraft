@@ -264,7 +264,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MachinesPanel) -> Option<
     d.design_machine = app.session.doc.routing.as_ref().and_then(|r| r.setup.machine_name.clone());
     toolbar(ui, d);
     let says = strip(d);
-    let events = list_over_says(ui, "routing-machines", says, |ui| rows(ui, d));
+    let events = list_over_says(ui, "routing-machines", says, |ui| rows(ui, d, app.dialog.is_some()));
     if let Some(id) = events.click {
         d.picked = Some(id);
         d.note = None;
@@ -477,7 +477,7 @@ fn found(m: &MachineState, find: &str) -> bool {
 
 /// The rows, by name: the machine's name over its spindle and laser, travel, top speed and
 /// controller, with "this job" at the right when the job is cut on it.
-fn rows(ui: &mut egui::Ui, d: &mut MachinesPanel) -> RowEvents {
+fn rows(ui: &mut egui::Ui, d: &mut MachinesPanel, form_open: bool) -> RowEvents {
     let shown = |m: &&MachineState| found(m, &d.find) && (!d.spindle_only || m.spindle) && (!d.laser_only || m.laser);
     let mut visible: Vec<&MachineState> = d.machines.iter().filter(shown).collect();
     if visible.is_empty() {
@@ -511,7 +511,7 @@ fn rows(ui: &mut egui::Ui, d: &mut MachinesPanel) -> RowEvents {
         };
         list.row(&row);
     }
-    list.show(ui, &mut d.browser, d.picked.as_deref())
+    list.show(ui, &mut d.browser, d.picked.as_deref(), form_open)
 }
 
 /// The row's second line: what the machine has, how far it travels, how fast its spindle turns

@@ -499,7 +499,7 @@ fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel) -> RowEvents 
             list.row(&row);
         }
     }
-    let events = list.show(ui, &mut d.browser, d.picked.as_deref());
+    let events = list.show(ui, &mut d.browser, d.picked.as_deref(), app.dialog.is_some());
     for (key, open) in &events.folds {
         if let Some(category) = CATEGORIES.iter().find(|c| category_id(**c) == key) {
             d.folded.retain(|c| c != category);

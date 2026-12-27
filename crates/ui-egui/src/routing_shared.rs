@@ -12,13 +12,19 @@ use crate::ui_kit::{self, BackingTooltipExt as _};
 /// The ribbon tab the library panels belong to.
 pub(crate) const ROUTING_TAB: &str = "ROUTING";
 
-/// Whether the Routing tab is the ribbon's: the library panels show only there.
+/// Whether the person took the Routing tab off the ribbon.
+fn routing_tab_hidden(app: &crate::SolveApp) -> bool {
+    app.preferences.hidden_toolbar_tabs.iter().any(|tab| tab == ROUTING_TAB)
+}
+
+/// Whether the library panels may show: on the Routing tab, or anywhere when the person took that
+/// tab off the ribbon (the command search still opens them).
 pub(crate) fn on_routing_tab(app: &crate::SolveApp) -> bool {
-    app.ui.tab == ROUTING_TAB
+    app.ui.tab == ROUTING_TAB || routing_tab_hidden(app)
 }
 
 /// Bring the Routing tab forward, for a library panel opened from elsewhere (the command search,
-/// a form's button): it shows only there.
+/// a form's button): it shows only there. A ribbon without the tab is left as it is.
 pub(crate) fn show_routing_tab(app: &mut crate::SolveApp) {
     if !on_routing_tab(app) {
         app.ui.tab = ROUTING_TAB.to_string();
@@ -188,11 +194,12 @@ impl List {
 
     /// Draw the list with the kit's Browser in the caller's scroll: a click or the arrows pick a row,
     /// a double-click or Enter opens it, a right-click opens its menu, Left and Right fold a group,
-    /// and Delete asks about the picked row while the list has the keyboard.
-    pub(crate) fn show(self, ui: &mut egui::Ui, state: &mut ui_kit::browser::BrowserState, picked: Option<&str>) -> RowEvents {
+    /// and Delete asks about the picked row while the list has the keyboard. With a form open
+    /// (`form_open`), Enter and Delete are the form's: its OK, and its fields' editing.
+    pub(crate) fn show(self, ui: &mut egui::Ui, state: &mut ui_kit::browser::BrowserState, picked: Option<&str>, form_open: bool) -> RowEvents {
         use ui_kit::browser::{Browser, Event, Node, NodeMenu, Selectable, Style};
         let mut ids: Vec<(ui_kit::browser::NodeId, String, bool)> = Vec::new();
-        let output = Browser::new(state, Style::default(), 0).scroll(false).keyboard(true).show(ui, |rows| {
+        let output = Browser::new(state, Style::default(), 0).scroll(false).keyboard(true).enter_opens(!form_open).show(ui, |rows| {
             for entry in &self.entries {
                 match entry {
                     Entry::Group { key, handle, icon, label, open } => {
@@ -248,7 +255,9 @@ impl List {
                 _ => {}
             }
         }
-        if state.focused() && ui.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)) {
+        // Not while a form, a text field or a modal card has the keys: Backspace there edits text.
+        let keys_free = !form_open && !ui.ctx().egui_wants_keyboard_input() && !ui_kit::Container::modal_input_blocked(ui.ctx());
+        if state.focused() && keys_free && ui.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)) {
             events.delete = picked.map(str::to_string);
         }
         events
