@@ -61,6 +61,19 @@ fn shoot_sized(h: &mut Harness, name: &str, clicks: &[&str], size: egui::Vec2) {
             }
             continue;
         }
+        // `hold:<from>><to>`: a press on one handle dragged onto another and held there, for the
+        // drop mark.
+        if let Some((from, to)) = step.strip_prefix("hold:").and_then(|s| s.split_once('>')) {
+            let at = |handle: &str| solidcraft_ui_registry::handle_at(handle).unwrap_or_else(|| panic!("{name}: {handle} is drawn"));
+            let (from, to) = (at(from), at(to));
+            let press =
+                egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE };
+            raster::paint_at(h, &mut textures, vec![egui::Event::PointerMoved(from), press], size);
+            for i in 1..=8 {
+                raster::paint_at(h, &mut textures, vec![egui::Event::PointerMoved(from + (to - from) * (i as f32 / 8.0))], size);
+            }
+            continue;
+        }
         // `right:<handle>`: a right-click there, which opens its menu.
         let (handle, which) = match step.strip_prefix("right:") {
             Some(handle) => (handle, egui::PointerButton::Secondary),
@@ -233,4 +246,17 @@ fn routing_forms_render_for_review() {
     h.step(&json!({"start": "routing.library.list"})).unwrap();
     h.frames(6);
     shoot_sized(&mut h, "108-libraries-small-window", &[], egui::vec2(800.0, 600.0));
+
+    // Three toolpaths in the Browser, the third dragged over the first: the drop line above it.
+    let (mut h, part) = job();
+    h.call("ui.resize", json!({"width": 1280, "height": 720}));
+    let sources = json!([{"type": "profiles", "sketch": part, "loops": []}]);
+    for name in ["Outline", "Pocket pass", "Final edge"] {
+        run(&mut h, "routing.toolpath.profile", json!({"tool": "6 mm end mill", "name": name, "depth": 3.0, "sources": sources}));
+    }
+    h.settle();
+    let ids: Vec<u64> = h.app.session.doc.routing.as_ref().unwrap().job.toolpaths.iter().map(|t| t.id.0).collect();
+    let hold = format!("hold:row:toolpath:{}>row:toolpath:{}", ids[2], ids[0]);
+    shoot_sized(&mut h, "109-toolpath-drag", &[&hold], WIDE);
+    shoot_sized(&mut h, "109-toolpath-drag-small-window", &[&hold], egui::vec2(800.0, 600.0));
 }
