@@ -4215,7 +4215,7 @@ pub fn toolpath_items(app: &SolveApp, id: u64) -> Vec<Item> {
     items
 }
 
-/// The menu of a tool in the Tool Library panel: the engine's own commands, each in the design's
+/// The menu of a tool in the Tools panel: the engine's own commands, each in the design's
 /// undo. Edit and Delete go through the panel (`ui.toolEdit`, `ui.toolDelete`); Copy runs the engine
 /// directly and the panel's pick follows the copy.
 pub fn tool_items(app: &SolveApp, id: &str) -> Vec<Item> {

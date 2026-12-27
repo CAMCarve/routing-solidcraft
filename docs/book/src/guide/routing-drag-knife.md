@@ -7,7 +7,7 @@ out for you.
 
 ## Setting up the knife
 
-1. In the Tool Library, add a **Drag knife** (or take the starter one) and set its **blade offset**:
+1. In the Tools panel, add a **Drag knife** (or take the starter one) and set its **blade offset**:
    how far the tip trails the axis. 45° blades are usually 0.25 mm, 60° blades about 0.5 mm. The
    holder's maker gives it.
 2. Add cutting data for the material you cut. A drag knife runs with the spindle off, so its speed

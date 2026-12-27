@@ -1,6 +1,6 @@
 //! Toolpaths can save the fingerprint of what they were last computed from: `"inputs"` on each
 //! toolpath definition, a 64-digit lowercase hex SHA-256 digest of the toolpath's sources' exact
-//! solved geometry, its parameters and tool, and the Job and Machine Setups
+//! solved geometry, its parameters and tool, and the Job and CNC Setups
 //! (`crate::routing_fingerprint` takes it). The digest is cache state, not identity: a design
 //! compares it with the inputs as they are now and marks the toolpath stale when they differ, and
 //! it rides on the toolpath itself, so a toolpath renumbered by the duplicate-id repair keeps its

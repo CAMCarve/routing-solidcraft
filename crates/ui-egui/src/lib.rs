@@ -1165,7 +1165,7 @@ pub struct SolveApp {
     pub bom: Option<bom_panel::BomPanel>,
     /// What the Browser's Toolpaths folder says beyond each toolpath's state: times and attention.
     pub routing_facts: routing_facts::Facts,
-    /// The Tool Library panel, when open.
+    /// The Tools panel, when open.
     pub routing_tools_panel: Option<routing_tools_panel::ToolsPanel>,
     /// The user's material database as last read, for the material pickers.
     pub routing_materials: Vec<solidcraft_engine::feature_routing::Material>,
