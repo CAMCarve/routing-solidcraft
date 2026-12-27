@@ -1,13 +1,13 @@
-//! Job Setup and Machine Setup (`routing.job_setup`, `routing.machine_setup`): the routing job's
+//! Job Setup and CNC Setup (`routing.job_setup`, `routing.machine_setup`): the routing job's
 //! material and zero, and the machine it is cut on, in one form each. The form opens on what the
 //! design holds, read through the command itself, or on the engine's defaults for a design that
 //! has no setup yet; OK sends every field the form shows, so the job is exactly what the form
 //! says. A row that only matters with another choice (the offset, the second side) shows with it.
 //! Lengths are held in mm and shown in the Job Setup's units — the form's own Units choice here,
-//! the job's in the Machine Setup (whose own Units is the G-code's) — fractions and inch
+//! the job's in the CNC Setup (whose own Units is the G-code's) — fractions and inch
 //! expressions included (the kit's length field parses them); the commands take mm.
 //!
-//! The Machine Setup picks the job's machine from the user's list: picking one fills every row from
+//! The CNC Setup picks the job's machine from the user's list: picking one fills every row from
 //! it, and OK sends the pick with only the rows changed since, which the job then holds as its own.
 //! A row the job holds as its own is marked, with Reset to machine; the form's machine actions run
 //! their commands from [`crate::routing_machine_pick`].
@@ -88,7 +88,7 @@ const SPINDLE_STARTS: &[(&str, &str)] = &[("pause", "routing.setup.pause"), ("wa
 const DIALECTS: &[(&str, &str)] = &[("grbl", "GRBL"), ("mach", "Mach"), ("masso", "Masso"), ("linux_cnc", "LinuxCNC"), ("marlin", "Marlin")];
 
 /// The Job Setup's rows, in the form's order. The 3D model's place in the material is the
-/// Machine Setup's; a job that holds its own keeps it, as the form never sends it.
+/// CNC Setup's; a job that holds its own keeps it, as the form never sends it.
 const JOB_ROWS: &[Row] = &[
     row("job_type", "routing.setup.job_type", Input::Choice(JOB_TYPES)),
     row("units", "ui.units", Input::Choice(JOB_UNITS)),
@@ -108,7 +108,7 @@ const JOB_ROWS: &[Row] = &[
     row("resolution", "routing.setup.resolution", Input::Choice(RESOLUTIONS)),
 ];
 
-/// The Machine Setup's rows. The plunge height is left as the design holds it (none: the
+/// The CNC Setup's rows. The plunge height is left as the design holds it (none: the
 /// clearance), as the form never sends it.
 const MACHINE_ROWS: &[Row] = &[
     row("safe_z", "routing.setup.safe_z", Input::Positive),
@@ -166,14 +166,14 @@ pub(crate) enum Slot {
 pub struct RoutingSetup {
     pub machine: bool,
     slots: Vec<Slot>,
-    /// The material name (Job Setup) or the machine name (Machine Setup); empty clears it.
+    /// The material name (Job Setup) or the machine name (CNC Setup); empty clears it.
     pub name: String,
     /// Manage Materials was pressed: [`crate::routing_material_pick::tick`] opens the panel.
     pub(crate) manage: bool,
-    /// The Machine Setup shows and sends the laser's settings: the machine has a laser, or, with
+    /// The CNC Setup shows and sends the laser's settings: the machine has a laser, or, with
     /// no machine known, the design has one.
     pub(crate) laser: bool,
-    /// The Machine Setup shows the spindle's rows (tool change, spindle start and wait): no machine
+    /// The CNC Setup shows the spindle's rows (tool change, spindle start and wait): no machine
     /// known, or one with a spindle.
     pub(crate) spindle: bool,
     /// The user's machines, for the picker, as read when the form opened or a machine command ran.
@@ -444,7 +444,7 @@ fn job_defaults() -> Map<String, Value> {
     v.as_object().cloned().unwrap_or_default()
 }
 
-/// The engine's defaults for a design with no Machine Setup (`MachineSetup::default`).
+/// The engine's defaults for a design with no CNC Setup (`MachineSetup::default`).
 fn machine_defaults() -> Map<String, Value> {
     let v = json!({
         "safe_z": 5.0, "home_x": 0.0, "home_y": 0.0, "home_z": 20.0, "return_home": true, "units": "mm",
@@ -526,7 +526,7 @@ pub(crate) fn job_gcode_units(app: &SolveApp) -> &'static str {
 
 /// The unit the length rows show and take their entries in: the Job Setup form's own Units choice —
 /// the form holds millimetres, so switching it converts every length still in the form — or, for
-/// the Machine Setup, the Job Setup's: the Machine Setup's own Units is the G-code's, not the
+/// the CNC Setup, the Job Setup's: the CNC Setup's own Units is the G-code's, not the
 /// lengths'.
 fn length_units(app: &SolveApp, s: &RoutingSetup) -> &'static str {
     if s.machine {
@@ -578,7 +578,7 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
     let headings: Vec<(usize, &str)> = choices.headings.iter().map(|(at, heading)| (*at, heading.as_str())).collect();
     let opened = choices.place(&s.name).unwrap_or(0);
     let mut picked = opened;
-    // The Machine Setup's machine, read before the rows borrow the form.
+    // The CNC Setup's machine, read before the rows borrow the form.
     let machines = Choices::new(&s.machines, &s.name);
     let machine_labels: Vec<&str> = machines.labels.iter().map(String::as_str).collect();
     let linked = s.linked().and_then(|l| l.id.clone());
@@ -825,7 +825,7 @@ mod tests {
         assert_eq!((&job["fit_to_part"], &job["x"], &job["y"]), (&json!(false), &json!(12.0), &json!(0.0)));
     }
 
-    /// The Machine Setup writes the controller and how the spindle starts; the wait shows only
+    /// The CNC Setup writes the controller and how the spindle starts; the wait shows only
     /// when the spindle waits.
     #[test]
     fn the_machine_form_writes_the_controller_and_the_spindle_wait() {
@@ -900,7 +900,7 @@ mod tests {
         assert_eq!(form(&h).value_of("width"), Some(json!(6.35)), "typing 1/4 in an inch job sends 6.35 mm");
     }
 
-    /// The Machine Setup's lengths show in the Job Setup's units — its own Units is the G-code's,
+    /// The CNC Setup's lengths show in the Job Setup's units — its own Units is the G-code's,
     /// not the lengths': a 5 mm clearance reads as 0.1969 in on an inch job.
     #[test]
     fn the_machine_form_shows_lengths_in_the_jobs_units() {
@@ -934,7 +934,7 @@ mod tests {
         assert!(h.app.session.execute(MACHINE, &json!({})).unwrap()["machine"].is_null(), "nothing written");
     }
 
-    /// The Machine Setup has a Laser section only while the design has a laser; OK there saves the
+    /// The CNC Setup has a Laser section only while the design has a laser; OK there saves the
     /// laser's settings with the machine's in one undo step.
     #[test]
     fn the_machine_form_sets_the_lasers_output_when_the_design_has_one() {

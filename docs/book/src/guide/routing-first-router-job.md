@@ -27,7 +27,7 @@ zero are where you will zero the machine, so choose places you can reach with it
 
 ## 3. Pick the machine
 
-Open **Machine Setup** and pick your machine. If it isn't in the list, pick *Generic GRBL router*
+Open **CNC Setup** and pick your machine. If it isn't in the list, pick *Generic GRBL router*
 or make your own ([Machines](routing-machines.md)). Check these two:
 
 - **Clearance (Z1)** is how high the tool lifts to travel. It must clear every clamp.
@@ -35,7 +35,7 @@ or make your own ([Machines](routing-machines.md)). Check these two:
 
 ## 4. Get a tool
 
-Open the **Tool Library**. If the design has no tools yet, **Open starter tools** fills it. This job
+Open **Tools** (Routing tab, Libraries). If the design has no tools yet, **Open starter tools** fills it. This job
 uses the *1/4 in end mill*. Its row shows the cutting data for the job's material: compare it with
 what your bit's maker says, and change it if it is wrong for your machine.
 

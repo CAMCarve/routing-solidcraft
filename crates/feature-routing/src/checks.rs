@@ -59,7 +59,7 @@ pub(crate) fn check_lasers(ops: &[Op], setup: &Setup) -> Vec<Check> {
         let shaded = o.toolpath.powers.iter().flatten().any(|p| !matches!(*p, 0 | u8::MAX));
         if shaded && !setup.laser_or_default().dynamic_power {
             out.push(Check::note(format!(
-                "{}: the power is constant (M3), so the ends of lines burn darker, where the head slows down: use M4 in Machine Setup if the laser takes it",
+                "{}: the power is constant (M3), so the ends of lines burn darker, where the head slows down: use M4 in CNC Setup if the laser takes it",
                 o.name
             )));
         }

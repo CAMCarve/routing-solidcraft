@@ -16,13 +16,13 @@ const CHOICES_HEIGHT: f32 = 240.0;
 pub(crate) enum Ask {
     DeleteTool(String),
     DeleteToolpath(u64),
-    /// `form`: asked from the Machine Setup, which reads its list again.
+    /// `form`: asked from the CNC Setup, which reads its list again.
     DeleteMachine {
         id: String,
         form: bool,
     },
     DeleteMaterial(String),
-    /// The Machine Setup's settings into the machine's definition.
+    /// The CNC Setup's settings into the machine's definition.
     SaveMachine(String),
     /// Another toolpath's form, over one with changes.
     OpenToolpath(u64),

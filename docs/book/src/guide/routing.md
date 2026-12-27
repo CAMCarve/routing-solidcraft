@@ -18,7 +18,7 @@ What the tab has:
   resolution, and the model's position and gap above or below the stock. Calling the command with
   no parameters reads the job; any parameter writes the fields given and leaves the rest, and a
   refusal leaves the design unchanged.
-- [**Machine Setup**](../reference/commands.md#command-routing.machine_setup): safe Z, plunge gap,
+- [**CNC Setup**](../reference/commands.md#command-routing.machine_setup): safe Z, plunge gap,
   home and return-home, tool change (pause or M6), spindle start and delay, and the controller's
   dialect — `grbl`, `mach`, `masso`, `linux_cnc` or `marlin`. A job can pick one of your machines and take its
   settings: see [Machines](routing-machines.md).

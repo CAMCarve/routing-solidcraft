@@ -198,7 +198,7 @@ impl LaserPictureParams {
     }
 }
 
-/// The laser's output settings (Machine Setup › Laser). Written for the xTool D1 Pro; any GRBL-
+/// The laser's output settings (CNC Setup › Laser). Written for the xTool D1 Pro; any GRBL-
 /// family controller - GRBL, grblHAL, FluidNC - in laser mode ($32=1) reads the same, and only that
 /// family: Ruida DSP, Trocen, galvo and vendor protocols are out of scope
 /// (`docs/design/routing-laser-scope.md`).

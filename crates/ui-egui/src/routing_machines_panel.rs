@@ -1,7 +1,7 @@
 //! The Machines panel: the user's machine library, built like the Materials panel
 //! ([`crate::routing_materials_panel`]) with the same rows and keyboard
 //! ([`crate::routing_shared`]). The ribbon's Machines button (`ui.start` of `routing.machine.list`)
-//! opens it, and the Machine Setup's Manage machines… button does too.
+//! opens it, and the CNC Setup's Manage machines… button does too.
 //!
 //! The library is the user's, not the design's: the rows are what the last `routing.machine.*`
 //! command replied, read again when the panel is shown and when a machine command runs outside
@@ -93,7 +93,7 @@ pub(crate) fn command_ran(app: &mut SolveApp, id: &str) {
         if let Some(d) = &mut app.routing_machines_panel {
             d.stale = true;
         }
-        // The open Machine Setup's picker reads the list again.
+        // The open CNC Setup's picker reads the list again.
         crate::routing_machine_pick::changed(app);
     }
 }
@@ -554,7 +554,7 @@ fn travel(m: &MachineState) -> Option<String> {
     }
 }
 
-/// The controller's name, which no language translates (the Machine Setup form's own list).
+/// The controller's name, which no language translates (the CNC Setup form's own list).
 fn dialect_name(dialect: RoutingDialect) -> &'static str {
     match dialect {
         RoutingDialect::Grbl => "GRBL",

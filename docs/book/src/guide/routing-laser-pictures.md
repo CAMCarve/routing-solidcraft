@@ -15,7 +15,7 @@ Laser Picture burns a picture into the material line by line, darker where the p
 **The shading:**
 
 - **Power follows the shade** suits a laser whose power can be varied, such as most diode lasers. Use
-  M4 in Machine Setup if the laser takes it: with M3 the ends of lines burn darker.
+  M4 in CNC Setup if the laser takes it: with M3 the ends of lines burn darker.
 - **Scattered dots** and **Pattern of dots** burn dots at one power, closer together where the
   picture is darker. They suit a material that either burns or doesn't.
 

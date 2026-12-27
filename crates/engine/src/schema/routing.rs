@@ -1,5 +1,5 @@
 //! Contracts and result types for crates/engine-routing (`routing.*`): the Routing command
-//! family — a design's Job Setup and Machine Setup halves, its toolpath list, its tools and the
+//! family — a design's Job Setup and CNC Setup halves, its toolpath list, its tools and the
 //! tool libraries they come from.
 //!
 //! The parameter and state types mirror `solidcraft-feature-routing`'s setup types the way
@@ -92,7 +92,7 @@ pub enum RoutingModelPosition {
     GapBelow,
 }
 
-/// G-code length units: the program is written in these until the Machine Setup says otherwise.
+/// G-code length units: the program is written in these until the CNC Setup says otherwise.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RoutingGcodeUnits {
@@ -341,9 +341,9 @@ pub struct JobSetupParams {
     pub material_name: Option<String>,
 }
 
-/// Parameters for `routing.machine_setup`: the Machine Setup's fields, every one optional, read
+/// Parameters for `routing.machine_setup`: the CNC Setup's fields, every one optional, read
 /// or written like [`JobSetupParams`]. `machine_name` belongs to the setup beside it: a call that
-/// gives no Machine Setup field but the name writes the name alone and leaves the machine as it
+/// gives no CNC Setup field but the name writes the name alone and leaves the machine as it
 /// is, and an empty string clears it.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
@@ -403,7 +403,7 @@ pub struct MachineSetupParams {
     #[serde(default)]
     pub machine_name: Option<String>,
     /// A machine of the user's list to pick, by its name or id (any case): the call copies every
-    /// setting the machine holds into the job's Machine Setup and laser settings and sets
+    /// setting the machine holds into the job's CNC Setup and laser settings and sets
     /// `machine_name` to the machine's; fields given in the same call override the copied ones.
     /// The design keeps its own copy of the machine, so it opens the same where the library lacks
     /// it, and nothing is ever written back to the machine.
@@ -471,7 +471,7 @@ impl JsonSchema for MachineReset {
 }
 
 /// A setting `routing.machine_setup`'s `reset` names: one the machine holds. The laser's are named
-/// with a `laser_` prefix; the rest by the Machine Setup's field names. The job's own settings —
+/// with a `laser_` prefix; the rest by the CNC Setup's field names. The job's own settings —
 /// the summary line, the model's position and gap — are not the machine's to give back.
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
@@ -527,7 +527,7 @@ pub struct MachineLinkState {
     /// Whether the machine in the list differs from the design's copy of it. False while the
     /// design links to none.
     pub changed: bool,
-    /// The settings the job's Machine Setup and laser settings differ from the machine's, by the
+    /// The settings the job's CNC Setup and laser settings differ from the machine's, by the
     /// names `reset` takes (`safe_z`, ..., `laser_s_max`, ...): its overrides. Empty while the
     /// design links to none, and when every setting is the machine's.
     pub overrides: Vec<String>,
@@ -680,7 +680,7 @@ pub struct JobSetupResult {
     pub material: Option<MaterialState>,
 }
 
-/// The Machine Setup as the design holds it: every field present, the crate's defaults where the
+/// The CNC Setup as the design holds it: every field present, the crate's defaults where the
 /// design had none.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct MachineSetupState {
@@ -714,11 +714,11 @@ pub struct MachineSetupState {
     pub dialect: RoutingDialect,
 }
 
-/// The result of `routing.machine_setup`: the Machine Setup the design now holds, or `null` when
+/// The result of `routing.machine_setup`: the CNC Setup the design now holds, or `null` when
 /// it has none yet, and the machine name and link beside it.
 #[derive(Debug, Serialize, JsonSchema)]
 pub struct MachineSetupResult {
-    /// The Machine Setup, or `null` when the design has none yet.
+    /// The CNC Setup, or `null` when the design has none yet.
     pub machine: Option<MachineSetupState>,
     /// The machine name, or `null` when the design has none.
     pub machine_name: Option<String>,
@@ -1550,7 +1550,7 @@ pub struct MaterialsRestored {
 pub struct MachineListParams {}
 
 /// Parameters for `routing.machine.add`: the new machine's fields. A machine has a spindle, a
-/// laser or both; the G-code fields are the Machine Setup's, and the toolpath-list summary and the
+/// laser or both; the G-code fields are the CNC Setup's, and the toolpath-list summary and the
 /// model position stay with the job.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]

@@ -127,7 +127,7 @@ fn comment_text(text: &str) -> String {
     text.replace(['(', ')'], "").replace(['\n', '\r'], " ")
 }
 
-/// Start the spindle (or change its speed) and give it time to reach speed, as the Machine Setup
+/// Start the spindle (or change its speed) and give it time to reach speed, as the CNC Setup
 /// says: a pause for the operator, a dwell, or nothing.
 fn spindle_on(out: &mut Out, rpm: f64, post: &Post) {
     // A speed of 0 is a tool that cuts with the spindle stopped, a diamond drag: `M3 S0` would

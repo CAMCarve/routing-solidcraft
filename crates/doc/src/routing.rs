@@ -22,11 +22,11 @@ use crate::{DocError, Document, Result};
 /// is refused.
 pub const MAX_TOOLPATHS: usize = 10_000;
 
-/// What a design saves about its routing job: the Job Setup and Machine Setup, a snapshot of the
+/// What a design saves about its routing job: the Job Setup and CNC Setup, a snapshot of the
 /// library tools its toolpaths use, and the toolpath definitions, in cutting order.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RoutingJob {
-    /// The Job Setup and Machine Setup halves, and the material, machine and library names.
+    /// The Job Setup and CNC Setup halves, and the material, machine and library names.
     pub setup: Setup,
     /// The library tools the design's toolpaths use, copied in when a toolpath picked one, so
     /// the design stays complete without the library file.

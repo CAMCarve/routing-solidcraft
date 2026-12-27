@@ -150,7 +150,7 @@ pub(crate) fn rotary_can_turn<'a>(ops: impl IntoIterator<Item = (&'a Op, &'a str
     let turned: Vec<(f64, &str)> = ops.into_iter().filter_map(|(o, n)| Some((o.toolpath.turning.as_ref()?.above, n))).collect();
     let Some((_, toolpath)) = turned.first() else { return Ok(()) };
     let Some(m) = &setup.machine_entry else {
-        return err(format!("{toolpath} turns the blank on a rotary axis: pick the machine that has one (Machine Setup), then export"));
+        return err(format!("{toolpath} turns the blank on a rotary axis: pick the machine that has one (CNC Setup), then export"));
     };
     if m.rotary.is_none() {
         let name = machine_name(setup, m);
@@ -169,7 +169,7 @@ pub(crate) fn rotary_can_turn<'a>(ops: impl IntoIterator<Item = (&'a Op, &'a str
     let above = corners(turned.iter().map(|(above, _)| *above));
     if post.safe_z < above + CLEAR_OF_CORNERS {
         return err(format!(
-            "{toolpath}: the blank's corners stand {above:.1} mm above its top as it turns, and the clearance height is {} mm. Set it to at least {:.1} mm (Machine Setup)",
+            "{toolpath}: the blank's corners stand {above:.1} mm above its top as it turns, and the clearance height is {} mm. Set it to at least {:.1} mm (CNC Setup)",
             fmt_num(post.safe_z),
             ((above + CLEAR_OF_CORNERS) * 10.0).ceil() / 10.0
         ));

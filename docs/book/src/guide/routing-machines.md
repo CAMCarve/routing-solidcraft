@@ -31,7 +31,7 @@ you like: nothing that uses it needs linking again.
 
 ## A job picks a machine
 
-**Machine Setup** (`routing.machine_setup`) starts with the machine. Pick one, and the form fills
+**CNC Setup** (`routing.machine_setup`) starts with the machine. Pick one, and the form fills
 with its settings:
 
 ```text
@@ -43,7 +43,7 @@ The design keeps its own copy of the machine as it was picked, so it opens and e
 another computer. A setting changed in the form is the job's own: it is marked *(this job's own)*,
 and the row's reset puts the machine's value back. **Reset all** puts every setting back.
 
-When the machine is edited later, Machine Setup says so. **Update** takes the machine's new
+When the machine is edited later, CNC Setup says so. **Update** takes the machine's new
 settings and keeps the job's own:
 
 ```text

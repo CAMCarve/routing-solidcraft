@@ -715,7 +715,7 @@ crate::dialog_descriptor::dialog_descriptors! {
             InsertAirfoil(crate::dialogs_insert_airfoil::Airfoil),
             /// Insert Gear and Edit Gear (`dialogs_gear`).
             Gear(crate::dialogs_gear::Gear),
-            /// Job Setup and Machine Setup (`dialogs_routing_setup`).
+            /// Job Setup and CNC Setup (`dialogs_routing_setup`).
             RoutingSetup(crate::dialogs_routing_setup::RoutingSetup),
             /// The 2D toolpath dialogs (`dialogs_routing_2d`): Profile, Pocket, Drill, Chamfer,
             /// Quick Engrave, Fluting, Thread Mill, Prism.
