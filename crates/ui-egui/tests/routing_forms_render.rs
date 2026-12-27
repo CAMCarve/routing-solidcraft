@@ -299,4 +299,32 @@ fn routing_forms_render_for_review() {
     h.call("ui.resize", json!({"width": 800, "height": 600}));
     h.frames(4);
     shoot_sized(&mut h, "111-toolpath-needs-attention-small-window", &[], egui::vec2(800.0, 600.0));
+
+    // The Edit Tool form's drawing: a 1/8 in end mill with a 1/2 in flute, then a 6 mm one with a
+    // 12 mm flute, which keeps the look it had.
+    for (shot, tool) in [
+        (
+            "114-tool-figure-eighth-inch",
+            json!({"name": "1/8 in end mill", "kind": "end_mill", "units": "in", "diameter": 3.175, "flute_length": 12.7}),
+        ),
+        ("115-tool-figure-6-mm", json!({"name": "6 mm long", "kind": "end_mill", "diameter": 6.0, "flute_length": 12.0})),
+    ] {
+        let (mut h, _) = job();
+        h.call("ui.resize", json!({"width": 1280, "height": 720}));
+        let id = run(&mut h, "routing.tool.add", tool)["tool"]["id"].as_str().map(str::to_string);
+        h.step(&json!({"start": "routing.library.list"})).unwrap();
+        h.frames(4);
+        let id = id.unwrap_or_else(|| {
+            run(&mut h, "routing.list", json!({}))["tools"].as_array().unwrap().last().unwrap()["id"].as_str().unwrap().to_string()
+        });
+        h.call("ui.menu", json!({"x": 400.0, "y": 400.0, "target": {"type": "tool", "id": id}}));
+        h.frames(2);
+        h.call("ui.menuPick", json!({"item": "ui.toolEdit"}));
+        h.frames(4);
+        assert!(h.app.dialog.is_some(), "the Edit Tool form is open for {shot}");
+        shoot_sized(&mut h, shot, &[], WIDE);
+        h.call("ui.resize", json!({"width": 800, "height": 600}));
+        h.frames(4);
+        shoot_sized(&mut h, &format!("{shot}-small-window"), &[], egui::vec2(800.0, 600.0));
+    }
 }
