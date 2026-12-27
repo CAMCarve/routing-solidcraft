@@ -13,7 +13,7 @@ use solidcraft_engine::feature_routing::{JobUnits, LaserUse, Material, MaterialC
 use solidcraft_theme::Tokens;
 
 use crate::SolveApp;
-use crate::routing_shared::{Row, RowEvents, first_names, group_header, list_over_says, number, two_line_row};
+use crate::routing_shared::{HeaderAction, List, NEW, Row, RowEvents, first_names, list_over_says, number};
 use crate::ui_kit;
 
 /// The panel's title: the `routing.material.list` command's own name.
@@ -81,12 +81,13 @@ pub struct MaterialsPanel {
     form_open: bool,
     /// The form the New or Edit form opened over, returned once that closes.
     held: Option<crate::dialogs::Dialog>,
-    /// The row the arrows just moved to: it takes the keyboard focus next frame.
-    request_row_focus: Option<String>,
+    /// The rows' kit list: the keyboard's place on them, kept between frames.
+    browser: crate::ui_kit::browser::BrowserState,
 }
 
 /// Open the panel for the current document.
 pub fn open(app: &mut SolveApp) {
+    crate::routing_shared::show_routing_tab(app);
     app.routing_materials_panel =
         Some(MaterialsPanel { document: app.session.document_id.clone(), focus_pending: true, stale: true, ..MaterialsPanel::default() });
 }
@@ -278,15 +279,9 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel) -> Option
     if d.picked.as_ref().is_some_and(|id| d.find_id(id).is_none()) {
         d.picked = None;
     }
-    let row_focus = d.request_row_focus.take();
-    toolbar(app, ui, d);
+    toolbar(ui, d);
     let says = strip(d);
-    let mut events = list_over_says(ui, "routing-materials", says, |ui, events| rows(app, ui, d, events, row_focus.as_deref()));
-
-    if let Some(id) = events.keys(ui, d.picked.as_deref()) {
-        d.picked = Some(id.clone());
-        d.request_row_focus = Some(id);
-    }
+    let events = list_over_says(ui, "routing-materials", says, |ui| rows(app, ui, d));
     if let Some(id) = events.click {
         d.picked = Some(id);
         d.note = None;
@@ -326,9 +321,8 @@ pub(crate) fn holds_form(app: &SolveApp) -> bool {
     app.routing_materials_panel.as_ref().is_some_and(|d| d.held.is_some())
 }
 
-/// The find box and the category filter on one row; New Material, Import and Restore Starters on the
-/// next.
-fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel) {
+/// The find box and the category filter. New Material and the library's actions are the header's.
+fn toolbar(ui: &mut egui::Ui, d: &mut MaterialsPanel) {
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             category_filter(ui, d);
@@ -339,28 +333,32 @@ fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel) {
             }
         });
     });
-    ui.horizontal(|ui| {
-        let new = ui.push_id("new-material", |ui| ui_kit::button(ui, tr!("cmd.routing.material.add"), ui_kit::Button::Primary)).inner;
-        crate::panel_runtime::register_content_focus(ui.ctx(), &new);
-        if new.clicked() {
+}
+
+/// The panel header's actions: New Material, its button, then the rows of its ⋯ menu.
+pub(crate) fn header_actions(_app: &SolveApp) -> Vec<HeaderAction> {
+    vec![
+        HeaderAction::new(NEW, tr!("cmd.routing.material.add"), None),
+        HeaderAction::new("import", tr!("routing_materials_panel.import"), None),
+        HeaderAction::new("restore", tr!("routing_materials_panel.restore"), None),
+    ]
+}
+
+/// Run the header's button or one of its ⋯ menu's rows.
+pub(crate) fn header_action(app: &mut SolveApp, id: &str) {
+    with_panel(app, |app, d| match id {
+        NEW => {
             d.held = crate::routing_material_pick::set_aside(app);
             crate::dialogs_routing_material::open(app, None, &d.materials);
             d.form_open = true;
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let restore = ui_kit::button(ui, tr!("routing_materials_panel.restore"), ui_kit::Button::Ghost);
-            solidcraft_ui_registry::publish_target("routing-materials:restore", restore.rect);
-            if restore.clicked()
-                && let Some(reply) = run(app, d, "routing.material.restore_starters", json!({}))
-            {
+        "import" => pick_import(app, d),
+        "restore" => {
+            if let Some(reply) = run(app, d, "routing.material.restore_starters", json!({})) {
                 d.note = Some(restored(&reply));
             }
-            let import = ui_kit::button(ui, tr!("routing_materials_panel.import"), ui_kit::Button::Ghost);
-            solidcraft_ui_registry::publish_target("routing-materials:import", import.rect);
-            if import.clicked() {
-                pick_import(app, d);
-            }
-        });
+        }
+        _ => {}
     });
 }
 
@@ -423,12 +421,7 @@ fn category_filter(ui: &mut egui::Ui, d: &mut MaterialsPanel) {
         [one] => solidcraft_ui_text::tr_by_id(category_key(*one)).to_string(),
         many => tr!("routing_materials_panel.n_categories", count = &many.len().to_string()),
     };
-    let response = ui_kit::button(ui, format!("{label} ▾"), ui_kit::Button::Ghost);
-    solidcraft_ui_registry::publish_target("routing-materials:filter", response.rect);
-    let popup =
-        ui_kit::Container::new(ui.ctx(), ui_kit::Surface::Popup).menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-    popup.show(|ui| {
-        ui.set_min_width(180.0);
+    crate::routing_shared::filter_menu(ui, "routing-materials:filter", &label, |ui| {
         let all = ui_kit::text_button(ui, tr!("routing_materials_panel.all_categories"), !d.categories.is_empty());
         solidcraft_ui_registry::publish_target("routing-materials:filter:all", all.rect);
         if all.clicked() {
@@ -457,7 +450,7 @@ fn found(m: &Material, find: &str) -> bool {
 }
 
 /// The grouped rows: a header per category that holds a match, then its materials by name.
-fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel, events: &mut RowEvents, row_focus: Option<&str>) {
+fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel) -> RowEvents {
     let shown = |m: &&Material| found(m, &d.find) && (d.categories.is_empty() || d.categories.contains(&m.category));
     let mut visible: Vec<&Material> = d.materials.iter().filter(shown).collect();
     if visible.is_empty() {
@@ -467,7 +460,7 @@ fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel, events: &mut 
         } else if !d.materials.is_empty() {
             ui.label(tr!("routing_materials_panel.no_matches"));
         }
-        return;
+        return RowEvents::default();
     }
     visible.sort_by_key(|m| m.name.to_lowercase());
     let units = job_units(app);
@@ -479,18 +472,16 @@ fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel, events: &mut 
         Some(id) => m.id == id,
         None => job.is_some_and(|n| m.is_named(n)),
     };
-    let mut folded = d.folded.clone();
+    let mut list = List::default();
     for category in CATEGORIES {
         let group: Vec<&&Material> = visible.iter().filter(|m| m.category == *category).collect();
         if group.is_empty() {
             continue;
         }
-        let mut open = !folded.contains(category);
+        let open = !d.folded.contains(category);
         let label = format!("{} ({})", solidcraft_ui_text::tr_by_id(category_key(*category)), group.len());
-        group_header(ui, &format!("routing-materials:group:{}", category_id(*category)), None, label, &mut open);
-        folded.retain(|c| c != category);
+        list.group(category_id(*category), &format!("routing-materials:group:{}", category_id(*category)), None, label, open);
         if !open {
-            folded.push(*category);
             continue;
         }
         for m in group {
@@ -503,14 +494,21 @@ fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut MaterialsPanel, events: &mut 
                 name: &m.name,
                 right: &right,
                 second: second.as_deref().unwrap_or(tr!("routing_materials_panel.no_details")),
-                has_data: second.is_some(),
                 picked: d.picked.as_deref() == Some(m.id.as_str()),
-                take_focus: row_focus == Some(m.id.as_str()),
             };
-            two_line_row(ui, &row, events);
+            list.row(&row);
         }
     }
-    d.folded = folded;
+    let events = list.show(ui, &mut d.browser, d.picked.as_deref(), app.dialog.is_some());
+    for (key, open) in &events.folds {
+        if let Some(category) = CATEGORIES.iter().find(|c| category_id(**c) == key) {
+            d.folded.retain(|c| c != category);
+            if !open {
+                d.folded.push(*category);
+            }
+        }
+    }
+    events
 }
 
 /// The row's second line: the sheet thicknesses, what it cuts like, and that a laser must not cut

@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use crate::SolveApp;
 use crate::routing_shared::SEPARATOR;
-use crate::routing_shared::{Row, RowEvents, chip, group_header, menu_row, two_line_row};
+use crate::routing_shared::{HeaderAction, List, NEW, Row, RowEvents, chip};
 use crate::ui_kit;
 use solidcraft_engine::feature_routing::{CutMaterial, CuttingFit, JobUnits, LibTool, MachineKey, ToolKind};
 use solidcraft_theme::Tokens;
@@ -119,12 +119,13 @@ pub struct ToolsPanel {
     /// Create mode's watch: the tool count before the form opened, so the pick can follow the tool
     /// OK creates.
     create_watch: Option<usize>,
-    /// The row the arrows just moved to: it takes the keyboard focus next frame.
-    request_row_focus: Option<String>,
+    /// The rows' kit list: the keyboard's place on them, kept between frames.
+    browser: crate::ui_kit::browser::BrowserState,
 }
 
 /// Open the panel for the current document.
 pub fn open(app: &mut SolveApp) {
+    crate::routing_shared::show_routing_tab(app);
     app.routing_tools_panel = Some(ToolsPanel { document: app.session.document_id.clone(), focus_pending: true, ..ToolsPanel::default() });
 }
 
@@ -149,6 +150,50 @@ pub(crate) fn shared_content(app: &mut SolveApp, ui: &mut egui::Ui) {
     let Some(mut d) = take_current(app) else { return };
     body(app, ui, &mut d);
     app.routing_tools_panel = Some(d);
+}
+
+/// The panel header's actions: New Tool, its button, then the tool library's, the rows of its ⋯
+/// menu, each off with its reason when it cannot act.
+pub(crate) fn header_actions(app: &SolveApp) -> Vec<HeaderAction> {
+    let gate = Gate::new(app);
+    let save = match gate.library.as_deref() {
+        Some(name) => tr!("routing_tools_panel.save_to", name = name),
+        None => tr!("cmd.routing.library.save").to_string(),
+    };
+    [
+        (NEW, Action::New, tr!("cmd.routing.tool.add").to_string()),
+        ("library-open", Action::LibOpen, tr!("cmd.routing.library.open").to_string()),
+        ("library-new", Action::LibNew, tr!("cmd.routing.library.new").to_string()),
+        ("library-import", Action::LibImport, tr!("cmd.routing.library.import").to_string()),
+        ("library-save", Action::LibSave, save),
+    ]
+    .into_iter()
+    .map(|(id, action, label)| {
+        let (enabled, why) = can(action, &gate);
+        HeaderAction::new(id, label, if enabled { None } else { Some(why.unwrap_or_default()) })
+    })
+    .collect()
+}
+
+/// Run the header's button or one of its ⋯ menu's rows.
+pub(crate) fn header_action(app: &mut SolveApp, id: &str) {
+    let action = match id {
+        NEW => Action::New,
+        "library-open" => Action::LibOpen,
+        "library-new" => Action::LibNew,
+        "library-import" => Action::LibImport,
+        "library-save" => Action::LibSave,
+        _ => return,
+    };
+    if !can(action, &Gate::new(app)).0 {
+        return;
+    }
+    let Some(mut d) = take_current(app) else { return };
+    act(app, &mut d, action);
+    // The form or picker an action opened may have opened a panel of its own; this one stays.
+    if app.routing_tools_panel.is_none() {
+        app.routing_tools_panel = Some(d);
+    }
 }
 
 fn take_current(app: &mut SolveApp) -> Option<ToolsPanel> {
@@ -384,12 +429,11 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
         d.picked = None;
     }
     // The row the arrows moved to last frame takes the keyboard this frame.
-    let row_focus = d.request_row_focus.take();
 
-    // The toolbar, pinned above the rows: the find box and the kind filter, then the one primary
-    // action, the job's chips and the Library menu.
+    // The toolbar, pinned above the rows: the find box and the kind filter, then the job's chips.
+    // The empty state's buttons are the only actions the body itself starts.
     let mut action = None;
-    toolbar(app, ui, d, &gate, &mut action);
+    toolbar(app, ui, d, &gate);
     let rows_top = ui.cursor().top();
 
     // The rows scroll; the refusal keeps its own room below, as the BOM panel keeps its editor's.
@@ -411,7 +455,7 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
     let scroll =
         egui::ScrollArea::vertical().id_salt("routing-tools").min_scrolled_height(0.0).max_height((available - strip).max(1.0)).show(ui, |ui| {
             if gate.has_tools {
-                rows(app, ui, d, &mut events, row_focus.as_deref());
+                events = rows(app, ui, d);
             } else {
                 empty(app, ui, &mut action);
             }
@@ -428,12 +472,6 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
                 solidcraft_ui_registry::publish_target("routing-tools:error", r.rect);
             }
         });
-    }
-
-    // The keyboard on the rows: the arrows walk the pick, Enter edits it, Delete asks.
-    if let Some(id) = events.keys(ui, d.picked.as_deref()) {
-        d.picked = Some(id.clone());
-        d.request_row_focus = Some(id);
     }
 
     // The row menu: right-click or the row's dots.
@@ -455,9 +493,9 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) {
     crate::panel_runtime::report_content_extent(ui, rows_top, natural, false);
 }
 
-/// The toolbar: the find box and the kind filter on one row, the one primary action, the job's
-/// chips and the Library menu on the next. It is pinned above the scroll, so it never scrolls away.
-fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel, gate: &Gate, action: &mut Option<Action>) {
+/// The toolbar: the find box and the kind filter on one row, the job's chips on the next. It is
+/// pinned above the scroll, so it never scrolls away.
+fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel, gate: &Gate) {
     let t = Tokens::get();
     // The find box and the kind filter: the wireframe's flex field beside a fixed button. The
     // horizontal wrapper bounds the row's height — a bare right-to-left scope as the body's direct
@@ -476,20 +514,11 @@ fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel, gate: &Gat
             }
         });
     });
-    // The primary action, the chips and the menu.
+    // The job's material and machine: New Tool and the library's actions are the header's.
     ui.horizontal(|ui| {
-        let new = ui.push_id("new-tool", |ui| ui_kit::button(ui, tr!("cmd.routing.tool.add"), ui_kit::Button::Primary)).inner;
-        crate::panel_runtime::register_content_focus(ui.ctx(), &new);
-        if new.clicked() {
-            *action = Some(Action::New);
-        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // Right to left: the Library menu at the far right, then the machine chip, the material
-            // chip and the "Job:" label.
-            if let Some(a) = library_menu(ui, gate) {
-                *action = Some(a);
-            }
-            if chip(ui, "routing-tools:chip:machine", gate.machine.as_deref().unwrap_or(""), tr!("routing.setup.machine_name")).clicked() {
+            // Right to left: the machine chip, the material chip and the "Job:" label.
+            if chip(ui, "routing-tools:chip:machine", gate.machine.as_deref().unwrap_or(""), tr!("routing_library_panels.no_machine")).clicked() {
                 app.start("routing.machine_setup");
             }
             let material = gate.material.as_deref().unwrap_or("");
@@ -512,12 +541,7 @@ fn kinds_filter(ui: &mut egui::Ui, app: &SolveApp, d: &mut ToolsPanel) {
         let count = d.kinds.len().to_string();
         tr!("routing_tools_panel.n_kinds", count = &count)
     };
-    let response = ui_kit::button(ui, format!("{label} ▾"), ui_kit::Button::Ghost);
-    solidcraft_ui_registry::publish_target("routing-tools:kind_filter", response.rect);
-    let popup =
-        ui_kit::Container::new(ui.ctx(), ui_kit::Surface::Popup).menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-    popup.show(|ui| {
-        ui.set_min_width(180.0);
+    crate::routing_shared::filter_menu(ui, "routing-tools:kind_filter", &label, |ui| {
         // The counts are read before the rows borrow the panel mutably below.
         let counts = kind_counts(app, &d.find);
         let all = ui_kit::text_button(ui, tr!("routing_tools_panel.all_kinds"), !d.kinds.is_empty());
@@ -558,35 +582,6 @@ fn kind_counts(app: &SolveApp, find: &str) -> Vec<(&'static str, usize)> {
         .collect()
 }
 
-/// The Library menu button: the four rare library actions, with the reason an item is off printed
-/// beside it in the menu. Returns the action its row asked for.
-fn library_menu(ui: &mut egui::Ui, gate: &Gate) -> Option<Action> {
-    let response = ui_kit::button(ui, tr!("routing_tools_panel.library"), ui_kit::Button::Ghost);
-    solidcraft_ui_registry::publish_target("routing-tools:library", response.rect);
-    let popup =
-        ui_kit::Container::new(ui.ctx(), ui_kit::Surface::Popup).menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-    let mut chosen = None;
-    popup.show(|ui| {
-        ui.set_min_width(240.0);
-        let mut row = |ui: &mut egui::Ui, handle: &str, action: Action, label: String| {
-            let (enabled, why) = can(action, gate);
-            if menu_row(ui, &format!("routing-tools:lib:{handle}"), &label, why.as_deref().filter(|_| !enabled), enabled) {
-                chosen = Some(action);
-            }
-        };
-        row(ui, "open", Action::LibOpen, tr!("cmd.routing.library.open").to_string());
-        row(ui, "new", Action::LibNew, tr!("cmd.routing.library.new").to_string());
-        row(ui, "import", Action::LibImport, tr!("cmd.routing.library.import").to_string());
-        ui.separator();
-        let label = match gate.library.as_deref() {
-            Some(name) => tr!("routing_tools_panel.save_to", name = name),
-            None => tr!("cmd.routing.library.save").to_string(),
-        };
-        row(ui, "save", Action::LibSave, label);
-    });
-    chosen
-}
-
 /// One row's data, collected before the rows are drawn so the design's borrow does not outlive the
 /// pick and the Edit open below.
 struct RowData {
@@ -600,8 +595,6 @@ struct RowData {
     /// The second line: the tool's cutting data for the job's material, or the hint that it has
     /// none.
     cutting: String,
-    /// Whether the second line shows real data (false: the hint, in the dimmer ink).
-    has_cutting: bool,
 }
 
 fn rows_of(app: &SolveApp, find: &str) -> Vec<RowData> {
@@ -616,7 +609,7 @@ fn rows_of(app: &SolveApp, find: &str) -> Vec<RowData> {
         .filter(|t| find.is_empty() || t.name.to_lowercase().contains(&find))
         .map(|t| {
             let units = t.units();
-            let (cutting, has_cutting) = cutting_line(t, units, &material, machine);
+            let cutting = cutting_line(t, units, &material, machine);
             RowData {
                 id: t.id.clone(),
                 name: t.name.clone(),
@@ -624,7 +617,6 @@ fn rows_of(app: &SolveApp, find: &str) -> Vec<RowData> {
                 diameter: format!("Ø {}", number(t.geometry.diameter / units.mm())),
                 number: t.number_on(machine),
                 cutting,
-                has_cutting,
             }
         })
         .collect()
@@ -632,13 +624,13 @@ fn rows_of(app: &SolveApp, find: &str) -> Vec<RowData> {
 
 /// The row's second line: the tool's cutting data for the job's material, in the tool's own units,
 /// with a note when it is the data of the one it cuts like; or the hint that the tool has none.
-fn cutting_line(tool: &LibTool, units: JobUnits, material: &CutMaterial, machine: MachineKey<'_>) -> (String, bool) {
+fn cutting_line(tool: &LibTool, units: JobUnits, material: &CutMaterial, machine: MachineKey<'_>) -> String {
     let (cut, fit) = tool.cutting_for(material, machine);
     if material.is_unnamed() && tool.cutting.iter().all(|c| !c.material.is_empty()) {
-        return (tr!("routing_tools_panel.no_cutting").to_string(), false);
+        return tr!("routing_tools_panel.no_cutting").to_string();
     }
     let note = match &fit {
-        CuttingFit::Missing => return (tr!("routing_tools_panel.no_cutting_for", material = material.name()), false),
+        CuttingFit::Missing => return tr!("routing_tools_panel.no_cutting_for", material = material.name()),
         CuttingFit::Like(like) => tr!("routing_tools_panel.cuts_like", material = material.name(), like = like),
         CuttingFit::Own => cut.material.clone(),
     };
@@ -650,12 +642,12 @@ fn cutting_line(tool: &LibTool, units: JobUnits, material: &CutMaterial, machine
         if cut.air_assist {
             line.push_str(&format!(" · {}", tr!("routing_tools_panel.air_assist")));
         }
-        return (if fit == CuttingFit::Own { line } else { format!("{note} · {line}") }, true);
+        return if fit == CuttingFit::Own { line } else { format!("{note} · {line}") };
     }
     let (feed, rpm, pass, stepover) =
         (number(cut.feed / units.mm()), number(cut.rpm), number(cut.pass_depth / units.mm()), number(cut.stepover * 100.0));
     let data = tr!("routing_tools_panel.cutting_data", feed = &feed, unit = unit, rpm = &rpm, pass = &pass, stepover = &stepover);
-    if note.is_empty() { (data, true) } else { (format!("{note} · {data}"), true) }
+    if note.is_empty() { data } else { format!("{note} · {data}") }
 }
 
 /// The tool's name, for the delete ask's line.
@@ -691,14 +683,15 @@ fn empty(app: &SolveApp, ui: &mut egui::Ui, action: &mut Option<Action>) {
 
 /// The grouped, two-line rows: a collapsible header per kind that holds tools under the filters,
 /// then the rows themselves.
-fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel, events: &mut RowEvents, row_focus: Option<&str>) {
+fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel) -> RowEvents {
     let find = d.find.clone();
     let all = rows_of(app, &find);
     let visible: Vec<&RowData> = all.iter().filter(|r| d.kinds.is_empty() || d.kinds.contains(&r.kind)).collect();
     if visible.is_empty() {
         ui.label(tr!("routing_tools_panel.no_matches"));
-        return;
+        return RowEvents::default();
     }
+    let mut list = List::default();
     // The rows tell `events` the order they are drawn in, which the arrows walk: the kinds' grouped
     // order with the collapsed groups' rows left out, not the filtered list's storage order.
     for kind in KINDS {
@@ -707,27 +700,31 @@ fn rows(app: &SolveApp, ui: &mut egui::Ui, d: &mut ToolsPanel, events: &mut RowE
             continue;
         }
         let key = kind_key(*kind);
-        let mut open = d.open_kinds.get(key).copied().unwrap_or(true);
+        let open = d.open_kinds.get(key).copied().unwrap_or(true);
         // The header names the kind with the kind's own catalog label — the same string the New
         // menu, the kind filter and the Edit Tool form carry — and brackets the count: "End mill
         // (3)", not "End mills (3)". Pluralising each kind's name would make the header a different
         // string from the kind's name everywhere else, and the count already carries the number.
         let label = format!("{} ({})", solidcraft_ui_text::tr_by_id(key), group.len());
-        group_header(ui, &format!("routing-tools:group:{}", kind_id(*kind)), Some(kind_icon(*kind)), label, &mut open);
-        d.open_kinds.insert(key.to_string(), open);
+        list.group(key, &format!("routing-tools:group:{}", kind_id(*kind)), Some(kind_icon(*kind)), label, open);
         if !open {
             continue;
         }
         for row in group {
-            tool_row(ui, d, row, events, row_focus);
+            tool_row(&mut list, d, row);
         }
     }
+    let events = list.show(ui, &mut d.browser, d.picked.as_deref(), app.dialog.is_some());
+    for (key, open) in &events.folds {
+        d.open_kinds.insert(key.clone(), *open);
+    }
+    events
 }
 
 /// One tool's row: its silhouette, name, number and diameter over its cutting data for the job's
 /// material. A click picks it, a double-click or Enter edits it, a right-click or its dots open
 /// the row menu.
-fn tool_row(ui: &mut egui::Ui, d: &ToolsPanel, row: &RowData, events: &mut RowEvents, row_focus: Option<&str>) {
+fn tool_row(list: &mut List, d: &ToolsPanel, row: &RowData) {
     let right = [row.diameter.clone(), row.number.map_or_else(|| "—".to_string(), |n| format!("T{n}"))];
     let shown = Row {
         id: &row.id,
@@ -736,11 +733,9 @@ fn tool_row(ui: &mut egui::Ui, d: &ToolsPanel, row: &RowData, events: &mut RowEv
         name: &row.name,
         right: &right,
         second: &row.cutting,
-        has_data: row.has_cutting,
         picked: d.picked.as_deref() == Some(row.id.as_str()),
-        take_focus: row_focus == Some(row.id.as_str()),
     };
-    two_line_row(ui, &shown, events);
+    list.row(&shown);
 }
 
 #[cfg(test)]
@@ -1097,13 +1092,18 @@ mod tests {
 
     #[test]
     fn the_arrows_walk_the_rows_and_enter_edits() {
-        // The keyboard on the rows: Down moves the pick, Enter opens the Edit form on it.
+        // The keyboard on the rows: Down moves the pick, Enter opens the Edit form on it. As in the
+        // Browser, the keys stop on a group's header too (it picks nothing): from the end mill, Down
+        // reaches the ball-nose group's header, then its tool.
         let mut h = tooled();
         open_panel(&mut h);
         h.frames(2);
         let flat = h.app.session.execute("routing.list", &json!({})).unwrap()["tools"][0]["id"].as_str().unwrap().to_string();
         h.step(&json!({"click": {"handle": format!("tool:{flat}")}})).unwrap();
         h.frames(2);
+        h.step(&json!({"key": "ArrowDown"})).unwrap();
+        h.frames(2);
+        assert_eq!(h.app.routing_tools_panel.as_ref().unwrap().picked.as_deref(), Some(flat.as_str()), "a group's header picks nothing");
         h.step(&json!({"key": "ArrowDown"})).unwrap();
         h.frames(2);
         let picked = h.app.routing_tools_panel.as_ref().unwrap().picked.clone().unwrap();
@@ -1119,6 +1119,30 @@ mod tests {
             "Enter opens the form: {:?}",
             h.app.dialog.as_ref().and_then(|d| d.error.clone())
         );
+    }
+
+    /// With the Edit form open, the keys are the form's: Backspace edits its field and asks about no
+    /// delete, and a second Enter is its OK, not the row opened again.
+    #[test]
+    fn an_open_form_keeps_enter_and_backspace() {
+        let mut h = tooled();
+        open_panel(&mut h);
+        h.frames(2);
+        let flat = h.app.session.execute("routing.list", &json!({})).unwrap()["tools"][0]["id"].as_str().unwrap().to_string();
+        h.step(&json!({"click": {"handle": format!("tool:{flat}")}})).unwrap();
+        h.frames(2);
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.frames(2);
+        let editing = |h: &Harness| matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::RoutingToolEdit(_)));
+        assert!(editing(&h), "Enter on the picked row opens its form");
+        h.step(&json!({"key": "Backspace"})).unwrap();
+        h.frames(2);
+        assert!(h.app.routing_confirm.is_none(), "Backspace in the form asks about no delete");
+        assert!(editing(&h), "the form stays");
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert!(!editing(&h), "the second Enter is the form's OK: {:?}", h.app.dialog.as_ref().and_then(|d| d.error.clone()));
+        assert_eq!(h.app.session.execute("routing.list", &json!({})).unwrap()["tools"].as_array().unwrap().len(), 3, "no tool was deleted");
     }
 
     /// The arrows walk the rows as they are drawn — in the kinds' grouped order, and never a
@@ -1139,12 +1163,14 @@ mod tests {
         let id_of =
             |name: &str| listed.as_array().unwrap().iter().find(|t| t["name"].as_str() == Some(name)).unwrap()["id"].as_str().unwrap().to_string();
         let (flat, v) = (id_of("Flat"), id_of("V"));
-        // Pick the first drawn row and go down: the next drawn row is V — not a clamp on the
-        // storage order's last row, which is where the old walk left the pick.
+        // Pick the first drawn row and go down, over the V-bit group's header: the next drawn row is
+        // V — not a clamp on the storage order's last row.
         h.step(&json!({"click": {"handle": format!("tool:{flat}")}})).unwrap();
         h.frames(2);
-        h.step(&json!({"key": "ArrowDown"})).unwrap();
-        h.frames(2);
+        for _ in 0..2 {
+            h.step(&json!({"key": "ArrowDown"})).unwrap();
+            h.frames(2);
+        }
         assert_eq!(h.app.routing_tools_panel.as_ref().unwrap().picked.as_deref(), Some(v.as_str()), "Down follows the drawn order");
         // Collapse the V-bit group: its row leaves the list, and the walk never lands on it.
         h.step(&json!({"click": {"handle": "routing-tools:group:v_bit"}})).unwrap();
@@ -1171,8 +1197,7 @@ mod tests {
         h.app.session.execute("routing.tool.add", &json!({"name": "Quarter inch", "kind": "end_mill", "diameter": 6.35, "feed": 1000.0, "plunge_feed": 300.0, "rpm": 18000.0, "pass_depth": 1.5})).unwrap();
         let routing = h.app.session.doc.routing.as_ref().unwrap();
         let tool = &routing.tools.tools[0];
-        let (line, has) = super::cutting_line(tool, tool.units(), &super::CutMaterial::named("MDF"), "Shop".into());
-        assert!(has, "the tool has cutting data for the job's material");
+        let line = super::cutting_line(tool, tool.units(), &super::CutMaterial::named("MDF"), "Shop".into());
         assert!(line.contains("39.37 in/min"), "the feed in inches a minute: {line}");
         assert!(line.contains("0.059 in/pass"), "the pass depth in inches, not millimetres: {line}");
     }

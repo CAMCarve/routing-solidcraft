@@ -75,7 +75,7 @@ fn the_machines_panel_renders_at_full_and_small_sizes() {
     let mut h = opened(1280, 720);
     // The button's published target, as the find and Restore buttons are clicked: the row's own
     // handle, not the accessibility tree, so the form opens whether or not the tree is at hand.
-    h.step(&json!({"click": {"handle": "routing-machines:new"}})).unwrap();
+    h.step(&json!({"widget": "New Machine"})).unwrap();
     h.frames(2);
     assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(solidcraft_ui_egui::dialogs::Kind::RoutingMachine(_))));
     shoot(&mut h, 1280, 720, "1280x720-new");

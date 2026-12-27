@@ -196,13 +196,13 @@ fn restore_starters_says_what_it_added_and_what_it_left() {
     )
     .unwrap();
     h.frames(2);
-    h.step(&json!({"click": {"handle": "routing-machines:restore"}})).unwrap();
+    crate::routing_shared::press_header(&mut h, "machines", "restore");
     h.frames(3);
     let note = h.app.routing_machines_panel.as_ref().unwrap().note.clone().expect("the panel says what it did");
     assert!(note.contains("Restored: Generic GRBL router"), "{note}");
     assert!(note.contains("xTool D1 Pro was left out"), "{note}");
     h.app.run("routing.machine.delete", json!({"machine": "panel-test-laser"})).unwrap();
-    h.step(&json!({"click": {"handle": "routing-machines:restore"}})).unwrap();
+    crate::routing_shared::press_header(&mut h, "machines", "restore");
     h.frames(3);
     let note = h.app.routing_machines_panel.as_ref().unwrap().note.clone().unwrap();
     assert!(note.starts_with("Restored: xTool D1 Pro"), "{note}");
@@ -244,4 +244,61 @@ fn the_job_chip_follows_a_pick_and_its_undo() {
     h.app.run("edit.undo", json!({})).unwrap();
     h.frames(2);
     assert_eq!(chip(&h), None, "undo takes the pick back, and the chip with it");
+}
+
+/// The card the Routing libraries are docked in, when the layout shows it: where it is drawn and
+/// its tabs.
+fn libraries_card(h: &Harness) -> Option<(egui::Rect, Vec<String>)> {
+    let frame = h.app.universal_panel_frame()?;
+    let layout = h.app.panel_runtime.as_ref()?.runtime().layout().layout();
+    let section = layout.sections.iter().find(|s| s.tabs.iter().any(|tab| ["tools", "materials", "machines"].contains(&tab.0.as_str())))?;
+    let drawn = frame.layout.sections.iter().find(|s| section.tabs.contains(&s.instance))?;
+    Some((crate::panel_runtime::egui_rect(drawn.outer), section.tabs.iter().map(|tab| tab.0.clone()).collect()))
+}
+
+/// The three libraries open as tabs of one card on the right, inside the window at 1280 × 720 and
+/// in a small one, so the model stays in view; another tab hides them, and they come back where
+/// they were.
+#[test]
+fn the_libraries_dock_together_and_leave_with_the_routing_tab() {
+    let Some((mut h, _turn, _held)) = opened() else { return };
+    let _materials = crate::routing_materials_panel::tests::DATABASE.lock().unwrap_or_else(|e| e.into_inner());
+    for (width, height) in [(1280, 720), (900, 600)] {
+        h.call("ui.resize", json!({"width": width, "height": height}));
+        for start in ["routing.library.list", "routing.material.list", "routing.machine.list"] {
+            h.step(&json!({ "start": start })).unwrap();
+            h.frames(6);
+        }
+        assert_eq!(h.app.ui.tab, "ROUTING");
+        let (card, mut tabs) = libraries_card(&h).unwrap_or_else(|| panic!("the libraries are shown at {width} × {height}"));
+        tabs.sort();
+        assert_eq!(tabs, ["machines", "materials", "tools"], "one card holds the three");
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32));
+        assert!(window.contains_rect(card), "{card:?} is inside the {width} × {height} window");
+        assert!(
+            card.right() > width as f32 - 20.0 && card.width() < width as f32 * 0.6,
+            "{card:?} is docked at the right, leaving the model in view"
+        );
+        // Another tab hides them; the Routing tab brings them back where they were.
+        h.app.ui.tab = "MODEL".into();
+        h.frames(6);
+        assert!(libraries_card(&h).is_none(), "the Model tab shows no Routing library");
+        assert!(h.app.routing_tools_panel.is_some(), "hidden, not closed");
+        h.app.ui.tab = "ROUTING".into();
+        h.frames(6);
+        assert_eq!(libraries_card(&h).map(|(rect, _)| rect), Some(card), "they come back where they were");
+    }
+}
+
+/// The header holds New and the ⋯ menu the library's other actions; nothing is left out.
+#[test]
+fn the_headers_hold_every_library_action() {
+    let h = Harness::new();
+    let ids = |actions: Vec<crate::routing_shared::HeaderAction>| actions.into_iter().map(|a| a.id).collect::<Vec<_>>();
+    assert_eq!(ids(crate::routing_tools_panel::header_actions(&h.app)), ["new", "library-open", "library-new", "library-import", "library-save"]);
+    assert_eq!(ids(crate::routing_machines_panel::header_actions(&h.app)), ["new", "import", "export", "restore"]);
+    assert_eq!(ids(crate::routing_materials_panel::header_actions(&h.app)), ["new", "import", "restore"]);
+    // Save is off in a design with no tools, and says why.
+    let save = crate::routing_tools_panel::header_actions(&h.app).into_iter().find(|a| a.id == "library-save").unwrap();
+    assert!(save.why.is_some(), "nothing to save");
 }

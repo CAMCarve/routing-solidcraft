@@ -185,7 +185,7 @@ fn import_adds_a_picked_files_materials_and_says_what_it_left() {
     }));
     let import = |h: &mut Harness, path: Option<String>| {
         *answer.lock().unwrap() = path;
-        h.step(&json!({"click": {"handle": "routing-materials:import"}})).unwrap();
+        crate::routing_shared::press_header(h, "materials", "import");
         h.frames(4);
         let d = h.app.routing_materials_panel.as_ref().unwrap();
         (d.note.clone(), d.error.clone())

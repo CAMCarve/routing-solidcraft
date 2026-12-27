@@ -101,7 +101,7 @@ pub(crate) enum Pick {
 
 /// The job's material as a chip, and the menu under it that changes it.
 pub(crate) fn material_chip(ui: &mut egui::Ui, handle: &str, app: &SolveApp, value: &str) -> Option<Pick> {
-    let response = chip(ui, handle, value, tr!("routing.setup.material_name"));
+    let response = chip(ui, handle, value, tr!("routing_library_panels.no_material"));
     let mut pick = response.clicked().then_some(Pick::Opened);
     let popup = ui_kit::Container::new(ui.ctx(), ui_kit::Surface::Popup).menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClick);
     popup.show(|ui| {

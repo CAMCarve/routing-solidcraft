@@ -15,7 +15,7 @@ use solidcraft_engine::schema::routing::{MachineState, RoutingDialect};
 use solidcraft_theme::Tokens;
 
 use crate::SolveApp;
-use crate::routing_shared::{Row, RowEvents, first_names, list_over_says, two_line_row};
+use crate::routing_shared::{HeaderAction, List, NEW, Row, RowEvents, first_names, list_over_says};
 use crate::ui_kit;
 
 /// The panel's title: the `routing.machine.list` command's own name.
@@ -50,8 +50,8 @@ pub struct MachinesPanel {
     form_open: bool,
     /// The form the New or Edit form opened over, returned once that closes.
     held: Option<crate::dialogs::Dialog>,
-    /// The row the arrows just moved to: it takes the keyboard focus next frame.
-    request_row_focus: Option<String>,
+    /// The rows' kit list: the keyboard's place on them, kept between frames.
+    browser: crate::ui_kit::browser::BrowserState,
     /// The tool library folder's library names, for the form's default-library picker; read when
     /// a form opens, as the folder is made with a starter library the first time it runs.
     libraries: Vec<String>,
@@ -59,6 +59,7 @@ pub struct MachinesPanel {
 
 /// Open the panel for the current document.
 pub fn open(app: &mut SolveApp) {
+    crate::routing_shared::show_routing_tab(app);
     app.routing_machines_panel =
         Some(MachinesPanel { document: app.session.document_id.clone(), focus_pending: true, stale: true, ..MachinesPanel::default() });
 }
@@ -261,15 +262,9 @@ fn body(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MachinesPanel) -> Option<
     // The job's machine, from the design itself: a pick, a rename, an undo or a plugin's change
     // moves the "this job" chip on the next frame.
     d.design_machine = app.session.doc.routing.as_ref().and_then(|r| r.setup.machine_name.clone());
-    let row_focus = d.request_row_focus.take();
-    toolbar(app, ui, d);
+    toolbar(ui, d);
     let says = strip(d);
-    let mut events = list_over_says(ui, "routing-machines", says, |ui, events| rows(ui, d, events, row_focus.as_deref()));
-
-    if let Some(id) = events.keys(ui, d.picked.as_deref()) {
-        d.picked = Some(id.clone());
-        d.request_row_focus = Some(id);
-    }
+    let events = list_over_says(ui, "routing-machines", says, |ui| rows(ui, d, app.dialog.is_some()));
     if let Some(id) = events.click {
         d.picked = Some(id);
         d.note = None;
@@ -301,9 +296,9 @@ fn strip(d: &MachinesPanel) -> Vec<(String, egui::Color32)> {
     says
 }
 
-/// The find box and the spindle/laser filter on one row; New Machine and Restore Starters on the
-/// next.
-fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MachinesPanel) {
+/// The find box and the spindle/laser filter. New Machine and the library's actions are the
+/// header's.
+fn toolbar(ui: &mut egui::Ui, d: &mut MachinesPanel) {
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             filter(ui, d);
@@ -314,35 +309,35 @@ fn toolbar(app: &mut SolveApp, ui: &mut egui::Ui, d: &mut MachinesPanel) {
             }
         });
     });
-    ui.horizontal(|ui| {
-        let new = ui.push_id("new-machine", |ui| ui_kit::button(ui, tr!("cmd.routing.machine.add"), ui_kit::Button::Primary)).inner;
-        solidcraft_ui_registry::publish_target("routing-machines:new", new.rect);
-        crate::panel_runtime::register_content_focus(ui.ctx(), &new);
-        if new.clicked() {
+}
+
+/// The panel header's actions: New Machine, its button, then the rows of its ⋯ menu.
+pub(crate) fn header_actions(_app: &SolveApp) -> Vec<HeaderAction> {
+    vec![
+        HeaderAction::new(NEW, tr!("cmd.routing.machine.add"), None),
+        HeaderAction::new("import", tr!("routing_machines_panel.import"), None),
+        HeaderAction::new("export", tr!("routing_machines_panel.export"), None),
+        HeaderAction::new("restore", tr!("routing_machines_panel.restore"), None),
+    ]
+}
+
+/// Run the header's button or one of its ⋯ menu's rows.
+pub(crate) fn header_action(app: &mut SolveApp, id: &str) {
+    with_panel(app, |app, d| match id {
+        NEW => {
             d.held = crate::routing_material_pick::set_aside(app);
             d.libraries = tool_libraries(app);
             crate::dialogs_routing_machine::open(app, None, &d.libraries);
             d.form_open = true;
         }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let restore = ui_kit::button(ui, tr!("routing_machines_panel.restore"), ui_kit::Button::Ghost);
-            solidcraft_ui_registry::publish_target("routing-machines:restore", restore.rect);
-            if restore.clicked()
-                && let Some(reply) = run(app, d, "routing.machine.restore_starters", json!({}))
-            {
+        "import" => pick_import(app, d),
+        "export" => pick_export(app, d),
+        "restore" => {
+            if let Some(reply) = run(app, d, "routing.machine.restore_starters", json!({})) {
                 d.note = Some(restored(&reply));
             }
-            let export = ui_kit::button(ui, tr!("routing_machines_panel.export"), ui_kit::Button::Ghost);
-            solidcraft_ui_registry::publish_target("routing-machines:export", export.rect);
-            if export.clicked() {
-                pick_export(app, d);
-            }
-            let import = ui_kit::button(ui, tr!("routing_machines_panel.import"), ui_kit::Button::Ghost);
-            solidcraft_ui_registry::publish_target("routing-machines:import", import.rect);
-            if import.clicked() {
-                pick_import(app, d);
-            }
-        });
+        }
+        _ => {}
     });
 }
 
@@ -441,12 +436,7 @@ fn filter(ui: &mut egui::Ui, d: &mut MachinesPanel) {
         (false, true) => tr!("routing_machines_panel.with_laser").to_string(),
         (true, true) => tr!("routing_machines_panel.filtered").to_string(),
     };
-    let response = ui_kit::button(ui, format!("{label} ▾"), ui_kit::Button::Ghost);
-    solidcraft_ui_registry::publish_target("routing-machines:filter", response.rect);
-    let popup =
-        ui_kit::Container::new(ui.ctx(), ui_kit::Surface::Popup).menu(&response).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-    popup.show(|ui| {
-        ui.set_min_width(180.0);
+    crate::routing_shared::filter_menu(ui, "routing-machines:filter", &label, |ui| {
         let all = ui_kit::text_button(ui, tr!("routing_machines_panel.all_machines"), true);
         solidcraft_ui_registry::publish_target("routing-machines:filter:all", all.rect);
         if all.clicked() {
@@ -487,7 +477,7 @@ fn found(m: &MachineState, find: &str) -> bool {
 
 /// The rows, by name: the machine's name over its spindle and laser, travel, top speed and
 /// controller, with "this job" at the right when the job is cut on it.
-fn rows(ui: &mut egui::Ui, d: &mut MachinesPanel, events: &mut RowEvents, row_focus: Option<&str>) {
+fn rows(ui: &mut egui::Ui, d: &mut MachinesPanel, form_open: bool) -> RowEvents {
     let shown = |m: &&MachineState| found(m, &d.find) && (!d.spindle_only || m.spindle) && (!d.laser_only || m.laser);
     let mut visible: Vec<&MachineState> = d.machines.iter().filter(shown).collect();
     if visible.is_empty() {
@@ -497,9 +487,10 @@ fn rows(ui: &mut egui::Ui, d: &mut MachinesPanel, events: &mut RowEvents, row_fo
         } else if !d.machines.is_empty() {
             ui.label(tr!("routing_machines_panel.no_matches"));
         }
-        return;
+        return RowEvents::default();
     }
     visible.sort_by_key(|m| m.name.to_lowercase());
+    let mut list = List::default();
     for m in visible {
         let right: Vec<String> = d
             .design_machine
@@ -516,12 +507,11 @@ fn rows(ui: &mut egui::Ui, d: &mut MachinesPanel, events: &mut RowEvents, row_fo
             name: &m.name,
             right: &right,
             second: &second,
-            has_data: true,
             picked: d.picked.as_deref() == Some(m.id.as_str()),
-            take_focus: row_focus == Some(m.id.as_str()),
         };
-        two_line_row(ui, &row, events);
+        list.row(&row);
     }
+    list.show(ui, &mut d.browser, d.picked.as_deref(), form_open)
 }
 
 /// The row's second line: what the machine has, how far it travels, how fast its spindle turns
