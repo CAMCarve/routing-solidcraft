@@ -2645,8 +2645,6 @@ mod tests {
         }
     }
 
-    /// A job with tools of each kind and a sketch holding one rectangle at (10, 10) to (50, 20),
-    /// and the sketch's id.
     /// Waits for the open form's preview to be worked out: it runs off the window thread, so a
     /// busy machine may not have it after a settle.
     fn previewed(h: &mut Harness) {
@@ -2663,6 +2661,8 @@ mod tests {
         h.frames(2);
     }
 
+    /// A job with tools of each kind and a sketch holding one rectangle at (10, 10) to (50, 20),
+    /// and the sketch's id.
     fn routed() -> (Harness, u64) {
         let mut h = Harness::new();
         h.app.session.execute("routing.job_setup", &json!({"width": 100.0, "height": 50.0, "thickness": 18.0})).unwrap();
