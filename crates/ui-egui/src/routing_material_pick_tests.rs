@@ -72,10 +72,10 @@ fn the_chips_change_the_jobs_material() {
     assert_eq!(h.app.session.doc.routing.as_ref().unwrap().setup.job.as_ref().unwrap().width, 100.0, "the rest of the job stays");
 }
 
-/// Manage Materials opens the panel beside the Job Setup; New Material there gives the form back as
-/// it was left, with the material just made.
+/// The Job Setup has no Manage Materials button: the Materials panel is on the ribbon. New Material
+/// in the panel, with the form open, gives the form back as it was left, with the material just made.
 #[test]
-fn manage_materials_gives_the_job_setup_back() {
+fn new_material_beside_the_job_setup_gives_it_back() {
     if solidcraft_engine::recovery::data_dir().is_none() {
         return;
     }
@@ -83,12 +83,13 @@ fn manage_materials_gives_the_job_setup_back() {
     let name = "Pick test wax";
     let mut h = setup("MDF");
     let _ = h.app.session.execute("routing.material.delete", &json!({ "material": name }));
+    h.step(&json!({"start": "routing.material.list"})).unwrap();
+    h.frames(4);
+    assert!(h.app.routing_materials_panel.is_some(), "the panel is open");
     h.app.start("routing.job_setup");
     h.frames(3);
-    h.step(&json!({"click": {"handle": "dialog:routing_job:manage"}})).unwrap();
-    h.frames(4);
-    assert!(h.app.routing_materials_panel.is_some(), "the panel opens");
-    assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::RoutingSetup(_))), "and the form stays");
+    assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::RoutingSetup(_))), "the Job Setup is open");
+    assert!(crate::scenario::handle_at("dialog:routing_job:manage").is_none(), "with no Manage Materials button");
     // The panel's New Material, as its header runs it: the form open beside the panel covers the
     // header's right end, where the button is.
     crate::routing_materials_panel::header_action(&mut h.app, crate::routing_shared::NEW);

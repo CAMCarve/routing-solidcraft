@@ -168,8 +168,6 @@ pub struct RoutingSetup {
     slots: Vec<Slot>,
     /// The material name (Job Setup) or the machine name (CNC Setup); empty clears it.
     pub name: String,
-    /// Manage Materials was pressed: [`crate::routing_material_pick::tick`] opens the panel.
-    pub(crate) manage: bool,
     /// The CNC Setup shows and sends the laser's settings: the machine has a laser, or, with
     /// no machine known, the design has one.
     pub(crate) laser: bool,
@@ -231,7 +229,6 @@ impl RoutingSetup {
         Self {
             machine,
             name: state.get(name).and_then(Value::as_str).unwrap_or_default().to_string(),
-            manage: false,
             laser: false,
             spindle: true,
             machines: Vec::new(),
@@ -434,11 +431,13 @@ fn machine_slot(m: &MachineState, r: &Row, job_units: &str) -> Option<Slot> {
 }
 
 /// The engine's defaults for a design with no Job Setup (`JobSetup::default`); the test
-/// `a_new_designs_form_opens_on_the_engines_defaults` keeps them the engine's.
+/// `a_new_designs_form_opens_on_the_engines_defaults` keeps them the engine's. One differs: the
+/// form opens a new job with Size to part off, so the material's size shows until the user hides
+/// it. The command run without a size still fits the part.
 fn job_defaults() -> Map<String, Value> {
     let v = json!({
         "job_type": "single_sided", "units": "mm", "width": 300.0, "height": 200.0, "thickness": 18.0,
-        "x": 0.0, "y": 0.0, "fit_to_part": true, "datum": "lower_left", "use_offset": false, "offset_x": 0.0, "offset_y": 0.0,
+        "x": 0.0, "y": 0.0, "fit_to_part": false, "datum": "lower_left", "use_offset": false, "offset_x": 0.0, "offset_y": 0.0,
         "z_zero": "surface", "zero_same_side": false, "flip": "end_over_end", "resolution": "standard",
     });
     v.as_object().cloned().unwrap_or_default()
@@ -684,7 +683,6 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
     if !s.name.trim().is_empty() && !app.routing_materials.iter().any(|m| m.is_named(&s.name)) {
         fields.push(Field::hint("material_unknown", tr!("routing_material_pick.unknown")));
     }
-    fields.push(Field::action("manage_materials", tr!("routing_material_pick.manage"), true, &mut s.manage).target("dialog:routing_job:manage"));
     host.show(fields);
     if picked != opened
         && let Some(name) = choices.names.get(picked)
@@ -735,6 +733,11 @@ mod tests {
                 if key == "material_name" || key == "machine_name" {
                     continue;
                 }
+                // The form's one choice of its own: a new job opens with its size showing.
+                if key == "fit_to_part" {
+                    assert_eq!((value, &engine[part][key]), (&json!(false), &json!(true)), "{id}: the form opens with Size to part off");
+                    continue;
+                }
                 // The engine keeps no start mode until one is given and derives it: waiting with a
                 // delay, else pausing. The form opens on what that derives to.
                 let made = match engine[part].get(key) {
@@ -775,8 +778,7 @@ mod tests {
         assert!(handle_at("dialog:routing_job:thickness").is_some(), "the fields are drawn");
         assert!(handle_at("dialog:routing_job:offset_x").is_none(), "no offset until it is used");
         assert!(handle_at("dialog:routing_job:flip").is_none(), "one side has nothing to turn over");
-        assert!(handle_at("dialog:routing_job:width").is_none(), "the size is the part's until one is set");
-        set(&mut h, "fit_to_part", Slot::Toggle(false));
+        assert!(handle_at("dialog:routing_job:width").is_some(), "a new job's size shows");
         set(&mut h, "width", Slot::Number(610.0));
         set(&mut h, "thickness", Slot::Number(12.5));
         set(&mut h, "use_offset", Slot::Toggle(true));
@@ -805,24 +807,36 @@ mod tests {
         assert!(h.app.session.execute(JOB, &json!({})).unwrap()["job"].is_null(), "one undo step takes the whole setup away");
     }
 
-    /// A new job has no size set and the form asks for none; with Size to part off, the size and
-    /// position show, and OK writes them.
+    /// A new job opens with Size to part off: the size and position show, and OK writes them.
+    /// Turning Size to part on hides them, and a job that fits the part opens that way.
     #[test]
-    fn the_size_and_position_show_once_the_material_is_not_the_parts_size() {
+    fn a_new_job_shows_the_size_until_size_to_part_is_turned_on() {
         let mut h = Harness::new();
         h.app.start(JOB);
         h.frames(3);
         let keys = ["width", "height", "x", "y"].map(|k| format!("dialog:routing_job:{k}"));
-        assert!(handle_at("dialog:routing_job:fit_to_part").is_some());
-        assert!(keys.iter().all(|k| handle_at(k).is_none()), "nothing to type while it is the part's");
-        set(&mut h, "fit_to_part", Slot::Toggle(false));
+        assert_eq!(form(&h).value_of("fit_to_part"), Some(json!(false)), "Size to part starts off");
+        assert!(keys.iter().all(|k| handle_at(k).is_some()), "the size and position show");
         set(&mut h, "x", Slot::Number(12.0));
-        h.frames(2);
-        assert!(keys.iter().all(|k| handle_at(k).is_some()));
         h.step(&json!({"key": "Enter"})).unwrap();
         h.settle();
         let job = &h.app.session.execute(JOB, &json!({})).unwrap()["job"];
-        assert_eq!((&job["fit_to_part"], &job["x"], &job["y"]), (&json!(false), &json!(12.0), &json!(0.0)));
+        assert_eq!(
+            (&job["fit_to_part"], &job["width"], &job["height"], &job["x"], &job["y"]),
+            (&json!(false), &json!(300.0), &json!(200.0), &json!(12.0), &json!(0.0))
+        );
+        h.app.start(JOB);
+        h.frames(3);
+        set(&mut h, "fit_to_part", Slot::Toggle(true));
+        h.frames(2);
+        assert!(keys.iter().all(|k| handle_at(k).is_none()), "Size to part hides them");
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert_eq!(h.app.session.execute(JOB, &json!({})).unwrap()["job"]["fit_to_part"], json!(true));
+        h.app.start(JOB);
+        h.frames(3);
+        assert_eq!(form(&h).value_of("fit_to_part"), Some(json!(true)), "a job that fits the part opens so");
+        assert!(keys.iter().all(|k| handle_at(k).is_none()));
     }
 
     /// The CNC Setup writes the controller and how the spindle starts; the wait shows only

@@ -247,6 +247,16 @@ fn routing_forms_render_for_review() {
     h.frames(6);
     shoot_sized(&mut h, "108-libraries-small-window", &[], egui::vec2(800.0, 600.0));
 
+    // The Job Setup of a new job: Size to part off with the size and position showing, then on.
+    let mut h = Harness::new();
+    h.app.home.open = false;
+    h.call("ui.resize", json!({"width": 1280, "height": 720}));
+    h.app.start("routing.job_setup");
+    h.frames(4);
+    shoot_sized(&mut h, "110-job-setup-new", &[], WIDE);
+    shoot_sized(&mut h, "110-job-setup-new-small-window", &[], egui::vec2(800.0, 600.0));
+    shoot_sized(&mut h, "110-job-setup-size-to-part", &["dialog:routing_job:fit_to_part"], WIDE);
+
     // Three toolpaths in the Browser, the third dragged over the first: the drop line above it.
     let (mut h, part) = job();
     h.call("ui.resize", json!({"width": 1280, "height": 720}));
