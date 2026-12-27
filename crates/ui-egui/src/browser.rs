@@ -4078,7 +4078,12 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
         return;
     }
     let statuses = crate::routing_overlay::statuses(app);
-    let last = order.last().copied();
+    // The bottom of the last row not being dragged takes a drop after it, so a set that holds the
+    // last toolpath can still be dropped below the rows above it.
+    let dragging: Vec<u64> = egui::DragAndDrop::payload::<Dragged>(rows.ui().ctx())
+        .and_then(|d| toolpath_drag(&d).map(|t| t.ids.clone()))
+        .unwrap_or_default();
+    let last = order.iter().rev().copied().find(|t| !dragging.contains(t));
     for (id, name, icon, enabled, tool) in tps {
         let hidden = app.toolpath_eye.contains(&id);
         let status = statuses.iter().find(|s| s.id == id);
@@ -4090,7 +4095,7 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
         // Browser row picked it.
         let selected = app.session.selection.iter().any(|s| matches!(s, Sel::Toolpath { id: picked } if *picked == id));
         // Another toolpath dropped on the row goes before it in the cutting order; dropped on the
-        // bottom of the last row, after it: to the end.
+        // bottom of the last row not dragged, after it.
         let accept = |d: &Dragged, zone: Zone| {
             matches!(zone, Zone::Before | Zone::After) && same_document(app, d) && toolpath_drag(d).is_some_and(|d| !d.ids.contains(&id))
         };
@@ -4158,9 +4163,15 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
         }
         if let Some((d, zone, _)) = r.dropped_as::<ToolpathDrag>() {
             let ids = d.ids.clone();
-            drop_toolpaths(app, &order, &ids, (zone == Zone::Before).then_some(id));
+            drop_toolpaths(app, &order, &ids, if zone == Zone::Before { Some(id) } else { after(&order, &ids, id) });
         }
     }
+}
+
+/// Where a drop after `id` lands: before the next toolpath in `order` that isn't being moved, or
+/// at the end (`None`) when every one after it is.
+fn after(order: &[u64], moving: &[u64], id: u64) -> Option<u64> {
+    order.iter().skip_while(|t| **t != id).skip(1).copied().find(|t| !moving.contains(t))
 }
 
 /// The state a toolpath's row shows: its computed state, or Needs attention when what it cuts,
