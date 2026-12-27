@@ -23,6 +23,18 @@
     "routing.2d.pass_depths_hint": "مثال: 2; 4; 5.5",
     "routing.2d.not_lengths": "{field}: اكتب أطوالًا تفصل بينها ; أو ,"
   },
+  "de": {
+    "routing.2d.passes": "Durchgänge",
+    "routing.2d.passes_tool": "Vom Werkzeug",
+    "routing.2d.passes_count": "Anzahl der Durchgänge",
+    "routing.2d.passes_last": "Dünner letzter Durchgang",
+    "routing.2d.passes_each": "Tiefe jedes Durchgangs",
+    "routing.2d.pass_count": "Wie viele",
+    "routing.2d.last_pass": "Letzter Durchgang",
+    "routing.2d.pass_depths": "Durchgangstiefen",
+    "routing.2d.pass_depths_hint": "z. B. 2; 4; 5,5",
+    "routing.2d.not_lengths": "{field}: Längen auflisten, getrennt durch ; oder ,"
+  },
   "he": {
     "routing.2d.passes": "מעברים",
     "routing.2d.passes_tool": "לפי הכלי",
@@ -46,6 +58,18 @@
     "routing.2d.pass_depths": "パスの深さ",
     "routing.2d.pass_depths_hint": "例: 2; 4; 5.5",
     "routing.2d.not_lengths": "{field}: 長さを ; か , で区切って入力してください"
+  },
+  "ko": {
+    "routing.2d.passes": "패스",
+    "routing.2d.passes_tool": "공구 설정 따름",
+    "routing.2d.passes_count": "패스 수",
+    "routing.2d.passes_last": "얇은 마지막 패스",
+    "routing.2d.passes_each": "패스별 깊이",
+    "routing.2d.pass_count": "개수",
+    "routing.2d.last_pass": "마지막 패스",
+    "routing.2d.pass_depths": "패스 깊이",
+    "routing.2d.pass_depths_hint": "예: 2; 4; 5.5",
+    "routing.2d.not_lengths": "{field}: 길이를 ; 또는 ,로 구분해 나열하세요"
   },
   "vi": {
     "routing.2d.passes": "Lượt cắt",

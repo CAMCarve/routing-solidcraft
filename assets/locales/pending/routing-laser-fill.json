@@ -15,6 +15,14 @@
     "routing.laser.fill_only": "التعبئة فقط، بلا محيط",
     "routing.laser.repeats": "التكرارات"
   },
+  "de": {
+    "routing.laser.fill_section": "Füllung",
+    "routing.laser.fill_hatch": "Schraffur",
+    "routing.laser.fill_spacing": "Zeilenabstand",
+    "routing.laser.overscan": "Überlauf",
+    "routing.laser.fill_only": "Nur Füllung, keine Kontur",
+    "routing.laser.repeats": "Wiederholungen"
+  },
   "he": {
     "routing.laser.fill_section": "מילוי",
     "routing.laser.fill_hatch": "קווקוו",
@@ -30,6 +38,14 @@
     "routing.laser.overscan": "オーバースキャン",
     "routing.laser.fill_only": "塗りつぶしのみ（輪郭なし）",
     "routing.laser.repeats": "繰り返し回数"
+  },
+  "ko": {
+    "routing.laser.fill_section": "채우기",
+    "routing.laser.fill_hatch": "해치",
+    "routing.laser.fill_spacing": "선 간격",
+    "routing.laser.overscan": "오버스캔",
+    "routing.laser.fill_only": "채우기만, 윤곽 없음",
+    "routing.laser.repeats": "반복 횟수"
   },
   "vi": {
     "routing.laser.fill_section": "Tô",

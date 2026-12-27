@@ -25,6 +25,19 @@
     "routing.laser.power_help": "الصفر يستخدم طاقة الأداة نفسها.",
     "routing.laser.power_section": "الطاقة والسرعة"
   },
+  "de": {
+    "cmd.routing.toolpath.laser_profile": "Laserkontur (experimentell)",
+    "routing.laser.bridge_count": "Stege pro Form",
+    "routing.laser.bridge_spacing_help": "Ein Steg alle so viel entlang jeder Form; 0 verwendet die obige Anzahl Stege pro Form.",
+    "routing.laser.each_pass": "Jeder Durchgang über alle Formen",
+    "routing.laser.each_shape": "Alle Durchgänge an einer Form",
+    "routing.laser.feed": "Geschwindigkeit",
+    "routing.laser.feed_help": "0 verwendet die eigene Geschwindigkeit des Werkzeugs.",
+    "routing.laser.order": "Reihenfolge der Durchgänge",
+    "routing.laser.power": "Leistung",
+    "routing.laser.power_help": "0 verwendet die eigene Leistung des Werkzeugs.",
+    "routing.laser.power_section": "Leistung und Geschwindigkeit"
+  },
   "he": {
     "cmd.routing.toolpath.laser_profile": "חיתוך היקפי בלייזר (ניסיוני)",
     "routing.laser.bridge_count": "לשוניות לכל צורה",
@@ -50,6 +63,19 @@
     "routing.laser.power": "パワー",
     "routing.laser.power_help": "0 はツール自身のパワーを使います。",
     "routing.laser.power_section": "パワーと速度"
+  },
+  "ko": {
+    "cmd.routing.toolpath.laser_profile": "레이저 프로파일 (실험적)",
+    "routing.laser.bridge_count": "도형당 탭 수",
+    "routing.laser.bridge_spacing_help": "각 도형을 따라 이 간격마다 탭 하나; 0이면 위의 도형당 탭 수를 사용합니다.",
+    "routing.laser.each_pass": "패스마다 모든 도형",
+    "routing.laser.each_shape": "도형마다 모든 패스",
+    "routing.laser.feed": "속도",
+    "routing.laser.feed_help": "0이면 공구 자체 속도를 사용합니다.",
+    "routing.laser.order": "패스 순서",
+    "routing.laser.power": "출력",
+    "routing.laser.power_help": "0이면 공구 자체 출력을 사용합니다.",
+    "routing.laser.power_section": "출력과 속도"
   },
   "vi": {
     "cmd.routing.toolpath.laser_profile": "Cắt biên dạng laser (thử nghiệm)",

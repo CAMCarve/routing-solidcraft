@@ -7,6 +7,10 @@
     "routing_library_panels.no_machine": "لا آلة",
     "routing_library_panels.no_material": "لا خامة"
   },
+  "de": {
+    "routing_library_panels.no_machine": "Keine Maschine",
+    "routing_library_panels.no_material": "Kein Material"
+  },
   "he": {
     "routing_library_panels.no_machine": "אין מכונה",
     "routing_library_panels.no_material": "אין חומר"
@@ -14,6 +18,10 @@
   "ja": {
     "routing_library_panels.no_machine": "機械なし",
     "routing_library_panels.no_material": "素材なし"
+  },
+  "ko": {
+    "routing_library_panels.no_machine": "기계 없음",
+    "routing_library_panels.no_material": "재료 없음"
   },
   "vi": {
     "routing_library_panels.no_machine": "Chưa có máy",

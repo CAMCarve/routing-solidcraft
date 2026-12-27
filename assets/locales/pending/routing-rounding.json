@@ -29,6 +29,21 @@
     "routing_machine.rotary_speed": "أقصى سرعة",
     "routing_machine.rotary_word": "حرف المحور"
   },
+  "de": {
+    "cmd.routing.toolpath.rounding": "Runden",
+    "help.routing.toolpath.rounding": "Macht einen quadratischen Rohling auf einer Drehachse Ebene für Ebene rund. Damit stellen Sie Rundmaterial für ein gedrehtes Teil her.",
+    "routing.rounding.diameter": "Fertigdurchmesser",
+    "routing.rounding.length": "Zu rundende Länge",
+    "routing.rounding.start": "Beginn, vom linken Ende des Rohlings",
+    "routing.rounding.zero_help": "Setzen Sie Z null auf die Oberseite des quadratischen Rohlings, eine flache Seite nach oben. Der Rohling ist das Material aus „Auftrag einrichten“.",
+    "routing_machine.rotary": "Hat eine Drehachse",
+    "routing_machine.rotary_a": "A",
+    "routing_machine.rotary_b": "B",
+    "routing_machine.rotary_hint": "Die Achse liegt entlang X. Lassen Sie die Geschwindigkeit auf 0, wenn Sie sie nicht kennen.",
+    "routing_machine.rotary_section": "Drehachse",
+    "routing_machine.rotary_speed": "Höchste Geschwindigkeit",
+    "routing_machine.rotary_word": "Achsbuchstabe"
+  },
   "he": {
     "cmd.routing.toolpath.rounding": "עיגול",
     "help.routing.toolpath.rounding": "מסובב גלם מרובע על ציר סיבובי עד שהוא עגול, שכבה אחר שכבה. השתמש בו להכנת גלם עגול לחלק חרוט.",
@@ -58,6 +73,21 @@
     "routing_machine.rotary_section": "回転軸",
     "routing_machine.rotary_speed": "最高速度",
     "routing_machine.rotary_word": "軸の文字"
+  },
+  "ko": {
+    "cmd.routing.toolpath.rounding": "원통 가공",
+    "help.routing.toolpath.rounding": "회전축에서 사각 블랭크를 층별로 깎아 둥글게 만듭니다. 선반 가공 부품용 원형 소재를 만들 때 사용하세요.",
+    "routing.rounding.diameter": "완성 지름",
+    "routing.rounding.length": "가공할 길이",
+    "routing.rounding.start": "시작 위치 (블랭크 왼쪽 끝 기준)",
+    "routing.rounding.zero_help": "평평한 면이 위로 오게 놓고 사각 블랭크 윗면에 Z 영점을 잡으세요. 블랭크는 작업 설정의 재료입니다.",
+    "routing_machine.rotary": "회전축 있음",
+    "routing_machine.rotary_a": "A",
+    "routing_machine.rotary_b": "B",
+    "routing_machine.rotary_hint": "회전축은 X 방향으로 놓입니다. 속도를 모르면 0으로 두세요.",
+    "routing_machine.rotary_section": "회전축",
+    "routing_machine.rotary_speed": "최고 속도",
+    "routing_machine.rotary_word": "축 문자"
   },
   "vi": {
     "cmd.routing.toolpath.rounding": "Tiện tròn phôi",

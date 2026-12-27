@@ -37,6 +37,25 @@
     "routing_machine_setup.save_ask": "تُكتب هذه الإعدادات في الآلة. تحتفظ المهام التي تستخدمها بإعداداتها.",
     "routing_machine_setup.update": "تحديث"
   },
+  "de": {
+    "routing_machine_setup.add_it": "Zu meinen Maschinen hinzufügen",
+    "routing_machine_setup.changed": "Die Maschine hat sich geändert, seit dieser Auftrag sie gewählt hat.",
+    "routing_machine_setup.create": "Maschine anlegen",
+    "routing_machine_setup.delete": "Maschine löschen",
+    "routing_machine_setup.delete_ask": "Sie wird aus Ihren Maschinen gelöscht. Dieser Auftrag behält seine Einstellungen.",
+    "routing_machine_setup.manage": "Maschinen verwalten…",
+    "routing_machine_setup.new": "Neue Maschine…",
+    "routing_machine_setup.new_name": "Name der neuen Maschine",
+    "routing_machine_setup.none": "Keine Maschine",
+    "routing_machine_setup.not_in_list": "Die Maschine dieses Auftrags ist nicht unter Ihren Maschinen. Der Auftrag behält seine Einstellungen.",
+    "routing_machine_setup.not_in_list_choice": "{name} (nicht unter Ihren Maschinen)",
+    "routing_machine_setup.overridden": "{label} (eigener Wert dieses Auftrags)",
+    "routing_machine_setup.reset_all": "Alle auf Maschine zurücksetzen",
+    "routing_machine_setup.reset_row": "Auf Maschine zurücksetzen",
+    "routing_machine_setup.save": "In Maschine speichern",
+    "routing_machine_setup.save_ask": "Diese Einstellungen werden in die Maschine geschrieben. Aufträge, die sie schon verwenden, behalten ihre eigenen.",
+    "routing_machine_setup.update": "Aktualisieren"
+  },
   "he": {
     "routing_machine_setup.add_it": "הוסף אותה למכונות שלי",
     "routing_machine_setup.changed": "המכונה השתנתה מאז שהעבודה הזו בחרה בה.",
@@ -74,6 +93,25 @@
     "routing_machine_setup.save": "マシンに保存",
     "routing_machine_setup.save_ask": "これらの設定をマシンに書き込みます。既にそのマシンを使うジョブは独自の設定を保持します。",
     "routing_machine_setup.update": "更新"
+  },
+  "ko": {
+    "routing_machine_setup.add_it": "내 기계에 추가",
+    "routing_machine_setup.changed": "이 작업이 기계를 선택한 뒤 기계가 바뀌었습니다.",
+    "routing_machine_setup.create": "기계 만들기",
+    "routing_machine_setup.delete": "기계 삭제",
+    "routing_machine_setup.delete_ask": "내 기계에서 삭제됩니다. 이 작업은 설정을 유지합니다.",
+    "routing_machine_setup.manage": "기계 관리…",
+    "routing_machine_setup.new": "새 기계…",
+    "routing_machine_setup.new_name": "새 기계 이름",
+    "routing_machine_setup.none": "기계 없음",
+    "routing_machine_setup.not_in_list": "이 작업의 기계가 내 기계에 없습니다. 작업은 설정을 유지합니다.",
+    "routing_machine_setup.not_in_list_choice": "{name} (내 기계에 없음)",
+    "routing_machine_setup.overridden": "{label} (이 작업 고유 값)",
+    "routing_machine_setup.reset_all": "모두 기계 값으로 재설정",
+    "routing_machine_setup.reset_row": "기계 값으로 재설정",
+    "routing_machine_setup.save": "기계에 저장",
+    "routing_machine_setup.save_ask": "이 설정이 기계에 기록됩니다. 이미 이 기계를 쓰는 작업은 자체 설정을 유지합니다.",
+    "routing_machine_setup.update": "업데이트"
   },
   "vi": {
     "routing_machine_setup.add_it": "Thêm vào danh sách máy",
