@@ -305,7 +305,7 @@ fn routing_forms_render_for_review() {
     for (shot, tool) in [
         (
             "114-tool-figure-eighth-inch",
-            json!({"name": "1/8 in end mill", "kind": "end_mill", "units": "inch", "diameter": 3.175, "flute_length": 12.7}),
+            json!({"name": "1/8 in end mill", "kind": "end_mill", "units": "in", "diameter": 3.175, "flute_length": 12.7}),
         ),
         ("115-tool-figure-6-mm", json!({"name": "6 mm long", "kind": "end_mill", "diameter": 6.0, "flute_length": 12.0})),
     ] {
