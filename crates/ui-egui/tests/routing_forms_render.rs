@@ -28,7 +28,11 @@ fn shoot(h: &mut Harness, name: &str) {
 /// Painted on a fresh context at the usual size, after clicking `clicks` there in turn: a popup's open
 /// state and a section's fold live in the context, so they are clicked in the one painted.
 fn shoot_after(h: &mut Harness, name: &str, clicks: &[&str]) {
-    let size = egui::vec2(W as f32, H as f32);
+    shoot_sized(h, name, clicks, egui::vec2(W as f32, H as f32));
+}
+
+/// [`shoot_after`] at another window size: the small-window check.
+fn shoot_sized(h: &mut Harness, name: &str, clicks: &[&str], size: egui::Vec2) {
     let dir = shots_dir();
     std::fs::create_dir_all(&dir).unwrap();
     h.ctx = egui::Context::default();
@@ -193,4 +197,6 @@ fn routing_forms_render_for_review() {
     h.frames(4);
     shoot(&mut h, "105-toolpaths-attention");
     shoot_after(&mut h, "105-toolpaths-attention-selected", &["action:toolpaths"]);
+    h.call("ui.resize", json!({"width": 800, "height": 600}));
+    shoot_sized(&mut h, "105-toolpaths-small-window", &[], egui::vec2(800.0, 600.0));
 }
