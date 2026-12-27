@@ -540,3 +540,18 @@ fn a_dragged_toolpath_row_changes_the_cutting_order_in_one_undo_step() {
     assert_eq!(cutting_order(&h), vec![a, b, c], "Esc left the order");
     assert_eq!(h.app.session.undo.len(), undo, "and the undo history");
 }
+
+/// The place a dropped toolpath takes in the final order, up and down: on [A, B, C, D] (ids 1 to
+/// 4), before a row above it, before a row below it, at the end, and before its own next row (no
+/// move).
+#[test]
+fn a_dropped_toolpath_takes_its_place_in_the_final_order() {
+    use super::toolpath_drop_place as place;
+    let order = [1, 2, 3, 4];
+    assert_eq!(place(&order, 4, Some(2)), Some(1), "D before B: [A, D, B, C]");
+    assert_eq!(place(&order, 1, Some(3)), Some(1), "A before C: [B, A, C, D]");
+    assert_eq!(place(&order, 2, Some(4)), Some(2), "B before D: [A, C, B, D]");
+    assert_eq!(place(&order, 1, None), Some(3), "A at the end: [B, C, D, A]");
+    assert_eq!(place(&order, 1, Some(2)), Some(0), "A before B: where it is");
+    assert_eq!(place(&order, 9, Some(2)), None, "a toolpath not in the order");
+}
