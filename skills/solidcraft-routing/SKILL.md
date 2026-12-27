@@ -30,8 +30,7 @@ carries every field.
 5. **Toolpaths**, one command per row: `routing.toolpath.profile` cuts a closed sketch's outline,
    `.pocket` empties a region, `.vcarve` engraves, `.drill` makes holes. `reference.md` beside this
    file has every kind, the copies and the merging. Rows are managed with `.enable`, `.move`,
-   `.reorder` (several at once, before another or to the end, keeping their order), `.duplicate`,
-   `.rename` and `.delete`, in cutting order.
+   `.reorder` (several at once), `.duplicate`, `.rename` and `.delete`, in cutting order.
 6. **Check** with `routing.list` (read-only): every row in cutting order with its state —
    `up_to_date`, `stale`, `never_computed` or `needs_attention` — and the why of the last.
    `routing.toolpath.regenerate` with `wait` recomputes the job.
