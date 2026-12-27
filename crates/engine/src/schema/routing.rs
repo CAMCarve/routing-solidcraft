@@ -4120,6 +4120,19 @@ pub struct ToolpathMoveParams {
     pub to: u32,
 }
 
+/// Parameters for `routing.toolpath.reorder`.
+#[derive(Debug, Deserialize, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ToolpathReorderParams {
+    /// The toolpaths to move, by id or name: they move together, in the cutting order they had.
+    #[schemars(schema_with = "toolpath_list_schema")]
+    pub toolpaths: Vec<serde_json::Value>,
+    /// The toolpath they go before, by id or name, not one of them; absent: the end of the order.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_toolpath_key_schema")]
+    pub before: Option<serde_json::Value>,
+}
+
 /// Parameters for `routing.toolpath.delete`.
 #[derive(Debug, Deserialize, JsonSchema, Default)]
 #[schemars(deny_unknown_fields)]
@@ -4304,6 +4317,16 @@ fn merge_key_schema(_: &mut SchemaGenerator) -> Schema {
         "description": "The merge's id (a whole number) or its id or name as a string.",
         "type": ["integer", "string"],
         "minimum": 0
+    })
+}
+
+fn toolpath_list_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "Toolpath ids (whole numbers) or ids or names as strings.",
+        "type": "array",
+        "items": {"type": ["integer", "string"], "minimum": 0},
+        "minItems": 1,
+        "maxItems": 1000
     })
 }
 

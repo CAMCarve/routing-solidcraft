@@ -660,6 +660,19 @@ impl Job {
         self.leave_merges(|t| t == id);
         n != self.toolpaths.len()
     }
+    /// Move the toolpaths `ids` together just before `before` (to the end without it), keeping
+    /// the order they had. Returns whether the order changed.
+    pub fn move_before(&mut self, ids: &[ToolpathId], before: Option<ToolpathId>) -> bool {
+        let order: Vec<ToolpathId> = self.toolpaths.iter().map(|t| t.id).collect();
+        let moved = moved_before(&order, ids, before);
+        if moved == order {
+            return false;
+        }
+        let mut by_id: Vec<Option<ToolpathDef>> = std::mem::take(&mut self.toolpaths).into_iter().map(Some).collect();
+        self.toolpaths =
+            moved.iter().filter_map(|id| order.iter().position(|o| o == id).and_then(|i| by_id.get_mut(i)).and_then(Option::take)).collect();
+        true
+    }
     /// Move a toolpath to a 0-based position in the list.
     pub fn move_to(&mut self, id: ToolpathId, position: usize) -> bool {
         match self.toolpaths.iter().position(|t| t.id == id) {
@@ -686,6 +699,17 @@ impl Job {
     }
 }
 
+/// `order` with the items of `set` taken out and put back together just before `before` (at the
+/// end when `before` is absent, in `set` or not in `order`), in the order they had in `order`.
+/// Items of `set` not in `order` are left out.
+pub fn moved_before<T: PartialEq + Copy>(order: &[T], set: &[T], before: Option<T>) -> Vec<T> {
+    let moving: Vec<T> = order.iter().copied().filter(|t| set.contains(t)).collect();
+    let mut rest: Vec<T> = order.iter().copied().filter(|t| !set.contains(t)).collect();
+    let at = before.and_then(|b| rest.iter().position(|t| *t == b)).unwrap_or(rest.len());
+    rest.splice(at..at, moving);
+    rest
+}
+
 /// The tools a job uses, in the order they run: each toolpath's tool, a tool repeated in a row
 /// counted once. See the module header for what the definitions do not show.
 pub fn job_tools(defs: &[ToolpathDef]) -> Vec<String> {
@@ -703,6 +727,19 @@ pub fn job_tools(defs: &[ToolpathDef]) -> Vec<String> {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::float_cmp, clippy::panic)]
     use super::*;
+
+    /// A set moves together before a toolpath or to the end, in the order it had: on
+    /// [1, 2, 3, 4, 5], {2, 4} before 1, {4, 2} before 5 (the order they had, not the one given),
+    /// {1, 3} to the end, and {2, 3} before 4 (where they are: no change).
+    #[test]
+    fn a_set_moves_together_in_the_order_it_had() {
+        let order = [1, 2, 3, 4, 5];
+        assert_eq!(moved_before(&order, &[2, 4], Some(1)), vec![2, 4, 1, 3, 5]);
+        assert_eq!(moved_before(&order, &[4, 2], Some(5)), vec![1, 3, 2, 4, 5]);
+        assert_eq!(moved_before(&order, &[1, 3], None), vec![2, 4, 5, 1, 3]);
+        assert_eq!(moved_before(&order, &[2, 3], Some(4)), order.to_vec());
+        assert_eq!(moved_before(&order, &[2, 9], Some(1)), vec![2, 1, 3, 4, 5], "one not in the order is left out");
+    }
 
     fn def(id: u64, name: &str, kind: Kind) -> ToolpathDef {
         ToolpathDef {

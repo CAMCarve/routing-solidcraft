@@ -1275,27 +1275,23 @@ const DRAG_PLACEMENTS: u32 = 1;
 pub(crate) const DRAG_SHEETS: u32 = 2;
 const DRAG_TOOLPATHS: u32 = 3;
 
-/// A toolpath dragged in the Toolpaths folder, to change its place in the cutting order.
+/// Toolpaths dragged in the Toolpaths folder, to change their place in the cutting order: the row
+/// dragged, or the selected toolpaths when it is one of them, in cutting order.
 struct ToolpathDrag {
-    id: u64,
+    ids: Vec<u64>,
 }
 
-/// The place in the cutting order `order` that the toolpath `id` takes when dropped before
-/// `before` (at the end without it): what `routing.toolpath.move` asks for.
-fn toolpath_drop_place(order: &[u64], id: u64, before: Option<u64>) -> Option<usize> {
-    let from = order.iter().position(|t| *t == id)?;
-    let at = before.and_then(|b| order.iter().position(|t| *t == b)).unwrap_or(order.len());
-    Some(if from < at { at - 1 } else { at })
-}
-
-/// Moves the toolpath `id` to its place before `before` (the end without it): one undo step.
-/// A drop that leaves it where it was does nothing.
-fn drop_toolpath(app: &mut SolveApp, order: &[u64], id: u64, before: Option<u64>) {
-    let Some(to) = toolpath_drop_place(order, id, before) else { return };
-    if order.get(to) == Some(&id) {
+/// Moves the toolpaths `ids` together before `before` (the end without it), in the order they
+/// have: one undo step. A drop that leaves them where they are does nothing.
+fn drop_toolpaths(app: &mut SolveApp, order: &[u64], ids: &[u64], before: Option<u64>) {
+    if solidcraft_engine::feature_routing::moved_before(order, ids, before) == order {
         return;
     }
-    if let Err(e) = app.run("routing.toolpath.move", json!({ "toolpath": id, "to": to })) {
+    let mut p = json!({ "toolpaths": ids });
+    if let Some(before) = before {
+        p["before"] = json!(before);
+    }
+    if let Err(e) = app.run("routing.toolpath.reorder", p) {
         app.set_status(e, true);
     }
 }
@@ -4075,8 +4071,8 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
         acts.menu = Some((p, Target::Toolpaths));
     }
     if let Some((d, _, _)) = r.dropped_as::<ToolpathDrag>() {
-        let id = d.id;
-        drop_toolpath(app, &order, id, None);
+        let ids = d.ids.clone();
+        drop_toolpaths(app, &order, &ids, None);
     }
     if !open {
         return;
@@ -4096,7 +4092,7 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
         // Another toolpath dropped on the row goes before it in the cutting order; dropped on the
         // bottom of the last row, after it: to the end.
         let accept = |d: &Dragged, zone: Zone| {
-            matches!(zone, Zone::Before | Zone::After) && same_document(app, d) && toolpath_drag(d).is_some_and(|d| d.id != id)
+            matches!(zone, Zone::Before | Zone::After) && same_document(app, d) && toolpath_drag(d).is_some_and(|d| !d.ids.contains(&id))
         };
         let r = node_row(
             rows,
@@ -4127,8 +4123,10 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
         );
         if r.clicked {
             // A row click picks the toolpath, as the panel's rows do: the selection is the pick's
-            // source.
-            crate::viewport::select(app, Some(Sel::Toolpath { id }), false, false);
+            // source. Cmd/Ctrl adds it to the selection or takes it out, so several can be
+            // dragged together; a key picks the row alone.
+            let toggle = !r.keyed && rows.ui().input(|i| i.modifiers.command || i.modifiers.ctrl);
+            crate::viewport::select(app, Some(Sel::Toolpath { id }), toggle, toggle);
         }
         if r.eye {
             // The eye is the overlay's: a view choice kept in the session, never an undo step.
@@ -4143,13 +4141,24 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
         if let Some(p) = r.secondary {
             acts.menu = Some((p, Target::Toolpath { id }));
         }
-        // One toolpath drags at a time: the order moves one place per undo step.
+        // A selected row drags the selected toolpaths with it, in cutting order; another drags
+        // alone. They move in one undo step.
         if r.drag_started {
-            rows.drag_with(vec![node_id(&key)], Some(Payload::new(ToolpathDrag { id })));
+            let ids: Vec<u64> = if selected {
+                order
+                    .iter()
+                    .copied()
+                    .filter(|t| app.session.selection.iter().any(|s| matches!(s, Sel::Toolpath { id: picked } if picked == t)))
+                    .collect()
+            } else {
+                vec![id]
+            };
+            let nodes = ids.iter().map(|t| node_id(&format!("toolpath:{t}"))).collect();
+            rows.drag_with(nodes, Some(Payload::new(ToolpathDrag { ids })));
         }
         if let Some((d, zone, _)) = r.dropped_as::<ToolpathDrag>() {
-            let dragged = d.id;
-            drop_toolpath(app, &order, dragged, (zone == Zone::Before).then_some(id));
+            let ids = d.ids.clone();
+            drop_toolpaths(app, &order, &ids, (zone == Zone::Before).then_some(id));
         }
     }
 }

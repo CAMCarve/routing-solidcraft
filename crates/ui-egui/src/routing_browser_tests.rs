@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::routing_overlay::{RowStatus, drawn, drawn_for};
 use crate::scenario::Harness;
+use solidcraft_engine::Sel;
 use solidcraft_engine::feature_routing::{Regeneration, ToolpathId};
 
 fn run(h: &mut Harness, id: &str, p: Value) -> Value {
@@ -472,6 +473,71 @@ fn cutting_order(h: &Harness) -> Vec<u64> {
     h.app.session.doc.routing.as_ref().map(|r| r.job.toolpaths.iter().map(|t| t.id.0).collect()).unwrap_or_default()
 }
 
+/// Cmd-click picks several toolpath rows; dragging one of them moves them all, in the cutting
+/// order they had, in one undo step. An unselected row still drags alone.
+#[test]
+fn several_selected_toolpaths_drag_together_in_one_undo_step() {
+    use crate::scenario::handle_at;
+    let (mut h, _) = routed();
+    run(&mut h, "routing.toolpath.duplicate", json!({"toolpath": "Profile 1"}));
+    run(&mut h, "routing.toolpath.duplicate", json!({"toolpath": "Profile 2"}));
+    run(&mut h, "routing.toolpath.duplicate", json!({"toolpath": "Profile 3"}));
+    h.settle();
+    let order = cutting_order(&h);
+    let (a, b, c, d) = (order[0], order[1], order[2], order[3]);
+    let row = |id: u64| handle_at(&format!("row:toolpath:{id}")).unwrap_or_else(|| panic!("toolpath {id}'s row is drawn"));
+    let click = |h: &mut Harness, at: egui::Pos2, modifiers: egui::Modifiers| {
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers };
+        h.frame_with_modifiers(vec![egui::Event::PointerMoved(at)], modifiers);
+        h.frame_with_modifiers(vec![button(true)], modifiers);
+        h.frame_with_modifiers(vec![button(false)], modifiers);
+        h.frame_with_modifiers(Vec::new(), egui::Modifiers::NONE);
+        h.settle();
+    };
+    let drag = |h: &mut Harness, from: egui::Pos2, to: egui::Pos2| {
+        assert_eq!(h.call("ui.drag", json!({"x0": from.x, "y0": from.y, "x1": to.x, "y1": to.y, "steps": 12}))["ok"], true);
+        h.settle();
+    };
+    let selected = |h: &Harness| -> Vec<u64> {
+        h.app.session.selection.iter().filter_map(|s| if let Sel::Toolpath { id } = s { Some(*id) } else { None }).collect()
+    };
+
+    click(&mut h, row(a), egui::Modifiers::NONE);
+    click(&mut h, row(c), egui::Modifiers::COMMAND);
+    assert_eq!(selected(&h), vec![a, c], "Cmd-click adds a row");
+    let undo = h.app.session.undo.len();
+    drag(&mut h, row(c), row(d));
+    assert_eq!(cutting_order(&h), vec![b, a, c, d], "Profile 1 and 3 before Profile 4, in their order");
+    assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
+    h.app.run("edit.undo", json!({})).unwrap();
+    h.settle();
+    assert_eq!(cutting_order(&h), vec![a, b, c, d]);
+
+    // Below the last row: both to the end.
+    click(&mut h, row(a), egui::Modifiers::NONE);
+    click(&mut h, row(c), egui::Modifiers::COMMAND);
+    assert_eq!(selected(&h), vec![a, c]);
+    drag(&mut h, row(a), row(d) + egui::vec2(0.0, 10.0));
+    assert_eq!(cutting_order(&h), vec![b, d, a, c], "both to the end");
+    h.app.run("edit.undo", json!({})).unwrap();
+    h.settle();
+
+    // An unselected row drags alone, the selection as it was.
+    click(&mut h, row(a), egui::Modifiers::NONE);
+    click(&mut h, row(c), egui::Modifiers::COMMAND);
+    drag(&mut h, row(d), row(a));
+    assert_eq!(cutting_order(&h), vec![d, a, b, c], "Profile 4 alone");
+    assert_eq!(selected(&h), vec![a, c], "the selection as it was");
+    h.app.run("edit.undo", json!({})).unwrap();
+    h.settle();
+
+    // Cmd-click on a selected row takes it out.
+    click(&mut h, row(a), egui::Modifiers::NONE);
+    click(&mut h, row(c), egui::Modifiers::COMMAND);
+    click(&mut h, row(c), egui::Modifiers::COMMAND);
+    assert_eq!(selected(&h), vec![a]);
+}
+
 /// Dragging a toolpath's row onto another's puts it before that one in the cutting order, in one
 /// undo step; onto the folder row, or below the last row, at the end. The G-code is written in that order. Esc during a
 /// drag leaves the order and the undo history as they were.
@@ -557,19 +623,4 @@ fn a_dragged_toolpath_row_changes_the_cutting_order_in_one_undo_step() {
     h.settle();
     assert_eq!(cutting_order(&h), vec![a, b, c], "Esc left the order");
     assert_eq!(h.app.session.undo.len(), undo, "and the undo history");
-}
-
-/// The place a dropped toolpath takes in the final order, up and down: on [A, B, C, D] (ids 1 to
-/// 4), before a row above it, before a row below it, at the end, and before its own next row (no
-/// move).
-#[test]
-fn a_dropped_toolpath_takes_its_place_in_the_final_order() {
-    use super::toolpath_drop_place as place;
-    let order = [1, 2, 3, 4];
-    assert_eq!(place(&order, 4, Some(2)), Some(1), "D before B: [A, D, B, C]");
-    assert_eq!(place(&order, 1, Some(3)), Some(1), "A before C: [B, A, C, D]");
-    assert_eq!(place(&order, 2, Some(4)), Some(2), "B before D: [A, C, B, D]");
-    assert_eq!(place(&order, 1, None), Some(3), "A at the end: [B, C, D, A]");
-    assert_eq!(place(&order, 1, Some(2)), Some(0), "A before B: where it is");
-    assert_eq!(place(&order, 9, Some(2)), None, "a toolpath not in the order");
 }

@@ -4685,6 +4685,31 @@ fn toolpaths_are_renamed_moved_and_deleted_one_undo_step_each() {
     assert_eq!(order(&mut s), ["A", "B", "C"]);
 }
 
+/// Several toolpaths move together before another, or to the end, in the cutting order they had,
+/// whatever order they are named in: one undo step each. A reorder that leaves the order as it
+/// is changes nothing.
+#[test]
+fn several_toolpaths_move_together_in_one_undo_step() {
+    let (mut s, sketch) = routed_session();
+    for name in ["A", "B", "C", "D"] {
+        run(&mut s, "routing.toolpath.profile", json!({"name": name, "tool": "Bit", "sources": all_profiles(sketch), "depth": 3.0}));
+    }
+    let undo = s.undo.len();
+    let r = run(&mut s, "routing.toolpath.reorder", json!({"toolpaths": ["D", "B"], "before": "A"}));
+    let names: Vec<&str> = r["toolpaths"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["B", "D", "A", "C"], "B and D before A, in the order they had");
+    assert_eq!(s.undo.len(), undo + 1, "one undo step");
+    run(&mut s, "routing.toolpath.reorder", json!({"toolpaths": ["B", "A"]}));
+    assert_eq!(order(&mut s), ["D", "C", "B", "A"], "to the end");
+    run(&mut s, "routing.toolpath.reorder", json!({"toolpaths": ["C", "B"], "before": "A"}));
+    assert_eq!(order(&mut s), ["D", "C", "B", "A"], "already there");
+    assert_eq!(s.undo.len(), undo + 2, "no undo step for no change");
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(order(&mut s), ["B", "D", "A", "C"]);
+    run(&mut s, "edit.undo", json!({}));
+    assert_eq!(order(&mut s), ["A", "B", "C", "D"]);
+}
+
 #[test]
 fn hostile_toolpath_list_params_never_panic() {
     let mut s = crate::session();
@@ -4707,6 +4732,15 @@ fn hostile_toolpath_list_params_never_panic() {
         ("routing.toolpath.move", json!({"toolpath": "A", "to": -1})),
         ("routing.toolpath.move", json!({"toolpath": "A", "to": 0.5})),
         ("routing.toolpath.move", json!({"toolpath": "A", "to": "first"})),
+        ("routing.toolpath.reorder", json!({})),
+        ("routing.toolpath.reorder", json!({"toolpaths": []})),
+        ("routing.toolpath.reorder", json!({"toolpaths": "A"})),
+        ("routing.toolpath.reorder", json!({"toolpaths": ["A", "a"]})),
+        ("routing.toolpath.reorder", json!({"toolpaths": ["Missing"]})),
+        ("routing.toolpath.reorder", json!({"toolpaths": ["A"], "before": "A"})),
+        ("routing.toolpath.reorder", json!({"toolpaths": ["A"], "before": "Missing"})),
+        ("routing.toolpath.reorder", json!({"toolpaths": ["A"], "before": [1]})),
+        ("routing.toolpath.reorder", json!({"toolpaths": ["A"], "bogus": 1})),
         ("routing.toolpath.merge", json!({})),
         ("routing.toolpath.merge", json!({"toolpaths": "A"})),
         ("routing.toolpath.merge", json!({"toolpaths": ["A"]})),

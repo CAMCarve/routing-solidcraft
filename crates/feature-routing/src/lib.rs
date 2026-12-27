@@ -45,7 +45,7 @@ pub use export::{ExportFile, Split, export_files, export_merged, file_plan, plac
 pub use fingerprint::{FINGERPRINT_HEX_LEN, Fingerprint, is_fingerprint};
 pub use gcode::{Op, check_against, check_tools, estimate_ops, job_gcode, job_gcode_notes, job_gcode_post, laser_gcode};
 pub use image::{ImagePlace, ImageRelief, LineDir, PhotoParams};
-pub use job::{InlayPart, Job, Kind, ToolpathDef, ToolpathId, job_tools};
+pub use job::{InlayPart, Job, Kind, ToolpathDef, ToolpathId, job_tools, moved_before};
 pub use laser::{LaserFill, LaserParams, LaserPictureParams, LaserSetup, PassOrder, PictureShading, laser_tool};
 pub use library::{
     CutMaterial, Cutting, CuttingFit, Geometry, Group, LibTool, Library, MachineKey, Number, NumberClash, ToolSnapshot, VERSION, check_tool,

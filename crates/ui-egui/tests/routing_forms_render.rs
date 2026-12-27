@@ -274,4 +274,10 @@ fn routing_forms_render_for_review() {
     let below = format!("hold:row:toolpath:{}>row:toolpath:{}@10", ids[0], ids[2]);
     shoot_sized(&mut h, "112-toolpath-drag-to-end", &[&below], WIDE);
     shoot_sized(&mut h, "112-toolpath-drag-to-end-small-window", &[&below], egui::vec2(800.0, 600.0));
+    // The first and the third selected, the third dragged over the second: both move.
+    run(&mut h, "select.set", json!({"items": [{"type": "toolpath", "id": ids[0]}, {"type": "toolpath", "id": ids[2]}]}));
+    h.settle();
+    let both = format!("hold:row:toolpath:{}>row:toolpath:{}", ids[2], ids[1]);
+    shoot_sized(&mut h, "113-toolpaths-drag-together", &[&both], WIDE);
+    shoot_sized(&mut h, "113-toolpaths-drag-together-small-window", &[&both], egui::vec2(800.0, 600.0));
 }
