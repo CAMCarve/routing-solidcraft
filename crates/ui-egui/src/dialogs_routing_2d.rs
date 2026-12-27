@@ -2647,6 +2647,22 @@ mod tests {
 
     /// A job with tools of each kind and a sketch holding one rectangle at (10, 10) to (50, 20),
     /// and the sketch's id.
+    /// Waits for the open form's preview to be worked out: it runs off the window thread, so a
+    /// busy machine may not have it after a settle.
+    fn previewed(h: &mut Harness) {
+        h.settle();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while std::time::Instant::now() < deadline {
+            if !h.app.preview.busy && (h.app.preview.active || h.app.preview.error.is_some()) {
+                break;
+            }
+            h.frames(2);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!h.app.preview.busy, "the preview is worked out in time");
+        h.frames(2);
+    }
+
     fn routed() -> (Harness, u64) {
         let mut h = Harness::new();
         h.app.session.execute("routing.job_setup", &json!({"width": 100.0, "height": 50.0, "thickness": 18.0})).unwrap();
@@ -3665,7 +3681,7 @@ mod tests {
             let p = json!({"tool": "Bit", "sources": [{"type": "profiles", "sketch": sketch, "loops": []}], "depth": depth});
             let made = h.app.session.execute(PROFILE, &p).unwrap();
             assert!(open_edit(&mut h.app, made["toolpath"]["id"].as_u64().unwrap()));
-            h.settle();
+            previewed(&mut h);
             assert!(h.app.preview.error.is_none(), "{:?}", h.app.preview.error);
             let said = h.app.preview.warning.clone();
             assert_eq!(said.is_some(), warns, "{depth} mm: {said:?}");
