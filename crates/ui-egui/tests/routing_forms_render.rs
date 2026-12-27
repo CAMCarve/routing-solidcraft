@@ -269,4 +269,23 @@ fn routing_forms_render_for_review() {
     let hold = format!("hold:row:toolpath:{}>row:toolpath:{}", ids[2], ids[0]);
     shoot_sized(&mut h, "109-toolpath-drag", &[&hold], WIDE);
     shoot_sized(&mut h, "109-toolpath-drag-small-window", &[&hold], egui::vec2(800.0, 600.0));
+
+    // Two computed profiles, one cut 25 mm deep in the 18 mm sheet: its row and its lines in the
+    // view both say it needs attention.
+    let (mut h, part) = job();
+    h.call("ui.resize", json!({"width": 1280, "height": 720}));
+    let sources = json!([{"type": "profiles", "sketch": part, "loops": []}]);
+    run(&mut h, "routing.toolpath.profile", json!({"tool": "6 mm end mill", "name": "Outline", "depth": 3.0, "sources": sources}));
+    let second = run(&mut h, "sketch.create", json!({"plane": "XY", "name": "Second part"}))["sketch"].as_u64().unwrap();
+    run(&mut h, "sketch.rectangle.two_point", json!({"p0": [60, 25], "p1": [90, 40]}));
+    run(&mut h, "sketch.finish", json!({}));
+    let deep = json!([{"type": "profiles", "sketch": second, "loops": []}]);
+    run(&mut h, "routing.toolpath.profile", json!({"tool": "6 mm end mill", "name": "Too deep", "depth": 25.0, "sources": deep}));
+    run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
+    frames_for_the_times(&mut h);
+    h.settle();
+    shoot_sized(&mut h, "111-toolpath-needs-attention", &[], WIDE);
+    h.call("ui.resize", json!({"width": 800, "height": 600}));
+    h.frames(4);
+    shoot_sized(&mut h, "111-toolpath-needs-attention-small-window", &[], egui::vec2(800.0, 600.0));
 }
