@@ -1,7 +1,7 @@
 //! Screenshots of the newer toolpath forms, rendered from the egui meshes
 //! without a GPU, like [`crate::machines_panel_render`]: the Thread Mill's presets, Photo V-Carve
-//! following a drawn line, a cut laid onto a body, Select by filter, and the Toolpaths panel's
-//! toolbar and Templates menu. Ignored in the usual runs: `cargo test --test integration routing_forms -- --ignored`.
+//! following a drawn line, a cut laid onto a body, Select by filter, and the Browser's Toolpaths
+//! folder with its menu. Ignored in the usual runs: `cargo test --test integration routing_forms -- --ignored`.
 
 use std::collections::HashMap;
 
@@ -55,10 +55,13 @@ fn shoot_after(h: &mut Harness, name: &str, clicks: &[&str]) {
             }
             continue;
         }
-        let handle = step;
+        // `right:<handle>`: a right-click there, which opens its menu.
+        let (handle, which) = match step.strip_prefix("right:") {
+            Some(handle) => (handle, egui::PointerButton::Secondary),
+            None => (*step, egui::PointerButton::Primary),
+        };
         let at = solidcraft_ui_registry::handle_at(handle).unwrap_or_else(|| panic!("{name}: {handle} is drawn"));
-        let button =
-            |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: which, pressed, modifiers: egui::Modifiers::NONE };
         raster::paint_at(h, &mut textures, vec![egui::Event::PointerMoved(at), button(true)], size);
         raster::paint_at(h, &mut textures, vec![button(false)], size);
         for _ in 0..4 {
@@ -160,22 +163,34 @@ fn routing_forms_render_for_review() {
     ];
     shoot_after(&mut h, "105-select-by-filter", &clicks);
 
-    // The Toolpaths panel's toolbar, and its Templates menu open on a picked row.
+    // The Browser's Toolpaths folder with its total time, and the folder's menu.
     let (mut h, part) = job();
     run(
         &mut h,
         "routing.toolpath.profile",
         json!({"tool": "6 mm end mill", "name": "Edge", "depth": 4.0, "sources": [{"type": "profiles", "sketch": part, "loops": []}]}),
     );
+    run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
     h.step(&json!({"start": "routing.list"})).unwrap();
     h.frames(4);
-    h.app
-        .run_panel_command(
-            "panel.resize",
-            &json!({"target": {"type": "instance", "id": "toolpaths"}, "size": {"width": 470, "height": 520}, "thickness_only": true}),
-        )
-        .unwrap();
+    shoot(&mut h, "105-toolpaths-folder");
+    shoot_after(&mut h, "105-toolpaths-folder-menu", &["right:row:toolpaths"]);
+    // The Routing tab's ribbon, without a Toolpaths panel button.
+    shoot_after(&mut h, "105-routing-ribbon", &["tab:ROUTING"]);
+    // The export form, with the ticked toolpaths' cutting time.
+    h.app.start("routing.export_gcode");
     h.frames(4);
-    shoot(&mut h, "105-toolpaths-toolbar");
-    shoot_after(&mut h, "105-templates-menu", &["routing-panel:templates"]);
+    shoot(&mut h, "105-export-time");
+
+    // A second toolpath cutting 25 mm into 18 mm of material: it needs attention, and the folder
+    // row's warning button selects it.
+    let (mut h, part) = job();
+    let sources = json!([{"type": "profiles", "sketch": part, "loops": []}]);
+    run(&mut h, "routing.toolpath.profile", json!({"tool": "6 mm end mill", "name": "Edge", "depth": 4.0, "sources": sources}));
+    run(&mut h, "routing.toolpath.profile", json!({"tool": "6 mm end mill", "name": "Too deep", "depth": 25.0, "sources": sources}));
+    run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
+    h.step(&json!({"start": "routing.list"})).unwrap();
+    h.frames(4);
+    shoot(&mut h, "105-toolpaths-attention");
+    shoot_after(&mut h, "105-toolpaths-attention-selected", &["action:toolpaths"]);
 }

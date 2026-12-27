@@ -2,7 +2,7 @@
   "en": {
     "help.routing.export_gcode": "Writes the job's toolpaths as G-code files for the Machine Setup's controller, each computed from its sources as they are now. Use it when the job is ready to run on the machine.",
     "help.routing.job_setup": "Sets up the job: the material's size and thickness, the datum corner and how the model sits above the stock. Use it before adding toolpaths, and whenever the stock or the datum changes.",
-    "help.routing.list": "Opens the Toolpaths panel: the job's toolpaths in cutting order, each with its state, tool and estimated time. Use it to review the job, reorder it, or act on one toolpath.",
+    "help.routing.list": "Opens the Browser's Toolpaths folder: the job's toolpaths in cutting order, each with its state. Hover a row for its tool, time and any warning; right-click the folder to regenerate, export or use templates.",
     "help.routing.machine_setup": "Sets up the machine: safe Z, home, spindle and tool changes, and the controller dialect the G-code is written for. Use it once per machine so the exports match it.",
     "help.routing.toolpath.chamfer": "Cuts a chamfer along a profile's edges with a V-bit, stepping down by the bit's pass depth. Use it to bevel the edges of a part before or after profiling.",
     "help.routing.toolpath.drill": "Drills the circles a source picks, to a depth, with pecking, full retract and dwell. Use it for the holes the job machines instead of leaving them to a drill press.",
@@ -23,7 +23,7 @@
   "ar": {
     "help.routing.export_gcode": "يكتب مسارات تشغيل المهمة كملفات G-code مخصصة لوحدة التحكم في إعداد الآلة، ويُحسب كل مسار من مصادره كما هي الآن. استخدمه عندما تصبح المهمة جاهزة للتشغيل على الآلة.",
     "help.routing.job_setup": "يضبط إعداد المهمة: أبعاد الخامة وسماكتها، وزاوية المرجع، وكيف يوضع النموذج فوق الخام. استخدمه قبل إضافة مسارات التشغيل، وكلما تغيّرت الخامة أو المرجع.",
-    "help.routing.list": "يفتح لوحة مسارات التشغيل: مسارات المهمة بترتيب القطع، لكل منها حالته وأداته ووقته المقدّر. استخدمه لمراجعة المهمة أو إعادة ترتيبها أو التصرف بمسار واحد.",
+    "help.routing.list": "يفتح مجلد مسارات التشغيل في المستعرض: مسارات المهمة بترتيب القطع، لكل منها حالته. مرّر المؤشر فوق صف لرؤية أداته ووقته وأي تحذير؛ وانقر بزر الفأرة الأيمن على المجلد لإعادة التوليد أو التصدير أو استخدام القوالب.",
     "help.routing.machine_setup": "يضبط إعداد الآلة: ارتفاع الأمان Z، ونقطة البداية، والمغزل وتغيير الأداة، ونوع وحدة التحكم التي تُكتب لها ملفات G-code. استخدمه مرة واحدة لكل آلة حتى تطابق التصدير تلك الآلة.",
     "help.routing.toolpath.chamfer": "يقطع شطفًا على حواف الملف بلقمة V، نازلًا بخطوات عمق مرور اللقمة. استخدمه لإضافة شطف على حواف قطعة قبل القطع المحيطي أو بعده.",
     "help.routing.toolpath.drill": "يثقب الدوائر التي يختارها المصدر حتى العمق المحدد، مع التقطيع والانسحاب الكامل والتوقف. استخدمه للثقوب التي ستثقبها المهمة بنفسها بدل تركها لآلة ثقب.",
@@ -44,7 +44,7 @@
   "he": {
     "help.routing.export_gcode": "כותב את מסלולי החיתוך של העבודה כקבצי G-code לבקר של הגדרת המכונה, כשכל מסלול מחושב מהמקורות כפי שהם כעת. השתמש בו כשהעבודה מוכנה לפעול על המכונה.",
     "help.routing.job_setup": "מגדיר את העבודה: מידות החומר ועוביו, פינת הייחוס, ואיך המודל מונח מעל החומר הגולמי. השתמש בו לפני הוספת מסלולי חיתוך, וכשחומר הגולמי או הייחוס משתנים.",
-    "help.routing.list": "פותח את פאנל מסלולי החיתוך: את מסלולי העבודה לפי סדר החיתוך, כל אחד עם מצבו, הכלי שלו וזמן החישוב המשוער. השתמש בו לסקירת העבודה, לשינוי הסדר או לפעולה על מסלול אחד.",
+    "help.routing.list": "פותח את תיקיית מסלולי החיתוך בסייר: מסלולי העבודה לפי סדר החיתוך, כל אחד עם מצבו. רחף מעל שורה כדי לראות את הכלי, הזמן ואזהרות; לחץ לחיצה ימנית על התיקייה כדי ליצור מחדש, לייצא או להשתמש בתבניות.",
     "help.routing.machine_setup": "מגדיר את המכונה: Z הבטוח, נקודת הבית, הציר והחלפת כלים, ולאיזה סוג בקר מיועד ה-G-code. השתמש בו פעם אחת לכל מכונה, כדי שהייצוא יתאים לה.",
     "help.routing.toolpath.chamfer": "חותך שיפוע לאורך קצות הפרופיל במקדח V, ורד לפי עומק המעבר של המקדח. השתמש בו לקצוות משופעים של חלק, לפני החיתוך ההיקפי או אחריו.",
     "help.routing.toolpath.drill": "קודח את העיגולים שמקור בוחר, עד לעומק המוגדר, עם פיק, נסיגה מלאה והמתנה. השתמש בו לחורים שהעבודה קודחת בעצמה, במקום להשאיר אותם למקדח.",
@@ -65,7 +65,7 @@
   "ja": {
     "help.routing.export_gcode": "ジョブのツールパスを、機械設定のコントローラー向けのGコードファイルとして書き出します。各パスは現在のソースから計算されます。ジョブをマシンで動かす準備ができたときに使います。",
     "help.routing.job_setup": "ジョブの材料の寸法と厚さ、基準の角、モデルを素材の上にどう置くかを設定します。ツールパスを追加する前、素材や基準が変わったときに使います。",
-    "help.routing.list": "刀具経路パネルを開きます。ジョブのツールパスを切削順に、状態・工具・推定時間つきで一覧します。ジョブの見直しや並べ替え、1件ずつ操作するときに使います。",
+    "help.routing.list": "ブラウザーの刀具経路フォルダーを開きます。ジョブのツールパスを切削順に、状態つきで一覧します。行にポインターを合わせると工具・時間・警告が表示され、フォルダーを右クリックすると再生成・書き出し・テンプレートを使えます。",
     "help.routing.machine_setup": "マシンの設定をします。安全Z、ホーム、主軸と工具交換、そしてGコードを書き出すコントローラーの種類。マシンごとに一度だけ設定し、エクスポートをそのマシンに合わせるために使います。",
     "help.routing.toolpath.chamfer": "プロファイルのエッジに沿ってVビットで面取りを切ります。深さはビットのパス深度ごとに刻み、輪郭切削の前でも後にエッジへ面取りを入れるときに使います。",
     "help.routing.toolpath.drill": "ソースが選ぶ円を、刻み深さと完全退避、ドウェルつきで深さまであけます。ドリル盤に任せず、ジョブ自身が穴を加工したいときに使います。",
@@ -86,7 +86,7 @@
   "vi": {
     "help.routing.export_gcode": "Ghi các đường dao của công việc thành các file G-code cho bộ điều khiển của Thiết lập Máy, mỗi đường được tính từ các nguồn hiện tại. Dùng khi công việc đã sẵn sàng chạy trên máy.",
     "help.routing.job_setup": "Thiết lập công việc: kích thước và độ dày vật liệu, góc chuẩn và cách mô hình đặt trên phôi. Dùng trước khi thêm đường dao, và khi phôi hoặc góc chuẩn thay đổi.",
-    "help.routing.list": "Mở bảng Đường dao: các đường dao của công việc theo thứ tự cắt, kèm trạng thái, dao và thời gian ước tính. Dùng để xem lại công việc, đổi thứ tự hoặc xử lý từng đường.",
+    "help.routing.list": "Mở thư mục Đường dao trong Trình duyệt: các đường dao của công việc theo thứ tự cắt, kèm trạng thái. Di chuột lên một dòng để xem dao, thời gian và cảnh báo; nhấp chuột phải vào thư mục để tạo lại, xuất hoặc dùng mẫu.",
     "help.routing.machine_setup": "Thiết lập máy: Z an toàn, gốc máy, trục chính và thay dao, cùng loại bộ điều khiển mà G-code được viết cho. Dùng một lần cho mỗi máy để bản xuất khớp với máy.",
     "help.routing.toolpath.chamfer": "Cắt vát cạnh dọc theo các cạnh của biên dạng bằng mũi V, hạ từng bước theo độ sâu mỗi lần cắt của mũi. Dùng để vát cạnh của chi tiết trước hoặc sau khi cắt biên dạng.",
     "help.routing.toolpath.drill": "Khoan các đường tròn mà nguồn chọn đến độ sâu đặt, kèm nhát khoét, rút hoàn toàn và dừng. Dùng cho các lỗ mà công việc tự khoan thay vì để cho máy khoan.",
@@ -107,7 +107,7 @@
   "zh": {
     "help.routing.export_gcode": "把作业的刀具路径写成 G 代码文件，供机床设置指定的控制器使用；每条路径都按当前来源计算。作业准备好上机运行时使用。",
     "help.routing.job_setup": "设置作业：材料的尺寸与厚度、基准角、模型在毛坯上方的摆放方式。添加刀具路径之前，或毛坯、基准变化时使用。",
-    "help.routing.list": "打开刀具路径面板：按切削顺序列出作业的刀具路径，每条带状态、刀具和预计时间。用于查看作业、重新排序或处理单条路径。",
+    "help.routing.list": "打开浏览器中的刀具路径文件夹：按切削顺序列出作业的刀具路径及其状态。将指针悬停在某行上可查看刀具、时间和警告；右键单击文件夹可重新生成、导出或使用模板。",
     "help.routing.machine_setup": "设置机床：安全高度 Z、回零、主轴与换刀，以及 G 代码要写入的控制器类型。每台机床设置一次，使导出与之匹配。",
     "help.routing.toolpath.chamfer": "用 V 形刀沿轮廓边缘切倒角，按刀具的每次切深逐级下行。用于在轮廓切割前后给零件边缘倒角。",
     "help.routing.toolpath.drill": "钻削源选中的圆至设定深度，可设啄切、完全退刀和停留。用于作业要自行加工的孔，而不留给钻床。",

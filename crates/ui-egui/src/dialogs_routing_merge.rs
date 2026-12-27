@@ -55,6 +55,7 @@ pub(crate) fn open(app: &mut SolveApp, toolpath: u64) -> bool {
             id: t.id.0,
             label: format!("{} ({})", t.name, t.kind.tool().name()),
             checked: merge.map_or(t.id == tp.id, |m| m.toolpaths.contains(&t.id)),
+            seconds: None,
         })
         .collect();
     if rows.len() < 2 {

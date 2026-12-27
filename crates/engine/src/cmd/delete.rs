@@ -504,7 +504,7 @@ fn apply(s: &mut Session, p: &Value) -> Result<Value> {
             }
             Sel::ExternalSketchCurve { .. } | Sel::ExternalSketchPoint { .. } => skip("edit the source sketch to delete its geometry".into()),
             Sel::Drawing { .. } => skip("a drawing's objects are deleted with the drawing open".into()),
-            Sel::Toolpath { .. } => skip("a toolpath is deleted from its job, with the Toolpaths panel's Delete".into()),
+            Sel::Toolpath { .. } => skip("a toolpath is deleted from its job, with the Delete of its row's menu in the Browser".into()),
         }
     }
     features.dedup();

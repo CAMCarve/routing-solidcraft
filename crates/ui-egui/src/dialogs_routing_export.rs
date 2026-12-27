@@ -1,4 +1,4 @@
-//! File › Export G-code… and the Toolpaths panel's Export: the design's toolpaths that are on, in
+//! File › Export G-code… and the Browser Toolpaths folder's Export G-code…: the design's toolpaths that are on, in
 //! cutting order, each ticked or not, and how the job's files are written — one per toolpath, one
 //! per tool, or one for the whole job. OK asks for a folder and runs `routing.export_gcode` with
 //! the ticked rows; a design without a job, or with nothing ticked, refuses before the picker
@@ -36,6 +36,9 @@ pub struct Row {
     /// The toolpath's name and its tool, as the row shows them.
     pub label: String,
     pub checked: bool,
+    /// The seconds the export would take to cut it, from its kept result; `None` while nothing is
+    /// kept for it.
+    pub seconds: Option<f64>,
 }
 
 /// The export form: which toolpaths go, how the files are grouped, and whether they are numbered.
@@ -66,9 +69,10 @@ pub struct Pending {
 }
 
 /// Open the window over the design's toolpaths that are on. The File menu's row and the Toolpaths
-/// panel's Export both gate on a job with toolpaths, and this holds the same gate: a design
+/// folder's Export both gate on a job with toolpaths, and this holds the same gate: a design
 /// without one never opens the window.
 pub fn open(app: &mut SolveApp) -> bool {
+    crate::routing_facts::refresh(app);
     let Some(routing) = app.session.doc.routing.as_ref() else {
         return false;
     };
@@ -80,7 +84,12 @@ pub fn open(app: &mut SolveApp) -> bool {
         .toolpaths
         .iter()
         .filter(|tp| tp.enabled)
-        .map(|tp| Row { id: tp.id.0, label: format!("{} ({})", tp.name, tp.kind.tool().name()), checked: true })
+        .map(|tp| Row {
+            id: tp.id.0,
+            label: format!("{} ({})", tp.name, tp.kind.tool().name()),
+            checked: true,
+            seconds: crate::routing_facts::of(app, tp.id.0).and_then(|f| f.seconds),
+        })
         .collect();
     let off = routing.job.toolpaths.iter().filter(|tp| !tp.enabled).count();
     let outside = part_outside_material(&app.session.model.state(), &app.session.doc.canvases, &routing.setup, &routing.job);
@@ -90,8 +99,8 @@ pub fn open(app: &mut SolveApp) -> bool {
     true
 }
 
-/// Why the form cannot open on this design, when [`open`] returns false: the Toolpaths panel's own
-/// words — the reason its Export button carries greyed. A person who starts the command with
+/// Why the form cannot open on this design, when [`open`] returns false: the words the
+/// Toolpaths folder's greyed Export G-code… carries. A person who starts the command with
 /// nothing to export (the ribbon's G-code button) is told this in the status line, instead of the
 /// button doing nothing.
 pub fn refusal(app: &SolveApp) -> Option<String> {
@@ -147,14 +156,34 @@ pub fn rows(host: &mut impl ToolBody, s: &mut RoutingExport) {
         let note = solidcraft_ui_text::format("routing_export.off_not_listed", &[("count", &s.off.to_string())]);
         host.show([Field::hint("dialog:routing_export:off", &note).target("dialog:routing_export:off")]);
     }
+    if let Some(note) = total_note(s) {
+        host.show([Field::hint("dialog:routing_export:time", &note).target("dialog:routing_export:time")]);
+    }
     let options = [tr!("routing_export.split_toolpath"), tr!("routing_export.split_tool"), tr!("routing_export.split_job")];
     host.show([Field::choice("dialog:routing_export:split", tr!("routing_export.split"), &mut s.split, &options)]);
     host.show([Field::toggle("dialog:routing_export:numbered", tr!("routing_export.numbered"), &mut s.numbered)]);
 }
 
+/// What the ticked toolpaths take to cut, from the times already kept, and how many of them have
+/// none yet; nothing when no ticked toolpath has one.
+fn total_note(s: &RoutingExport) -> Option<String> {
+    let ticked = s.rows.iter().filter(|r| r.checked);
+    let known: Vec<f64> = ticked.clone().filter_map(|r| r.seconds).collect();
+    if known.is_empty() {
+        return None;
+    }
+    let time = solidcraft_engine::feature_routing::duration_text(known.iter().sum());
+    let unknown = ticked.count() - known.len();
+    Some(if unknown == 0 {
+        solidcraft_ui_text::format("routing_export.total_time", &[("time", &time)])
+    } else {
+        solidcraft_ui_text::format("routing_export.total_time_partial", &[("time", &time), ("count", &unknown.to_string())])
+    })
+}
+
 /// OK: ask where to write, then export the ticked toolpaths ([`start`]). A design without a job,
 /// or with nothing ticked, refuses here and the window stays open with its reason; a failure of
-/// the command itself is said in the status, as the panel's export is.
+/// the command itself is said in the status.
 pub fn run(app: &mut SolveApp, f: &RoutingExport) -> Result<(), String> {
     let job = app.session.doc.routing.as_ref().is_some_and(|r| r.setup.job.is_some());
     if !job {
@@ -368,9 +397,9 @@ mod tests {
     fn params_name_the_ticked_toolpaths_and_the_grouping() {
         let s = RoutingExport {
             rows: vec![
-                Row { id: 7, label: "Profile (Bit)".into(), checked: true },
-                Row { id: 9, label: "Pocket (Bit)".into(), checked: false },
-                Row { id: 11, label: "Drill (Bit)".into(), checked: true },
+                Row { id: 7, label: "Profile (Bit)".into(), checked: true, seconds: None },
+                Row { id: 9, label: "Pocket (Bit)".into(), checked: false, seconds: None },
+                Row { id: 11, label: "Drill (Bit)".into(), checked: true, seconds: None },
             ],
             off: 0,
             split: 1,
@@ -434,11 +463,11 @@ mod tests {
     }
 
     /// Nothing to export — no routing at all, or a job without a toolpath — the status says so,
-    /// with the Toolpaths panel's own words, instead of the button doing nothing.
+    /// in the words the Toolpaths folder's greyed Export carries, instead of the button doing nothing.
     #[test]
     fn starting_the_command_with_nothing_to_export_says_why() {
         let mut h = Harness::new();
-        // The very words the Toolpaths panel's Export carries greyed, read in this thread's
+        // The very words the Toolpaths folder's Export carries greyed, read in this thread's
         // language — the harness has pinned it by now, so this is what the status line holds.
         let want = solidcraft_ui_text::tr_by_id("routing_panel.no_toolpaths").to_owned();
         h.app.start("routing.export_gcode");

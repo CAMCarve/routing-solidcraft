@@ -17,7 +17,7 @@ This page cuts a 60 mm disc out of 3 mm plywood.
 5. **Laser Profile.** Click inside the circle and pick the laser. With the **Cut side** *Outside*
    the disc comes out at its full 60 mm. Add **Tabs** if the part could tip up and be hit by the
    head. Press OK.
-6. **Export…** from the Toolpaths panel. The start of the file says what it assumes of your machine.
+6. Right-click the Browser's Toolpaths folder and choose **Export G-code…**. The start of the file says what it assumes of your machine.
 
 Find the power, speed and passes with a small test first: cut a few 10 mm squares from the same
 sheet, and put what worked in the tool, so that every later job has it.

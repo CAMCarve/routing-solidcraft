@@ -26,16 +26,20 @@ What the tab has:
   `.edit`, `.copy`, `.delete`); tool libraries keep sets of tools in your data folder
   (`routing.library.new`, `.open`, `.save`, `.import`) and copy them into the design.
 - **Materials**: see [the material database](#the-material-database) below.
-- **Toolpaths**: the Browser's Toolpaths folder and the Toolpaths panel list the rows in cutting
-  order, each with the state its sources leave it in. [**Profile**](../reference/commands.md#command-routing.toolpath.profile)
+- **Toolpaths**: the Browser's Toolpaths folder lists the rows in cutting order, each with its
+  state: Up to date, Needs update, or Needs attention. Hover a row for its tool, the time it takes
+  to cut and why it needs attention; the folder row adds up the time of the toolpaths written to
+  the G-code, and its ⚠ button selects the toolpaths that need attention. Right-click the folder
+  for Regenerate All, Export G-code…, and Save as Template… and Load Template…. [**Profile**](../reference/commands.md#command-routing.toolpath.profile)
   cuts a closed sketch's outline, **Pocket** empties a region, **V-carve** engraves lettering and
   panels, **Drill** makes holes, and 3D roughing and finishing cut the model's surfaces. A row can
-  be enabled, moved, duplicated, renamed or deleted, and selected both ways with the view.
+  be enabled, moved up and down, duplicated, renamed or deleted from its right-click menu, and
+  selected both ways with the view.
 - [**Regenerate**](../reference/commands.md#command-routing.toolpath.regenerate) recomputes the
   rows whose sketches or setups changed; `routing.list` reports every row's state —
   `up_to_date`, `stale`, `never_computed` or `needs_attention`, and why.
 - [**Export G-code…**](../reference/commands.md#command-routing.export_gcode) (File › Export ›
-  Export G-code…, or the Toolpaths panel's Export button) writes the ticked rows to a folder you
+  Export G-code…, or the Toolpaths folder's right-click menu) writes the ticked rows to a folder you
   pick: one file per toolpath, one per tool, or one for the whole job, each numbered after what it
   holds. A tool with no cutting data for the job's material stops the export; one that uses the
   data of a material it cuts like is named in the warnings.

@@ -58,19 +58,18 @@ fn the_job_setup_picks_its_material_from_the_database() {
 
 #[test]
 fn the_chips_change_the_jobs_material() {
-    for (start, chip) in [("routing.library.list", "routing-tools:chip:material"), ("routing.list", "routing-panel:chip:material")] {
-        let mut h = setup("MDF");
-        h.step(&json!({ "start": start })).unwrap();
-        h.frames(4);
-        let undo = h.app.session.undo.len();
-        h.step(&json!({"click": {"handle": chip}})).unwrap();
-        h.frames(3);
-        h.step(&json!({"click": {"handle": format!("{chip}:Hardwood")}})).unwrap();
-        h.frames(3);
-        assert_eq!(job_material(&h).as_deref(), Some("Hardwood"), "{chip}");
-        assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
-        assert_eq!(h.app.session.doc.routing.as_ref().unwrap().setup.job.as_ref().unwrap().width, 100.0, "the rest of the job stays");
-    }
+    let (start, chip) = ("routing.library.list", "routing-tools:chip:material");
+    let mut h = setup("MDF");
+    h.step(&json!({ "start": start })).unwrap();
+    h.frames(4);
+    let undo = h.app.session.undo.len();
+    h.step(&json!({"click": {"handle": chip}})).unwrap();
+    h.frames(3);
+    h.step(&json!({"click": {"handle": format!("{chip}:Hardwood")}})).unwrap();
+    h.frames(3);
+    assert_eq!(job_material(&h).as_deref(), Some("Hardwood"), "{chip}");
+    assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
+    assert_eq!(h.app.session.doc.routing.as_ref().unwrap().setup.job.as_ref().unwrap().width, 100.0, "the rest of the job stays");
 }
 
 /// Manage Materials opens the panel beside the Job Setup; New Material there gives the form back as

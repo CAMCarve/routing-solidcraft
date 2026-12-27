@@ -1987,7 +1987,7 @@ fn ui_start(app: &mut SolveApp, q: params::Start) -> Outcome {
             Err(e) => err(e),
         };
     }
-    // The export form is the File menu's row and the Toolpaths panel's Export open: which
+    // The export form is what the File menu's row and the Toolpaths folder's Export open: which
     // toolpaths go and how the files are written are asked there, so starting the command
     // starts the form, as plugin.edit starts its form.
     if id == "routing.export_gcode" {

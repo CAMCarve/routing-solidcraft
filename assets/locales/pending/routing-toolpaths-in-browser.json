@@ -1,0 +1,90 @@
+{
+  "en": {
+    "browser.toolpaths_export": "Export G-code…",
+    "browser.toolpaths_none_need_attention": "No toolpath needs attention.",
+    "browser.toolpaths_regenerate_all": "Regenerate All",
+    "browser.toolpaths_select_attention": "Select Toolpaths Needing Attention",
+    "browser.toolpaths_template_load": "Load Template…",
+    "browser.toolpaths_template_save": "Save as Template…",
+    "browser.toolpaths_total_tip": "Cutting time of the toolpaths in the G-code: {time}",
+    "routing_export.total_time": "Cutting time: {time}",
+    "routing_export.total_time_partial": "Cutting time: {time}, without {count} not yet computed"
+  },
+  "ar": {
+    "browser.toolpaths_export": "تصدير G-code…",
+    "browser.toolpaths_none_need_attention": "لا يحتاج أي مسار أداة إلى انتباه.",
+    "browser.toolpaths_regenerate_all": "إعادة توليد الكل",
+    "browser.toolpaths_select_attention": "تحديد مسارات الأداة التي تحتاج إلى انتباه",
+    "browser.toolpaths_template_load": "تحميل قالب…",
+    "browser.toolpaths_template_save": "حفظ كقالب…",
+    "browser.toolpaths_total_tip": "وقت قطع مسارات الأداة في G-code: {time}",
+    "routing_export.total_time": "وقت القطع: {time}",
+    "routing_export.total_time_partial": "وقت القطع: {time}، دون {count} لم تُحسب بعد"
+  },
+  "de": {
+    "browser.toolpaths_export": "G-Code exportieren…",
+    "browser.toolpaths_none_need_attention": "Kein Werkzeugweg braucht Aufmerksamkeit.",
+    "browser.toolpaths_regenerate_all": "Alle neu berechnen",
+    "browser.toolpaths_select_attention": "Werkzeugwege mit Handlungsbedarf auswählen",
+    "browser.toolpaths_template_load": "Vorlage laden…",
+    "browser.toolpaths_template_save": "Als Vorlage speichern…",
+    "browser.toolpaths_total_tip": "Schnittzeit der Werkzeugwege im G-Code: {time}",
+    "routing_export.total_time": "Schnittzeit: {time}",
+    "routing_export.total_time_partial": "Schnittzeit: {time}, ohne {count} noch nicht berechnete"
+  },
+  "he": {
+    "browser.toolpaths_export": "ייצוא G-code…",
+    "browser.toolpaths_none_need_attention": "אין מסלול חיתוך שדורש תשומת לב.",
+    "browser.toolpaths_regenerate_all": "יצירה מחדש של הכול",
+    "browser.toolpaths_select_attention": "בחירת מסלולי חיתוך שדורשים תשומת לב",
+    "browser.toolpaths_template_load": "טעינת תבנית…",
+    "browser.toolpaths_template_save": "שמירה כתבנית…",
+    "browser.toolpaths_total_tip": "זמן החיתוך של מסלולי החיתוך ב־G-code: {time}",
+    "routing_export.total_time": "זמן חיתוך: {time}",
+    "routing_export.total_time_partial": "זמן חיתוך: {time}, בלי {count} שעדיין לא חושבו"
+  },
+  "ja": {
+    "browser.toolpaths_export": "G-code を書き出し…",
+    "browser.toolpaths_none_need_attention": "注意が必要な刀具経路はありません。",
+    "browser.toolpaths_regenerate_all": "すべて再生成",
+    "browser.toolpaths_select_attention": "注意が必要な刀具経路を選択",
+    "browser.toolpaths_template_load": "テンプレートを読み込み…",
+    "browser.toolpaths_template_save": "テンプレートとして保存…",
+    "browser.toolpaths_total_tip": "G-code に含まれる刀具経路の切削時間: {time}",
+    "routing_export.total_time": "切削時間: {time}",
+    "routing_export.total_time_partial": "切削時間: {time}（未計算の {count} 件を除く）"
+  },
+  "ko": {
+    "browser.toolpaths_export": "G-code 내보내기…",
+    "browser.toolpaths_none_need_attention": "주의가 필요한 공구 경로가 없습니다.",
+    "browser.toolpaths_regenerate_all": "모두 다시 생성",
+    "browser.toolpaths_select_attention": "주의가 필요한 공구 경로 선택",
+    "browser.toolpaths_template_load": "템플릿 불러오기…",
+    "browser.toolpaths_template_save": "템플릿으로 저장…",
+    "browser.toolpaths_total_tip": "G-code에 포함된 공구 경로의 절삭 시간: {time}",
+    "routing_export.total_time": "절삭 시간: {time}",
+    "routing_export.total_time_partial": "절삭 시간: {time}, 아직 계산되지 않은 {count}개 제외"
+  },
+  "vi": {
+    "browser.toolpaths_export": "Xuất G-code…",
+    "browser.toolpaths_none_need_attention": "Không có đường dao nào cần chú ý.",
+    "browser.toolpaths_regenerate_all": "Tạo lại tất cả",
+    "browser.toolpaths_select_attention": "Chọn các đường dao cần chú ý",
+    "browser.toolpaths_template_load": "Tải mẫu…",
+    "browser.toolpaths_template_save": "Lưu thành mẫu…",
+    "browser.toolpaths_total_tip": "Thời gian cắt của các đường dao trong G-code: {time}",
+    "routing_export.total_time": "Thời gian cắt: {time}",
+    "routing_export.total_time_partial": "Thời gian cắt: {time}, không tính {count} đường dao chưa được tính"
+  },
+  "zh": {
+    "browser.toolpaths_export": "导出 G-code…",
+    "browser.toolpaths_none_need_attention": "没有需要注意的刀具路径。",
+    "browser.toolpaths_regenerate_all": "全部重新生成",
+    "browser.toolpaths_select_attention": "选择需要注意的刀具路径",
+    "browser.toolpaths_template_load": "加载模板…",
+    "browser.toolpaths_template_save": "另存为模板…",
+    "browser.toolpaths_total_tip": "G-code 中刀具路径的切削时间：{time}",
+    "routing_export.total_time": "切削时间：{time}",
+    "routing_export.total_time_partial": "切削时间：{time}，不含 {count} 条尚未计算的"
+  }
+}
