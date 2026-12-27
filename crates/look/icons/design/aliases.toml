@@ -109,6 +109,7 @@ routing_toolpath_merge = "merge_lines"
 routing_toolpath_move = "reorder"
 routing_toolpath_paths = "trace"
 routing_toolpath_rename = "rename"
+routing_toolpath_reorder = "reorder"
 routing_toolpath_unmerge = "split_body"
 routing_toolpath_update_tools = "update"
 
