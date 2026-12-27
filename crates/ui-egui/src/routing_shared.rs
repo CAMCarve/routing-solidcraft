@@ -257,6 +257,10 @@ impl List {
         }
         // Not while a form, a text field or a modal card has the keys: Backspace there edits text.
         let keys_free = !form_open && !ui.ctx().egui_wants_keyboard_input() && !ui_kit::Container::modal_input_blocked(ui.ctx());
+        if state.focused() && keys_free {
+            let pass = ui.ctx().cumulative_pass_nr();
+            ui.ctx().data_mut(|d| d.insert_temp(keys_id(), pass));
+        }
         if state.focused() && keys_free && ui.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)) {
             events.delete = picked.map(str::to_string);
         }
@@ -365,4 +369,18 @@ fn host_click(h: &mut crate::scenario::Harness, target: &crate::panel_runtime::H
     let at = host_control(h, target).unwrap_or_else(|| panic!("missing host control {target:?}")).center();
     h.call("ui.click", serde_json::json!({"x": at.x, "y": at.y}));
     h.frames(3);
+}
+
+/// The pass in which a Routing library list was last drawn with a row holding the keyboard.
+fn keys_id() -> egui::Id {
+    egui::Id::unique("routing_list_holds_keys")
+}
+
+/// Whether a row of the Tools, Materials or Machines panel holds the keyboard: its list was drawn
+/// with the keys this pass or the last. A list hidden behind another tab or workspace keeps its
+/// focus flag but isn't drawn, so it doesn't count. The app's own Delete and Backspace leave the
+/// design selection alone then: the row asks about its own item.
+pub(crate) fn a_list_has_keys(ctx: &egui::Context) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<u64>(keys_id())).is_some_and(|at| at + 1 >= pass)
 }
