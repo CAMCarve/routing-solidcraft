@@ -1145,6 +1145,29 @@ mod tests {
         assert_eq!(h.app.session.execute("routing.list", &json!({})).unwrap()["tools"].as_array().unwrap().len(), 3, "no tool was deleted");
     }
 
+    /// Delete and Backspace are the app's own keys, never bound in the keymap. With a row of the
+    /// panel holding the keyboard they ask about that tool only: a body selected in the design is
+    /// not deleted with it.
+    #[test]
+    fn delete_on_a_row_asks_about_the_tool_not_the_design_selection() {
+        for key in ["Delete", "Backspace"] {
+            let mut h = tooled();
+            h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20})).unwrap();
+            open_panel(&mut h);
+            h.frames(2);
+            let flat = h.app.session.execute("routing.list", &json!({})).unwrap()["tools"][0]["id"].as_str().unwrap().to_string();
+            h.step(&json!({"click": {"handle": format!("tool:{flat}")}})).unwrap();
+            h.frames(2);
+            h.app.session.selection = vec![solidcraft_engine::Sel::Body { name: "Body1".into() }];
+            h.frames(1);
+            h.step(&json!({"key": key})).unwrap();
+            h.frames(2);
+            assert!(h.app.routing_confirm.is_some(), "{key} on the row asks about deleting the tool");
+            assert_eq!(h.app.session.model.state().bodies.len(), 1, "{key} left the selected body alone");
+            assert_eq!(h.app.session.execute("routing.list", &json!({})).unwrap()["tools"].as_array().unwrap().len(), 3, "it only asks");
+        }
+    }
+
     /// The arrows walk the rows as they are drawn — in the kinds' grouped order, and never a
     /// collapsed group's — not the filtered list's storage order: a design whose tools were added
     /// in a different order than the groups draw them, then a collapsed group.
