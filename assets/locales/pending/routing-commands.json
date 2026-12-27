@@ -151,7 +151,7 @@
     "cmd.routing.toolpath.places": "Stellen auf Kurven",
     "cmd.routing.toolpath.pocket": "Tasche",
     "cmd.routing.toolpath.prism": "Prisma",
-    "cmd.routing.toolpath.profile": "Kontur",
+    "cmd.routing.toolpath.profile": "Profil",
     "cmd.routing.toolpath.quick_engrave": "Schnellgravur",
     "cmd.routing.toolpath.regenerate": "Werkzeugwege neu berechnen",
     "cmd.routing.toolpath.rename": "Werkzeugweg umbenennen",
