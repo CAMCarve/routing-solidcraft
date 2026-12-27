@@ -1147,23 +1147,39 @@ mod tests {
 
     /// Delete and Backspace are the app's own keys, never bound in the keymap. With a row of the
     /// panel holding the keyboard they ask about that tool only: a body selected in the design is
-    /// not deleted with it.
+    /// not deleted with it. The control: the same selection with no row holding the keyboard, and
+    /// the key deletes the body.
     #[test]
     fn delete_on_a_row_asks_about_the_tool_not_the_design_selection() {
-        for key in ["Delete", "Backspace"] {
+        let boxed = || {
             let mut h = tooled();
             h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20})).unwrap();
+            let body = h.app.session.model.state().bodies[0].name.clone();
+            (h, body)
+        };
+        let bodies = |h: &Harness| h.app.session.model.state().bodies.len();
+        for key in ["Delete", "Backspace"] {
+            let (mut h, body) = boxed();
+            h.call("ui.resize", json!({"width": 1280, "height": 800}));
+            h.frames(2);
+            h.app.session.selection = vec![solidcraft_engine::Sel::Body { name: body }];
+            h.frames(1);
+            h.step(&json!({"key": key})).unwrap();
+            h.settle();
+            assert_eq!(bodies(&h), 0, "the control: with no panel row holding the keys, {key} deletes the selected body");
+
+            let (mut h, body) = boxed();
             open_panel(&mut h);
             h.frames(2);
             let flat = h.app.session.execute("routing.list", &json!({})).unwrap()["tools"][0]["id"].as_str().unwrap().to_string();
             h.step(&json!({"click": {"handle": format!("tool:{flat}")}})).unwrap();
             h.frames(2);
-            h.app.session.selection = vec![solidcraft_engine::Sel::Body { name: "Body1".into() }];
+            h.app.session.selection = vec![solidcraft_engine::Sel::Body { name: body }];
             h.frames(1);
             h.step(&json!({"key": key})).unwrap();
-            h.frames(2);
+            h.settle();
             assert!(h.app.routing_confirm.is_some(), "{key} on the row asks about deleting the tool");
-            assert_eq!(h.app.session.model.state().bodies.len(), 1, "{key} left the selected body alone");
+            assert_eq!(bodies(&h), 1, "{key} left the selected body alone");
             assert_eq!(h.app.session.execute("routing.list", &json!({})).unwrap()["tools"].as_array().unwrap().len(), 3, "it only asks");
         }
     }
