@@ -3992,7 +3992,8 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
         }
         _ => return,
     };
-    crate::routing_facts::refresh(app);
+    let ctx = rows.ui().ctx().clone();
+    crate::routing_facts::refresh(app, &ctx);
     let key = TOOLPATHS;
     let start_open = rows_start_open(app);
     let open = is_open(app, key, start_open);
@@ -4000,9 +4001,12 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
     // The folder row carries the job's total: the time of the toolpaths written to the G-code (its
     // tooltip says what the time is), and a button that selects the toolpaths needing attention,
     // named by their count.
-    let seconds = crate::routing_facts::total(app);
+    let (seconds, unknown) = crate::routing_facts::total(app);
     let total = seconds.map(solidcraft_engine::feature_routing::duration_text).unwrap_or_default();
-    let total_tip = (!total.is_empty()).then(|| tr!("browser.toolpaths_total_tip", time = &total).to_string());
+    let total_tip = (!total.is_empty()).then(|| match unknown {
+        0 => tr!("browser.toolpaths_total_tip", time = &total).to_string(),
+        n => tr!("browser.toolpaths_total_tip_partial", time = &total, count = &n.to_string()).to_string(),
+    });
     let attention = crate::routing_facts::needing_attention(app);
     let attention_tip = match attention.len() {
         0 => String::new(),

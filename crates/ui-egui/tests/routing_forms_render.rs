@@ -13,6 +13,8 @@ use crate::raster;
 
 const W: u32 = 1280;
 const H: u32 = 900;
+/// The Browser shots' size, the window size the review rules ask for.
+const WIDE: egui::Vec2 = egui::vec2(1280.0, 720.0);
 
 fn shots_dir() -> std::path::PathBuf {
     std::env::var_os("SOLIDCRAFT_SCENARIO_SHOTS")
@@ -96,6 +98,14 @@ fn job() -> (Harness, u64) {
     (h, part)
 }
 
+/// Frames for half a second: the toolpaths' times come from a worker beside the window.
+fn frames_for_the_times(h: &mut Harness) {
+    for _ in 0..50 {
+        h.frames(1);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 fn edit(h: &mut Harness, made: &Value) {
     let id = made["toolpath"]["id"].as_u64().unwrap();
     assert!(solidcraft_ui_egui::dialogs_routing_2d::open_edit(&mut h.app, id));
@@ -169,6 +179,7 @@ fn routing_forms_render_for_review() {
 
     // The Browser's Toolpaths folder with its total time, and the folder's menu.
     let (mut h, part) = job();
+    h.call("ui.resize", json!({"width": 1280, "height": 720}));
     run(
         &mut h,
         "routing.toolpath.profile",
@@ -176,27 +187,28 @@ fn routing_forms_render_for_review() {
     );
     run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
     h.step(&json!({"start": "routing.list"})).unwrap();
-    h.frames(4);
-    shoot(&mut h, "105-toolpaths-folder");
-    shoot_after(&mut h, "105-toolpaths-folder-menu", &["right:row:toolpaths"]);
+    frames_for_the_times(&mut h);
+    shoot_sized(&mut h, "105-toolpaths-folder", &[], WIDE);
+    shoot_sized(&mut h, "105-toolpaths-folder-menu", &["right:row:toolpaths"], WIDE);
     // The Routing tab's ribbon, without a Toolpaths panel button.
-    shoot_after(&mut h, "105-routing-ribbon", &["tab:ROUTING"]);
+    shoot_sized(&mut h, "105-routing-ribbon", &["tab:ROUTING"], WIDE);
     // The export form, with the ticked toolpaths' cutting time.
     h.app.start("routing.export_gcode");
     h.frames(4);
-    shoot(&mut h, "105-export-time");
+    shoot_sized(&mut h, "105-export-time", &[], WIDE);
 
     // A second toolpath cutting 25 mm into 18 mm of material: it needs attention, and the folder
     // row's warning button selects it.
     let (mut h, part) = job();
+    h.call("ui.resize", json!({"width": 1280, "height": 720}));
     let sources = json!([{"type": "profiles", "sketch": part, "loops": []}]);
     run(&mut h, "routing.toolpath.profile", json!({"tool": "6 mm end mill", "name": "Edge", "depth": 4.0, "sources": sources}));
     run(&mut h, "routing.toolpath.profile", json!({"tool": "6 mm end mill", "name": "Too deep", "depth": 25.0, "sources": sources}));
     run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
     h.step(&json!({"start": "routing.list"})).unwrap();
-    h.frames(4);
-    shoot(&mut h, "105-toolpaths-attention");
-    shoot_after(&mut h, "105-toolpaths-attention-selected", &["action:toolpaths"]);
+    frames_for_the_times(&mut h);
+    shoot_sized(&mut h, "105-toolpaths-attention", &[], WIDE);
+    shoot_sized(&mut h, "105-toolpaths-attention-selected", &["action:toolpaths"], WIDE);
     h.call("ui.resize", json!({"width": 800, "height": 600}));
     shoot_sized(&mut h, "105-toolpaths-small-window", &[], egui::vec2(800.0, 600.0));
 }

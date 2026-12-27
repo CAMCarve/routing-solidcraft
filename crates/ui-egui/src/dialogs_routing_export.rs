@@ -72,7 +72,6 @@ pub struct Pending {
 /// folder's Export both gate on a job with toolpaths, and this holds the same gate: a design
 /// without one never opens the window.
 pub fn open(app: &mut SolveApp) -> bool {
-    crate::routing_facts::refresh(app);
     let Some(routing) = app.session.doc.routing.as_ref() else {
         return false;
     };
@@ -88,7 +87,7 @@ pub fn open(app: &mut SolveApp) -> bool {
             id: tp.id.0,
             label: format!("{} ({})", tp.name, tp.kind.tool().name()),
             checked: true,
-            seconds: crate::routing_facts::of(app, tp.id.0).and_then(|f| f.seconds),
+            seconds: crate::routing_facts::current_of(app, tp.id.0).and_then(|f| f.seconds),
         })
         .collect();
     let off = routing.job.toolpaths.iter().filter(|tp| !tp.enabled).count();

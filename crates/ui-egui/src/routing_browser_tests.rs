@@ -175,6 +175,19 @@ fn profile(h: &mut Harness, sketch: u64, name: &str, depth: f64) -> u64 {
     run(h, "routing.toolpath.profile", json!({"tool": "Bit", "name": name, "sources": sources, "depth": depth}))["toolpath"]["id"].as_u64().unwrap()
 }
 
+/// Frames until the times and checks the worker works out are in.
+fn settle(h: &mut Harness) {
+    h.frames(1);
+    for _ in 0..500 {
+        h.frames(1);
+        if crate::routing_facts::settled(&h.app) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("the estimates never came in");
+}
+
 /// The folder row's menu, opened with a right-click on it.
 fn folder_menu(h: &mut Harness) -> Vec<crate::ui_kit::Item> {
     h.step(&json!({"click": {"handle": "row:toolpaths"}, "button": "right"})).unwrap();
@@ -193,18 +206,19 @@ fn the_folder_row_adds_the_times_of_the_toolpaths_written() {
     let (mut h, sketch) = single_sided();
     let a = profile(&mut h, sketch, "A", 4.0);
     let b = profile(&mut h, sketch, "B", 2.0);
-    h.frames(2);
-    assert_eq!(crate::routing_facts::total(&h.app), None, "nothing is kept yet, so there is no time");
+    settle(&mut h);
+    assert_eq!(crate::routing_facts::total(&h.app), (None, 2), "nothing is kept yet: no time, and both counted as without one");
     run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
-    h.frames(2);
+    settle(&mut h);
     let time = |h: &Harness, id: u64| crate::routing_facts::of(&h.app, id).and_then(|f| f.seconds).unwrap_or_else(|| panic!("{id} has a time"));
     let (ta, tb) = (time(&h, a), time(&h, b));
     assert!(ta > tb && tb > 0.0, "the deeper cut takes longer: {ta} > {tb}");
-    let total = crate::routing_facts::total(&h.app).unwrap();
-    assert!((total - (ta + tb)).abs() < 1e-9, "{total} = {ta} + {tb}");
+    let (total, unknown) = crate::routing_facts::total(&h.app);
+    let total = total.unwrap();
+    assert!((total - (ta + tb)).abs() < 1e-9 && unknown == 0, "{total} = {ta} + {tb}");
     run(&mut h, "routing.toolpath.enable", json!({"toolpath": b, "enabled": false}));
-    h.frames(2);
-    assert!((crate::routing_facts::total(&h.app).unwrap() - ta).abs() < 1e-9, "a toolpath left out is not counted");
+    settle(&mut h);
+    assert!((crate::routing_facts::total(&h.app).0.unwrap() - ta).abs() < 1e-9, "a toolpath left out is not counted");
     // The row's tooltip names the tool and the time.
     let tip = crate::browser::toolpath_tip("Bit", true, crate::routing_facts::of(&h.app, a).unwrap());
     assert_eq!(tip.head, format!("Bit · {}", solidcraft_engine::feature_routing::duration_text(ta)));
@@ -217,17 +231,17 @@ fn an_estimate_is_worked_out_once_per_kept_result() {
     let (mut h, sketch) = single_sided();
     let id = profile(&mut h, sketch, "Outside", 4.0);
     run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
-    h.frames(2);
+    settle(&mut h);
     let first = h.app.routing_facts.worked_out;
     assert_eq!(first, 1, "one estimate for the one kept result");
     run(&mut h, "sketch.create", json!({"plane": "XY", "name": "Elsewhere"}));
     run(&mut h, "sketch.circle.center", json!({"center": [80, 40], "radius": 3}));
     run(&mut h, "sketch.finish", json!({}));
-    h.frames(2);
+    settle(&mut h);
     assert_eq!(h.app.routing_facts.worked_out, first, "an edit elsewhere reuses the estimate");
     run(&mut h, "routing.toolpath.profile", json!({"id": id, "depth": 2.0}));
     run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
-    h.frames(2);
+    settle(&mut h);
     assert_eq!(h.app.routing_facts.worked_out, first + 1, "a new result is estimated anew");
 }
 
@@ -239,7 +253,7 @@ fn a_toolpath_the_export_warns_about_reads_needs_attention() {
     let (mut h, sketch) = single_sided();
     let id = profile(&mut h, sketch, "Outside", 25.0);
     run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
-    h.frames(2);
+    settle(&mut h);
     assert_eq!(state_of(&h, id), Some(RowStatus::UpToDate), "the computation itself succeeded");
     let fact = crate::routing_facts::of(&h.app, id).cloned().unwrap();
     assert_eq!(crate::browser::shown_state(RowStatus::UpToDate, fact.attention), RowStatus::NeedsAttention);
@@ -250,13 +264,13 @@ fn a_toolpath_the_export_warns_about_reads_needs_attention() {
 
     run(&mut h, "routing.toolpath.profile", json!({"id": id, "depth": 4.0}));
     run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
-    h.frames(2);
+    settle(&mut h);
     let fact = crate::routing_facts::of(&h.app, id).cloned().unwrap();
     assert!(!fact.attention && fact.reasons.is_empty(), "{fact:?}");
     assert!(crate::routing_facts::needing_attention(&h.app).is_empty());
 
     run(&mut h, "routing.tool.edit", json!({"tool": "Bit", "diameter": 3.0}));
-    h.frames(2);
+    settle(&mut h);
     let fact = crate::routing_facts::of(&h.app, id).cloned().unwrap();
     assert!(fact.attention, "a changed tool needs attention");
     assert!(fact.reasons.iter().any(|r| r.contains("Bit was 6.35 mm in diameter and is now 3 mm")), "{:?}", fact.reasons);
@@ -270,24 +284,24 @@ fn the_attention_button_selects_the_toolpaths_that_need_it() {
     let deep = profile(&mut h, sketch, "Deep", 25.0);
     let fine = profile(&mut h, sketch, "Fine", 4.0);
     run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
-    h.frames(3);
+    settle(&mut h);
     let picked = |h: &Harness| -> Vec<u64> {
         h.app.session.selection.iter().filter_map(|s| if let solidcraft_engine::Sel::Toolpath { id } = s { Some(*id) } else { None }).collect()
     };
     h.app.session.selection = vec![solidcraft_engine::Sel::Toolpath { id: fine }];
     h.step(&json!({"click": {"handle": "action:toolpaths"}})).unwrap();
-    h.frames(2);
+    settle(&mut h);
     assert_eq!(picked(&h), [deep], "only the toolpath needing attention");
     h.app.session.selection.clear();
     let items = folder_menu(&mut h);
     assert!(item(&items, "ui.toolpathsAttention").enabled);
     h.call("ui.menuPick", json!({"item": solidcraft_ui_text::tr_by_id("browser.toolpaths_select_attention")}));
-    h.frames(2);
+    settle(&mut h);
     assert_eq!(picked(&h), [deep], "the menu's item selects the same");
 
     run(&mut h, "routing.toolpath.profile", json!({"id": deep, "depth": 4.0}));
     run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
-    h.frames(3);
+    settle(&mut h);
     assert!(crate::scenario::handle_at("action:toolpaths").is_none(), "nothing needs attention: no button");
     let items = folder_menu(&mut h);
     let off = item(&items, "ui.toolpathsAttention");
@@ -303,14 +317,14 @@ fn the_folder_menu_regenerates_and_exports_the_job() {
     let (mut h, sketch) = single_sided();
     let a = profile(&mut h, sketch, "A", 4.0);
     profile(&mut h, sketch, "B", 2.0);
-    h.frames(2);
+    settle(&mut h);
     let items = folder_menu(&mut h);
     assert!(item(&items, "ui.toolpathsRegenerate").enabled, "two toolpaths never computed");
     assert!(item(&items, "ui.toolpathsExport").enabled);
     h.call("ui.menuPick", json!({"item": solidcraft_ui_text::tr_by_id("browser.toolpaths_regenerate_all")}));
     for _ in 0..200 {
         h.frames(1);
-        if [a].iter().all(|id| state_of(&h, *id) == Some(RowStatus::UpToDate)) && crate::routing_facts::total(&h.app).is_some() {
+        if [a].iter().all(|id| state_of(&h, *id) == Some(RowStatus::UpToDate)) && crate::routing_facts::total(&h.app).0.is_some() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -320,10 +334,10 @@ fn the_folder_menu_regenerates_and_exports_the_job() {
     assert!(!regen.enabled, "every toolpath is up to date");
     assert_eq!(regen.tip.as_deref(), Some(solidcraft_ui_text::tr_by_id("routing_panel.nothing_to_regenerate")));
     h.call("ui.menuPick", json!({"item": solidcraft_ui_text::tr_by_id("browser.toolpaths_export")}));
-    h.frames(2);
+    settle(&mut h);
     let Some(crate::dialogs::Kind::RoutingExport(form)) = h.app.dialog.as_ref().map(|d| &d.kind) else { panic!("the export form opened") };
     assert_eq!(form.rows.len(), 2);
-    let total = crate::routing_facts::total(&h.app).unwrap();
+    let total = crate::routing_facts::total(&h.app).0.unwrap();
     let held: f64 = form.rows.iter().filter_map(|r| r.seconds).sum();
     assert!((held - total).abs() < 1e-9, "the form's rows carry the folder's times");
 }
@@ -335,7 +349,7 @@ fn the_toolpaths_command_opens_the_browser_folder() {
     profile(&mut h, sketch, "Edge", 4.0);
     h.app.ui.show_browser = false;
     h.app.start("routing.list");
-    h.frames(3);
+    settle(&mut h);
     assert!(h.app.ui.show_browser, "the Browser is shown");
     assert!(row_labels(&mut h).iter().any(|l| l == "Edge"), "the folder is open on its toolpath: {:?}", row_labels(&mut h));
 }
@@ -352,7 +366,7 @@ fn a_template_is_saved_and_loaded_from_the_folder_menu() {
     let chosen = file.to_string_lossy().into_owned();
     let (mut h, sketch) = single_sided();
     profile(&mut h, sketch, "Edge", 4.0);
-    h.frames(2);
+    settle(&mut h);
     let items = folder_menu(&mut h);
     let load = item(&items, "ui.toolpathsTemplateLoad");
     assert!(!load.enabled && load.tip.as_deref() == Some(solidcraft_ui_text::tr_by_id("routing_panel.template_pick_shapes")));
@@ -376,7 +390,7 @@ fn a_template_is_saved_and_loaded_from_the_folder_menu() {
         let result = Some(from.clone());
         Box::pin(async move { result })
     }));
-    h.frames(2);
+    settle(&mut h);
     h.app.status = None;
     // The ribbon's Toolpaths menu runs the same load.
     h.app.start("routing.template.load");
@@ -387,7 +401,7 @@ fn a_template_is_saved_and_loaded_from_the_folder_menu() {
     assert!(h.app.status.is_none(), "the design's tool is the template's: nothing to say");
     // The design's Bit made wider since: loaded all the same, and said.
     run(&mut h, "routing.tool.edit", json!({"tool": "Bit", "diameter": 8.0}));
-    h.frames(2);
+    settle(&mut h);
     folder_menu(&mut h);
     h.call("ui.menuPick", json!({"item": solidcraft_ui_text::tr_by_id("browser.toolpaths_template_load")}));
     h.frames(4);
@@ -413,4 +427,20 @@ fn a_template_is_saved_and_loaded_from_the_folder_menu() {
     assert!(error && said.contains("add them first") && said.contains("Bit"), "{said}");
     assert!(bare.app.session.doc.routing.as_ref().unwrap().job.toolpaths.is_empty(), "nothing is made");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The window thread only hands the work over: right after a refresh that found a new result, the
+/// toolpath has no time yet and a worker is at it; the time comes in on a later frame.
+#[test]
+fn the_estimates_are_worked_out_beside_the_window() {
+    let (mut h, sketch) = single_sided();
+    let id = profile(&mut h, sketch, "Outside", 4.0);
+    settle(&mut h);
+    run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
+    let ctx = egui::Context::default();
+    crate::routing_facts::refresh(&mut h.app, &ctx);
+    assert!(!crate::routing_facts::settled(&h.app), "a worker is at it");
+    assert_eq!(crate::routing_facts::of(&h.app, id).and_then(|f| f.seconds), None, "no time on the window thread");
+    settle(&mut h);
+    assert!(crate::routing_facts::of(&h.app, id).and_then(|f| f.seconds).is_some_and(|s| s > 0.0), "the worker's time came in");
 }
