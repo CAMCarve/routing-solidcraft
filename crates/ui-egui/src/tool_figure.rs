@@ -226,11 +226,12 @@ struct Fit {
 /// Fit the tool into `width` by `height`: the widest part is the diameter (the shank is
 /// narrower), the height the body and the shank. Every length is the tool's own, so an inch tool
 /// is drawn as its millimetre twin is: the shank follows the tool's proportions, never a fixed
-/// length in one unit.
+/// length in one unit. The floor only shows on a short tool: a 6 mm end mill with a 12 mm flute
+/// keeps the 4.2 mm shank it had.
 fn fit(spec: &Spec, width: f32, height: f32) -> Fit {
     let diameter = (spec.diameter as f32).max(0.001);
     let body = if spec.flute_length > 0.0 { spec.flute_length as f32 } else { diameter * 3.0 };
-    let shank = (body * 0.35).max(diameter * 1.5);
+    let shank = (body * 0.35).max(diameter * 0.75);
     let scale = ((width * 0.40) / diameter).min(height / (body + shank));
     Fit { scale, body_w: diameter * scale, body_h: body * scale, shank_h: shank * scale }
 }
@@ -284,5 +285,8 @@ mod tests {
             assert!(inch.body_h + inch.shank_h > h * 0.95 || inch.body_w > w * 0.39, "the tool fills the figure: {inch:?}");
             assert!(inch.body_h > inch.shank_h, "the flutes are most of it: {inch:?}");
         }
+        // A millimetre tool is drawn as before: its shank was 0.35 of its flutes, and still is.
+        let six = fit(&end_mill(6.0, 12.0, "mm"), w, h);
+        assert!((six.shank_h / six.body_h - 0.35).abs() < 0.001, "{six:?}");
     }
 }
