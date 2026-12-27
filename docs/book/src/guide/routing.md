@@ -34,8 +34,10 @@ What the tab has:
   cuts a closed sketch's outline, **Pocket** empties a region, **V-carve** engraves lettering and
   panels, **Drill** makes holes, and 3D roughing and finishing cut the model's surfaces. A row can
   be enabled, moved up and down, duplicated, renamed or deleted from its right-click menu, and
-  selected both ways with the view. Drag a row onto another to cut it before that one, or onto the
-  Toolpaths folder row to cut it last; each drop is one undo step, and Esc cancels the drag.
+  selected both ways with the view. Drag a row onto another to cut it before that one, or just below
+  the last row (or onto the Toolpaths folder row) to cut it last. Cmd/Ctrl-click picks several
+  rows, and dragging one of them moves them all, in their order. Each drop is one undo step, and
+  Esc cancels the drag.
 - [**Regenerate**](../reference/commands.md#command-routing.toolpath.regenerate) recomputes the
   rows whose sketches or setups changed; `routing.list` reports every row's state —
   `up_to_date`, `stale`, `never_computed` or `needs_attention`, and why.
