@@ -4078,7 +4078,11 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
         return;
     }
     let statuses = crate::routing_overlay::statuses(app);
-    let last = order.last().copied();
+    // The bottom of the last row not being dragged takes a drop after it, so a set that holds the
+    // last toolpath can still be dropped below the rows above it.
+    let dragging: Vec<u64> =
+        egui::DragAndDrop::payload::<Dragged>(rows.ui().ctx()).and_then(|d| toolpath_drag(&d).map(|t| t.ids.clone())).unwrap_or_default();
+    let last = order.iter().rev().copied().find(|t| !dragging.contains(t));
     for (id, name, icon, enabled, tool) in tps {
         let hidden = app.toolpath_eye.contains(&id);
         let status = statuses.iter().find(|s| s.id == id);
@@ -4090,7 +4094,8 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
         // Browser row picked it.
         let selected = app.session.selection.iter().any(|s| matches!(s, Sel::Toolpath { id: picked } if *picked == id));
         // Another toolpath dropped on the row goes before it in the cutting order; dropped on the
-        // bottom of the last row, after it: to the end.
+        // bottom of the last row not dragged, to the end: every toolpath after that row is being
+        // moved.
         let accept = |d: &Dragged, zone: Zone| {
             matches!(zone, Zone::Before | Zone::After) && same_document(app, d) && toolpath_drag(d).is_some_and(|d| !d.ids.contains(&id))
         };
