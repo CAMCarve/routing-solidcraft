@@ -1,4 +1,4 @@
-//! The toolpath list's own commands: `routing.toolpath.rename`, `.move`, `.delete`, `.enable`,
+//! The toolpath list's own commands: `routing.toolpath.rename`, `.move`, `.reorder`, `.delete`, `.enable`,
 //! `.update_tools`, `.merge` and `.unmerge`. A
 //! toolpath's parameters, tool and sources change through its kind's command with its `id`; these
 //! change its name, its place in the cutting order, whether it is in the job at all, whether the
@@ -20,6 +20,7 @@ use crate::{opt_bool, opt_count, opt_enum, opt_str, reject_unknown_fields, value
 
 pub(crate) const RENAME: &str = "routing.toolpath.rename";
 pub(crate) const MOVE: &str = "routing.toolpath.move";
+pub(crate) const REORDER: &str = "routing.toolpath.reorder";
 pub(crate) const DELETE: &str = "routing.toolpath.delete";
 pub(crate) const ENABLE: &str = "routing.toolpath.enable";
 pub(crate) const UPDATE_TOOLS: &str = "routing.toolpath.update_tools";
@@ -72,6 +73,35 @@ pub(crate) fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
     let doc = Arc::make_mut(&mut s.doc);
     doc.routing.get_or_insert_with(RoutingJob::default).job.move_to(id, to as usize);
     listed(s, MOVE)
+}
+
+pub(crate) fn run_reorder(s: &mut Session, p: &Value) -> Result<Value> {
+    reject_unknown_fields(p, REORDER)?;
+    let routing = job_of(s, REORDER)?;
+    let toolpaths = &routing.job.toolpaths;
+    let ids: Vec<ToolpathId> = match p.get("toolpaths") {
+        Some(Value::Array(keys)) if !keys.is_empty() && keys.len() <= MAX_NAMED => {
+            keys.iter().map(|key| find_toolpath(toolpaths, key, REORDER).map(|t| t.id)).collect::<Result<_>>()?
+        }
+        None | Some(Value::Null) => return Err(bad(REORDER, "`toolpaths` is required: the ids or names of the toolpaths to move")),
+        Some(_) => return Err(bad(REORDER, format!("`toolpaths` must be a list of 1 to {MAX_NAMED} toolpath ids or names"))),
+    };
+    if let Some(twice) = ids.iter().enumerate().find_map(|(i, id)| ids[..i].contains(id).then_some(*id)) {
+        return Err(bad(REORDER, format!("toolpath {} is listed twice in `toolpaths`", twice.0)));
+    }
+    let before = match p.get("before") {
+        None | Some(Value::Null) => None,
+        Some(key) => Some(find_toolpath(toolpaths, key, REORDER)?.id),
+    };
+    if before.is_some_and(|b| ids.contains(&b)) {
+        return Err(bad(REORDER, "`before` is one of the toolpaths moved: name one that stays, or leave it out for the end"));
+    }
+    let order: Vec<ToolpathId> = toolpaths.iter().map(|t| t.id).collect();
+    if solidcraft_feature_routing::moved_before(&order, &ids, before) != order {
+        let doc = Arc::make_mut(&mut s.doc);
+        doc.routing.get_or_insert_with(RoutingJob::default).job.move_before(&ids, before);
+    }
+    listed(s, REORDER)
 }
 
 pub(crate) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {

@@ -103,6 +103,7 @@ const RENAME_CONTRACT: TypedContract<solidcraft_engine::schema::routing::Toolpat
 const ENABLE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathEnableParams> = TypedContract::new();
 const UPDATE_TOOLS_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathUpdateToolsParams> = TypedContract::new();
 const MOVE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathMoveParams> = TypedContract::new();
+const REORDER_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathReorderParams> = TypedContract::new();
 const DELETE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathDeleteParams> = TypedContract::new();
 const DUPLICATE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathDuplicateParams> = TypedContract::new();
 const MERGE_CONTRACT: TypedContract<solidcraft_engine::schema::routing::ToolpathMergeParams> = TypedContract::new();
@@ -559,6 +560,14 @@ pub static COMMANDS: &[CommandSpec] = &[
         .contract(&MOVE_CONTRACT)
         .output(output_schema_for::<solidcraft_engine::schema::routing::ToolpathList>)
         .params("toolpath (id or name), to (its new place in the cutting order: 0 is first) -> toolpaths: the job's, in cutting order"),
+    CommandSpec::new(manage::REORDER, "Reorder Toolpaths", solidcraft_engine::checked!("routing.toolpath.reorder", manage::run_reorder))
+        .icon("routing_toolpath_reorder")
+        .contract(&REORDER_CONTRACT)
+        .output(output_schema_for::<solidcraft_engine::schema::routing::ToolpathList>)
+        .params(
+            "toolpaths (ids or names, each once), before? (id or name, not one of them; absent: the end) -> toolpaths: the job's, in \
+             cutting order, those listed moved together before `before` in the order they had",
+        ),
     CommandSpec::new(manage::DUPLICATE, "Duplicate Toolpath", solidcraft_engine::checked!("routing.toolpath.duplicate", manage::run_duplicate))
         .icon("routing_toolpath_duplicate")
         .contract(&DUPLICATE_CONTRACT)
