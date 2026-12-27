@@ -2,6 +2,20 @@
 
 One command per toolpath, all under `routing.toolpath.`; `engine.describe` carries every field.
 
+## Job, CNC Setup and tools
+
+- `routing.job_setup`: the stock (`width`, `height`, `thickness`, in mm), the datum (a corner or
+  the centre), Z zero (the surface or the bed), flip, resolution and the model's gap above or
+  below the stock.
+- `routing.machine_setup`: safe Z, plunge gap, home and return-home, tool change (`pause` or
+  `m6`), spindle start and delay, and the controller's `dialect` (grbl, mach, masso, linux_cnc,
+  marlin).
+- `routing.tool.add`: `name`, `kind` (end_mill, ball_nose, bull_nose, tapered_ball_nose, v_bit,
+  drill, thread_mill) and its diameters. Tool libraries keep sets of tools in the per-user data
+  folder: `routing.library.new`, `.open`, `.save` and `.import` bring them into the design.
+- `routing.toolpath.reorder` moves several rows together before another (`before`) or to the end,
+  keeping their order.
+
 ## The kinds
 
 - `.profile` cuts a closed sketch's outline; `.pocket` empties a region; `.vcarve` engraves.
@@ -38,3 +52,12 @@ one `body` source beside its sketch sources is laid onto that body's surface (th
 onto body*): each move goes as far below the surface as it was below the stock's top. The
 surface is read under the tool's centre only, so on a steep or curved surface the side of the
 tool can cut deeper or shallower than asked. Keep it for gentle surfaces, and check the cut.
+
+## Export
+
+`routing.export_gcode`: `path` is the folder, `toolpaths` the rows to write (ids or names;
+omitted means every enabled row), `files` one per `toolpath`, per `tool`, or one for the whole
+`job`, and `numbered` numbers each file after what it holds. A tool with no cutting data for the
+job's material (`cutting_data: "missing"` in `routing.list`) is refused: set `feed`,
+`plunge_feed`, `rpm` and `pass_depth` together with `routing.tool.edit`. Materials:
+`routing.material.list`.
