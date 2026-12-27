@@ -4080,9 +4080,8 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
     let statuses = crate::routing_overlay::statuses(app);
     // The bottom of the last row not being dragged takes a drop after it, so a set that holds the
     // last toolpath can still be dropped below the rows above it.
-    let dragging: Vec<u64> = egui::DragAndDrop::payload::<Dragged>(rows.ui().ctx())
-        .and_then(|d| toolpath_drag(&d).map(|t| t.ids.clone()))
-        .unwrap_or_default();
+    let dragging: Vec<u64> =
+        egui::DragAndDrop::payload::<Dragged>(rows.ui().ctx()).and_then(|d| toolpath_drag(&d).map(|t| t.ids.clone())).unwrap_or_default();
     let last = order.iter().rev().copied().find(|t| !dragging.contains(t));
     for (id, name, icon, enabled, tool) in tps {
         let hidden = app.toolpath_eye.contains(&id);
