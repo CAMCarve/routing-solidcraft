@@ -67,12 +67,14 @@ pub enum Rename {
     Host,
 }
 
-/// The drops a row takes: before it (a line over it), inside it (a box round it). A row taking
-/// both takes a drop before it in its top part.
+/// The drops a row takes: before it (a line over it), inside it (a box round it), after it (a line
+/// under it, for the last row of a list). A row taking both before and into takes a drop before it
+/// in its top part; a row taking after takes it in its bottom part.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Drops {
     pub before: bool,
     pub into: bool,
+    pub after: bool,
 }
 
 /// A row's context menu.
@@ -148,6 +150,7 @@ pub enum How {
 pub enum Zone {
     Before,
     Into,
+    After,
 }
 
 /// The ends of one drag over the eyes: the host makes the eyes it set one undo step.
@@ -1010,7 +1013,7 @@ impl Rows<'_> {
                 self.done.drag_start = Some((id, class, selected));
                 drag_started = true;
             }
-            if drops.before || drops.into {
+            if drops.before || drops.into || drops.after {
                 drop_zone = self.drop_target(id, &response, drops, accept);
             }
         }
@@ -1176,26 +1179,32 @@ impl Rows<'_> {
         let r = response.rect;
         let at = self.ui.input(|i| i.pointer.hover_pos().or(i.pointer.latest_pos()));
         let pointer = if at.is_some_and(|p| p.y < r.top() + r.height() * BEFORE_ZONE) { Zone::Before } else { Zone::Into };
+        let bottom = at.is_some_and(|p| p.y > r.bottom() - r.height() * BEFORE_ZONE);
         // The zones the drop may take, first choice first: a row taking one takes it anywhere; a
         // row taking both takes a drop before it in its top part, or inside it there when the
         // rules refuse before, and inside it below that. A drop over the row's middle never lands
-        // before it.
-        let zones: &[Zone] = match (drops.before, drops.into, pointer) {
+        // before it. A row taking after takes it first in its bottom part.
+        let others: &[Zone] = match (drops.before, drops.into, pointer) {
             (true, true, Zone::Before) => &[Zone::Before, Zone::Into],
-            (true, true, Zone::Into) | (false, true, _) => &[Zone::Into],
+            (true, true, _) | (false, true, _) => &[Zone::Into],
             (true, false, _) => &[Zone::Before],
+            (false, false, _) if drops.after => &[Zone::After],
             (false, false, _) => &[],
         };
+        let after = (drops.after && bottom).then_some(Zone::After);
         let accepts = |zone: Zone| match (own, self.accept) {
             (Some(rule), _) => rule(&dragged, zone),
             (None, Some(rule)) => rule(&dragged, id, zone),
             (None, None) => dragged.source.scope == self.source.scope,
         };
-        let zone = zones.iter().copied().find(|zone| accepts(*zone))?;
+        let zone = after.into_iter().chain(others.iter().copied()).find(|zone| accepts(*zone))?;
         let t = Tokens::get();
         match zone {
             Zone::Before => {
                 self.ui.painter().hline(r.x_range(), r.top(), Stroke::new(2.0, t.accent));
+            }
+            Zone::After => {
+                self.ui.painter().hline(r.x_range(), r.bottom(), Stroke::new(2.0, t.accent));
             }
             Zone::Into => {
                 self.ui.painter().rect_stroke(r.shrink(0.5), t.radius_sm.saturating_sub(1), Stroke::new(1.5, t.accent), egui::StrokeKind::Inside);

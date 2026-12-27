@@ -86,6 +86,8 @@ struct Host {
     hidden_in_drag: Option<NodeId>,
     /// G's own drop rule: the one zone it takes.
     g_takes: Option<Zone>,
+    /// C, the last body, takes a drop after it.
+    after_c: bool,
     /// B is laid out by the host itself, out of view: passed, not drawn.
     pass_b: bool,
     /// G holds an item D.
@@ -108,6 +110,7 @@ impl Default for Host {
             rename: Rename::Inline,
             hidden_in_drag: None,
             g_takes: None,
+            after_c: false,
             pass_b: false,
             in_g: false,
             g_child: false,
@@ -141,7 +144,7 @@ impl Host {
                 key: "bodies",
                 row: Row { fold: Some(open), eye: Some(!self.hidden.contains(&1)), icon: "folder", label: "Bodies", ..Default::default() },
                 click_folds: true,
-                drops: Drops { before: false, into: true },
+                drops: Drops { before: false, into: true, after: false },
                 ..Default::default()
             },
         );
@@ -172,7 +175,7 @@ impl Host {
                         select: Selectable::Yes(0),
                         rename: self.rename,
                         drag: Some(0),
-                        drops: Drops { before: true, into: false },
+                        drops: Drops { before: true, into: false, after: self.after_c && id == 4 },
                         ..Default::default()
                     },
                 );
@@ -195,7 +198,7 @@ impl Host {
                 },
                 select: Selectable::Yes(1),
                 drag: Some(1),
-                drops: Drops { before: true, into: true },
+                drops: Drops { before: true, into: true, after: false },
                 menu: NodeMenu::Items(&group_menu),
                 ..Default::default()
             },
@@ -1092,6 +1095,25 @@ fn an_inactive_presentation_draws_and_emits_nothing_and_ends_its_gestures() {
     assert_eq!(rig.frame(vec![Input::PointerMoved(c + vec2(0.0, 12.0))]), Vec::new());
     assert!(!egui::DragAndDrop::has_payload_of_type::<Dragged>(&rig.ctx));
     assert!(rig.ctx.dragged_id().is_none());
+}
+
+/// A row taking a drop after it takes it in its bottom part, with the line under it, and still
+/// takes one before it above that; a row without it takes a drop before it there.
+#[test]
+fn a_row_taking_a_drop_after_it_takes_it_in_its_bottom_part() {
+    let rig = Rig::new();
+    let (a, b, c) = (rig.rect(2), rig.rect(3), rig.rect(4));
+    let bottom = |r: Rect| pos2(r.center().x, r.bottom() - 2.0);
+    let zone_of = |events: Vec<Event>| match events.as_slice() {
+        [Event::Move { ids, target, zone, .. }] => Some((ids.clone(), *target, *zone)),
+        _ => None,
+    };
+    assert_eq!(zone_of(rig.drag(a.center(), bottom(c))), Some((vec![2], 4, Zone::Before)), "no drop after C yet");
+    rig.host.borrow_mut().after_c = true;
+    rig.frame(Vec::new());
+    assert_eq!(zone_of(rig.drag(a.center(), bottom(c))), Some((vec![2], 4, Zone::After)), "C's bottom part: after it");
+    assert_eq!(zone_of(rig.drag(a.center(), pos2(c.center().x, c.top() + 2.0))), Some((vec![2], 4, Zone::Before)), "C's top part: before it");
+    assert_eq!(zone_of(rig.drag(a.center(), bottom(b))), Some((vec![2], 3, Zone::Before)), "B takes no drop after it");
 }
 
 #[test]
