@@ -231,7 +231,7 @@ struct Fit {
 fn fit(spec: &Spec, width: f32, height: f32) -> Fit {
     let diameter = (spec.diameter as f32).max(0.001);
     let body = if spec.flute_length > 0.0 { spec.flute_length as f32 } else { diameter * 3.0 };
-    let shank = (body * 0.35).max(diameter * 0.75);
+    let shank = (body * 0.35).max(diameter * 0.5);
     let scale = ((width * 0.40) / diameter).min(height / (body + shank));
     Fit { scale, body_w: diameter * scale, body_h: body * scale, shank_h: shank * scale }
 }
