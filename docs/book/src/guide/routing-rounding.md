@@ -15,14 +15,14 @@ Then set:
 routing.machine.edit {"machine": "Shop router", "rotary": {"word": "a", "max_speed": 3600}}
 ```
 
-Pick the machine in **Machine Setup**, or press **Update** there if the job is on it already.
+Pick the machine in **CNC Setup**, or press **Update** there if the job is on it already.
 
 ## Set up the job
 
 1. In **Job Setup**, set the material to the blank: its length in X, and its square in Y and in
    thickness. The two may differ by 0.5 mm at most. The job is single sided, with Z zero on the top
    of the material.
-2. In **Machine Setup**, raise the clearance height (Z1). The blank's corners stand about a fifth of
+2. In **CNC Setup**, raise the clearance height (Z1). The blank's corners stand about a fifth of
    its side above its top as it turns, and the tool must travel 2 mm above them. SolidCraft says how
    much a blank needs if the height is too low, and writes no file until it is enough.
 3. Choose **Rounding** and an end mill. There is nothing to pick in the view: set the finished

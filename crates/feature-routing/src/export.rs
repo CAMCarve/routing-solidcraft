@@ -173,7 +173,7 @@ pub struct ExportFile {
 
 /// A job's G-code files: `ops` (each with its toolpath's name and side, in cutting order, in design
 /// coordinates, side 2's turned over) checked against the tools and the material, placed on the
-/// machine, split into files as `split` says and written for the Machine Setup's controller, side
+/// machine, split into files as `split` says and written for the CNC Setup's controller, side
 /// 1's files then side 2's on a double-sided job. Returns the files and the warnings, each side's
 /// also opening its first file as comments; a laser file's machine assumptions are named in the
 /// warnings once per export, as they are in the file's own head. A side-2 toolpath in a
@@ -256,7 +256,7 @@ pub fn export_merged(
         if !shortest.is_empty() {
             (names, mine) = by_shortest_travel(names, mine, &places, shortest, &mut these);
         }
-        // The post carries the home itself: a design with no Machine Setup saved still gets the
+        // The post carries the home itself: a design with no CNC Setup saved still gets the
         // default machine's home and return (`Post::from_setup`, owner 2026-12-16), the same post
         // the panel's estimate is built from, so the file's head estimate and the panel agree.
         let post = Post::for_side(setup, MachineSetup::default().safe_z, side);
@@ -295,7 +295,7 @@ pub fn export_merged(
                     laser_preflight = true;
                     warnings.push(match declared {
                         Some((name, s30)) if (s30 - ls.s_max).abs() > 1e-9 => Check::serious(format!(
-                            "the job's full-power S ({}) disagrees with the `$30` ({}) of machine {name}: GRBL clamps S at $30, so every power percent would come out wrong. Set the job's full power to the machine's (Machine Setup), or correct the machine's $30",
+                            "the job's full-power S ({}) disagrees with the `$30` ({}) of machine {name}: GRBL clamps S at $30, so every power percent would come out wrong. Set the job's full power to the machine's (CNC Setup), or correct the machine's $30",
                             ls.s_max, s30
                         )),
                         _ => Check::note(format!(
@@ -403,7 +403,7 @@ fn head_can_drill(ops: &[(String, Op, Side)], setup: &Setup) -> Result<Option<cr
     let mut found = None;
     for (toolpath, o, _) in ops.iter().filter(|(_, o, _)| o.by_head()) {
         let Some(m) = &setup.machine_entry else {
-            return err(format!("{toolpath} is drilled by a drill head: pick the machine that has it (Machine Setup), then export"));
+            return err(format!("{toolpath} is drilled by a drill head: pick the machine that has it (CNC Setup), then export"));
         };
         let name = machine_name(setup, m);
         let Some(h) = &m.drill_bank else {
@@ -429,12 +429,12 @@ fn machine_can_cut<'a>(ops: impl IntoIterator<Item = (&'a Op, &'a str)>, m: &cra
     for (o, toolpath) in ops {
         if o.tool.is_laser() && !m.laser {
             return err(format!(
-                "{toolpath} is a laser toolpath, but the machine {name} has no laser: pick a machine with one (Machine Setup), or leave the toolpath out of the export"
+                "{toolpath} is a laser toolpath, but the machine {name} has no laser: pick a machine with one (CNC Setup), or leave the toolpath out of the export"
             ));
         }
         if !o.tool.is_laser() && !m.spindle {
             return err(format!(
-                "{toolpath} is a router toolpath, but the machine {name} has no spindle: pick a machine with one (Machine Setup), or leave the toolpath out of the export"
+                "{toolpath} is a router toolpath, but the machine {name} has no spindle: pick a machine with one (CNC Setup), or leave the toolpath out of the export"
             ));
         }
     }
@@ -777,7 +777,7 @@ mod tests {
         assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["side 2 - Bottom.nc"]);
     }
 
-    /// Every generated file ends with a return to the origin: a design with no Machine Setup saved
+    /// Every generated file ends with a return to the origin: a design with no CNC Setup saved
     /// still writes the default machine's home move; a design with one keeps its own home and its
     /// own "End at home".
     #[test]
@@ -789,7 +789,7 @@ mod tests {
         let rev: Vec<&str> = files[0].gcode.lines().rev().collect();
         assert!(rev.iter().take(4).any(|l| *l == "G0 Z20.0000"), "the return's Z: {}", files[0].gcode);
         assert!(rev.iter().take(4).any(|l| *l == "G0 X0.0000 Y0.0000"), "the return's XY: {}", files[0].gcode);
-        // A saved Machine Setup keeps its own home and its own choice: the program still starts
+        // A saved CNC Setup keeps its own home and its own choice: the program still starts
         // at the machine's home, but with End at home off it does not end there.
         let saved = Setup {
             machine: Some(MachineSetup { home_x: 10.0, home_y: 5.0, home_z: 30.0, return_home: false, ..MachineSetup::default() }),

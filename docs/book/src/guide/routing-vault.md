@@ -9,7 +9,7 @@ It uses the same files, and starts from the same tools, machines and materials:
 
 | In the Vault | In SolidCraft |
 |---|---|
-| Tools | Tool Library panel: tool libraries, one file each |
+| Tools | Tools panel: tool libraries, one file each |
 | Machines | Machines panel, **Import…** and **Export…** (`machines.json`) |
 | Materials | Materials panel, **Import…** (`materials.json`) |
 

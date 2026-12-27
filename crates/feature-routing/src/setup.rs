@@ -1,4 +1,4 @@
-//! The Job Setup (the material and where the machine's zero is on it) and the Machine Setup
+//! The Job Setup (the material and where the machine's zero is on it) and the CNC Setup
 //! (how the program moves over the material and how it is written), as the design keeps them.
 //!
 //! [`JobSetup::turn_for`] is the setup's own reading of it — which line the material turns over
@@ -140,7 +140,7 @@ pub struct JobSetup {
     pub flip: Flip,
     pub resolution: Resolution,
     /// Where a 3D model sits in the material's thickness, and its gap, mm. `None` (designs from
-    /// before Job Setup held them): the Machine Setup's, else the gap above, 0.
+    /// before Job Setup held them): the CNC Setup's, else the gap above, 0.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model_position: Option<ModelPosition>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -255,7 +255,7 @@ impl JobSetup {
     }
 }
 
-/// G-code length units: the program is written in these until the Machine Setup says otherwise.
+/// G-code length units: the program is written in these until the CNC Setup says otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Units {
@@ -433,7 +433,7 @@ impl Syntax {
     };
 }
 
-/// The Machine Setup: how the program moves over the material and how it is written. (Its model
+/// The CNC Setup: how the program moves over the material and how it is written. (Its model
 /// position and gap are read only for designs from before the Job Setup held them.)
 /// (Its thickness, XY datum and Z zero are the Job Setup's, shared with it.)
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize, Serialize)]
@@ -558,7 +558,7 @@ pub struct Setup {
     /// and found by when the folder holds no library with the id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library_id: Option<String>,
-    /// The laser's output settings (Machine Setup › Laser); None until saved.
+    /// The laser's output settings (CNC Setup › Laser); None until saved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub laser: Option<crate::laser::LaserSetup>,
     /// The 3D model's thickness as last read by a 3D toolpath, mm: shown in the Job Setup.
@@ -589,8 +589,8 @@ impl Setup {
     pub fn laser_or_default(&self) -> crate::laser::LaserSetup {
         self.laser.unwrap_or_default()
     }
-    /// The Machine Setup, or before one is saved the defaults, with G-code in the Job Setup's
-    /// units (a job set up in inches gets inch G-code until the Machine Setup says otherwise).
+    /// The CNC Setup, or before one is saved the defaults, with G-code in the Job Setup's
+    /// units (a job set up in inches gets inch G-code until the CNC Setup says otherwise).
     pub fn machine_or_default(&self) -> MachineSetup {
         self.machine.unwrap_or_else(|| MachineSetup {
             units: match self.job.map(|j| j.units) {
@@ -601,7 +601,7 @@ impl Setup {
         })
     }
     /// Where a 3D model sits: the Job Setup's position and gap, else (designs from before) the
-    /// Machine Setup's, else the gap above, 0.
+    /// CNC Setup's, else the gap above, 0.
     pub fn model_placement(&self) -> (ModelPosition, f64) {
         let m = self.machine;
         let j = self.job;
@@ -696,7 +696,7 @@ impl Post {
         }
     }
 
-    /// From the design's setup; `fallback_safe_z` when there is no Machine Setup.
+    /// From the design's setup; `fallback_safe_z` when there is no CNC Setup.
     pub fn from_setup(setup: &Setup, fallback_safe_z: f64) -> Post {
         let job = setup.job;
         let dz = job.map_or(0.0, |j| j.z_shift());
@@ -704,7 +704,7 @@ impl Post {
         let rotary = setup.machine_entry.as_ref().and_then(|m| m.rotary).unwrap_or_default();
         match setup.machine {
             None => {
-                // A design with a Job Setup but no Machine Setup still cuts from the default
+                // A design with a Job Setup but no CNC Setup still cuts from the default
                 // machine's home (owner, 2026-12-16: every file ends with a return to the origin) —
                 // and the panel's estimate, built from this same post, counts those moves too, so
                 // the two agree. No Job Setup: The plain post, no home moves (the no-setup golden
@@ -826,7 +826,7 @@ mod tests {
     #[test]
     fn the_model_placement_is_the_job_setups_with_older_designs_read_from_the_machine_setup() {
         let job = JobSetup { thickness: 20.0, ..JobSetup::default() };
-        // A design from before: the gap lived in the Machine Setup.
+        // A design from before: the gap lived in the CNC Setup.
         let older = Setup {
             job: Some(job),
             machine: Some(MachineSetup { model_position: ModelPosition::GapBelow, model_gap: 2.0, ..MachineSetup::default() }),
@@ -840,7 +840,7 @@ mod tests {
         // Saved from the Job Setup now: the job's own placement wins.
         let newer = Setup { job: Some(JobSetup { model_position: Some(ModelPosition::GapAbove), model_gap: Some(1.5), ..job }), ..older.clone() };
         assert_eq!(newer.model_gap_above(10.0).unwrap(), Some(1.5));
-        // And it applies with no Machine Setup at all.
+        // And it applies with no CNC Setup at all.
         let job_only = Setup { machine: None, ..newer.clone() };
         assert_eq!(job_only.model_gap_above(10.0).unwrap(), Some(1.5));
         // No Job Setup: no material to place a model in.
@@ -852,7 +852,7 @@ mod tests {
         let inch_job = Some(JobSetup { units: JobUnits::In, ..JobSetup::default() });
         let unsaved = Setup { job: inch_job, ..Setup::default() };
         assert_eq!(unsaved.machine_or_default().units, Units::Inch);
-        // A saved Machine Setup keeps its own choice.
+        // A saved CNC Setup keeps its own choice.
         let saved = Setup { job: inch_job, machine: Some(MachineSetup { units: Units::Mm, ..MachineSetup::default() }), ..Setup::default() };
         assert_eq!(saved.machine_or_default().units, Units::Mm);
         // No setup at all: mm, as always.

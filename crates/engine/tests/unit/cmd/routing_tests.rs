@@ -1,4 +1,4 @@
-//! `routing.*`: the Job Setup and Machine Setup read or written with the same call, the toolpath
+//! `routing.*`: the Job Setup and CNC Setup read or written with the same call, the toolpath
 //! list with the state its sources leave it in, the design's tools, and the tool libraries they
 //! come from. A refused call leaves the design exactly what it was; a write is one undo step, taken
 //! by the session like every other design edit. The tool library tests run on a temporary folder
@@ -214,7 +214,7 @@ fn a_name_alone_writes_the_name_and_invents_no_setup() {
     // machine reads the machine library and the tests must never touch the user's folder.
     let dir = tempfile::tempdir().unwrap();
     let r = setup_in(&mut s, json!({"machine_name": "Router 1"}), dir.path());
-    assert_eq!(r["machine"], Value::Null, "a name alone invents no Machine Setup");
+    assert_eq!(r["machine"], Value::Null, "a name alone invents no CNC Setup");
     assert_eq!(r["machine_name"], "Router 1");
     let setup = s.doc.routing.as_ref().unwrap().setup.clone();
     assert!(setup.machine.is_none());
@@ -1568,7 +1568,7 @@ fn picking_a_machine_copies_its_settings_and_writes_nothing_back() {
     // The design keeps its own copy of the machine, and the machine's settings are the job's.
     let entry = machine_entry(&s).expect("the design keeps its copy");
     assert_eq!(entry.id, starter_machine::GENERIC_GRBL_ROUTER);
-    let machine = s.doc.routing.as_ref().unwrap().setup.machine.expect("a Machine Setup");
+    let machine = s.doc.routing.as_ref().unwrap().setup.machine.expect("a CNC Setup");
     assert_eq!(machine.safe_z, entry.safe_z);
     assert_eq!(machine.home_x, entry.home_x);
     assert!(machine.summary, "the job's own rows stay the job's");
@@ -2321,7 +2321,7 @@ fn a_laser_cut_out_started_along_an_edge_gets_its_lead() {
     assert_eq!(serde_json::to_string(&*s.doc).unwrap(), before, "nothing made");
 }
 
-/// The laser's settings are saved in the Machine Setup, apart from the machine's own fields, and
+/// The laser's settings are saved in the CNC Setup, apart from the machine's own fields, and
 /// its files are written with them: full power at S255 and M3 here, in one undo step, saved with
 /// the design; `null` puts back the defaults; a full-power S out of range is refused, leaving the
 /// design as it was.

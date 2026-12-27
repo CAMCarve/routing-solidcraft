@@ -172,7 +172,7 @@ pub enum Target {
     },
     /// The Browser's Toolpaths folder: the whole job's actions.
     Toolpaths,
-    /// A tool in the Tool Library panel (its id).
+    /// A tool in the Tools panel (its id).
     Tool {
         id: String,
     },

@@ -1,8 +1,8 @@
-//! The Tool Library panel: the design's tools grouped by kind, with a toolbar on top — the find box
+//! The Tools panel: the design's tools grouped by kind, with a toolbar on top — the find box
 //! and the kind filter, the one primary action (New Tool, which opens the Edit form in create
 //! mode), the job's material and machine as chips, and the Library menu — and real two-line rows:
 //! the cutter's silhouette, its name, its number on the job's machine and its diameter, over its
-//! cutting data for the job's material (or the hint that it has none). The ribbon's Tool Libraries
+//! cutting data for the job's material (or the hint that it has none). The ribbon's Tools
 //! button (`ui.start` of `routing.library.list`) opens it.
 //!
 //! The tool actions are the engine's own commands, each in the design's undo: New (the create form,
@@ -31,8 +31,8 @@ use crate::ui_kit;
 use solidcraft_engine::feature_routing::{CutMaterial, CuttingFit, JobUnits, LibTool, MachineKey, ToolKind};
 use solidcraft_theme::Tokens;
 
-/// The panel's title: the `routing.library.list` command's own name, so the ribbon's Tool Libraries
-/// button and the panel say the same word.
+/// The panel's title: the `routing.library.list` command's own name, so the ribbon's Tools button
+/// and the panel say the same word.
 pub(crate) const TITLE_KEY: &str = "cmd.routing.library.list";
 
 /// The cutter kinds, in the engine's own order: the panel groups its rows by them in this order.

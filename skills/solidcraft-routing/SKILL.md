@@ -18,7 +18,7 @@ carries every field.
 1. **Job Setup** (`routing.job_setup`): the stock (`width`, `height`, `thickness`, in mm), the
    datum (a corner or the centre), Z zero (the surface or the bed), flip, resolution and the
    model's gap above or below the stock.
-2. **Machine Setup** (`routing.machine_setup`): safe Z, plunge gap, home and return-home, tool
+2. **CNC Setup** (`routing.machine_setup`): safe Z, plunge gap, home and return-home, tool
    change (`pause` or `m6`), spindle start and delay, and the controller's `dialect` (grbl, mach,
    masso, linux_cnc, marlin).
 3. **Tools**: `routing.tool.add` with `name`, `kind` (end_mill, ball_nose, bull_nose,

@@ -559,7 +559,7 @@ struct ProductionSnapshot {
     /// and comes to the front once per run, so the tool's frame mode is in view (#18405).
     image_tool_shown: bool,
     bom_focus_attempt: Option<(u64, LogicalRect)>,
-    /// The Tool Library panel's open-once-per-run edge, as [`bom_focus_attempt`] is for the BOM.
+    /// The Tools panel's open-once-per-run edge, as [`bom_focus_attempt`] is for the BOM.
     tools_focus_attempt: Option<(u64, LogicalRect)>,
     materials_focus_attempt: Option<(u64, LogicalRect)>,
     /// The Machines panel's open-once-per-run edge, as [`materials_focus_attempt`] is for it.
@@ -1248,7 +1248,7 @@ fn sync_bom(app: &mut crate::SolveApp) -> PanelResult<()> {
     Ok(())
 }
 
-/// The Tool Library panel's open-once edge, as [`sync_bom`]'s: the `routing.library.list`
+/// The Tools panel's open-once edge, as [`sync_bom`]'s: the `routing.library.list`
 /// start focuses it, or opens it in the right zone once, and a layout that already holds it is only
 /// focused.
 fn sync_tools(app: &mut crate::SolveApp) -> PanelResult<()> {
@@ -1659,7 +1659,7 @@ fn registry() -> PanelResult<PanelRegistry> {
                 },
             },
             default_size: Size {
-                // The Tool Library, Materials and Machines panels are two-line rows under a
+                // The Tools, Materials and Machines panels are two-line rows under a
                 // toolbar: 250 × 320
                 // leaves them cramped, and the approved wireframes' panels are 470 wide.
                 width: if product == Product::PartsLibrary {

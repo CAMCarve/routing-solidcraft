@@ -1140,14 +1140,11 @@ pub const SECTIONS: &[Section] = &[
     },
     Section { tab: "WELDMENTS", panel: "MODIFY", promoted: 1, ids: &["frame.rotate_member", "frame.trim"] },
     Section { tab: "WELDMENTS", panel: "CONFIGURE", promoted: 2, ids: CONFIGURE },
-    // CNC routing: the job's material and machine, the machine library, the tool library, the
-    // toolpaths that cut it, and the G-code.
-    Section {
-        tab: "ROUTING",
-        panel: "SETUP",
-        promoted: 5,
-        ids: &["routing.job_setup", "routing.machine_setup", "routing.machine.list", "routing.library.list", "routing.material.list"],
-    },
+    // CNC routing: the sketches a job cuts, the design's job (its material and machine), the
+    // user's libraries of tools, machines and materials, the toolpaths, and the G-code.
+    Section { tab: "ROUTING", panel: "SKETCH", promoted: 1, ids: &["sketch.create"] },
+    Section { tab: "ROUTING", panel: "JOB", promoted: 2, ids: &["routing.job_setup", "routing.machine_setup"] },
+    Section { tab: "ROUTING", panel: "LIBRARIES", promoted: 3, ids: &["routing.library.list", "routing.machine.list", "routing.material.list"] },
     Section {
         tab: "ROUTING",
         panel: "TOOLPATHS",
@@ -1346,8 +1343,6 @@ pub const RIBBON_LABELS: &[(&str, &str)] = &[
     ("pointcloud.insert", "Point Clouds"),
     ("render.scene", "Scene"),
     ("routing.export_gcode", "G-code"),
-    ("routing.library.list", "Tool Library"),
-    ("routing.machine_setup", "Machine"),
     ("routing.toolpath.regenerate", "Regenerate"),
     ("sheet.export_bend_table", "Bend Table"),
     ("sheet.export_dxf", "Export DXF"),
@@ -2739,11 +2734,7 @@ mod tests {
         }
         for (s, (cmds, n)) in lists {
             assert!(
-                n <= 4
-                    || (s.tab == "SKETCH" && ((s.panel == "CONSTRAIN" && n == 7) || (s.panel == "CREATE" && n == 5)))
-                    // The Machines panel's button joins the setup commands, as the Material panel's
-                    // does: the job's machine and the machine library are set up together.
-                    || (s.tab == "ROUTING" && s.panel == "SETUP" && n == 5),
+                n <= 4 || (s.tab == "SKETCH" && ((s.panel == "CONSTRAIN" && n == 7) || (s.panel == "CREATE" && n == 5))),
                 "{}/{} promotes {n} commands",
                 s.tab,
                 s.panel
@@ -3216,11 +3207,21 @@ mod tests {
     #[test]
     fn routing_tab_holds_the_job_its_toolpaths_and_the_export() {
         let specs = solidcraft_engine_app::command_specs();
-        assert_eq!(panels("ROUTING"), ["SETUP", "TOOLPATHS", "OUTPUT"]);
-        let (setup, n) = layout("ROUTING", "SETUP", &specs).unwrap();
+        // The specialty tab's order: Sketch first, then the work, as Sheet Metal and Weldments.
+        assert_eq!(panels("ROUTING"), ["SKETCH", "JOB", "LIBRARIES", "TOOLPATHS", "OUTPUT"]);
+        let (sketch, n) = layout("ROUTING", "SKETCH", &specs).unwrap();
+        assert_eq!(sketch.iter().take(n).map(|c| c.id).collect::<Vec<_>>(), ["sketch.create"]);
+        let (job, n) = layout("ROUTING", "JOB", &specs).unwrap();
+        assert_eq!(job.iter().take(n).map(|c| c.id).collect::<Vec<_>>(), ["routing.job_setup", "routing.machine_setup"]);
+        let (libraries, n) = layout("ROUTING", "LIBRARIES", &specs).unwrap();
         assert_eq!(
-            setup.iter().take(n).map(|c| c.id).collect::<Vec<_>>(),
-            ["routing.job_setup", "routing.machine_setup", "routing.machine.list", "routing.library.list", "routing.material.list"]
+            libraries.iter().take(n).map(|c| c.id).collect::<Vec<_>>(),
+            ["routing.library.list", "routing.machine.list", "routing.material.list"]
+        );
+        // The buttons say what the panels and forms they open are called.
+        assert_eq!(
+            [&job[..], &libraries[..]].concat().iter().map(|c| ribbon_button_label(c)).collect::<Vec<_>>(),
+            ["Job Setup", "CNC Setup", "Tools", "Machines", "Materials"]
         );
         let (toolpaths, n) = layout("ROUTING", "TOOLPATHS", &specs).unwrap();
         assert_eq!(
@@ -3234,7 +3235,7 @@ mod tests {
         );
         let (output, _) = layout("ROUTING", "OUTPUT", &specs).unwrap();
         assert_eq!(output.iter().map(|c| c.id).collect::<Vec<_>>(), ["routing.toolpath.regenerate", "routing.export_gcode"]);
-        for c in setup.iter().chain(&toolpaths).chain(&output) {
+        for c in job.iter().chain(&libraries).chain(&toolpaths).chain(&output) {
             assert!(c.icon.starts_with("routing_"), "{} has a Routing icon of its own: {}", c.id, c.icon);
             assert!(!panel_ids("MODEL", &specs).contains(&c.id), "{}'s home is Routing", c.id);
         }

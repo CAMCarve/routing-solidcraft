@@ -17,12 +17,12 @@ In the **Machines** panel, edit the machine and turn on **Has a head of several 
 routing.machine.edit {"machine": "Shop router", "drill_bank": {"spindles": 5, "spacing": 32, "direction": "x_plus", "offset_x": -120, "offset_y": 0}}
 ```
 
-Pick the machine in **Machine Setup**, or press **Update** there if the job is on it already.
+Pick the machine in **CNC Setup**, or press **Update** there if the job is on it already.
 
 ## Drill the rows
 
 1. Sketch the holes as circles of the drills' size, in rows at the head's spacing.
-2. Give the head's drills a tool of their own in the Tool Library.
+2. Give the head's drills a tool of their own in the Tools panel.
 3. Choose **Drill Bank**, pick the circles, and set the depth.
 
 Every drill goes down each time, so each plunge needs a hole under every one of them. A row that isn't

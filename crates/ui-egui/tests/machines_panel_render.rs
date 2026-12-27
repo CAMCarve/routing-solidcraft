@@ -81,7 +81,7 @@ fn the_machines_panel_renders_at_full_and_small_sizes() {
     shoot(&mut h, 1280, 720, "1280x720-new");
 }
 
-/// The Machine Setup on a job that picked the starter router and holds one setting as its own, at
+/// The CNC Setup on a job that picked the starter router and holds one setting as its own, at
 /// 1280×720 and in a small window, the starter machines only.
 #[test]
 fn the_machine_setup_renders_with_its_machine() {

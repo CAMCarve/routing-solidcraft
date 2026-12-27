@@ -2,7 +2,7 @@
 //! [`MACHINES_FILE`]) and picked by name or id. A machine is found by its name in any case; two
 //! machines can't share one.
 //!
-//! What a machine holds is the G-code half of the design's Machine Setup — the toolpath-list
+//! What a machine holds is the G-code half of the design's CNC Setup — the toolpath-list
 //! summary and the model position stay with the job — plus the laser's output settings
 //! ([`LaserSetup`]), optional travel and speed limits, and the default tool database. The
 //! settings are checked as the design's own [`MachineSetup::check`] and [`LaserSetup::check`]
@@ -50,7 +50,7 @@ pub struct Machine {
     /// How a tool change is written.
     pub tool_change: ToolChange,
     /// After starting the spindle: pause, wait or go on. `None`: wait when a wait was set, else
-    /// pause, as the design's Machine Setup reads it.
+    /// pause, as the design's CNC Setup reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spindle_start: Option<SpindleStart>,
     /// Wait after starting the spindle, seconds.
@@ -139,7 +139,7 @@ impl Default for Machine {
 }
 
 impl Machine {
-    /// The G-code half as the design's Machine Setup, for the design's own checks and for a job
+    /// The G-code half as the design's CNC Setup, for the design's own checks and for a job
     /// that picks the machine. The toolpath-list summary and the model position stay with the job,
     /// so they are not the machine's to copy. A machine that pins no units reads `mm` here: the
     /// checks never read the units, and a pick gives the job's own units.
@@ -273,7 +273,7 @@ fn check_machine(m: &Machine) -> Result<(), RoutingError> {
     if !m.spindle && !m.laser {
         return err(format!("{}: a machine has a spindle, a laser or both", m.name));
     }
-    // The G-code half, checked as the design's Machine Setup is checked. The machine's name goes
+    // The G-code half, checked as the design's CNC Setup is checked. The machine's name goes
     // in front, so a library of several machines says which one is wrong.
     m.machine_setup().check().map_err(|e| RoutingError(format!("{}: {}", m.name, e.0)))?;
     // The laser's settings, checked as the design's LaserSetup is checked.
@@ -360,7 +360,7 @@ mod tests {
         let router = db.find("Generic GRBL router").unwrap();
         assert_eq!(router.machine_setup(), MachineSetup::default());
         assert_eq!(router.laser_setup, LaserSetup::default());
-        // Both starters follow the job's units, as a design with no Machine Setup does today.
+        // Both starters follow the job's units, as a design with no CNC Setup does today.
         assert!(router.units.is_none(), "the starter holds today's built-in defaults");
         let d1 = db.find(XTOOL_D1_PRO).unwrap();
         assert!((d1.spindle, d1.laser) == (false, true));
@@ -435,7 +435,7 @@ mod tests {
         assert_eq!(db.restore_starters().0, Vec::<String>::new());
     }
 
-    /// The G-code half of a machine is the design's Machine Setup field for field, so a job that
+    /// The G-code half of a machine is the design's CNC Setup field for field, so a job that
     /// picks a machine copies one into the other. A machine that follows the job's units reads
     /// `mm` in the setup, which the checks never read.
     #[test]

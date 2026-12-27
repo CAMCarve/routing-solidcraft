@@ -1,4 +1,4 @@
-//! A design can save its routing job: `"routing"`, the Job Setup and Machine Setup halves, a
+//! A design can save its routing job: `"routing"`, the Job Setup and CNC Setup halves, a
 //! snapshot of the library tools its toolpaths use, and the toolpath definitions in cutting
 //! order. Only definitions are saved; computed paths are a cache, recomputed, never saved. An
 //! older design has no `"routing"` section and needs no step: the field is saved as absent, so

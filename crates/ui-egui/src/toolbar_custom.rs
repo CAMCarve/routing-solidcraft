@@ -223,6 +223,7 @@ impl ToolbarCustom {
         if version < 3 {
             self.migrate_render_tabs();
         }
+        self.migrate_routing_setup();
         let defaults = ui_kit::app_bar_items::Layout::default_for(self.quick_access.iter().map(String::as_str));
         self.app_bar = v.get("app_bar").map_or_else(|| defaults.clone(), |v| ui_kit::app_bar_items::Layout::from_value(v, &defaults));
     }
@@ -237,6 +238,23 @@ impl ToolbarCustom {
     pub fn reset_app_bar(&mut self) {
         self.app_bar = ui_kit::app_bar_items::Layout::default_for(self.quick_access.iter().map(String::as_str));
     }
+    /// Routing's Setup section became Job (the design's job) and Libraries (the user's tools,
+    /// machines and materials): a saved Setup customisation is split between them, each command to
+    /// the section that holds it now, the job's when it is neither's. A section the person has
+    /// customised since keeps its own list. Saved under the current version, so this runs at every
+    /// load and finds nothing once done.
+    fn migrate_routing_setup(&mut self) {
+        let (job, libraries) = (key("ROUTING", "JOB"), key("ROUTING", "LIBRARIES"));
+        let in_libraries = |id: &str| matches!(id, "routing.library.list" | "routing.machine.list" | "routing.material.list");
+        if let Some(ids) = self.panels.remove(&key("ROUTING", "SETUP")) {
+            let (to_libraries, to_job): (Vec<String>, Vec<String>) = ids.into_iter().partition(|id| in_libraries(id));
+            self.panels.entry(job).or_insert(to_job);
+            self.panels.entry(libraries).or_insert(to_libraries);
+        }
+        // A reordered Setup menu has no section to order now: each new menu is short.
+        self.menus.remove(&key("ROUTING", "SETUP"));
+    }
+
     /// Split the former six-section Render ribbon without losing personal pins or removals.
     fn migrate_render_tabs(&mut self) {
         let mut migrated_panels: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -977,6 +995,30 @@ mod row_icon_tests {
 #[cfg(test)]
 mod migration_tests {
     use super::*;
+
+    /// A saved Routing Setup customisation is split between Job and Libraries: what the person
+    /// left out stays out, what they pinned stays in, and a later save holds no Setup.
+    #[test]
+    fn routing_setup_pins_move_to_job_and_libraries() {
+        let mut custom = ToolbarCustom::default();
+        custom.load(&json!({"version": 4, "panels": {
+            "DESIGN/ROUTING/SETUP": ["routing.job_setup", "routing.material.list", "routing.library.list", "sketch.create"],
+            "DESIGN/ROUTING/TOOLPATHS": ["routing.toolpath.profile"]
+        }, "menus": {"DESIGN/ROUTING/SETUP": ["routing.material.list"]}}));
+        assert_eq!(custom.panels["DESIGN/ROUTING/JOB"], ["routing.job_setup", "sketch.create"], "CNC Setup left out stays out");
+        assert_eq!(custom.panels["DESIGN/ROUTING/LIBRARIES"], ["routing.material.list", "routing.library.list"], "Machines left out stays out");
+        assert_eq!(custom.panels["DESIGN/ROUTING/TOOLPATHS"], ["routing.toolpath.profile"], "another section is left alone");
+        assert!(!custom.panels.contains_key("DESIGN/ROUTING/SETUP") && !custom.menus.contains_key("DESIGN/ROUTING/SETUP"));
+        let saved = custom.prefs();
+        custom.load(&saved);
+        assert_eq!(custom.prefs(), saved, "nothing moves twice");
+        // A Job the person customised since keeps its own list.
+        custom.load(&json!({"version": 4, "panels": {
+            "DESIGN/ROUTING/SETUP": ["routing.machine_setup"],
+            "DESIGN/ROUTING/JOB": ["routing.job_setup"]
+        }}));
+        assert_eq!(custom.panels["DESIGN/ROUTING/JOB"], ["routing.job_setup"]);
+    }
 
     #[test]
     fn app_bar_context_menu_rows_edit_the_saved_list() {

@@ -8,7 +8,7 @@ along the slot, and the lip over it holds it.
 
 ## The bit
 
-Add the bit to the Tool Library as a **Keyhole bit**:
+Add the bit in the Tools panel as a **Keyhole bit**:
 - **Diameter:** the head's.
 - **Head height:** how tall the head is.
 - **Neck diameter:** the narrow part above the head, which must be narrower than the head.

@@ -1,4 +1,4 @@
-//! The Routing command family: a design's CNC routing job — the Job Setup and Machine Setup
+//! The Routing command family: a design's CNC routing job — the Job Setup and CNC Setup
 //! halves, and the toolpath list.
 //!
 //! The family keeps the choices; the job model is `solidcraft-feature-routing`'s, the document that
@@ -146,15 +146,15 @@ pub static COMMANDS: &[CommandSpec] = &[
              z_zero? (surface|bed), zero_same_side?, flip? (end_over_end|side_over_side), resolution? (standard|high|very_high), \
              model_position? (gap_above|gap_below), model_gap? (mm >= 0), material_name? (empty clears)",
         ),
-    CommandSpec::new(MACHINE_SETUP, "Machine Setup", solidcraft_engine::checked!("routing.machine_setup", run_machine_setup))
+    CommandSpec::new(MACHINE_SETUP, "CNC Setup", solidcraft_engine::checked!("routing.machine_setup", run_machine_setup))
         .icon("routing_machine_setup")
         .contract(&MACHINE_SETUP_CONTRACT)
         .output(output_schema_for::<MachineSetupResult>)
         .params(
-            "no parameters (or all absent) reads the design's Machine Setup; any field present writes the fields given and leaves the rest, \
+            "no parameters (or all absent) reads the design's CNC Setup; any field present writes the fields given and leaves the rest, \
              the model's own checks before anything is saved, a refusal leaving the design unchanged; machine_name alone writes the \
              name and leaves the machine as it is, and a field the command does not know is refused \
-             -> machine (the Machine Setup's fields, or null when the design has none), machine_name?, \
+             -> machine (the CNC Setup's fields, or null when the design has none), machine_name?, \
              machine_link ({name, id?, in_list, changed, overrides: [names]}: the job's machine against the user's list — whether it is \
              still there, whether its definition has changed since the job picked it, and which settings the job overrides — or null when \
              the design has no machine), laser (the laser's settings, or null while none are saved); \
@@ -165,7 +165,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              a new name on a job already linked drops the copy the same way and links by name where the list has that machine — the \
              name is what the job's cutting data and tool numbers are looked up by, so it never sits on another machine's settings), \
              machine? (a machine of the user's list by name or id, any case: copies every setting the machine holds into the job's \
-             Machine Setup and laser settings and sets machine_name; fields given in the same call override the copied ones; the design \
+             CNC Setup and laser settings and sets machine_name; fields given in the same call override the copied ones; the design \
              keeps its own copy and nothing is written back to the machine; a job with no tool library yet takes the machine's \
              default one, as routing.library.open would, and one that chose a library keeps it; a machine_name given in the same call must be the machine's \
              own name or id, and a different one is refused; a machine that pins no units takes the job's units, and reset and update \
@@ -526,7 +526,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              export is written as \"<name> copy <copy>\" beside it; each toolpath computed from its sources \
              as they are now (a result kept for those very inputs answers without computing), its tools at the job material's feeds (else those of the material it cuts like, with a warning; a \
              tool with neither is refused), placed at the Job Setup's X0 Y0 and Z0, written for the \
-             Machine Setup's controller; a double-sided job writes side 1's files, then side 2's (\"side 2 - \"); needs a Job \
+             CNC Setup's controller; a double-sided job writes side 1's files, then side 2's (\"side 2 - \"); needs a Job \
              Setup; the design is unchanged",
         ),
     CommandSpec::new(manage::RENAME, "Rename Toolpath", solidcraft_engine::checked!("routing.toolpath.rename", manage::run_rename))
@@ -740,7 +740,7 @@ pub static COMMANDS: &[CommandSpec] = &[
             "path (a .json tool library file), name? (default: the file's name) -> as routing.library.open; copies the file into \
              the tool library folder (refused when a different library of that name is there) and the design then uses it",
         ),
-    CommandSpec::new(libraries::LIST, "Tool Libraries", solidcraft_engine::checked!("routing.library.list", libraries::run_list))
+    CommandSpec::new(libraries::LIST, "Tools", solidcraft_engine::checked!("routing.library.list", libraries::run_list))
         .icon("routing_library_list")
         .contract(&LIBRARY_LIST_CONTRACT)
         .output(output_schema_for::<LibraryListed>)
@@ -868,9 +868,9 @@ const TOOL_FIELDS_HELP: &str = "every field optional -> tool (the new tool's id)
 /// The material's name: `routing.job_setup` reads it, but it is not a Job Setup field. It belongs to
 /// the setup beside the job, and a call that gives only the name writes it apart.
 const JOB_NAME_KEY: &str = "material_name";
-/// The Machine Setup's name, not one of its fields.
+/// The CNC Setup's name, not one of its fields.
 const MACHINE_NAME_KEY: &str = "machine_name";
-/// The laser's settings: written apart from the rest of the Machine Setup.
+/// The laser's settings: written apart from the rest of the CNC Setup.
 const MACHINE_LASER_KEY: &str = "laser";
 
 /// Whether the call gives a key any value other than null: absent and null both read as "not
@@ -1191,7 +1191,7 @@ fn setting_key(setting: MachineSetting) -> &'static str {
 }
 
 /// The job's units as the machine's `Units`: the mapping `Setup::machine_or_default` uses while no
-/// Machine Setup is saved, and the value a machine that pins no units takes — the G-code units
+/// CNC Setup is saved, and the value a machine that pins no units takes — the G-code units
 /// follow the job's until the machine says otherwise.
 fn job_gcode_units(setup: Option<&solidcraft_feature_routing::Setup>) -> Units {
     match setup.and_then(|s| s.job.as_ref()).map(|j| j.units) {
@@ -1441,7 +1441,7 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
     } else {
         picked.clone()
     };
-    // The Machine Setup and the laser settings the call writes, and the design's copy of the
+    // The CNC Setup and the laser settings the call writes, and the design's copy of the
     // machine: the pick's copy first, then `reset` and `update`, then the fields given — which
     // override the copied ones. Nothing is ever written back to the machine.
     let current = s.doc.routing.as_ref().map(|r| r.setup.machine_or_default()).unwrap_or_default();
@@ -1594,7 +1594,7 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
         },
         _ => None,
     };
-    // A call that gives no Machine Setup field writes the name and the laser alone and leaves
+    // A call that gives no CNC Setup field writes the name and the laser alone and leaves
     // `setup.machine` as it is, `None` included — the same rule as the Job Setup's — and a call
     // that changes nothing opens no section.
     if fields_given(p, MACHINE_SETUP, &[MACHINE_NAME_KEY, MACHINE_LASER_KEY])
@@ -1722,7 +1722,7 @@ fn job_setup_result(s: &Session, cmd: &str) -> Result<Value> {
     )
 }
 
-/// The Machine Setup as the design holds it, or nulls when it has none yet, and the job's machine
+/// The CNC Setup as the design holds it, or nulls when it has none yet, and the job's machine
 /// against the user's list. The library is read for the report only: one that can't be read leaves
 /// the link saying the list has none.
 fn machine_setup_result(s: &Session, cmd: &str, dir: Option<&Path>) -> Result<Value> {

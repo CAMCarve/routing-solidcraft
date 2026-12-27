@@ -1,4 +1,4 @@
-//! The Machine Setup's machine: the user's machines for the form's picker and the job's link to
+//! The CNC Setup's machine: the user's machines for the form's picker and the job's link to
 //! them, and the form's machine actions — reset a row or all of them to the machine, update from a
 //! machine edited since, make a machine from the form, delete the one picked, save the form into
 //! it, add a machine the list lacks from the design's copy, and Manage machines…
@@ -67,7 +67,7 @@ pub(crate) fn refresh(app: &mut SolveApp) {
     app.routing_machine_link = setup.ok().and_then(|r| Link::of(&r["machine_link"]));
 }
 
-/// A machine command ran elsewhere (the Machines panel, a plugin): the open Machine Setup reads
+/// A machine command ran elsewhere (the Machines panel, a plugin): the open CNC Setup reads
 /// the list and the link again, keeping what is typed in it.
 pub(crate) fn changed(app: &mut SolveApp) {
     if form(app).is_none() {
@@ -77,7 +77,7 @@ pub(crate) fn changed(app: &mut SolveApp) {
     sync(app);
 }
 
-/// The open Machine Setup form.
+/// The open CNC Setup form.
 fn form(app: &mut SolveApp) -> Option<&mut RoutingSetup> {
     match app.dialog.as_mut().map(|d| &mut d.kind) {
         Some(Kind::RoutingSetup(s)) if s.machine => Some(s),
@@ -100,7 +100,7 @@ fn sync(app: &mut SolveApp) {
     }
 }
 
-/// Run the Machine Setup form's buttons pressed this frame.
+/// Run the CNC Setup form's buttons pressed this frame.
 pub(crate) fn tick(app: &mut SolveApp) {
     let units = crate::dialogs_routing_setup::job_gcode_units(app);
     let Some(s) = form(app) else { return };

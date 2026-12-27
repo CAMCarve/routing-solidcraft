@@ -1,6 +1,6 @@
 //! The small pieces the routing library panels share: the job's material and machine chips, the
 //! text ellipsised to a row, and the number formatting they show. One implementation each, so the
-//! panels draw them alike. The Tool Library and the Materials
+//! panels draw them alike. The Tools and the Materials
 //! panel also share their group headers, their two-line rows and the keyboard on them; the Materials and
 //! the Machines panel the list they draw, and what they say of a command that changed several.
 
