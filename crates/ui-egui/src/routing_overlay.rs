@@ -434,7 +434,12 @@ fn draw_warning_sign(painter: &Painter, at: Pos2, fill: egui::Color32, backing: 
     let alpha = fill.a() as f32 / 255.0;
     let ink = egui::Color32::from_gray(20).gamma_multiply(alpha);
     let middle = Pos2::new(at.x, base - SIGN_PX * 0.38);
-    painter.add(Shape::circle(middle, SIGN_PX * 0.72, backing.gamma_multiply(alpha), Line::new(1.0, ink)));
+    painter.add(Shape::Circle(egui::epaint::CircleShape {
+        center: middle,
+        radius: SIGN_PX * 0.72,
+        fill: backing.gamma_multiply(alpha),
+        stroke: Line::new(1.0, ink),
+    }));
     painter.add(Shape::convex_polygon(
         vec![Pos2::new(at.x, top), Pos2::new(at.x + half, base), Pos2::new(at.x - half, base)],
         fill,
