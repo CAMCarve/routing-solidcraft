@@ -1273,6 +1273,32 @@ pub(crate) fn node_id(key: &str) -> NodeId {
 const DRAG_ITEMS: u32 = 0;
 const DRAG_PLACEMENTS: u32 = 1;
 pub(crate) const DRAG_SHEETS: u32 = 2;
+const DRAG_TOOLPATHS: u32 = 3;
+
+/// A toolpath dragged in the Toolpaths folder, to change its place in the cutting order.
+struct ToolpathDrag {
+    id: u64,
+}
+
+/// The place in the cutting order `order` that the toolpath `id` takes when dropped before
+/// `before` (at the end without it): what `routing.toolpath.move` asks for.
+fn toolpath_drop_place(order: &[u64], id: u64, before: Option<u64>) -> Option<usize> {
+    let from = order.iter().position(|t| *t == id)?;
+    let at = before.and_then(|b| order.iter().position(|t| *t == b)).unwrap_or(order.len());
+    Some(if from < at { at - 1 } else { at })
+}
+
+/// Moves the toolpath `id` to its place before `before` (the end without it): one undo step.
+/// A drop that leaves it where it was does nothing.
+fn drop_toolpath(app: &mut SolveApp, order: &[u64], id: u64, before: Option<u64>) {
+    let Some(to) = toolpath_drop_place(order, id, before) else { return };
+    if order.get(to) == Some(&id) {
+        return;
+    }
+    if let Err(e) = app.run("routing.toolpath.move", json!({ "toolpath": id, "to": to })) {
+        app.set_status(e, true);
+    }
+}
 
 /// The kinds of Browser items a Shift range spans: one kind at a time, so a range from a body
 /// never takes joints. The model's items (placements, bodies, features) are one kind; the rows
@@ -1483,6 +1509,11 @@ pub(crate) fn same_document(app: &SolveApp, dragged: &Dragged) -> bool {
 /// A folder's items dragged, as the panel carries them.
 fn item_drag(dragged: &Dragged) -> Option<&ItemDrag> {
     dragged.data.as_ref()?.get::<ItemDrag>()
+}
+
+/// A toolpath dragged, as the panel carries it.
+fn toolpath_drag(dragged: &Dragged) -> Option<&ToolpathDrag> {
+    dragged.data.as_ref()?.get::<ToolpathDrag>()
 }
 
 /// A placement dragged, as the panel carries it.
@@ -4006,6 +4037,9 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
         n => tr!("browser.toolpaths_total_tip_partial", time = &total, count = &n.to_string()).to_string(),
     });
     let attention = crate::routing_facts::needing_attention(app);
+    let order: Vec<u64> = tps.iter().map(|t| t.0).collect();
+    // A toolpath dropped on the folder row goes to the end of the cutting order.
+    let accept_end = |d: &Dragged, zone: Zone| zone == Zone::Into && same_document(app, d) && toolpath_drag(d).is_some();
     let attention_tip = match attention.len() {
         0 => String::new(),
         1 => tr!("routing_panel.attention_one", count = "1").to_string(),
@@ -4013,7 +4047,7 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
     };
     let r = node_row(
         rows,
-        Spec { key, ..Default::default() },
+        Spec { key, drops: panel::Drops { before: false, into: true }, accept: Some(&accept_end), ..Default::default() },
         Row {
             depth,
             fold: Some(open),
@@ -4039,6 +4073,10 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
     if let Some(p) = r.secondary {
         acts.menu = Some((p, Target::Toolpaths));
     }
+    if let Some((d, _, _)) = r.dropped_as::<ToolpathDrag>() {
+        let id = d.id;
+        drop_toolpath(app, &order, id, None);
+    }
     if !open {
         return;
     }
@@ -4053,9 +4091,17 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
         // The row lights when the toolpath is selected — a panel row, a view click or another
         // Browser row picked it.
         let selected = app.session.selection.iter().any(|s| matches!(s, Sel::Toolpath { id: picked } if *picked == id));
+        // Another toolpath dropped on the row goes before it in the cutting order.
+        let accept = |d: &Dragged, zone: Zone| zone == Zone::Before && same_document(app, d) && toolpath_drag(d).is_some_and(|d| d.id != id);
         let r = node_row(
             rows,
-            Spec { key: &key, ..Default::default() },
+            Spec {
+                key: &key,
+                drag: Some(DRAG_TOOLPATHS),
+                drops: panel::Drops { before: true, into: false },
+                accept: Some(&accept),
+                ..Default::default()
+            },
             Row {
                 depth: depth + 1,
                 eye: Some(!hidden),
@@ -4091,6 +4137,14 @@ fn toolpath_rows(app: &mut SolveApp, rows: &mut Rows<'_>, depth: usize, acts: &m
         inline_rename(app, rows.ui(), r.name_at(), &name);
         if let Some(p) = r.secondary {
             acts.menu = Some((p, Target::Toolpath { id }));
+        }
+        // One toolpath drags at a time: the order moves one place per undo step.
+        if r.drag_started {
+            rows.drag_with(vec![node_id(&key)], Some(Payload::new(ToolpathDrag { id })));
+        }
+        if let Some((d, _, _)) = r.dropped_as::<ToolpathDrag>() {
+            let dragged = d.id;
+            drop_toolpath(app, &order, dragged, Some(id));
         }
     }
 }

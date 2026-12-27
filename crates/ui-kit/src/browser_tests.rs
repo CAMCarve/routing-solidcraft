@@ -565,6 +565,30 @@ fn a_dragged_row_moves_before_a_row_or_into_one_by_the_host_rules() {
     assert_eq!(rig.drag(c, c + vec2(0.0, 4.0)), Vec::new(), "never onto itself");
 }
 
+/// Esc during a row drag drops it (egui clears the drag on Escape, and the rows read no drop
+/// without one): the release lands nothing, and the next drag works again.
+#[test]
+fn escape_cancels_a_row_drag() {
+    let rig = Rig::new();
+    let (a, c) = (rig.at("row:A"), rig.at("row:C"));
+    rig.time.set(rig.time.get() + 1.0);
+    let mut events = rig.frame(vec![Input::PointerMoved(c)]);
+    events.extend(rig.press(c, PointerButton::Primary, true, Modifiers::NONE));
+    events.extend(rig.frame(vec![Input::PointerMoved(c + vec2(0.0, 8.0))]));
+    events.extend(rig.frame(vec![Input::PointerMoved(a)]));
+    assert!(egui::DragAndDrop::payload::<Dragged>(&rig.ctx).is_some(), "the drag is under way");
+    events.extend(rig.key(egui::Key::Escape, Modifiers::NONE));
+    assert!(egui::DragAndDrop::payload::<Dragged>(&rig.ctx).is_none(), "Esc dropped it");
+    events.extend(rig.frame(vec![Input::PointerMoved(a)]));
+    events.extend(rig.press(a, PointerButton::Primary, false, Modifiers::NONE));
+    assert_eq!(events, Vec::new(), "nothing moved");
+    assert_eq!(
+        rig.drag(c, a),
+        vec![Event::Move { ids: vec![4], target: 2, zone: Zone::Before, source: Source { scope: 7, presentation: 0 }, data: None }],
+        "the next drag lands"
+    );
+}
+
 #[test]
 fn another_kind_of_drag_passes_over_the_rows_untouched() {
     let rig = Rig::new();

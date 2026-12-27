@@ -466,3 +466,77 @@ fn the_export_form_fills_in_the_times_as_they_come() {
     settle(&mut h);
     assert!(times(&h)[0].is_some_and(|s| s > 0.0), "filled in once the worker answered: {:?}", times(&h));
 }
+
+/// The toolpaths' ids in cutting order.
+fn cutting_order(h: &Harness) -> Vec<u64> {
+    h.app.session.doc.routing.as_ref().map(|r| r.job.toolpaths.iter().map(|t| t.id.0).collect()).unwrap_or_default()
+}
+
+/// Dragging a toolpath's row onto another's puts it before that one in the cutting order, in one
+/// undo step; onto the folder row, at the end. The G-code is written in that order. Esc during a
+/// drag leaves the order and the undo history as they were.
+#[test]
+fn a_dragged_toolpath_row_changes_the_cutting_order_in_one_undo_step() {
+    use crate::scenario::handle_at;
+    let (mut h, first) = routed();
+    run(&mut h, "routing.toolpath.duplicate", json!({"toolpath": "Profile 1"}));
+    run(&mut h, "routing.toolpath.duplicate", json!({"toolpath": "Profile 2"}));
+    h.settle();
+    let order = cutting_order(&h);
+    let (a, b, c) = (order[0], order[1], order[2]);
+    assert_eq!(a, first);
+    let row = |id: u64| handle_at(&format!("row:toolpath:{id}")).unwrap_or_else(|| panic!("toolpath {id}'s row is drawn"));
+    let drag = |h: &mut Harness, from: egui::Pos2, to: egui::Pos2| {
+        assert_eq!(h.call("ui.drag", json!({"x0": from.x, "y0": from.y, "x1": to.x, "y1": to.y, "steps": 12}))["ok"], true);
+        h.settle();
+    };
+
+    let undo = h.app.session.undo.len();
+    drag(&mut h, row(c), row(a));
+    assert_eq!(cutting_order(&h), vec![c, a, b], "Profile 3 went before Profile 1");
+    assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
+    let labels = row_labels(&mut h);
+    let at = |want: &str| labels.iter().position(|l| l == want).unwrap_or_else(|| panic!("`{want}` among {labels:?}"));
+    assert!(at("Profile 3") < at("Profile 1") && at("Profile 1") < at("Profile 2"), "the rows follow: {labels:?}");
+    run(&mut h, "routing.toolpath.regenerate", json!({"wait": true}));
+    // The job is written one numbered file per toolpath, in cutting order.
+    let export = run(&mut h, "routing.export_gcode", json!({}));
+    let files: Vec<&str> = export["files"].as_array().into_iter().flatten().filter_map(|f| f["holds"].as_str()).collect();
+    assert_eq!(files, ["Profile 3", "Profile 1", "Profile 2"], "the G-code follows");
+
+    h.app.run("edit.undo", json!({})).unwrap();
+    h.settle();
+    assert_eq!(cutting_order(&h), vec![a, b, c], "one undo takes the drop back");
+
+    drag(&mut h, row(a), handle_at("row:toolpaths").unwrap());
+    assert_eq!(cutting_order(&h), vec![b, c, a], "onto the folder: to the end");
+    h.app.run("edit.undo", json!({})).unwrap();
+    h.settle();
+
+    // Esc mid-drag: the release over Profile 1 lands nothing.
+    let undo = h.app.session.undo.len();
+    let (from, to) = (row(c), row(a));
+    let button = |pos: egui::Pos2, pressed: bool| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    h.frame_with(vec![egui::Event::PointerMoved(from)]);
+    h.frame_with(vec![button(from, true)]);
+    for i in 1..=8 {
+        h.frame_with(vec![egui::Event::PointerMoved(from + (to - from) * (i as f32 / 8.0))]);
+    }
+    assert!(egui::DragAndDrop::has_any_payload(&h.ctx), "the drag is under way");
+    h.frame_with(vec![egui::Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    h.frame_with(vec![button(to, false)]);
+    h.settle();
+    assert_eq!(cutting_order(&h), vec![a, b, c], "Esc left the order");
+    assert_eq!(h.app.session.undo.len(), undo, "and the undo history");
+}
