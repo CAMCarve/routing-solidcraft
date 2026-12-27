@@ -4011,7 +4011,7 @@ fn shortcuts_focused(app: &mut SolveApp, ctx: &egui::Context) {
             Key::Delete | Key::Backspace if app.prefs_window.shell.open => {}
             // A Routing library panel's row holding the keyboard takes them: it asks about its own
             // item, and the design selection behind it stays.
-            Key::Delete | Key::Backspace if crate::routing_shared::a_list_has_keys(app) => {}
+            Key::Delete | Key::Backspace if crate::routing_shared::a_list_has_keys(ctx) => {}
             Key::Backspace if crate::tools::undo_spline_point(app) => {}
             Key::Delete | Key::Backspace => {
                 if !crate::timeline_left::delete_selected_folders(app) {

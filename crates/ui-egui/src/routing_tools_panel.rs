@@ -123,13 +123,6 @@ pub struct ToolsPanel {
     browser: crate::ui_kit::browser::BrowserState,
 }
 
-impl ToolsPanel {
-    /// Whether a row of the list holds the keyboard: then Delete is the row's, not the design's.
-    pub(crate) fn rows_have_keys(&self) -> bool {
-        self.browser.focused()
-    }
-}
-
 /// Open the panel for the current document.
 pub fn open(app: &mut SolveApp) {
     crate::routing_shared::show_routing_tab(app);
@@ -1189,6 +1182,31 @@ mod tests {
             assert_eq!(bodies(&h), 1, "{key} left the selected body alone");
             assert_eq!(h.app.session.execute("routing.list", &json!({})).unwrap()["tools"].as_array().unwrap().len(), 3, "it only asks");
         }
+    }
+
+    /// A Tools row that held the keys, then hidden by going to the Model tab (the panel stays open,
+    /// not drawn), gives them back: the app's Delete deletes the selected body again.
+    #[test]
+    fn a_hidden_list_does_not_keep_the_delete_key() {
+        let mut h = tooled();
+        h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20})).unwrap();
+        let body = h.app.session.model.state().bodies[0].name.clone();
+        open_panel(&mut h);
+        h.frames(2);
+        let flat = h.app.session.execute("routing.list", &json!({})).unwrap()["tools"][0]["id"].as_str().unwrap().to_string();
+        h.step(&json!({"click": {"handle": format!("tool:{flat}")}})).unwrap();
+        h.frames(2);
+        assert!(crate::routing_shared::a_list_has_keys(&h.ctx), "the row holds the keys");
+        h.step(&json!({"click": {"handle": "tab:MODEL"}})).unwrap();
+        h.frames(4);
+        assert!(h.app.routing_tools_panel.is_some(), "the Tools panel stays open");
+        assert!(!h.ctx.egui_wants_keyboard_input(), "no field has the keys");
+        h.app.session.selection = vec![solidcraft_engine::Sel::Body { name: body }];
+        h.frames(1);
+        h.step(&json!({"key": "Delete"})).unwrap();
+        h.settle();
+        assert!(h.app.routing_confirm.is_none(), "no row asks");
+        assert_eq!(h.app.session.model.state().bodies.len(), 0, "Delete deletes the selected body");
     }
 
     /// The arrows walk the rows as they are drawn — in the kinds' grouped order, and never a

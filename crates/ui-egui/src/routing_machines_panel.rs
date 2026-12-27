@@ -57,13 +57,6 @@ pub struct MachinesPanel {
     libraries: Vec<String>,
 }
 
-impl MachinesPanel {
-    /// Whether a row of the list holds the keyboard: then Delete is the row's, not the design's.
-    pub(crate) fn rows_have_keys(&self) -> bool {
-        self.browser.focused()
-    }
-}
-
 /// Open the panel for the current document.
 pub fn open(app: &mut SolveApp) {
     crate::routing_shared::show_routing_tab(app);
