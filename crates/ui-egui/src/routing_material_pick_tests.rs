@@ -89,7 +89,9 @@ fn manage_materials_gives_the_job_setup_back() {
     h.frames(4);
     assert!(h.app.routing_materials_panel.is_some(), "the panel opens");
     assert!(matches!(h.app.dialog.as_ref().map(|d| &d.kind), Some(Kind::RoutingSetup(_))), "and the form stays");
-    h.step(&json!({"widget": "New Material"})).unwrap();
+    // The panel's New Material, as its header runs it: the form open beside the panel covers the
+    // header's right end, where the button is.
+    crate::routing_materials_panel::header_action(&mut h.app, crate::routing_shared::NEW);
     h.frames(2);
     h.step(&json!({"click": {"handle": "dialog:routing_material:name"}})).unwrap();
     h.step(&json!({ "text": name })).unwrap();

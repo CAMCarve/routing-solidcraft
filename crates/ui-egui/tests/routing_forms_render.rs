@@ -213,4 +213,24 @@ fn routing_forms_render_for_review() {
     shoot_sized(&mut h, "105-toolpaths-attention-selected", &["action:toolpaths"], WIDE);
     h.call("ui.resize", json!({"width": 800, "height": 600}));
     shoot_sized(&mut h, "105-toolpaths-small-window", &[], egui::vec2(800.0, 600.0));
+
+    // The three libraries open together: one card of tabs on the right, each tab in turn, and the
+    // header's ⋯ menu; then the small window.
+    let (mut h, _) = job();
+    h.call("ui.resize", json!({"width": 1280, "height": 720}));
+    for start in ["routing.material.list", "routing.machine.list", "routing.library.list"] {
+        h.step(&json!({ "start": start })).unwrap();
+        h.frames(6);
+    }
+    shoot_sized(&mut h, "107-libraries-tools", &[], WIDE);
+    h.step(&json!({"start": "routing.material.list"})).unwrap();
+    h.frames(6);
+    shoot_sized(&mut h, "107-libraries-materials", &[], WIDE);
+    h.step(&json!({"start": "routing.machine.list"})).unwrap();
+    h.frames(6);
+    shoot_sized(&mut h, "107-libraries-machines", &[], WIDE);
+    h.call("ui.resize", json!({"width": 800, "height": 600}));
+    h.step(&json!({"start": "routing.library.list"})).unwrap();
+    h.frames(6);
+    shoot_sized(&mut h, "108-libraries-small-window", &[], egui::vec2(800.0, 600.0));
 }

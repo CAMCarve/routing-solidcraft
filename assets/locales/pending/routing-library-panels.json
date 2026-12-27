@@ -1,0 +1,26 @@
+{
+  "en": {
+    "routing_library_panels.no_machine": "No machine",
+    "routing_library_panels.no_material": "No material"
+  },
+  "ar": {
+    "routing_library_panels.no_machine": "لا آلة",
+    "routing_library_panels.no_material": "لا خامة"
+  },
+  "he": {
+    "routing_library_panels.no_machine": "אין מכונה",
+    "routing_library_panels.no_material": "אין חומר"
+  },
+  "ja": {
+    "routing_library_panels.no_machine": "機械なし",
+    "routing_library_panels.no_material": "素材なし"
+  },
+  "vi": {
+    "routing_library_panels.no_machine": "Chưa có máy",
+    "routing_library_panels.no_material": "Chưa có vật liệu"
+  },
+  "zh": {
+    "routing_library_panels.no_machine": "无机床",
+    "routing_library_panels.no_material": "无材料"
+  }
+}

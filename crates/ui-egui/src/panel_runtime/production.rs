@@ -231,9 +231,11 @@ impl Product {
             }
             Self::DrawingInspector => crate::drawing_workspace::inspector_visible(app),
             Self::PartsLibrary => !render && !crate::render_ui::focused(app),
-            Self::Tools => crate::routing_tools_panel::available(app),
-            Self::Materials => crate::routing_materials_panel::available(app),
-            Self::Machines => crate::routing_machines_panel::available(app),
+            // The Routing libraries show on the Routing tab only, as the Render panels show in
+            // Render: another tab hides them, and they come back where they were.
+            Self::Tools => crate::routing_tools_panel::available(app) && crate::routing_shared::on_routing_tab(app),
+            Self::Materials => crate::routing_materials_panel::available(app) && crate::routing_shared::on_routing_tab(app),
+            Self::Machines => crate::routing_machines_panel::available(app) && crate::routing_shared::on_routing_tab(app),
         }
     }
     fn default_zone(self, placement: &crate::prefs::Prefs) -> Zone {
@@ -254,6 +256,7 @@ impl Product {
             Self::History if stack_history => Self::Browser,
             Self::DrawingSheets => Self::Browser,
             Self::RenderLibrary => Self::RenderBrowser,
+            Self::Materials | Self::Machines => Self::Tools,
             _ => self,
         }
     }
@@ -302,9 +305,11 @@ impl Product {
                 ("choose-folder", "parts_library.choose_another", "folder"),
                 ("design-folder", "parts_library.design_folder", "open"),
             ],
-            Self::RenderShots | Self::SketchOptions | Self::Bom | Self::DrawingInspector | Self::Tools | Self::Materials | Self::Machines => {
-                Vec::new()
-            }
+            // Each library panel's one primary action: its other actions are rows of its ⋯ menu.
+            Self::Tools => vec![(crate::routing_shared::NEW, "cmd.routing.tool.add", "plus")],
+            Self::Materials => vec![(crate::routing_shared::NEW, "cmd.routing.material.add", "plus")],
+            Self::Machines => vec![(crate::routing_shared::NEW, "cmd.routing.machine.add", "plus")],
+            Self::RenderShots | Self::SketchOptions | Self::Bom | Self::DrawingInspector => Vec::new(),
         };
         entries.into_iter().map(|(id, key, icon)| HeaderActionSpec { id: ControlId(id.into()), label_key: key.into(), icon: icon.into() }).collect()
     }
@@ -489,9 +494,24 @@ impl Product {
                     })
                     .collect()
             }
-            Self::RenderShots | Self::SketchOptions | Self::Bom | Self::DrawingInspector | Self::Tools | Self::Materials | Self::Machines => {
-                Vec::new()
+            Self::Tools | Self::Materials | Self::Machines => {
+                let actions = match self {
+                    Self::Tools => crate::routing_tools_panel::header_actions(app),
+                    Self::Materials => crate::routing_materials_panel::header_actions(app),
+                    _ => crate::routing_machines_panel::header_actions(app),
+                };
+                actions
+                    .into_iter()
+                    .map(|a| RuntimeAction {
+                        id: ControlId(a.id.into()),
+                        label: a.label,
+                        enabled: a.why.is_none(),
+                        disabled_reason: a.why,
+                        pressed: None,
+                    })
+                    .collect()
             }
+            Self::RenderShots | Self::SketchOptions | Self::Bom | Self::DrawingInspector => Vec::new(),
         };
         presentation
     }
@@ -835,13 +855,10 @@ pub(crate) fn drain_production_actions(app: &mut crate::SolveApp) -> PanelResult
             }
             Product::Browser => crate::browser::menu_action(app, &action.action.0).map_err(|reason| error(Rule::Availability, reason))?,
             Product::PartsLibrary => crate::parts_library::header_action(app, &action.action.0),
-            Product::RenderShots
-            | Product::SketchOptions
-            | Product::Bom
-            | Product::DrawingInspector
-            | Product::Tools
-            | Product::Materials
-            | Product::Machines => {}
+            Product::Tools => crate::routing_tools_panel::header_action(app, &action.action.0),
+            Product::Materials => crate::routing_materials_panel::header_action(app, &action.action.0),
+            Product::Machines => crate::routing_machines_panel::header_action(app, &action.action.0),
+            Product::RenderShots | Product::SketchOptions | Product::Bom | Product::DrawingInspector => {}
         }
     }
     Ok(())
@@ -1271,7 +1288,7 @@ fn sync_tools(app: &mut crate::SolveApp) -> PanelResult<()> {
             && Some(now) != snapshot.tools_focus_attempt
         {
             let mutation =
-                if layout.instance(&id).is_ok() { Mutation::Focus { instance: id } } else { open_docked(integration, layout, Product::Tools, id)? };
+                if layout.instance(&id).is_ok() { Mutation::Focus { instance: id } } else { open_library(integration, layout, Product::Tools, id)? };
             mutations.push(mutation);
             attempt = Some(now);
             focused = true;
@@ -1313,7 +1330,7 @@ fn sync_materials(app: &mut crate::SolveApp) -> PanelResult<()> {
             let mutation = if layout.instance(&id).is_ok() {
                 Mutation::Focus { instance: id }
             } else {
-                open_docked(integration, layout, Product::Materials, id)?
+                open_library(integration, layout, Product::Materials, id)?
             };
             mutations.push(mutation);
             attempt = Some(now);
@@ -1357,7 +1374,7 @@ fn sync_machines(app: &mut crate::SolveApp) -> PanelResult<()> {
             let mutation = if layout.instance(&id).is_ok() {
                 Mutation::Focus { instance: id }
             } else {
-                open_docked(integration, layout, Product::Machines, id)?
+                open_library(integration, layout, Product::Machines, id)?
             };
             mutations.push(mutation);
             attempt = Some(now);
@@ -1391,6 +1408,21 @@ fn open_docked(integration: &AppPanelRuntime, layout: &Layout, product: Product,
         Destination::NewSection { section, index: layout.sections.len(), location: SectionLocation::Dock { zone }, size }
     };
     Ok(Mutation::Open { kind, instance, destination: Some(destination) })
+}
+
+/// A Routing library panel opens as a tab of the library already docked (Tools, Materials or
+/// Machines), so the three make one card on the right and leave the model in view; with none open,
+/// it docks as [`open_docked`] does. A tab dragged out keeps its own place.
+fn open_library(integration: &AppPanelRuntime, layout: &Layout, product: Product, instance: InstanceId) -> PanelResult<Mutation> {
+    let libraries = [Product::Tools, Product::Materials, Product::Machines].map(Product::id);
+    let docked = layout.sections.iter().find(|section| section.tabs.iter().any(|tab| libraries.contains(&tab.0.as_str())));
+    match docked {
+        Some(section) => {
+            let kind = PanelKind::new(product.kind())?;
+            Ok(Mutation::Open { kind, instance, destination: Some(Destination::JoinTab { section: section.id.clone(), index: section.tabs.len() }) })
+        }
+        None => open_docked(integration, layout, product, instance),
+    }
 }
 
 /// The owner key the panel opens once for while Assemble mode runs (no sketch has this id).
@@ -1755,7 +1787,14 @@ fn default_layout(
             width
         };
         let size = Size { width, height: spec.default_size.height };
-        let section = SectionId::new(format!("panel-{}", product.id()))?;
+        // The Routing libraries reopen as the tabs of one card, Tools first, so the three leave the
+        // model in view.
+        let (home, tab_index) = match product {
+            Product::Materials => (Product::Tools, 1),
+            Product::Machines => (Product::Tools, 2),
+            _ => (product, 0),
+        };
+        let section = SectionId::new(format!("panel-{}", home.id()))?;
         let location = SectionLocation::Dock { zone };
         let column = zone.side().then(|| ColumnId(format!("panel-column-{}", product.column_owner(stacked).id())));
         if requested_open
@@ -1812,7 +1851,7 @@ fn default_layout(
                 section,
                 location,
                 section_index,
-                tab_index: 0,
+                tab_index,
                 size,
                 collapsed,
                 column: column.clone(),
