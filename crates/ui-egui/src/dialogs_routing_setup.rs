@@ -168,8 +168,6 @@ pub struct RoutingSetup {
     slots: Vec<Slot>,
     /// The material name (Job Setup) or the machine name (CNC Setup); empty clears it.
     pub name: String,
-    /// Manage Materials was pressed: [`crate::routing_material_pick::tick`] opens the panel.
-    pub(crate) manage: bool,
     /// The CNC Setup shows and sends the laser's settings: the machine has a laser, or, with
     /// no machine known, the design has one.
     pub(crate) laser: bool,
@@ -231,7 +229,6 @@ impl RoutingSetup {
         Self {
             machine,
             name: state.get(name).and_then(Value::as_str).unwrap_or_default().to_string(),
-            manage: false,
             laser: false,
             spindle: true,
             machines: Vec::new(),
@@ -684,7 +681,6 @@ pub fn rows(app: &SolveApp, host: &mut impl ToolBody, s: &mut RoutingSetup) {
     if !s.name.trim().is_empty() && !app.routing_materials.iter().any(|m| m.is_named(&s.name)) {
         fields.push(Field::hint("material_unknown", tr!("routing_material_pick.unknown")));
     }
-    fields.push(Field::action("manage_materials", tr!("routing_material_pick.manage"), true, &mut s.manage).target("dialog:routing_job:manage"));
     host.show(fields);
     if picked != opened
         && let Some(name) = choices.names.get(picked)

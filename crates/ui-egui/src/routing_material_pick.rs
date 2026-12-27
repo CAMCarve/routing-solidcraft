@@ -139,11 +139,10 @@ pub(crate) fn act(app: &mut SolveApp, pick: Pick) -> Result<(), String> {
     Ok(())
 }
 
-/// Open the Materials panel when a form's Manage Materials button asked for it: a form's rows
-/// can't, as they only read the app.
+/// Open the Materials panel when the tool form's Manage Materials button asked for it: a form's
+/// rows can't, as they only read the app.
 pub(crate) fn tick(app: &mut SolveApp) {
     let asked = match app.dialog.as_mut().map(|d| &mut d.kind) {
-        Some(Kind::RoutingSetup(s)) => std::mem::take(&mut s.manage),
         Some(Kind::RoutingToolEdit(s)) => std::mem::take(&mut s.manage),
         _ => false,
     };
