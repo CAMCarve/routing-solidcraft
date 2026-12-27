@@ -47,17 +47,9 @@ pub fn show(ui: &mut egui::Ui, spec: &Spec) {
     let axis = rect.center().x;
     let baseline = rect.bottom() - 34.0;
     let top = rect.top() + 10.0;
-    // The tool's own size in drawing units: the shank takes part of the top, the body the rest.
+    let Fit { scale, body_w, body_h, shank_h } = fit(spec, rect.width(), baseline - top);
     let diameter = (spec.diameter as f32).max(0.001);
-    let body_mm = if spec.flute_length > 0.0 { spec.flute_length as f32 } else { diameter * 3.0 };
-    let shank_mm = (body_mm * 0.35).max(4.0);
-    let total_mm = body_mm + shank_mm;
-    // Fit: the widest part is the diameter (the shank is narrower), the height the total.
-    let scale = ((rect.width() * 0.40) / diameter).min((baseline - top) / total_mm);
-    let body_w = diameter * scale;
-    let body_h = body_mm * scale;
     let shank_w = (diameter * 0.625) * scale;
-    let shank_h = shank_mm * scale;
     let body_top = baseline - body_h;
     let shank_top = body_top - shank_h;
     // The centre line, dashed, above and below the tool.
@@ -221,6 +213,29 @@ pub fn show(ui: &mut egui::Ui, spec: &Spec) {
     }
 }
 
+/// The tool's size on the figure, in points: the scale from the tool's units, and the body's and
+/// the shank's sizes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Fit {
+    scale: f32,
+    body_w: f32,
+    body_h: f32,
+    shank_h: f32,
+}
+
+/// Fit the tool into `width` by `height`: the widest part is the diameter (the shank is
+/// narrower), the height the body and the shank. Every length is the tool's own, so an inch tool
+/// is drawn as its millimetre twin is: the shank follows the tool's proportions, never a fixed
+/// length in one unit. The floor only shows on a short tool: a 6 mm end mill with a 12 mm flute
+/// keeps the 4.2 mm shank it had.
+fn fit(spec: &Spec, width: f32, height: f32) -> Fit {
+    let diameter = (spec.diameter as f32).max(0.001);
+    let body = if spec.flute_length > 0.0 { spec.flute_length as f32 } else { diameter * 3.0 };
+    let shank = (body * 0.35).max(diameter * 0.5);
+    let scale = ((width * 0.40) / diameter).min(height / (body + shank));
+    Fit { scale, body_w: diameter * scale, body_h: body * scale, shank_h: shank * scale }
+}
+
 /// The two flute lines down an end mill's body.
 fn flutes(painter: &egui::Painter, axis: f32, top: f32, bottom: f32, body_w: f32, ink: egui::Color32) {
     if body_w < 10.0 {
@@ -234,4 +249,44 @@ fn flutes(painter: &egui::Painter, axis: f32, top: f32, bottom: f32, body_w: f32
 
 fn vec2_path(left: f32, top: f32) -> Vec<egui::Pos2> {
     vec![egui::pos2(left, top)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn end_mill(diameter: f64, flute_length: f64, unit: &'static str) -> Spec {
+        Spec {
+            kind: ToolKind::EndMill,
+            diameter,
+            angle_deg: 0.0,
+            tip_diameter: 0.0,
+            tip_radius: 0.0,
+            neck_diameter: 0.0,
+            blade_offset: 0.0,
+            corner_radius: 0.0,
+            flute_length,
+            unit,
+            decimals: 3,
+        }
+    }
+
+    /// A 1/8 in end mill with a 1/2 in flute is drawn as its millimetre twin is, and its flutes
+    /// fill most of the figure's height: the shank no longer stands 4 in tall over it.
+    #[test]
+    fn an_inch_tool_is_drawn_as_its_millimetre_twin() {
+        let (w, h) = (230.0, 166.0);
+        for (d, flute) in [(0.125, 0.5), (0.25, 0.75), (0.125, 0.0)] {
+            let inch = fit(&end_mill(d, flute, "in"), w, h);
+            let mm = fit(&end_mill(d * 25.4, flute * 25.4, "mm"), w, h);
+            for (a, b) in [(inch.body_w, mm.body_w), (inch.body_h, mm.body_h), (inch.shank_h, mm.shank_h)] {
+                assert!((a - b).abs() < 0.01, "{d} in: {inch:?} against {mm:?}");
+            }
+            assert!(inch.body_h + inch.shank_h > h * 0.95 || inch.body_w > w * 0.39, "the tool fills the figure: {inch:?}");
+            assert!(inch.body_h > inch.shank_h, "the flutes are most of it: {inch:?}");
+        }
+        // A millimetre tool is drawn as before: its shank was 0.35 of its flutes, and still is.
+        let six = fit(&end_mill(6.0, 12.0, "mm"), w, h);
+        assert!((six.shank_h / six.body_h - 0.35).abs() < 0.001, "{six:?}");
+    }
 }

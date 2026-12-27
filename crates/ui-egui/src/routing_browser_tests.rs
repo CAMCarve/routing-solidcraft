@@ -522,6 +522,16 @@ fn several_selected_toolpaths_drag_together_in_one_undo_step() {
     h.app.run("edit.undo", json!({})).unwrap();
     h.settle();
 
+    // A set holding the last toolpath drops below the last row it doesn't hold: Profile 1 and 4
+    // below Profile 3 go to the end, in their order.
+    click(&mut h, row(a), egui::Modifiers::NONE);
+    click(&mut h, row(d), egui::Modifiers::COMMAND);
+    assert_eq!(selected(&h), vec![a, d]);
+    drag(&mut h, row(a), row(c) + egui::vec2(0.0, 10.0));
+    assert_eq!(cutting_order(&h), vec![b, c, a, d], "both below Profile 3");
+    h.app.run("edit.undo", json!({})).unwrap();
+    h.settle();
+
     // An unselected row drags alone, the selection as it was.
     click(&mut h, row(a), egui::Modifiers::NONE);
     click(&mut h, row(c), egui::Modifiers::COMMAND);
