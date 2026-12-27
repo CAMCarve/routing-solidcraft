@@ -62,10 +62,11 @@ fn shoot_sized(h: &mut Harness, name: &str, clicks: &[&str], size: egui::Vec2) {
             continue;
         }
         // `hold:<from>><to>`: a press on one handle dragged onto another and held there, for the
-        // drop mark.
+        // drop mark; `<to>@<dy>` holds it `dy` points below the handle.
         if let Some((from, to)) = step.strip_prefix("hold:").and_then(|s| s.split_once('>')) {
             let at = |handle: &str| solidcraft_ui_registry::handle_at(handle).unwrap_or_else(|| panic!("{name}: {handle} is drawn"));
-            let (from, to) = (at(from), at(to));
+            let (to, dy) = to.split_once('@').map_or((to, 0.0), |(to, dy)| (to, dy.parse::<f32>().unwrap_or_else(|_| panic!("{name}: {dy}"))));
+            let (from, to) = (at(from), at(to) + egui::vec2(0.0, dy));
             let press =
                 egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE };
             raster::paint_at(h, &mut textures, vec![egui::Event::PointerMoved(from), press], size);
@@ -269,4 +270,8 @@ fn routing_forms_render_for_review() {
     let hold = format!("hold:row:toolpath:{}>row:toolpath:{}", ids[2], ids[0]);
     shoot_sized(&mut h, "109-toolpath-drag", &[&hold], WIDE);
     shoot_sized(&mut h, "109-toolpath-drag-small-window", &[&hold], egui::vec2(800.0, 600.0));
+    // The first dragged below the last row: the drop line under it, for the end of the order.
+    let below = format!("hold:row:toolpath:{}>row:toolpath:{}@10", ids[0], ids[2]);
+    shoot_sized(&mut h, "112-toolpath-drag-to-end", &[&below], WIDE);
+    shoot_sized(&mut h, "112-toolpath-drag-to-end-small-window", &[&below], egui::vec2(800.0, 600.0));
 }

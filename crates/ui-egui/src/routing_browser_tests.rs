@@ -473,7 +473,7 @@ fn cutting_order(h: &Harness) -> Vec<u64> {
 }
 
 /// Dragging a toolpath's row onto another's puts it before that one in the cutting order, in one
-/// undo step; onto the folder row, at the end. The G-code is written in that order. Esc during a
+/// undo step; onto the folder row, or below the last row, at the end. The G-code is written in that order. Esc during a
 /// drag leaves the order and the undo history as they were.
 #[test]
 fn a_dragged_toolpath_row_changes_the_cutting_order_in_one_undo_step() {
@@ -510,6 +510,24 @@ fn a_dragged_toolpath_row_changes_the_cutting_order_in_one_undo_step() {
 
     drag(&mut h, row(a), handle_at("row:toolpaths").unwrap());
     assert_eq!(cutting_order(&h), vec![b, c, a], "onto the folder: to the end");
+    h.app.run("edit.undo", json!({})).unwrap();
+    h.settle();
+
+    // Below the last row (its bottom part, where the line shows under it): to the end, in one
+    // undo step. Its top part is still before it.
+    let undo = h.app.session.undo.len();
+    drag(&mut h, row(a), row(c) + egui::vec2(0.0, 10.0));
+    assert_eq!(cutting_order(&h), vec![b, c, a], "below the last row: to the end");
+    assert_eq!(h.app.session.undo.len(), undo + 1, "one undo step");
+    h.app.run("edit.undo", json!({})).unwrap();
+    h.settle();
+    drag(&mut h, row(a), row(c) - egui::vec2(0.0, 10.0));
+    assert_eq!(cutting_order(&h), vec![b, a, c], "the last row's top: before it");
+    h.app.run("edit.undo", json!({})).unwrap();
+    h.settle();
+    // Another row's bottom part is not after it: a toolpath dropped there goes before it.
+    drag(&mut h, row(c), row(a) + egui::vec2(0.0, 10.0));
+    assert_eq!(cutting_order(&h), vec![c, a, b], "only the last row takes a drop after it");
     h.app.run("edit.undo", json!({})).unwrap();
     h.settle();
 
