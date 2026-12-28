@@ -378,10 +378,8 @@ pub(crate) fn draw(app: &SolveApp, painter: &Painter, proj: &Proj) {
                 draw_tick(painter, tick, tick_ink);
             }
         }
-        if look.attention
-            && let Some(at) = rr.iter().find(|(stroke, points)| *stroke == Stroke::Cut && !points.is_empty()).map(|(_, points)| points[0])
-        {
-            draw_warning_sign(painter, at, faint(t.warning));
+        if let Some(at) = sign_at(look, &rr) {
+            draw_warning_sign(painter, at, faint(t.warning), t.panel);
         }
     }
     if let Some((_, lines)) = preview {
@@ -419,21 +417,36 @@ fn draw_tick(painter: &Painter, tick: Tick, ink: egui::Color32) {
 
 /// The size of the warning sign over a toolpath that needs attention, pixels: fixed in screen
 /// space, as the ticks are.
-const SIGN_PX: f32 = 14.0;
+const SIGN_PX: f32 = 20.0;
 
-/// A warning sign, a filled triangle holding an exclamation mark, standing just above `at`.
-fn draw_warning_sign(painter: &Painter, at: Pos2, fill: egui::Color32) {
-    let base = at.y - 4.0;
+/// Where a toolpath's warning sign stands: at the first point of its first cut, and only when it
+/// needs attention.
+fn sign_at(look: Look, runs: &[(Stroke, Vec<Pos2>)]) -> Option<Pos2> {
+    look.attention.then(|| runs.iter().find(|(stroke, points)| *stroke == Stroke::Cut && !points.is_empty()).map(|(_, points)| points[0]))?
+}
+
+/// A warning sign, a filled triangle holding an exclamation mark, standing just above `at` on a
+/// round backing in the panel's colour, so it reads over a deep cut's many passes.
+fn draw_warning_sign(painter: &Painter, at: Pos2, fill: egui::Color32, backing: egui::Color32) {
+    let base = at.y - 5.0;
     let half = SIGN_PX * 0.5;
     let top = base - SIGN_PX * 0.9;
-    let ink = egui::Color32::from_gray(20).gamma_multiply(fill.a() as f32 / 255.0);
+    let alpha = fill.a() as f32 / 255.0;
+    let ink = egui::Color32::from_gray(20).gamma_multiply(alpha);
+    let middle = Pos2::new(at.x, base - SIGN_PX * 0.38);
+    painter.add(Shape::Circle(egui::epaint::CircleShape {
+        center: middle,
+        radius: SIGN_PX * 0.72,
+        fill: backing.gamma_multiply(alpha),
+        stroke: Line::new(1.0, ink),
+    }));
     painter.add(Shape::convex_polygon(
         vec![Pos2::new(at.x, top), Pos2::new(at.x + half, base), Pos2::new(at.x - half, base)],
         fill,
         Line::new(1.0, ink),
     ));
-    painter.add(Shape::line_segment([Pos2::new(at.x, top + 4.0), Pos2::new(at.x, base - 5.0)], Line::new(1.6, ink)));
-    painter.add(Shape::circle_filled(Pos2::new(at.x, base - 2.5), 0.9, ink));
+    painter.add(Shape::line_segment([Pos2::new(at.x, top + 5.5), Pos2::new(at.x, base - 6.5)], Line::new(2.0, ink)));
+    painter.add(Shape::circle_filled(Pos2::new(at.x, base - 3.2), 1.2, ink));
 }
 
 /// The segments as screen polylines: each run of joined segments of one kind, projected. A point
@@ -630,6 +643,22 @@ mod tests {
         run(&mut h, "routing.toolpath.enable", json!({"toolpath": id, "enabled": false}));
         facts_in(&mut h);
         assert_eq!(looks(&h.app), vec![(id, faint)], "left out of the G-code");
+    }
+
+    /// The sign stands where the first cut starts, after any rapid or plunge, and only on a
+    /// toolpath that needs attention.
+    #[test]
+    fn the_warning_sign_marks_where_cutting_starts_only_when_attention_is_needed() {
+        let runs = vec![
+            (Stroke::Rapid, vec![Pos2::new(0.0, 0.0), Pos2::new(10.0, 0.0)]),
+            (Stroke::Plunge, vec![Pos2::new(10.0, 0.0), Pos2::new(10.0, 5.0)]),
+            (Stroke::Cut, vec![Pos2::new(10.0, 5.0), Pos2::new(40.0, 5.0)]),
+            (Stroke::Cut, vec![Pos2::new(50.0, 5.0), Pos2::new(60.0, 5.0)]),
+        ];
+        assert_eq!(sign_at(Look { faint: false, attention: true }, &runs), Some(Pos2::new(10.0, 5.0)));
+        assert_eq!(sign_at(Look { faint: true, attention: true }, &runs), Some(Pos2::new(10.0, 5.0)), "a faint one too");
+        assert_eq!(sign_at(Look { faint: false, attention: false }, &runs), None);
+        assert_eq!(sign_at(Look { faint: false, attention: true }, &runs[..2]), None, "no cut, no sign");
     }
 
     /// Side 2 is computed turned over (end over end about Y 25) and drawn back where it was
