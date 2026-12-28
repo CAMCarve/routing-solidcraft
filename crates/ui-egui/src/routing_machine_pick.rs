@@ -297,7 +297,7 @@ pub(crate) fn settings_of(values: impl IntoIterator<Item = (&'static str, Value)
     for (key, value) in values {
         if let Some(k) = key.strip_prefix("laser.") {
             laser.insert(k.into(), value);
-        } else if key != "summary" {
+        } else {
             p.insert(key.into(), value);
         }
     }

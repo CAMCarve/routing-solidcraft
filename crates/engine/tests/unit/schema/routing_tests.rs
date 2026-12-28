@@ -55,7 +55,6 @@ fn schemas_and_the_key_check_agree() {
             "safe_z",
             "spindle_delay_s",
             "spindle_start",
-            "summary",
             "tool_change",
             "units",
             "update",

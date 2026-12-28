@@ -121,7 +121,6 @@ const MACHINE_ROWS: &[Row] = &[
     row("tool_change", "routing.setup.tool_change", Input::Choice(TOOL_CHANGES)),
     row("spindle_start", "routing.setup.spindle_start", Input::Choice(SPINDLE_STARTS)),
     Row { shown: Shown::WhenIs("spindle_start", "wait"), ..row("spindle_delay_s", "routing.setup.spindle_delay", Input::Seconds) },
-    row("summary", "routing.setup.summary", Input::Toggle),
     // The laser's own settings, sent as `laser`.
     Row { shown: Shown::Laser, ..row("laser.s_max", "routing.setup.laser_s_max", Input::Number(1.0, 100_000.0)) },
     Row { shown: Shown::Laser, ..row("laser.dynamic_power", "routing.setup.laser_dynamic_power", Input::Toggle) },
@@ -412,8 +411,7 @@ impl RoutingSetup {
 }
 
 /// A row's slot as the machine has it: the G-code units are the job's (`job_units`, `mm` or `inch`)
-/// where the machine pins none. `None` for a row that is the job's (the summary line) or that the
-/// machine does not say.
+/// where the machine pins none. `None` for a row the machine does not say.
 fn machine_slot(m: &MachineState, r: &Row, job_units: &str) -> Option<Slot> {
     let machine = serde_json::to_value(m).ok()?;
     let obj = machine.as_object()?;
@@ -424,7 +422,7 @@ fn machine_slot(m: &MachineState, r: &Row, job_units: &str) -> Option<Slot> {
     } else {
         obj.get(r.key).cloned()
     };
-    if r.key == "summary" || (value.as_ref().is_none_or(Value::is_null) && r.key != "spindle_start") {
+    if value.as_ref().is_none_or(Value::is_null) && r.key != "spindle_start" {
         return None;
     }
     Some(slot(r, value.as_ref().filter(|v| !v.is_null()), Some(obj)))
@@ -447,7 +445,7 @@ fn job_defaults() -> Map<String, Value> {
 fn machine_defaults() -> Map<String, Value> {
     let v = json!({
         "safe_z": 5.0, "home_x": 0.0, "home_y": 0.0, "home_z": 20.0, "return_home": true, "units": "mm",
-        "dialect": "grbl", "tool_change": "pause", "spindle_start": "pause", "spindle_delay_s": 0.0, "summary": false,
+        "dialect": "grbl", "tool_change": "pause", "spindle_start": "pause", "spindle_delay_s": 0.0,
     });
     v.as_object().cloned().unwrap_or_default()
 }

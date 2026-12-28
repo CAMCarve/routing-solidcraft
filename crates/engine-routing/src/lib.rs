@@ -160,7 +160,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              still there, whether its definition has changed since the job picked it, and which settings the job overrides — or null when \
              the design has no machine), laser (the laser's settings, or null while none are saved); \
              fields: safe_z? (mm > 0), plunge_gap? (mm >= 0, not above the clearance), model_position? (gap_above|gap_below), \
-             model_gap? (mm >= 0), summary?, home_x?/home_y? (mm), home_z? (mm > 0), return_home?, units? (mm|inch), \
+             model_gap? (mm >= 0), home_x?/home_y? (mm), home_z? (mm > 0), return_home?, units? (mm|inch), \
              tool_change? (pause|m6), spindle_delay_s? (0..600), spindle_start? (pause|wait|none), \
              dialect? (grbl|mach|masso|linux_cnc|marlin), machine_name? (empty clears, and with it the design's copy of the machine; \
              a new name on a job already linked drops the copy the same way and links by name where the list has that machine — the \
@@ -1463,12 +1463,11 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
     let mut entry = held.and_then(|setup| setup.machine_entry.clone());
     if let Some(m) = &picked {
         // Picking copies every setting the machine holds. The job's own rows stay the job's — the
-        // summary line, the model's position and gap are not the machine's to set — and a machine
+        // model's position and gap are not the machine's to set — and a machine
         // that pins no units takes the job's, not whatever a saved setup froze.
         machine = m.machine_setup();
         machine.model_position = current.model_position;
         machine.model_gap = current.model_gap;
-        machine.summary = current.summary;
         machine.units = m.units.unwrap_or(job_units);
         laser = m.laser_setup;
         entry = Some(m.clone());
@@ -1526,9 +1525,6 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
         }
         if let Some(v) = opt_num(p, "spindle_delay_s", MACHINE_SETUP)? {
             machine.spindle_delay_s = v;
-        }
-        if let Some(v) = opt_bool(p, "summary", MACHINE_SETUP)? {
-            machine.summary = v;
         }
         if let Some(v) = opt_bool(p, "return_home", MACHINE_SETUP)? {
             machine.return_home = v;
@@ -1790,7 +1786,6 @@ fn machine_setup_state(machine: &MachineSetup) -> MachineSetupState {
         plunge_gap: machine.plunge_gap,
         model_position: model_position_out(machine.model_position),
         model_gap: machine.model_gap,
-        summary: machine.summary,
         home_x: machine.home_x,
         home_y: machine.home_y,
         home_z: machine.home_z,

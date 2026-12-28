@@ -2,8 +2,8 @@
 //! [`MACHINES_FILE`]) and picked by name or id. A machine is found by its name in any case; two
 //! machines can't share one.
 //!
-//! What a machine holds is the G-code half of the design's CNC Setup — the toolpath-list
-//! summary and the model position stay with the job — plus the laser's output settings
+//! What a machine holds is the G-code half of the design's CNC Setup — the model position stays
+//! with the job — plus the laser's output settings
 //! ([`LaserSetup`]), optional travel and speed limits, and the default tool database. The
 //! settings are checked as the design's own [`MachineSetup::check`] and [`LaserSetup::check`]
 //! check them, so a machine and a setup can't disagree about what is possible.
@@ -140,8 +140,8 @@ impl Default for Machine {
 
 impl Machine {
     /// The G-code half as the design's CNC Setup, for the design's own checks and for a job
-    /// that picks the machine. The toolpath-list summary and the model position stay with the job,
-    /// so they are not the machine's to copy. A machine that pins no units reads `mm` here: the
+    /// that picks the machine. The model position stays with the job, so it is not the
+    /// machine's to copy. A machine that pins no units reads `mm` here: the
     /// checks never read the units, and a pick gives the job's own units.
     pub fn machine_setup(&self) -> MachineSetup {
         MachineSetup {
@@ -149,7 +149,6 @@ impl Machine {
             plunge_gap: self.plunge_gap,
             model_position: ModelPosition::GapAbove,
             model_gap: 0.0,
-            summary: false,
             home_x: self.home_x,
             home_y: self.home_y,
             home_z: self.home_z,
