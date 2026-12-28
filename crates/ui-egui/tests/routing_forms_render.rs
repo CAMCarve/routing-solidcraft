@@ -315,14 +315,19 @@ fn routing_forms_render_for_review() {
         h.call("ui.prefs", json!({"language": "en"}));
     }
 
-    // The Edit Tool form's drawing: a 1/8 in end mill with a 1/2 in flute, then a 6 mm one with a
-    // 12 mm flute, which keeps the look it had.
+    // The Edit Tool form's drawing: a 1/8 in end mill with a 1/2 in flute, a 6 mm one with a
+    // 12 mm flute, which keeps the look it had, and a wide, short bit in inches.
     for (shot, tool) in [
         (
             "114-tool-figure-eighth-inch",
             json!({"name": "1/8 in end mill", "kind": "end_mill", "units": "in", "diameter": 3.175, "flute_length": 12.7}),
         ),
         ("115-tool-figure-6-mm", json!({"name": "6 mm long", "kind": "end_mill", "diameter": 6.0, "flute_length": 12.0})),
+        // A wide, short bit shown in inches: its long flute callout stays inside the figure.
+        (
+            "119-tool-figure-wide-short-inch",
+            json!({"name": "3/4 in surfacing bit", "kind": "end_mill", "units": "in", "diameter": 19.05, "flute_length": 20.0}),
+        ),
     ] {
         let (mut h, _) = job();
         h.call("ui.resize", json!({"width": 1280, "height": 720}));

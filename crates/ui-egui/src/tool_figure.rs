@@ -43,11 +43,16 @@ pub fn show(ui: &mut egui::Ui, spec: &Spec) {
     let (response, painter) = ui.allocate_painter(egui::vec2(width, HEIGHT), egui::Sense::hover());
     let rect = response.rect;
     solidcraft_ui_registry::publish_rect("dialog:routing_tool:figure", rect);
-    // The drawing space: the tool stands on a baseline near the bottom, its axis at the centre.
-    let axis = rect.center().x;
+    // The drawing space: the tool stands on a baseline near the bottom, its axis at the centre,
+    // or left of it when the flute callout beside it needs the room.
+    let (diameter_text, flute_text) = callouts(spec);
+    let font = egui::FontId::monospace(t.font_small);
+    let flute_galley = flute_text.map(|text| painter.layout_no_wrap(text, font.clone(), t.form_dim));
     let baseline = rect.bottom() - 34.0;
     let top = rect.top() + 10.0;
-    let Fit { scale, body_w, body_h, shank_h } = fit(spec, rect.width(), baseline - top);
+    let label_w = flute_galley.as_ref().map_or(0.0, |g| g.size().x);
+    let (Fit { scale, body_w, body_h, shank_h }, axis) = place(spec, rect.width(), baseline - top, label_w);
+    let axis = rect.left() + axis;
     let diameter = (spec.diameter as f32).max(0.001);
     let shank_w = (diameter * 0.625) * scale;
     let body_top = baseline - body_h;
@@ -191,23 +196,54 @@ pub fn show(ui: &mut egui::Ui, spec: &Spec) {
     painter.line_segment([egui::pos2(axis - body_w / 2.0, y), egui::pos2(axis + body_w / 2.0, y)], egui::Stroke::new(1.0, t.form_dim));
     painter.line_segment([egui::pos2(axis - body_w / 2.0, y - 4.0), egui::pos2(axis - body_w / 2.0, y + 4.0)], egui::Stroke::new(1.0, t.form_dim));
     painter.line_segment([egui::pos2(axis + body_w / 2.0, y - 4.0), egui::pos2(axis + body_w / 2.0, y + 4.0)], egui::Stroke::new(1.0, t.form_dim));
-    let galley =
-        painter.layout_no_wrap(format!("Ø {} {}", number(spec.diameter, places(spec)), spec.unit), egui::FontId::monospace(t.font_small), t.form_dim);
+    let galley = painter.layout_no_wrap(diameter_text, font, t.form_dim);
     painter.galley(egui::pos2(axis - galley.size().x / 2.0, y + 6.0), galley, t.form_dim);
     // The flute length beside the body, in the catalogue's word for it.
-    if spec.flute_length > 0.0 {
-        let x = axis + body_w / 2.0 + 12.0;
+    if let Some(galley) = flute_galley {
+        let x = axis + body_w / 2.0 + RULE_GAP;
         painter.line_segment([egui::pos2(x, body_top), egui::pos2(x, baseline)], egui::Stroke::new(1.0, t.form_dim));
+        painter.galley(egui::pos2(x + LABEL_GAP, (body_top + baseline) / 2.0 - galley.size().y / 2.0), galley, t.form_dim);
+    }
+}
+
+/// From the body's side to the flute rule, and from the rule to its label, in points.
+const RULE_GAP: f32 = 12.0;
+const LABEL_GAP: f32 = 6.0;
+/// The room kept at the figure's sides, in points.
+const EDGE: f32 = 4.0;
+
+/// The callouts' text: the diameter under the tool, and the flute length beside it (a keyhole
+/// bit's head height), none for a tool without one.
+fn callouts(spec: &Spec) -> (String, Option<String>) {
+    let diameter = format!("Ø {} {}", number(spec.diameter, places(spec)), spec.unit);
+    let flute = (spec.flute_length > 0.0).then(|| {
         let length = number(spec.flute_length, places(spec));
-        // A keyhole bit's cutting length is its head's height.
-        let label = if spec.kind == ToolKind::Keyhole {
+        if spec.kind == ToolKind::Keyhole {
             tr!("routing_tools_panel.head", length = &length)
         } else {
             tr!("routing_tools_panel.flute", length = &length)
-        };
-        let galley = painter.layout_no_wrap(label, egui::FontId::monospace(t.font_small), t.form_dim);
-        painter.galley(egui::pos2(x + 6.0, (body_top + baseline) / 2.0 - galley.size().y / 2.0), galley, t.form_dim);
+        }
+    });
+    (diameter, flute)
+}
+
+/// The tool's size and its axis, from the figure's left, so the flute callout `label_w` wide fits
+/// beside it: the axis is the centre while it fits, else moved left; a tool too wide for even
+/// that is drawn smaller.
+fn place(spec: &Spec, width: f32, height: f32, label_w: f32) -> (Fit, f32) {
+    let mut fitted = fit(spec, width, height);
+    if label_w <= 0.0 {
+        return (fitted, width / 2.0);
     }
+    let beside = RULE_GAP + LABEL_GAP + label_w;
+    // The widest body that fits with its left side at the edge and the callout at the right.
+    let room = (width - 2.0 * EDGE - beside).max(width * 0.15);
+    if fitted.body_w > room {
+        fitted = fit(spec, room / BODY_SHARE, height);
+    }
+    let over = (width / 2.0 + fitted.body_w / 2.0 + beside) - (width - EDGE);
+    let leftmost = EDGE + fitted.body_w / 2.0;
+    (fitted, (width / 2.0 - over.max(0.0)).max(leftmost))
 }
 
 /// The places a callout shows: the app's setting, but at least 4 in inches, so a fractional-inch
@@ -215,6 +251,9 @@ pub fn show(ui: &mut egui::Ui, spec: &Spec) {
 fn places(spec: &Spec) -> u8 {
     if spec.unit == "in" { spec.decimals.max(4) } else { spec.decimals }
 }
+
+/// The widest the body is drawn, as a share of the figure's width.
+const BODY_SHARE: f32 = 0.40;
 
 /// The tool's size on the figure, in points: the scale from the tool's units, and the body's and
 /// the shank's sizes.
@@ -235,7 +274,7 @@ fn fit(spec: &Spec, width: f32, height: f32) -> Fit {
     let diameter = (spec.diameter as f32).max(0.001);
     let body = if spec.flute_length > 0.0 { spec.flute_length as f32 } else { diameter * 3.0 };
     let shank = (body * 0.35).max(diameter * 0.5);
-    let scale = ((width * 0.40) / diameter).min(height / (body + shank));
+    let scale = ((width * BODY_SHARE) / diameter).min(height / (body + shank));
     Fit { scale, body_w: diameter * scale, body_h: body * scale, shank_h: shank * scale }
 }
 
@@ -278,11 +317,40 @@ mod tests {
     /// app's places.
     #[test]
     fn an_inch_tools_callouts_are_exact() {
-        let at = |d: f64, unit: &'static str| number(d, places(&Spec { decimals: 2, ..end_mill(d, 0.0, unit) }));
-        assert_eq!(at(0.125, "in"), "0.125");
-        assert_eq!(at(0.0625, "in"), "0.0625");
-        assert_eq!(at(0.5, "in"), "0.5");
-        assert_eq!(at(6.35, "mm"), "6.35");
+        let at = |d: f64, unit: &'static str| callouts(&Spec { decimals: 2, ..end_mill(d, d * 4.0, unit) });
+        assert_eq!(at(0.125, "in").0, "Ø 0.125 in");
+        assert_eq!(at(0.0625, "in").0, "Ø 0.0625 in");
+        assert_eq!(at(0.5, "in").0, "Ø 0.5 in");
+        assert_eq!(at(6.35, "mm").0, "Ø 6.35 mm");
+        let flute = at(0.125, "in").1.unwrap_or_default();
+        assert!(flute.contains("0.5") && !flute.contains("0.50"), "{flute}");
+        assert!(at(6.35, "mm").1.unwrap_or_default().contains("25.4"));
+        assert_eq!(callouts(&end_mill(6.0, 0.0, "mm")).1, None, "no flute length, no callout");
+    }
+
+    /// The flute callout stays inside the figure: a tool wide for its length with a long label
+    /// (a 20 mm flute shown in inches) moves left to make room, an extreme one is drawn smaller,
+    /// and a tool whose label fits stays centred at its full size.
+    #[test]
+    fn the_flute_callout_stays_inside_the_figure() {
+        let (w, h) = (230.0, 166.0);
+        let inside = |spec: &Spec, label_w: f32| {
+            let (f, axis) = place(spec, w, h, label_w);
+            let left = axis - f.body_w / 2.0;
+            let right = axis + f.body_w / 2.0 + RULE_GAP + LABEL_GAP + label_w;
+            assert!(left >= EDGE - 1e-3 && right <= w - EDGE + 1e-3, "{left}..{right} for {label_w}");
+            (f, axis)
+        };
+        let wide = end_mill(0.75, 0.7874, "in");
+        let (f, axis) = inside(&wide, 79.0);
+        assert!(axis < w / 2.0, "moved left: {axis}");
+        assert_eq!(f, fit(&wide, w, h), "moving was enough: full size");
+        let (f, _) = inside(&wide, 150.0);
+        assert!(f.body_w < fit(&wide, w, h).body_w, "too long to fit beside it: drawn smaller");
+        let quarter = end_mill(0.25, 1.0, "in");
+        let (f, axis) = inside(&quarter, 50.0);
+        assert_eq!((f, axis), (fit(&quarter, w, h), w / 2.0), "a label that fits changes nothing");
+        assert_eq!(place(&end_mill(6.0, 0.0, "mm"), w, h, 0.0).1, w / 2.0);
     }
 
     /// A 1/8 in end mill with a 1/2 in flute is drawn as its millimetre twin is, and its flutes
