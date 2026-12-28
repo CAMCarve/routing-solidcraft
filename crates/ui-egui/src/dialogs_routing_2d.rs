@@ -3089,12 +3089,19 @@ mod tests {
         assert_ne!(list["toolpaths"][1]["name"], json!("First"), "the second gets a name of its own");
         // Nothing picked: Apply and Done are off, and a click on Apply makes nothing and says nothing.
         h.frames(2);
-        // Apply is on only while Done is (the kit's rule), so Done's state stands for both.
-        assert_eq!(crate::scenario::count_of("dialog:ok:enabled"), Some(0.0), "off with nothing picked");
+        assert_eq!(crate::scenario::count_of("dialog:ok:enabled"), Some(0.0), "Done is off with nothing picked");
+        assert_eq!(crate::scenario::count_of("dialog:apply:enabled"), Some(0.0), "and so is Apply");
         let _ = h.step(&json!({"click": {"handle": "dialog:apply"}}));
         h.settle();
         assert_eq!(count(&mut h), 2, "nothing picked makes nothing");
         assert_eq!(h.app.dialog.as_ref().and_then(|d| d.error.clone()), None, "and asks for nothing");
+        // Enter runs OK even while it is off: the engine refuses, and the form shows its refusal
+        // in the user's words, not the command's.
+        h.step(&json!({"key": "Enter"})).unwrap();
+        h.settle();
+        assert_eq!(count(&mut h), 2, "Enter with nothing picked makes nothing");
+        let refused = h.app.dialog.as_ref().and_then(|d| d.error.clone()).unwrap_or_default();
+        assert_eq!(crate::dialogs::shown_error(&refused), tr("routing.2d.pick_sources"), "{refused}");
         h.step(&json!({"key": "Escape"})).unwrap();
         h.settle();
         assert!(h.app.dialog.is_none());
@@ -3108,7 +3115,8 @@ mod tests {
         crate::dialogs::cancel(&mut h.app);
         h.app.start(ROUNDING);
         h.frames(3);
-        assert_eq!(crate::scenario::count_of("dialog:ok:enabled"), Some(1.0), "Rounding picks nothing: Done and Apply are on");
+        assert_eq!(crate::scenario::count_of("dialog:ok:enabled"), Some(1.0), "Rounding picks nothing: Done is on");
+        assert_eq!(crate::scenario::count_of("dialog:apply:enabled"), Some(1.0), "and so is Apply");
     }
 
     /// A Profile's passes: the count, the last pass and the depths show only for their own choice,
