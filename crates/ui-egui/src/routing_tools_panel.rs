@@ -1209,6 +1209,27 @@ mod tests {
         assert_eq!(h.app.session.model.state().bodies.len(), 0, "Delete deletes the selected body");
     }
 
+    /// A list drawn holding the keys in another window (a panel popped out on its own) leaves the
+    /// main window's Delete alone: its passes are that window's. The control: the same record
+    /// from the main window keeps Delete from the design.
+    #[test]
+    fn a_list_in_another_window_does_not_keep_the_main_windows_delete_key() {
+        let mut h = tooled();
+        h.app.run("solid.box", json!({"length": 40, "width": 30, "height": 20})).unwrap();
+        let body = h.app.session.model.state().bodies[0].name.clone();
+        h.frames(2);
+        for (window, kept) in [(egui::ViewportId::ROOT, true), (egui::ViewportId::from_hash_of("tools-window"), false)] {
+            h.app.session.selection = vec![solidcraft_engine::Sel::Body { name: body.clone() }];
+            h.frames(1);
+            let pass = h.ctx.cumulative_pass_nr();
+            h.ctx.data_mut(|d| d.insert_temp(crate::routing_shared::keys_id(), (window, pass)));
+            h.step(&json!({"key": "Delete"})).unwrap();
+            h.settle();
+            let left = h.app.session.model.state().bodies.len();
+            assert_eq!(left == 1, kept, "a list in {window:?}: the body is {}", if left == 1 { "kept" } else { "deleted" });
+        }
+    }
+
     /// The arrows walk the rows as they are drawn — in the kinds' grouped order, and never a
     /// collapsed group's — not the filtered list's storage order: a design whose tools were added
     /// in a different order than the groups draw them, then a collapsed group.
