@@ -11,6 +11,12 @@
     "routing.2d.ramp_by_percent": "نسبة مئوية من الخط",
     "routing.2d.ramp_pct": "المنحدر من الخط"
   },
+  "de": {
+    "routing.2d.ramp_by": "Rampengröße",
+    "routing.2d.ramp_by_length": "Länge",
+    "routing.2d.ramp_by_percent": "Prozent der Linie",
+    "routing.2d.ramp_pct": "Rampe, Anteil der Linie"
+  },
   "he": {
     "routing.2d.ramp_by": "גודל השיפוע",
     "routing.2d.ramp_by_length": "אורך",
@@ -22,6 +28,12 @@
     "routing.2d.ramp_by_length": "長さ",
     "routing.2d.ramp_by_percent": "線の長さに対する割合",
     "routing.2d.ramp_pct": "ランプ（線に対して）"
+  },
+  "ko": {
+    "routing.2d.ramp_by": "램프 크기",
+    "routing.2d.ramp_by_length": "길이",
+    "routing.2d.ramp_by_percent": "선의 백분율",
+    "routing.2d.ramp_pct": "램프 (선 대비)"
   },
   "vi": {
     "routing.2d.ramp_by": "Kích thước dốc",

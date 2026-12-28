@@ -300,6 +300,21 @@ fn routing_forms_render_for_review() {
     h.frames(4);
     shoot_sized(&mut h, "111-toolpath-needs-attention-small-window", &[], egui::vec2(800.0, 600.0));
 
+    // German and Korean: the Routing ribbon and the new Profile form, to check the words fit.
+    for lang in ["de", "ko"] {
+        let (mut h, _) = job();
+        h.call("ui.prefs", json!({"language": lang}));
+        h.call("ui.resize", json!({"width": 1280, "height": 720}));
+        h.frames(4);
+        shoot_sized(&mut h, &format!("116-routing-ribbon-{lang}"), &["tab:ROUTING"], WIDE);
+        shoot_sized(&mut h, &format!("116-routing-ribbon-{lang}-small-window"), &["tab:ROUTING"], egui::vec2(800.0, 600.0));
+        h.app.start("routing.toolpath.profile");
+        h.frames(6);
+        shoot_sized(&mut h, &format!("117-profile-form-{lang}"), &[], WIDE);
+        shoot_sized(&mut h, &format!("117-profile-form-{lang}-small-window"), &[], egui::vec2(800.0, 600.0));
+        h.call("ui.prefs", json!({"language": "en"}));
+    }
+
     // The Edit Tool form's drawing: a 1/8 in end mill with a 1/2 in flute, then a 6 mm one with a
     // 12 mm flute, which keeps the look it had.
     for (shot, tool) in [

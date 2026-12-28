@@ -36,6 +36,23 @@
     "routing_machine.head_offset_x": "المثقاب الأول، X",
     "routing_machine.head_offset_y": "المثقاب الأول، Y"
   },
+  "de": {
+    "cmd.routing.toolpath.drill_bank": "Bohrbalken",
+    "help.routing.toolpath.drill_bank": "Bohrt Reihen von Kreisen mit einem Kopf aus mehreren Bohrern, die gemeinsam absenken. Für Lochreihen für Bodenträger an einer Maschine mit Bohrkopf.",
+    "routing.head.direction": "Weitere Bohrer stehen Richtung",
+    "routing.head.direction_help": "Aus Sicht der Maschine, vom ersten Bohrer aus.",
+    "routing.head.section": "Bohrkopf",
+    "routing.head.spacing": "Bohrerabstand",
+    "routing.head.spindles": "Bohrer",
+    "routing.head.x_minus": "X−",
+    "routing.head.x_plus": "X+",
+    "routing.head.y_minus": "Y−",
+    "routing.head.y_plus": "Y+",
+    "routing_machine.drill_bank": "Hat einen Kopf mit mehreren Bohrern",
+    "routing_machine.head_hint": "Der erste Bohrer, von der Spindel aus. Lassen Sie beide auf 0, wenn die Steuerung den eigenen Werkzeugversatz des Kopfes kennt.",
+    "routing_machine.head_offset_x": "Erster Bohrer, X",
+    "routing_machine.head_offset_y": "Erster Bohrer, Y"
+  },
   "he": {
     "cmd.routing.toolpath.drill_bank": "ראש קידוח מרובה",
     "help.routing.toolpath.drill_bank": "קודח שורות של עיגולים בראש שבו כמה מקדחים יורדים יחד. השתמש בו לחורי פיני מדפים במכונה עם ראש קידוח.",
@@ -69,6 +86,23 @@
     "routing_machine.head_hint": "主軸から見た最初のドリルの位置です。コントローラーがヘッドの工具オフセットを持つ場合は、どちらも 0 のままにします。",
     "routing_machine.head_offset_x": "最初のドリル X",
     "routing_machine.head_offset_y": "最初のドリル Y"
+  },
+  "ko": {
+    "cmd.routing.toolpath.drill_bank": "다축 드릴",
+    "help.routing.toolpath.drill_bank": "함께 내려가는 여러 드릴이 달린 헤드로 원을 줄지어 뚫습니다. 드릴 헤드가 있는 기계에서 선반 핀 구멍에 사용하세요.",
+    "routing.head.direction": "다른 드릴의 방향",
+    "routing.head.direction_help": "기계 기준으로, 첫 번째 드릴에서 본 방향.",
+    "routing.head.section": "드릴 헤드",
+    "routing.head.spacing": "드릴 간격",
+    "routing.head.spindles": "드릴 수",
+    "routing.head.x_minus": "X−",
+    "routing.head.x_plus": "X+",
+    "routing.head.y_minus": "Y−",
+    "routing.head.y_plus": "Y+",
+    "routing_machine.drill_bank": "여러 드릴이 달린 헤드 있음",
+    "routing_machine.head_hint": "스핀들에서 본 첫 번째 드릴 위치. 컨트롤러가 헤드의 공구 오프셋을 따로 관리하면 둘 다 0으로 두세요.",
+    "routing_machine.head_offset_x": "첫 번째 드릴, X",
+    "routing_machine.head_offset_y": "첫 번째 드릴, Y"
   },
   "vi": {
     "cmd.routing.toolpath.drill_bank": "Khoan nhiều mũi",

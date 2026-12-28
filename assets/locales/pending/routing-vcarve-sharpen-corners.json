@@ -5,11 +5,17 @@
   "ar": {
     "routing.vcarve.sharpen_corners": "شحذ الزوايا الخارجية"
   },
+  "de": {
+    "routing.vcarve.sharpen_corners": "Außenecken schärfen"
+  },
   "he": {
     "routing.vcarve.sharpen_corners": "חידוד פינות חיצוניות"
   },
   "ja": {
     "routing.vcarve.sharpen_corners": "外側の角をシャープにする"
+  },
+  "ko": {
+    "routing.vcarve.sharpen_corners": "바깥쪽 모서리 날카롭게"
   },
   "vi": {
     "routing.vcarve.sharpen_corners": "Làm sắc góc ngoài"

@@ -17,6 +17,15 @@
     "routing_tool.passes": "التمريرات",
     "routing_tool.power": "الطاقة"
   },
+  "de": {
+    "routing_material_pick.manage": "Materialien verwalten…",
+    "routing_material_pick.none": "Kein Material",
+    "routing_material_pick.not_in_database": "{name} – nicht in der Datenbank",
+    "routing_material_pick.unknown": "Dieses Material ist nicht in der Datenbank.",
+    "routing_tool.air_assist": "Druckluft",
+    "routing_tool.passes": "Durchgänge",
+    "routing_tool.power": "Leistung"
+  },
   "he": {
     "routing_material_pick.manage": "ניהול חומרים…",
     "routing_material_pick.none": "ללא חומר",
@@ -34,6 +43,15 @@
     "routing_tool.air_assist": "エアアシスト",
     "routing_tool.passes": "パス数",
     "routing_tool.power": "出力"
+  },
+  "ko": {
+    "routing_material_pick.manage": "재료 관리…",
+    "routing_material_pick.none": "재료 없음",
+    "routing_material_pick.not_in_database": "{name} — 데이터베이스에 없음",
+    "routing_material_pick.unknown": "이 재료는 데이터베이스에 없습니다.",
+    "routing_tool.air_assist": "에어 어시스트",
+    "routing_tool.passes": "패스",
+    "routing_tool.power": "출력"
   },
   "vi": {
     "routing_material_pick.manage": "Quản lý vật liệu…",

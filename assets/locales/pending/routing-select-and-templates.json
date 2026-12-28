@@ -9,6 +9,11 @@
     "cmd.routing.template.save": "حفظ قالب مسارات الأداة",
     "cmd.routing.template.load": "تحميل قالب مسارات الأداة"
   },
+  "de": {
+    "cmd.routing.toolpath.select": "Formen auswählen",
+    "cmd.routing.template.save": "Werkzeugweg-Vorlage speichern",
+    "cmd.routing.template.load": "Werkzeugweg-Vorlage laden"
+  },
   "he": {
     "cmd.routing.toolpath.select": "בחירת צורות",
     "cmd.routing.template.save": "שמירת תבנית מסלולי כלי",
@@ -18,6 +23,11 @@
     "cmd.routing.toolpath.select": "形状を選択",
     "cmd.routing.template.save": "ツールパステンプレートを保存",
     "cmd.routing.template.load": "ツールパステンプレートを読み込む"
+  },
+  "ko": {
+    "cmd.routing.toolpath.select": "도형 선택",
+    "cmd.routing.template.save": "공구 경로 템플릿 저장",
+    "cmd.routing.template.load": "공구 경로 템플릿 불러오기"
   },
   "vi": {
     "cmd.routing.toolpath.select": "Chọn hình",
