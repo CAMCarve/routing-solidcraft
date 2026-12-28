@@ -1196,6 +1196,17 @@ impl RoutingToolpath {
         }
     }
 
+    /// After Apply, ready for the next toolpath of the kind: the settings stay, and what belonged
+    /// to the one just made goes (its name, the start points and tabs placed on its shapes, what
+    /// the filter last found). The picks are cleared with the dialog's.
+    pub(crate) fn applied_again(&mut self) {
+        self.name.clear();
+        self.places = Places::default();
+        self.filter.ask = false;
+        self.filter.said = None;
+        self.tool_ask = None;
+    }
+
     /// The form an existing toolpath opens on: its definition's keys are the commands' keys.
     fn from_def(def: &'static KindDef, held: &Value, id: u64, name: &str, units: solidcraft_engine::feature_routing::JobUnits) -> Self {
         let held = flatten_held(held.clone());
@@ -3031,6 +3042,51 @@ mod tests {
         inputs[0].items = vec![Sel::Profile { sketch: second, index: 0 }];
         let cmds = commands(&h.app, &s, &inputs).unwrap();
         assert_eq!(cmds[0].1["sources"][0]["sketch"], json!(second), "a changed pick sends the picks");
+    }
+
+    /// A new toolpath's form offers Apply, then Done: each Apply makes a toolpath in one undo step
+    /// and leaves the form open with its settings, its picks and name cleared. Apply does nothing
+    /// with nothing picked, closing keeps what was applied, and editing a toolpath keeps OK.
+    #[test]
+    fn apply_makes_a_toolpath_and_keeps_the_form_for_the_next() {
+        let (mut h, sketch) = routed();
+        h.app.start(PROFILE);
+        h.frames(3);
+        assert!(h.widget("Done").is_some() && h.widget("OK").is_none(), "a new toolpath's form ends with Done");
+        set(&mut h, "depth", Slot::Number(3.0));
+        if let Some(DialogKind::RoutingToolpath(s)) = h.app.dialog.as_mut().map(|d| &mut d.kind) {
+            s.name = "First".into();
+        }
+        let count = |h: &mut Harness| h.app.session.execute("routing.list", &json!({})).unwrap()["toolpaths"].as_array().map_or(0, Vec::len);
+        for made in 1..=2 {
+            h.app.dialog.as_mut().unwrap().inputs[0].items.push(Sel::Profile { sketch, index: 0 });
+            h.frames(2);
+            h.step(&json!({"click": {"handle": "dialog:apply"}})).unwrap();
+            h.settle();
+            let error = h.app.dialog.as_ref().expect("Apply keeps the form open").error.clone();
+            assert_eq!(count(&mut h), made, "{error:?}");
+            assert!(h.app.dialog.as_ref().is_some_and(|d| d.inputs[0].items.is_empty()), "the next toolpath starts with nothing picked");
+            assert_eq!(form(&h).value_of("depth"), Some(json!(3.0)), "the settings stay");
+            assert!(form(&h).name.is_empty(), "the name went to the toolpath just made");
+        }
+        let list = h.app.session.execute("routing.list", &json!({})).unwrap();
+        assert_eq!(list["toolpaths"][0]["name"], json!("First"));
+        assert_ne!(list["toolpaths"][1]["name"], json!("First"), "the second gets a name of its own");
+        // Nothing picked: Apply makes nothing.
+        h.frames(2);
+        let _ = h.step(&json!({"click": {"handle": "dialog:apply"}}));
+        h.settle();
+        assert_eq!(count(&mut h), 2, "Apply with nothing picked makes nothing");
+        h.step(&json!({"key": "Escape"})).unwrap();
+        h.settle();
+        assert!(h.app.dialog.is_none());
+        assert_eq!(count(&mut h), 2, "closing keeps what was applied");
+        h.app.session.execute("edit.undo", &json!({})).unwrap();
+        assert_eq!(count(&mut h), 1, "each Apply is one undo step");
+        let id = h.app.session.execute("routing.list", &json!({})).unwrap()["toolpaths"][0]["id"].as_u64().unwrap();
+        assert!(open_edit(&mut h.app, id));
+        h.frames(3);
+        assert!(h.widget("OK").is_some() && h.widget("Done").is_none(), "editing a toolpath keeps OK");
     }
 
     /// A Profile's passes: the count, the last pass and the depths show only for their own choice,

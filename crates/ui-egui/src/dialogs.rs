@@ -5195,6 +5195,8 @@ fn repeatable(d: &Dialog) -> bool {
         Kind::Revolve { .. } | Kind::Fillet { .. } | Kind::Hole { .. } | Kind::Weld(_) => true,
         // A new section: Apply keeps it and leaves the dialog open, its plane cleared, for the next one.
         Kind::Section { add, .. } => *add,
+        // A new toolpath: Apply keeps it and leaves the form open, its settings kept, for the next.
+        Kind::RoutingToolpath(s) => s.id.is_none(),
         _ => false,
     }
 }
@@ -8549,6 +8551,9 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         d.other_hole_placement = None;
         if let Kind::Weld(state) = &mut d.kind {
             crate::dialogs_weld::applied_again(app, state);
+        }
+        if let Kind::RoutingToolpath(state) = &mut d.kind {
+            state.applied_again();
         }
         for input in &mut d.inputs {
             input.items.clear();
