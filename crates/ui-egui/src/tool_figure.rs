@@ -191,17 +191,14 @@ pub fn show(ui: &mut egui::Ui, spec: &Spec) {
     painter.line_segment([egui::pos2(axis - body_w / 2.0, y), egui::pos2(axis + body_w / 2.0, y)], egui::Stroke::new(1.0, t.form_dim));
     painter.line_segment([egui::pos2(axis - body_w / 2.0, y - 4.0), egui::pos2(axis - body_w / 2.0, y + 4.0)], egui::Stroke::new(1.0, t.form_dim));
     painter.line_segment([egui::pos2(axis + body_w / 2.0, y - 4.0), egui::pos2(axis + body_w / 2.0, y + 4.0)], egui::Stroke::new(1.0, t.form_dim));
-    let galley = painter.layout_no_wrap(
-        format!("Ø {} {}", number(spec.diameter, spec.decimals), spec.unit),
-        egui::FontId::monospace(t.font_small),
-        t.form_dim,
-    );
+    let galley =
+        painter.layout_no_wrap(format!("Ø {} {}", number(spec.diameter, places(spec)), spec.unit), egui::FontId::monospace(t.font_small), t.form_dim);
     painter.galley(egui::pos2(axis - galley.size().x / 2.0, y + 6.0), galley, t.form_dim);
     // The flute length beside the body, in the catalogue's word for it.
     if spec.flute_length > 0.0 {
         let x = axis + body_w / 2.0 + 12.0;
         painter.line_segment([egui::pos2(x, body_top), egui::pos2(x, baseline)], egui::Stroke::new(1.0, t.form_dim));
-        let length = number(spec.flute_length, spec.decimals);
+        let length = number(spec.flute_length, places(spec));
         // A keyhole bit's cutting length is its head's height.
         let label = if spec.kind == ToolKind::Keyhole {
             tr!("routing_tools_panel.head", length = &length)
@@ -211,6 +208,12 @@ pub fn show(ui: &mut egui::Ui, spec: &Spec) {
         let galley = painter.layout_no_wrap(label, egui::FontId::monospace(t.font_small), t.form_dim);
         painter.galley(egui::pos2(x + 6.0, (body_top + baseline) / 2.0 - galley.size().y / 2.0), galley, t.form_dim);
     }
+}
+
+/// The places a callout shows: the app's setting, but at least 4 in inches, so a fractional-inch
+/// tool reads exactly (0.125, 0.0625). Trailing zeros are dropped, so 0.5 stays 0.5.
+fn places(spec: &Spec) -> u8 {
+    if spec.unit == "in" { spec.decimals.max(4) } else { spec.decimals }
 }
 
 /// The tool's size on the figure, in points: the scale from the tool's units, and the body's and
@@ -269,6 +272,17 @@ mod tests {
             unit,
             decimals: 3,
         }
+    }
+
+    /// An inch tool's callouts give its fractional size exactly; a millimetre tool's keep the
+    /// app's places.
+    #[test]
+    fn an_inch_tools_callouts_are_exact() {
+        let at = |d: f64, unit: &'static str| number(d, places(&Spec { decimals: 2, ..end_mill(d, 0.0, unit) }));
+        assert_eq!(at(0.125, "in"), "0.125");
+        assert_eq!(at(0.0625, "in"), "0.0625");
+        assert_eq!(at(0.5, "in"), "0.5");
+        assert_eq!(at(6.35, "mm"), "6.35");
     }
 
     /// A 1/8 in end mill with a 1/2 in flute is drawn as its millimetre twin is, and its flutes
