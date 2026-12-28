@@ -364,9 +364,6 @@ pub struct MachineSetupParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub model_gap: Option<f64>,
-    /// List the material and setup above the toolpaths in the Toolpaths list.
-    #[serde(default)]
-    pub summary: Option<bool>,
     /// Home X from X0 Y0 (mm).
     #[serde(default)]
     #[schemars(schema_with = "optional_finite_mm_schema")]
@@ -472,7 +469,7 @@ impl JsonSchema for MachineReset {
 
 /// A setting `routing.machine_setup`'s `reset` names: one the machine holds. The laser's are named
 /// with a `laser_` prefix; the rest by the CNC Setup's field names. The job's own settings —
-/// the summary line, the model's position and gap — are not the machine's to give back.
+/// the model's position and gap — are not the machine's to give back.
 #[derive(Debug, Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum MachineSetting {
@@ -692,8 +689,6 @@ pub struct MachineSetupState {
     pub model_position: RoutingModelPosition,
     /// The model's gap above or below (mm).
     pub model_gap: f64,
-    /// List the material and setup above the toolpaths in the Toolpaths list.
-    pub summary: bool,
     /// Home X from X0 Y0 (mm).
     pub home_x: f64,
     /// Home Y from X0 Y0 (mm).
@@ -1550,8 +1545,8 @@ pub struct MaterialsRestored {
 pub struct MachineListParams {}
 
 /// Parameters for `routing.machine.add`: the new machine's fields. A machine has a spindle, a
-/// laser or both; the G-code fields are the CNC Setup's, and the toolpath-list summary and the
-/// model position stay with the job.
+/// laser or both; the G-code fields are the CNC Setup's, and the model position stays with the
+/// job.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct MachineAddParams {

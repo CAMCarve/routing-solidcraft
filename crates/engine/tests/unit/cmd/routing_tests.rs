@@ -350,7 +350,8 @@ fn hostile_params_never_panic() {
         json!({"plunge_gap": 6.0}),
         json!({"model_position": "above"}),
         json!({"model_gap": -1}),
-        json!({"summary": "yes"}),
+        // The removed summary toggle: an older script that still sends it is told.
+        json!({"summary": true}),
         json!({"home_x": "10"}),
         json!({"home_y": "10"}),
         json!({"home_z": 0}),
@@ -1554,8 +1555,8 @@ fn make_old_design(s: &mut Session, name: &str, safe_z: f64) {
 fn picking_a_machine_copies_its_settings_and_writes_nothing_back() {
     let dir = tempfile::tempdir().unwrap();
     let mut s = crate::session();
-    // The job's own rows stay the job's: the summary line is the design's, not the machine's.
-    setup_in(&mut s, json!({"summary": true}), dir.path());
+    // The job's own rows stay the job's: the model's gap is the design's, not the machine's.
+    setup_in(&mut s, json!({"model_gap": 2.0}), dir.path());
     let r = setup_in(&mut s, json!({"machine": starter_machine::GENERIC_GRBL_ROUTER}), dir.path());
     // The pick sets the name, copies every setting the machine holds, and links by id.
     assert_eq!(r["machine_name"], "Generic GRBL router");
@@ -1571,7 +1572,7 @@ fn picking_a_machine_copies_its_settings_and_writes_nothing_back() {
     let machine = s.doc.routing.as_ref().unwrap().setup.machine.expect("a CNC Setup");
     assert_eq!(machine.safe_z, entry.safe_z);
     assert_eq!(machine.home_x, entry.home_x);
-    assert!(machine.summary, "the job's own rows stay the job's");
+    assert_eq!(machine.model_gap, 2.0, "the job's own rows stay the job's");
     // Picking and then changing the job leaves machines.json exactly as it was — read back. The
     // library file does not exist yet: a pick never writes one.
     assert!(!dir.path().join("machines.json").exists(), "a pick never writes the library");

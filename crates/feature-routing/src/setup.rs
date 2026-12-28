@@ -448,8 +448,6 @@ pub struct MachineSetup {
     pub model_position: ModelPosition,
     /// The gap above or below the model, mm.
     pub model_gap: f64,
-    /// List the material and setup above the toolpaths in the Toolpaths list.
-    pub summary: bool,
     /// Home: where the program starts and, with `return_home`, ends. X and Y from X0 Y0; Z above
     /// the material top, mm.
     pub home_x: f64,
@@ -476,7 +474,6 @@ impl Default for MachineSetup {
             plunge_gap: None,
             model_position: ModelPosition::GapAbove,
             model_gap: 0.0,
-            summary: false,
             home_x: 0.0,
             home_y: 0.0,
             home_z: 20.0,
@@ -769,7 +766,7 @@ mod tests {
         assert_eq!(m.plunge_gap, None);
         assert_eq!(m.model_position, ModelPosition::GapAbove);
         assert_eq!(m.model_gap, 0.0);
-        assert!(!m.summary && m.return_home);
+        assert!(m.return_home);
         assert_eq!((m.home_x, m.home_y, m.home_z), (0.0, 0.0, 20.0));
         assert_eq!((m.units, m.tool_change), (Units::Mm, ToolChange::Pause));
         assert_eq!(m.spindle_delay_s, 0.0);
@@ -790,6 +787,8 @@ mod tests {
 
     #[test]
     fn a_setup_saved_before_the_spindle_start_choice_keeps_its_wait() {
+        // `summary` is a field older designs saved (the CNC Setup's toggle, since removed): it is
+        // read past.
         let old: MachineSetup = serde_json::from_value(serde_json::json!({
             "safe_z": 5.0, "model_position": "gap_above", "model_gap": 0.0, "summary": false,
             "home_x": 0.0, "home_y": 0.0, "home_z": 20.0, "return_home": true, "units": "mm",
