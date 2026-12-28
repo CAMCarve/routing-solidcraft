@@ -15,6 +15,14 @@
     "routing.2d.copies_spacing_y": "تباعد الصفوف",
     "routing.2d.copies_spacing_help": "من نسخة إلى النقطة نفسها في النسخة التالية. الرقم السالب يتجه يسارًا أو إلى الأسفل."
   },
+  "de": {
+    "routing.2d.copies": "Kopien",
+    "routing.2d.copies_columns": "Spalten",
+    "routing.2d.copies_rows": "Reihen",
+    "routing.2d.copies_spacing_x": "Spaltenabstand",
+    "routing.2d.copies_spacing_y": "Reihenabstand",
+    "routing.2d.copies_spacing_help": "Von einer Kopie zum gleichen Punkt der nächsten. Eine negative Zahl geht nach links oder unten."
+  },
   "he": {
     "routing.2d.copies": "עותקים",
     "routing.2d.copies_columns": "עמודות",
@@ -30,6 +38,14 @@
     "routing.2d.copies_spacing_x": "列の間隔",
     "routing.2d.copies_spacing_y": "行の間隔",
     "routing.2d.copies_spacing_help": "あるコピーから次のコピーの同じ点までの距離です。負の数は左または下へ進みます。"
+  },
+  "ko": {
+    "routing.2d.copies": "복사본",
+    "routing.2d.copies_columns": "열",
+    "routing.2d.copies_rows": "행",
+    "routing.2d.copies_spacing_x": "열 간격",
+    "routing.2d.copies_spacing_y": "행 간격",
+    "routing.2d.copies_spacing_help": "한 복사본에서 다음 복사본의 같은 점까지. 음수면 왼쪽이나 아래로 갑니다."
   },
   "vi": {
     "routing.2d.copies": "Bản sao",

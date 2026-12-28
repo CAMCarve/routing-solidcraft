@@ -9,6 +9,11 @@
     "routing.2d.tool_points": "عدد أسنان اللولبة في الأداة",
     "routing.2d.clear_first": "تفريغ الثقب أولاً"
   },
+  "de": {
+    "routing.2d.fit_allowance": "Passungszugabe",
+    "routing.2d.tool_points": "Gewindezähne am Werkzeug",
+    "routing.2d.clear_first": "Zuerst die Bohrung ausräumen"
+  },
   "he": {
     "routing.2d.fit_allowance": "מרווח התאמה",
     "routing.2d.tool_points": "שיני הברגה בכלי",
@@ -18,6 +23,11 @@
     "routing.2d.fit_allowance": "はめあい公差",
     "routing.2d.tool_points": "工具のねじ山数",
     "routing.2d.clear_first": "先に穴を広げる"
+  },
+  "ko": {
+    "routing.2d.fit_allowance": "끼워맞춤 여유",
+    "routing.2d.tool_points": "공구의 나사산 수",
+    "routing.2d.clear_first": "먼저 구멍 가공"
   },
   "vi": {
     "routing.2d.fit_allowance": "Dung sai lắp ghép",

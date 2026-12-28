@@ -13,6 +13,13 @@
     "routing_panel.template_not_read": "تعذّرت قراءة ملف القالب: {why}",
     "routing_panel.template_loaded_with": "تم التحميل، مع أدوات بشكل يختلف عن أدوات القالب:\n{what}"
   },
+  "de": {
+    "routing_panel.load_template": "Vorlage auf gewählte Formen laden…",
+    "routing_panel.template_pick_shapes": "Wählen Sie zuerst in der Ansicht die Formen, die die Werkzeugwege der Vorlage schneiden",
+    "routing_panel.template_not_written": "Die Vorlage wurde nicht geschrieben: {why}",
+    "routing_panel.template_not_read": "Die Vorlagendatei konnte nicht gelesen werden: {why}",
+    "routing_panel.template_loaded_with": "Geladen, mit Werkzeugen anderer Form als in der Vorlage:\n{what}"
+  },
   "he": {
     "routing_panel.load_template": "טען תבנית על הצורות שנבחרו…",
     "routing_panel.template_pick_shapes": "בחר תחילה בתצוגה את הצורות שמסלולי התבנית חותכים",
@@ -26,6 +33,13 @@
     "routing_panel.template_not_written": "テンプレートを書き込めませんでした: {why}",
     "routing_panel.template_not_read": "テンプレートファイルを読み込めませんでした: {why}",
     "routing_panel.template_loaded_with": "読み込みました。テンプレートと形状の異なる工具があります:\n{what}"
+  },
+  "ko": {
+    "routing_panel.load_template": "선택한 도형에 템플릿 불러오기…",
+    "routing_panel.template_pick_shapes": "먼저 뷰에서 템플릿의 공구 경로가 절삭할 도형을 선택하세요",
+    "routing_panel.template_not_written": "템플릿을 쓰지 못했습니다: {why}",
+    "routing_panel.template_not_read": "템플릿 파일을 읽을 수 없습니다: {why}",
+    "routing_panel.template_loaded_with": "불러왔지만 공구 모양이 템플릿과 다릅니다:\n{what}"
   },
   "vi": {
     "routing_panel.load_template": "Tải mẫu lên các hình đã chọn…",

@@ -23,6 +23,18 @@
     "routing.picture.shading": "التظليل",
     "routing.picture.skip_white": "عبور الأبيض بأقصى سرعة"
   },
+  "de": {
+    "cmd.routing.toolpath.laser_picture": "Laserbild (experimentell)",
+    "help.routing.toolpath.laser_picture": "Brennt das Bild einer Leinwand Zeile für Zeile mit einem Laser ins Material. Zum Gravieren von Fotos und Zeichnungen auf Holz, Leder oder Karton.",
+    "routing.picture.both_ways": "In beide Richtungen brennen",
+    "routing.picture.dot_pattern": "Punktmuster",
+    "routing.picture.dots": "Verstreute Punkte",
+    "routing.picture.min_power": "Niedrigste Leistung",
+    "routing.picture.min_power_help": "Die Leistung des hellsten Tons, der gebrannt wird; Weiß wird nicht gebrannt.",
+    "routing.picture.shades": "Leistung folgt dem Ton",
+    "routing.picture.shading": "Schattierung",
+    "routing.picture.skip_white": "Weiß mit voller Geschwindigkeit überfahren"
+  },
   "he": {
     "cmd.routing.toolpath.laser_picture": "תמונה בלייזר (ניסיוני)",
     "help.routing.toolpath.laser_picture": "צורב את תמונת הקנבס בחומר בלייזר, שורה אחר שורה. השתמש בו כדי לחרוט תמונות וציורים על עץ, עור או קרטון.",
@@ -46,6 +58,18 @@
     "routing.picture.shades": "濃さに合わせてパワーを変える",
     "routing.picture.shading": "濃淡の表し方",
     "routing.picture.skip_white": "白い部分を最高速で通過"
+  },
+  "ko": {
+    "cmd.routing.toolpath.laser_picture": "레이저 이미지 (실험적)",
+    "help.routing.toolpath.laser_picture": "캔버스의 이미지를 레이저로 한 줄씩 재료에 태워 새깁니다. 나무, 가죽, 카드지에 사진과 그림을 새길 때 사용하세요.",
+    "routing.picture.both_ways": "양방향으로 태우기",
+    "routing.picture.dot_pattern": "점 패턴",
+    "routing.picture.dots": "흩어진 점",
+    "routing.picture.min_power": "최저 출력",
+    "routing.picture.min_power_help": "태워지는 가장 밝은 톤의 출력. 흰색은 태우지 않습니다.",
+    "routing.picture.shades": "톤에 따라 출력 조절",
+    "routing.picture.shading": "음영",
+    "routing.picture.skip_white": "흰색은 최고 속도로 지나가기"
   },
   "vi": {
     "cmd.routing.toolpath.laser_picture": "Ảnh laser (thử nghiệm)",

@@ -37,6 +37,25 @@
     "routing.vcarve.stepdown": "Stepdown",
     "routing.vcarve.stepover": "Stepover"
   },
+  "de": {
+    "routing.vcarve.clear_tool": "Ausräumwerkzeug",
+    "routing.vcarve.clearing": "Ausräumen",
+    "routing.vcarve.floor_ridge": "Bodengrat",
+    "routing.vcarve.male_depth": "Einsatztiefe",
+    "routing.vcarve.margin": "Rand",
+    "routing.vcarve.max_depth": "Max. Tiefe",
+    "routing.vcarve.max_depth_help": "Wo eine Form breiter ist, ist der Boden des Schnitts in dieser Tiefe flach; ein Ausräumwerkzeug räumt diesen Boden flach aus.",
+    "routing.vcarve.none": "Keins",
+    "routing.vcarve.part": "Teil",
+    "routing.vcarve.part_both": "Beide",
+    "routing.vcarve.part_female": "Tasche (Matrize)",
+    "routing.vcarve.part_male": "Einsatz (Patrize)",
+    "routing.vcarve.pocket_depth": "Taschentiefe",
+    "routing.vcarve.pocket_start_depth": "Starttiefe der Tasche",
+    "routing.vcarve.start_depth": "Starttiefe",
+    "routing.vcarve.stepdown": "Zustellung in der Tiefe",
+    "routing.vcarve.stepover": "Seitliche Zustellung"
+  },
   "he": {
     "routing.vcarve.clear_tool": "כלי ניקוי",
     "routing.vcarve.clearing": "ניקוי",
@@ -74,6 +93,25 @@
     "routing.vcarve.start_depth": "開始深度",
     "routing.vcarve.stepdown": "刻み深度",
     "routing.vcarve.stepover": "横刻み"
+  },
+  "ko": {
+    "routing.vcarve.clear_tool": "제거 공구",
+    "routing.vcarve.clearing": "제거",
+    "routing.vcarve.floor_ridge": "바닥 능선",
+    "routing.vcarve.male_depth": "플러그 깊이",
+    "routing.vcarve.margin": "여백",
+    "routing.vcarve.max_depth": "최대 깊이",
+    "routing.vcarve.max_depth_help": "도형이 더 넓은 곳에서는 조각 바닥이 이 깊이에서 평평해지고, 제거 공구가 그 바닥을 평평하게 깎습니다.",
+    "routing.vcarve.none": "없음",
+    "routing.vcarve.part": "부분",
+    "routing.vcarve.part_both": "둘 다",
+    "routing.vcarve.part_female": "포켓 (암)",
+    "routing.vcarve.part_male": "플러그 (수)",
+    "routing.vcarve.pocket_depth": "포켓 깊이",
+    "routing.vcarve.pocket_start_depth": "포켓 시작 깊이",
+    "routing.vcarve.start_depth": "시작 깊이",
+    "routing.vcarve.stepdown": "스텝다운",
+    "routing.vcarve.stepover": "스텝오버"
   },
   "vi": {
     "routing.vcarve.clear_tool": "Dao dọn nền",

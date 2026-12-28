@@ -32,6 +32,21 @@
     "routing.moulding.allowance": "الهامش",
     "routing.moulding.allowance_help": "ما يتركه التخشين على السطح ليزيله التشطيب."
   },
+  "de": {
+    "cmd.routing.toolpath.moulding": "Profilleiste",
+    "help.routing.toolpath.moulding": "Führt einen in einer eigenen Skizze gezeichneten Querschnitt entlang der gewählten Linien und Formen und schruppt und schlichtet dann die entstehende Fläche: ein Karnies oder eine Hohlkehle um eine Füllung oder entlang einer Kante.",
+    "routing.moulding.section": "Querschnittsskizze",
+    "routing.moulding.section_help": "Eine offene Linie: x läuft von der Führung weg, y nach oben, und ihr oberes Ende ist die Materialoberseite. Der Schnitt reicht um den Radius des Schlichtwerkzeugs über den Fuß des Querschnitts hinaus.",
+    "routing.moulding.rough_tool": "Schruppwerkzeug",
+    "routing.moulding.side": "Seite",
+    "routing.moulding.side_help": "Außerhalb oder innerhalb einer geschlossenen Form. Bei einer offenen Linie ist außen ihre rechte Seite wie gezeichnet und innen ihre linke.",
+    "routing.moulding.outside": "Außen",
+    "routing.moulding.inside": "Innen",
+    "routing.moulding.stepover": "Schlicht-Zustellung",
+    "routing.moulding.stepover_help": "Der Abstand der Schlichtdurchgänge, als Anteil am Durchmesser des Schlichtwerkzeugs.",
+    "routing.moulding.allowance": "Aufmaß",
+    "routing.moulding.allowance_help": "Vom Schruppen auf der Fläche gelassen, damit das Schlichten es abnimmt."
+  },
   "he": {
     "cmd.routing.toolpath.moulding": "פרופיל עיטור",
     "help.routing.toolpath.moulding": "מעביר חתך רוחב שצויר בסקיצה משלו לאורך הקווים והצורות שנבחרו, ואז מחספס ומגמר את המשטח שנוצר: פרופיל קעור או גלי סביב לוח, או לאורך קצה.",
@@ -61,6 +76,21 @@
     "routing.moulding.stepover_help": "仕上げパスの間隔。仕上げ工具の直径に対する割合です。",
     "routing.moulding.allowance": "取り代",
     "routing.moulding.allowance_help": "荒削りが面に残し、仕上げで取る量です。"
+  },
+  "ko": {
+    "cmd.routing.toolpath.moulding": "몰딩",
+    "help.routing.toolpath.moulding": "별도 스케치에 그린 단면을 선택한 선과 도형을 따라 이동시킨 뒤, 만들어진 표면을 황삭하고 정삭합니다: 패널 둘레나 가장자리를 따라 오지나 코브를 만듭니다.",
+    "routing.moulding.section": "단면 스케치",
+    "routing.moulding.section_help": "열린 선 하나: x는 레일에서 멀어지는 방향, y는 위쪽이고, 선의 맨 위가 재료 윗면입니다. 절삭은 정삭 공구 반경만큼 단면 아래끝을 지나갑니다.",
+    "routing.moulding.rough_tool": "황삭 공구",
+    "routing.moulding.side": "방향",
+    "routing.moulding.side_help": "닫힌 도형의 바깥쪽 또는 안쪽. 열린 선이면 그린 방향 기준 오른쪽이 바깥쪽, 왼쪽이 안쪽입니다.",
+    "routing.moulding.outside": "바깥쪽",
+    "routing.moulding.inside": "안쪽",
+    "routing.moulding.stepover": "정삭 스텝오버",
+    "routing.moulding.stepover_help": "정삭 패스 간격을 정삭 공구 지름에 대한 비율로 나타냅니다.",
+    "routing.moulding.allowance": "여유량",
+    "routing.moulding.allowance_help": "황삭 후 표면에 남겨 정삭에서 깎아 낼 양."
   },
   "vi": {
     "cmd.routing.toolpath.moulding": "Phào chỉ",

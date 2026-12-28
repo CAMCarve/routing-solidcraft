@@ -17,6 +17,15 @@
     "ui.ribbon_routing_regenerate": "إعادة التوليد",
     "ui.tab_routing": "التوجيه"
   },
+  "de": {
+    "ui.heading_routing": "FRÄSEN",
+    "ui.heading_routing_job": "AUFTRAG",
+    "ui.heading_routing_libraries": "BIBLIOTHEKEN",
+    "ui.heading_toolpaths": "WERKZEUGWEGE",
+    "ui.ribbon_routing_export": "G-Code",
+    "ui.ribbon_routing_regenerate": "Neu berechnen",
+    "ui.tab_routing": "Fräsen"
+  },
   "he": {
     "ui.heading_routing": "ניתוב",
     "ui.heading_routing_job": "עבודה",
@@ -34,6 +43,15 @@
     "ui.ribbon_routing_export": "Gコード",
     "ui.ribbon_routing_regenerate": "再生成",
     "ui.tab_routing": "ルーティング"
+  },
+  "ko": {
+    "ui.heading_routing": "라우팅",
+    "ui.heading_routing_job": "작업",
+    "ui.heading_routing_libraries": "라이브러리",
+    "ui.heading_toolpaths": "공구 경로",
+    "ui.ribbon_routing_export": "G-code",
+    "ui.ribbon_routing_regenerate": "다시 생성",
+    "ui.tab_routing": "라우팅"
   },
   "vi": {
     "ui.heading_routing": "PHAY CNC",

@@ -15,6 +15,14 @@
     "routing.setup.laser_air_assist": "أكواد مساعد الهواء (M8/M9)",
     "routing.setup.laser_return_home": "العودة إلى X0 Y0 في النهاية"
   },
+  "de": {
+    "routing.setup.laser": "Laser",
+    "routing.setup.laser_s_max": "S bei voller Leistung",
+    "routing.setup.laser_dynamic_power": "Leistung folgt der Geschwindigkeit (M4)",
+    "routing.setup.laser_steppers": "Zuerst Motoren ein (M17)",
+    "routing.setup.laser_air_assist": "Druckluft-Codes (M8/M9)",
+    "routing.setup.laser_return_home": "Am Ende zurück zu X0 Y0"
+  },
   "he": {
     "routing.setup.laser": "לייזר",
     "routing.setup.laser_s_max": "ערך S בהספק מלא",
@@ -30,6 +38,14 @@
     "routing.setup.laser_steppers": "最初にモーターをオン (M17)",
     "routing.setup.laser_air_assist": "エアアシストのコード (M8/M9)",
     "routing.setup.laser_return_home": "最後にX0 Y0へ戻る"
+  },
+  "ko": {
+    "routing.setup.laser": "레이저",
+    "routing.setup.laser_s_max": "최대 출력 시 S 값",
+    "routing.setup.laser_dynamic_power": "속도에 따라 출력 조절 (M4)",
+    "routing.setup.laser_steppers": "먼저 모터 켜기 (M17)",
+    "routing.setup.laser_air_assist": "에어 어시스트 코드 (M8/M9)",
+    "routing.setup.laser_return_home": "끝나면 X0 Y0으로 복귀"
   },
   "vi": {
     "routing.setup.laser": "Laser",

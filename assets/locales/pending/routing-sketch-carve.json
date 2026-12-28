@@ -37,6 +37,25 @@
     "routing.sketch.hatch_angle": "زاوية التظليل",
     "routing.sketch.spread_help": "0: كل الضربات متماثلة. 1: أكبر تفاوت في الأطوال والمواضع والأعماق."
   },
+  "de": {
+    "cmd.routing.toolpath.sketch_carve": "Skizzenschnitzen",
+    "help.routing.toolpath.sketch_carve": "Schnitzt die gewählten Kurven wie eine Bleistiftskizze: viele kurze V-Fräser-Striche, die etwas von der Linie abweichen und ein- und auftauchen, auf Wunsch mit Schraffur quer dazu für Schattierung. Gleiche Einstellungen und gleicher Startwert ergeben immer dieselben Striche.",
+    "routing.sketch.depth_help": "Die größte Tiefe eines Strichs; die Streuung macht Striche nur flacher.",
+    "routing.sketch.length": "Strichlänge",
+    "routing.sketch.spacing": "Strichabstand",
+    "routing.sketch.spacing_help": "Wie weit entlang der Linie jeder Strich nach dem vorigen beginnt. Höchstens die Strichlänge, damit sich die Striche überlappen.",
+    "routing.sketch.wander": "Abweichung",
+    "routing.sketch.wander_help": "Wie weit ein Strich zu beiden Seiten der Linie abweichen darf.",
+    "routing.sketch.layers": "Lagen",
+    "routing.sketch.layers_help": "Striche erneut über jede Linie gelegt, jeweils mit eigenem Zufall, für einen skizzenhafteren Look.",
+    "routing.sketch.hatch": "Schraffur",
+    "routing.sketch.hatch_none": "Keine",
+    "routing.sketch.hatch_across": "Quer zu den Linien",
+    "routing.sketch.hatch_length": "Schraffurlänge",
+    "routing.sketch.hatch_spacing": "Schraffurabstand",
+    "routing.sketch.hatch_angle": "Schraffurwinkel",
+    "routing.sketch.spread_help": "0: jeder Strich gleich. 1: Längen, Stellen und Tiefen variieren am stärksten."
+  },
   "he": {
     "cmd.routing.toolpath.sketch_carve": "גילוף סקיצה",
     "help.routing.toolpath.sketch_carve": "מגלף את העקומות שנבחרו כמו סקיצת עיפרון: הרבה משיכות קצרות של מקדח V שסוטות מעט מהקו ונכנסות ויוצאות, עם קווקוו לרוחבן אם רוצים הצללה. אותן הגדרות ואותו זרע נותנים תמיד אותן משיכות.",
@@ -74,6 +93,25 @@
     "routing.sketch.hatch_spacing": "ハッチの間隔",
     "routing.sketch.hatch_angle": "ハッチの角度",
     "routing.sketch.spread_help": "0: すべてのストロークが同じ。1: 長さ、位置、深さが最も大きくばらつきます。"
+  },
+  "ko": {
+    "cmd.routing.toolpath.sketch_carve": "스케치 조각",
+    "help.routing.toolpath.sketch_carve": "선택한 곡선을 연필 스케치처럼 새깁니다: 선에서 조금씩 벗어나며 들어갔다 나오는 짧은 V-비트 획이 많이 생기고, 원하면 음영을 위해 가로지르는 해치도 넣습니다. 같은 설정과 시드는 항상 같은 획을 만듭니다.",
+    "routing.sketch.depth_help": "획의 최대 깊이. 변화량은 획을 얕게만 만듭니다.",
+    "routing.sketch.length": "획 길이",
+    "routing.sketch.spacing": "획 간격",
+    "routing.sketch.spacing_help": "선을 따라 각 획이 이전 획에서 얼마나 떨어져 시작하는지. 획이 겹치도록 획 길이 이하로 합니다.",
+    "routing.sketch.wander": "흔들림",
+    "routing.sketch.wander_help": "획이 선 양쪽으로 벗어날 수 있는 거리.",
+    "routing.sketch.layers": "겹 수",
+    "routing.sketch.layers_help": "각 선 위에 저마다 다른 무작위성으로 획을 다시 겹쳐 더 스케치 같은 느낌을 줍니다.",
+    "routing.sketch.hatch": "해칭",
+    "routing.sketch.hatch_none": "없음",
+    "routing.sketch.hatch_across": "선을 가로질러",
+    "routing.sketch.hatch_length": "해치 길이",
+    "routing.sketch.hatch_spacing": "해치 간격",
+    "routing.sketch.hatch_angle": "해치 각도",
+    "routing.sketch.spread_help": "0: 모든 획이 같음. 1: 길이, 위치, 깊이가 가장 크게 달라짐."
   },
   "vi": {
     "cmd.routing.toolpath.sketch_carve": "Khắc phác thảo",

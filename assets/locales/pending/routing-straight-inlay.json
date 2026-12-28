@@ -15,6 +15,14 @@
     "routing.straight_inlay.clearance": "الخلوص",
     "routing.straight_inlay.clearance_help": "الفراغ حول القطعة داخل الجيب."
   },
+  "de": {
+    "cmd.routing.toolpath.straight_inlay": "Gerade Intarsie",
+    "help.routing.toolpath.straight_inlay": "Fräst eine Form mit einem Schaftfräser als Tasche und schneidet den passenden Einsatz, mit geraden Wänden und runden Ecken, sodass der Einsatz in die Tasche passt. Damit legen Sie ein Holz in ein anderes ein.",
+    "routing.straight_inlay.plug_height": "Einsatzhöhe",
+    "routing.straight_inlay.plug_height_help": "Mindestens die Taschentiefe.",
+    "routing.straight_inlay.clearance": "Spiel",
+    "routing.straight_inlay.clearance_help": "Der Spalt um den Einsatz in der Tasche."
+  },
   "he": {
     "cmd.routing.toolpath.straight_inlay": "שיבוץ ישר",
     "help.routing.toolpath.straight_inlay": "מכרסם כיס בצורה בעזרת כרסום קצה וחותך את התותב התואם, בדפנות ישרות ובפינות מעוגלות, כך שהתותב נכנס לכיס. השתמשו בו כדי לשבץ עץ אחד באחר.",
@@ -30,6 +38,14 @@
     "routing.straight_inlay.plug_height_help": "ポケット深度以上。",
     "routing.straight_inlay.clearance": "クリアランス",
     "routing.straight_inlay.clearance_help": "ポケット内のプラグ周囲の隙間。"
+  },
+  "ko": {
+    "cmd.routing.toolpath.straight_inlay": "직선 인레이",
+    "help.routing.toolpath.straight_inlay": "엔드밀로 도형을 포켓 가공하고, 곧은 벽과 둥근 모서리로 맞는 플러그를 잘라 플러그가 포켓에 맞게 합니다. 한 나무에 다른 나무를 상감할 때 사용하세요.",
+    "routing.straight_inlay.plug_height": "플러그 높이",
+    "routing.straight_inlay.plug_height_help": "포켓 깊이 이상.",
+    "routing.straight_inlay.clearance": "틈새",
+    "routing.straight_inlay.clearance_help": "포켓 안에서 플러그 둘레의 틈."
   },
   "vi": {
     "cmd.routing.toolpath.straight_inlay": "Khảm thẳng",

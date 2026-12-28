@@ -7,6 +7,10 @@
     "routing.3d.dir_follow": "على طول خط مرسوم",
     "routing.3d.follow_lines": "الخط المتبع"
   },
+  "de": {
+    "routing.3d.dir_follow": "Entlang einer gezeichneten Linie",
+    "routing.3d.follow_lines": "Linie zum Folgen"
+  },
   "he": {
     "routing.3d.dir_follow": "לאורך קו משורטט",
     "routing.3d.follow_lines": "קו למעקב"
@@ -14,6 +18,10 @@
   "ja": {
     "routing.3d.dir_follow": "描いた線に沿って",
     "routing.3d.follow_lines": "沿わせる線"
+  },
+  "ko": {
+    "routing.3d.dir_follow": "그린 선을 따라",
+    "routing.3d.follow_lines": "따라갈 선"
   },
   "vi": {
     "routing.3d.dir_follow": "Theo đường đã vẽ",

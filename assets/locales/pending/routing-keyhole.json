@@ -23,6 +23,18 @@
     "routing_tool.head_height": "ارتفاع الرأس",
     "routing_tools_panel.head": "الرأس {length}"
   },
+  "de": {
+    "cmd.routing.toolpath.keyhole": "Schlüssellochschlitz",
+    "help.routing.toolpath.keyhole": "Schneidet mit einem Schlüssellochfräser von jedem gewählten Kreis aus einen Schlüssellochschlitz, damit ein Schild oder Rahmen an einem Schraubenkopf hängt. Für die Rückseite eines Teils.",
+    "routing.keyhole.depth_help": "Mehr als die Kopfhöhe des Fräsers, damit über dem Kopf eine Lippe bleibt.",
+    "routing.keyhole.length": "Schlitzlänge",
+    "routing.keyhole.angle": "Schlitzwinkel",
+    "routing.keyhole.angle_help": "90°: nach oben, zum Aufhängen.",
+    "routing_tool.kind.keyhole": "Schlüssellochfräser",
+    "routing_tool.neck_diameter": "Halsdurchmesser",
+    "routing_tool.head_height": "Kopfhöhe",
+    "routing_tools_panel.head": "Kopf {length}"
+  },
   "he": {
     "cmd.routing.toolpath.keyhole": "חריץ תלייה",
     "help.routing.toolpath.keyhole": "חותך חריץ תלייה מכל עיגול שנבחר בעזרת מקדח חריץ תלייה, כך ששלט או מסגרת נתלים על ראש בורג. השתמשו בו בגב החלק.",
@@ -46,6 +58,18 @@
     "routing_tool.neck_diameter": "ネック径",
     "routing_tool.head_height": "ヘッド高さ",
     "routing_tools_panel.head": "ヘッド {length}"
+  },
+  "ko": {
+    "cmd.routing.toolpath.keyhole": "키홀 슬롯",
+    "help.routing.toolpath.keyhole": "키홀 비트로 선택한 각 원에서 키홀 슬롯을 파서 간판이나 액자를 나사 머리에 걸 수 있게 합니다. 부품의 뒷면에 사용하세요.",
+    "routing.keyhole.depth_help": "비트 헤드 높이보다 깊게 하여 헤드 위에 턱이 남게 합니다.",
+    "routing.keyhole.length": "슬롯 길이",
+    "routing.keyhole.angle": "슬롯 각도",
+    "routing.keyhole.angle_help": "90°: 위쪽, 걸기용.",
+    "routing_tool.kind.keyhole": "키홀 비트",
+    "routing_tool.neck_diameter": "넥 지름",
+    "routing_tool.head_height": "헤드 높이",
+    "routing_tools_panel.head": "헤드 {length}"
   },
   "vi": {
     "cmd.routing.toolpath.keyhole": "Rãnh treo",

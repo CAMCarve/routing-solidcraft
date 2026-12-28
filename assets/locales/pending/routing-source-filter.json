@@ -27,6 +27,20 @@
     "routing.2d.filter_took": "تم اختيار {count}",
     "routing.2d.filter_none": "لا توجد أشكال يقبلها هذا المسار تطابق المرشّح"
   },
+  "de": {
+    "routing.2d.filter": "Per Filter auswählen",
+    "routing.2d.filter_shapes": "Formen",
+    "routing.2d.filter_closed": "Geschlossen",
+    "routing.2d.filter_open": "Offen",
+    "routing.2d.filter_any": "Beliebig",
+    "routing.2d.filter_min": "Kleinste",
+    "routing.2d.filter_max": "Größte",
+    "routing.2d.filter_size_help": "Die längere Seite des Quaders jeder Form, von oben gesehen. 0 heißt keine Grenze.",
+    "routing.2d.filter_in_picked": "Nur in den gewählten Skizzen",
+    "routing.2d.filter_select": "Auswählen",
+    "routing.2d.filter_took": "{count} gewählt",
+    "routing.2d.filter_none": "Keine Form, die dieser Werkzeugweg nimmt, passt zum Filter"
+  },
   "he": {
     "routing.2d.filter": "בחירה לפי מסנן",
     "routing.2d.filter_shapes": "צורות",
@@ -54,6 +68,20 @@
     "routing.2d.filter_select": "選択",
     "routing.2d.filter_took": "{count} 個を選択",
     "routing.2d.filter_none": "このツールパスが受け付ける形状でフィルターに合うものはありません"
+  },
+  "ko": {
+    "routing.2d.filter": "필터로 선택",
+    "routing.2d.filter_shapes": "도형",
+    "routing.2d.filter_closed": "닫힘",
+    "routing.2d.filter_open": "열림",
+    "routing.2d.filter_any": "모두",
+    "routing.2d.filter_min": "최소",
+    "routing.2d.filter_max": "최대",
+    "routing.2d.filter_size_help": "위에서 본 각 도형 상자의 긴 변. 0은 제한 없음입니다.",
+    "routing.2d.filter_in_picked": "선택한 스케치에서만",
+    "routing.2d.filter_select": "선택",
+    "routing.2d.filter_took": "{count}개 선택됨",
+    "routing.2d.filter_none": "이 공구 경로가 받는 도형 중 필터에 맞는 것이 없습니다"
   },
   "vi": {
     "routing.2d.filter": "Chọn theo bộ lọc",

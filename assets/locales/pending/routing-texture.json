@@ -25,6 +25,19 @@
     "routing.texture.seed": "البذرة",
     "routing.texture.seed_help": "رقم آخر يعطي نمطًا آخر من الإعدادات نفسها."
   },
+  "de": {
+    "cmd.routing.toolpath.texture": "Textur",
+    "help.routing.toolpath.texture": "Bedeckt die gewählten geschlossenen Formen mit kurzen Mulden eines Rundkopffräsers in überlappenden Reihen, für einen handgearbeiteten Look. Außerhalb der Formen wird nichts geschnitten.",
+    "routing.texture.depth_help": "Die größte Tiefe einer Mulde; die Streuung macht Mulden nur flacher.",
+    "routing.texture.length": "Muldenlänge",
+    "routing.texture.spacing": "Reihenabstand",
+    "routing.texture.spacing_help": "Liegen die Reihen weiter auseinander als die Mulden breit sind, bleiben flache Streifen dazwischen.",
+    "routing.texture.spread": "Streuung",
+    "routing.texture.spread_help": "0: jede Mulde gleich. 1: Längen, Stellen und Tiefen variieren am stärksten.",
+    "routing.texture.angle": "Strichwinkel",
+    "routing.texture.seed": "Startwert",
+    "routing.texture.seed_help": "Eine andere Zahl ergibt mit denselben Einstellungen ein anderes Muster."
+  },
   "he": {
     "cmd.routing.toolpath.texture": "טקסטורה",
     "help.routing.toolpath.texture": "מכסה את הצורות הסגורות שנבחרו בגריפות קצרות של מקדח בעל ראש מעוגל, בשורות חופפות, למראה של גילוף ידני. שום דבר לא נחתך מחוץ לצורות.",
@@ -50,6 +63,19 @@
     "routing.texture.angle": "ストローク角度",
     "routing.texture.seed": "シード",
     "routing.texture.seed_help": "別の数値で、同じ設定から別の模様になります。"
+  },
+  "ko": {
+    "cmd.routing.toolpath.texture": "텍스처",
+    "help.routing.toolpath.texture": "선택한 닫힌 도형을 둥근 비트로 짧게 파낸 자국으로 겹치는 줄을 지어 덮어 손으로 다듬은 느낌을 냅니다. 도형 바깥은 절삭하지 않습니다.",
+    "routing.texture.depth_help": "파낸 자국의 최대 깊이. 변화량은 자국을 얕게만 만듭니다.",
+    "routing.texture.length": "자국 길이",
+    "routing.texture.spacing": "줄 간격",
+    "routing.texture.spacing_help": "줄 간격이 자국 폭보다 넓으면 사이에 평평한 띠가 남습니다.",
+    "routing.texture.spread": "변화량",
+    "routing.texture.spread_help": "0: 모든 자국이 같음. 1: 길이, 위치, 깊이가 가장 크게 달라짐.",
+    "routing.texture.angle": "획 각도",
+    "routing.texture.seed": "시드",
+    "routing.texture.seed_help": "다른 숫자를 쓰면 같은 설정에서 다른 패턴이 나옵니다."
   },
   "vi": {
     "cmd.routing.toolpath.texture": "Họa tiết",

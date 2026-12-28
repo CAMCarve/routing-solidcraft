@@ -35,6 +35,24 @@
     "routing_confirm.replace": "استبدال المحدد",
     "routing_confirm.keep": "الاحتفاظ بالكل"
   },
+  "de": {
+    "routing_confirm.delete_title": "{name} löschen?",
+    "routing_confirm.discard": "Änderungen verwerfen",
+    "routing_confirm.machine": "Sie wird aus Ihren Maschinen gelöscht. Aufträge darauf behalten ihre Einstellungen.",
+    "routing_confirm.material": "Es wird aus Ihren Materialien gelöscht. Aufträge, die es verwenden, behalten seinen Namen.",
+    "routing_confirm.open": "Was Sie im geöffneten Formular geändert haben, geht verloren.",
+    "routing_confirm.open_title": "{name} öffnen?",
+    "routing_confirm.save": "Speichern",
+    "routing_confirm.save_title": "In {name} speichern?",
+    "routing_confirm.tool": "Werkzeugwege, die es verwenden, behalten ihre eigene Kopie.",
+    "routing_confirm.toolpath": "Er wird aus dem Auftrag entfernt. Rückgängig holt ihn zurück.",
+    "routing_confirm.replace_tools_title": "{name} hat einige Werkzeuge anders",
+    "routing_confirm.replace_tools": "Haken Sie die an, die durch die dieses Designs ersetzt werden sollen. Die übrigen bleiben, wie die Bibliothek sie hat.",
+    "routing_confirm.replace_machines_title": "Einige Maschinen weichen von Ihren ab",
+    "routing_confirm.replace_machines": "Haken Sie die an, die durch die der Datei ersetzt werden sollen. Die übrigen bleiben, wie Sie sie haben.",
+    "routing_confirm.replace": "Angehakte ersetzen",
+    "routing_confirm.keep": "Alle behalten"
+  },
   "he": {
     "routing_confirm.delete_title": "למחוק את {name}?",
     "routing_confirm.discard": "בטל שינויים",
@@ -70,6 +88,24 @@
     "routing_confirm.replace_machines": "ファイルの内容で置き換えるものを選んでください。残りは今のままです。",
     "routing_confirm.replace": "選択したものを置き換え",
     "routing_confirm.keep": "すべて残す"
+  },
+  "ko": {
+    "routing_confirm.delete_title": "{name}을(를) 삭제할까요?",
+    "routing_confirm.discard": "변경 사항 버리기",
+    "routing_confirm.machine": "내 기계에서 삭제됩니다. 이 기계를 쓰는 작업은 설정을 유지합니다.",
+    "routing_confirm.material": "내 재료에서 삭제됩니다. 이 재료를 쓰는 작업은 이름을 유지합니다.",
+    "routing_confirm.open": "열려 있는 양식에서 변경한 내용은 사라집니다.",
+    "routing_confirm.open_title": "{name}을(를) 열까요?",
+    "routing_confirm.save": "저장",
+    "routing_confirm.save_title": "{name}에 저장할까요?",
+    "routing_confirm.tool": "이 공구를 쓰는 공구 경로는 자체 사본을 유지합니다.",
+    "routing_confirm.toolpath": "작업에서 제거됩니다. 실행 취소로 되돌릴 수 있습니다.",
+    "routing_confirm.replace_tools_title": "{name}에 다르게 설정된 공구가 있습니다",
+    "routing_confirm.replace_tools": "이 디자인의 공구로 바꿀 항목을 체크하세요. 나머지는 라이브러리에 있는 그대로 유지됩니다.",
+    "routing_confirm.replace_machines_title": "일부 기계가 내 기계와 다릅니다",
+    "routing_confirm.replace_machines": "파일의 기계로 바꿀 항목을 체크하세요. 나머지는 지금 그대로 유지됩니다.",
+    "routing_confirm.replace": "체크한 항목 바꾸기",
+    "routing_confirm.keep": "모두 유지"
   },
   "vi": {
     "routing_confirm.delete_title": "Xóa {name}?",

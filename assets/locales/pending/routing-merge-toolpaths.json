@@ -31,6 +31,22 @@
     "routing_merge.two_needed": "حدد مسارين أو أكثر",
     "routing_panel.merged_in": "مدمج في {name}"
   },
+  "de": {
+    "browser.toolpath_edit_merge": "Zusammenfassung bearbeiten…",
+    "browser.toolpath_merge": "Zusammenfassen…",
+    "browser.toolpath_take_apart": "Auftrennen",
+    "cmd.routing.toolpath.merge": "Werkzeugwege zusammenfassen",
+    "cmd.routing.toolpath.unmerge": "Zusammengefasste Werkzeugwege auftrennen",
+    "routing_merge.about": "Die angehakten Werkzeugwege werden in einem Zug geschnitten, ohne Werkzeugwechsel dazwischen. Jeder behält seine eigenen Einstellungen.",
+    "routing_merge.new_name": "Zusammengefasst",
+    "routing_merge.none_to_merge": "Kein anderer Werkzeugweg auf dieser Seite schneidet nur mit diesem Werkzeug",
+    "routing_merge.order": "Reihenfolge",
+    "routing_merge.order_listed": "Nacheinander",
+    "routing_merge.order_shortest": "Kürzester Weg",
+    "routing_merge.shortest_help": "Der nächstgelegene Schnitt folgt als Nächstes. Ein Schnitt wartet trotzdem auf die, die an derselben Stelle vor ihm aufgeführt sind.",
+    "routing_merge.two_needed": "Haken Sie zwei oder mehr Werkzeugwege an",
+    "routing_panel.merged_in": "zusammengefasst in {name}"
+  },
   "he": {
     "browser.toolpath_edit_merge": "עריכת המיזוג…",
     "browser.toolpath_merge": "מיזוג…",
@@ -62,6 +78,22 @@
     "routing_merge.shortest_help": "いちばん近い切削が次になります。同じ場所では、リストで先にある切削を待ちます。",
     "routing_merge.two_needed": "ツールパスを 2 つ以上チェックしてください",
     "routing_panel.merged_in": "{name} に結合"
+  },
+  "ko": {
+    "browser.toolpath_edit_merge": "병합 편집…",
+    "browser.toolpath_merge": "병합…",
+    "browser.toolpath_take_apart": "분리",
+    "cmd.routing.toolpath.merge": "공구 경로 병합",
+    "cmd.routing.toolpath.unmerge": "병합된 공구 경로 분리",
+    "routing_merge.about": "체크한 공구 경로를 공구 교환 없이 한 번에 절삭합니다. 각 경로는 자체 설정을 유지합니다.",
+    "routing_merge.new_name": "병합됨",
+    "routing_merge.none_to_merge": "이 면에서 이 공구만으로 절삭하는 다른 공구 경로가 없습니다",
+    "routing_merge.order": "순서",
+    "routing_merge.order_listed": "차례대로",
+    "routing_merge.order_shortest": "최단 이동",
+    "routing_merge.shortest_help": "가장 가까운 절삭이 다음에 옵니다. 같은 자리에서 앞에 나열된 절삭이 있으면 그것을 먼저 기다립니다.",
+    "routing_merge.two_needed": "공구 경로를 두 개 이상 체크하세요",
+    "routing_panel.merged_in": "{name}에 병합됨"
   },
   "vi": {
     "browser.toolpath_edit_merge": "Sửa nhóm gộp…",

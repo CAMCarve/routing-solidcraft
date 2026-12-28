@@ -7,6 +7,10 @@
     "routing.3d.line_angle": "زاوية الخطوط",
     "routing.3d.cross_hatch": "تهشير متقاطع"
   },
+  "de": {
+    "routing.3d.line_angle": "Linienwinkel",
+    "routing.3d.cross_hatch": "Kreuzschraffur"
+  },
   "he": {
     "routing.3d.line_angle": "זווית הקווים",
     "routing.3d.cross_hatch": "קווקוו מוצלב"
@@ -14,6 +18,10 @@
   "ja": {
     "routing.3d.line_angle": "線の角度",
     "routing.3d.cross_hatch": "クロスハッチ"
+  },
+  "ko": {
+    "routing.3d.line_angle": "선 각도",
+    "routing.3d.cross_hatch": "크로스 해치"
   },
   "vi": {
     "routing.3d.line_angle": "Góc đường",

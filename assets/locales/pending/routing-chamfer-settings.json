@@ -15,6 +15,14 @@
     "routing.2d.chamfer_overcut": "القطع الزائد أسفل الحافة",
     "routing.2d.chamfer_size_by": "التحجيم حسب"
   },
+  "de": {
+    "routing.2d.chamfer_angle": "Fasenwinkel",
+    "routing.2d.chamfer_line_at": "Linie bei",
+    "routing.2d.chamfer_line_bottom": "Unterkante der Fase",
+    "routing.2d.chamfer_line_top": "Oberkante der Fase",
+    "routing.2d.chamfer_overcut": "Überschnitt unter der Kante",
+    "routing.2d.chamfer_size_by": "Größe nach"
+  },
   "he": {
     "routing.2d.chamfer_angle": "זווית הפאזה",
     "routing.2d.chamfer_line_at": "מיקום הקו",
@@ -30,6 +38,14 @@
     "routing.2d.chamfer_line_top": "面取りの上端",
     "routing.2d.chamfer_overcut": "エッジ下の追い込み",
     "routing.2d.chamfer_size_by": "サイズの基準"
+  },
+  "ko": {
+    "routing.2d.chamfer_angle": "모따기 각도",
+    "routing.2d.chamfer_line_at": "선 위치",
+    "routing.2d.chamfer_line_bottom": "모따기 아래쪽",
+    "routing.2d.chamfer_line_top": "모따기 위쪽",
+    "routing.2d.chamfer_overcut": "가장자리 아래 추가 절삭",
+    "routing.2d.chamfer_size_by": "크기 기준"
   },
   "vi": {
     "routing.2d.chamfer_angle": "Góc vát",

@@ -25,6 +25,19 @@
     "routing_tool.kind.drag_knife": "سكين سحب",
     "routing_tool.blade_offset": "إزاحة الشفرة"
   },
+  "de": {
+    "cmd.routing.toolpath.drag_knife": "Schleppmesser",
+    "help.routing.toolpath.drag_knife": "Schneidet Karton, Vinyl oder dünnen Schaum mit einem Schleppmesser entlang der gewählten Kurven. Der Halter läuft dem Schnitt um den Klingenversatz voraus und dreht die Klinge an scharfen Ecken auf der Stelle.",
+    "routing.drag_knife.depth_help": "Wie tief die Klinge eindringt: knapp durch das Blatt, in eine Unterlage.",
+    "routing.drag_knife.swivel": "Drehwinkel",
+    "routing.drag_knife.swivel_help": "Bei einer schärferen Wendung dreht sich die Klinge an der Ecke auf der Stelle; sanfteren folgt sie im Bogen.",
+    "routing.drag_knife.overcut": "Überschnitt",
+    "routing.drag_knife.overcut_help": "Wie weit eine geschlossene Form über ihren Anfang hinaus geschnitten wird, damit der Anfang durchtrennt ist. Mindestens der Klingenversatz.",
+    "routing.drag_knife.passes": "Durchgänge",
+    "routing.drag_knife.passes_help": "Jede Kurve in gleicher Tiefe erneut schneiden, für dicken Karton.",
+    "routing_tool.kind.drag_knife": "Schleppmesser",
+    "routing_tool.blade_offset": "Klingenversatz"
+  },
   "he": {
     "cmd.routing.toolpath.drag_knife": "סכין גרירה",
     "help.routing.toolpath.drag_knife": "חותך קרטון, ויניל או קצף דק לאורך העקומות שנבחרו בסכין גרירה. המחזיק מקדים את החיתוך בהיסט הלהב, ומסובב את הלהב במקום בפינות חדות.",
@@ -50,6 +63,19 @@
     "routing.drag_knife.passes_help": "厚い厚紙のために、各曲線を同じ深さでもう一度切ります。",
     "routing_tool.kind.drag_knife": "ドラッグナイフ",
     "routing_tool.blade_offset": "刃のオフセット"
+  },
+  "ko": {
+    "cmd.routing.toolpath.drag_knife": "드래그 나이프",
+    "help.routing.toolpath.drag_knife": "드래그 나이프로 선택한 곡선을 따라 카드지, 비닐 또는 얇은 폼을 자릅니다. 홀더가 블레이드 오프셋만큼 절삭보다 앞서 움직이고, 날카로운 모서리에서는 블레이드를 제자리에서 돌립니다.",
+    "routing.drag_knife.depth_help": "블레이드가 들어가는 깊이: 시트를 막 관통해 받침판에 닿을 정도.",
+    "routing.drag_knife.swivel": "회전 각도",
+    "routing.drag_knife.swivel_help": "이보다 급하게 꺾이면 모서리에서 블레이드를 제자리에서 돌리고, 완만하면 곡선을 따라갑니다.",
+    "routing.drag_knife.overcut": "오버컷",
+    "routing.drag_knife.overcut_help": "닫힌 도형의 시작점이 잘리도록 시작점을 지나 더 자르는 길이. 블레이드 오프셋 이상.",
+    "routing.drag_knife.passes": "패스",
+    "routing.drag_knife.passes_help": "두꺼운 카드지를 위해 각 곡선을 같은 깊이로 다시 자릅니다.",
+    "routing_tool.kind.drag_knife": "드래그 나이프",
+    "routing_tool.blade_offset": "블레이드 오프셋"
   },
   "vi": {
     "cmd.routing.toolpath.drag_knife": "Dao kéo",

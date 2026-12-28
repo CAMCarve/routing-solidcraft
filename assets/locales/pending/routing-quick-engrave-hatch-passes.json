@@ -13,6 +13,13 @@
     "routing.2d.engrave_passes": "عدد المرات",
     "routing.2d.nose_cone": "مخروط الأنف"
   },
+  "de": {
+    "routing.2d.cross_hatch_fill": "Kreuzschraffur-Füllung",
+    "routing.2d.diamond_drag": "Diamant-Ritzen",
+    "routing.2d.drag_pressure": "Druck",
+    "routing.2d.engrave_passes": "Anzahl der Durchgänge",
+    "routing.2d.nose_cone": "Spitzkegel"
+  },
   "he": {
     "routing.2d.cross_hatch_fill": "מילוי בקווקוו מוצלב",
     "routing.2d.diamond_drag": "גרירת יהלום",
@@ -26,6 +33,13 @@
     "routing.2d.drag_pressure": "押し込み量",
     "routing.2d.engrave_passes": "パス数",
     "routing.2d.nose_cone": "ノーズコーン"
+  },
+  "ko": {
+    "routing.2d.cross_hatch_fill": "크로스 해치 채우기",
+    "routing.2d.diamond_drag": "다이아몬드 드래그",
+    "routing.2d.drag_pressure": "압력",
+    "routing.2d.engrave_passes": "패스 수",
+    "routing.2d.nose_cone": "노즈 콘"
   },
   "vi": {
     "routing.2d.cross_hatch_fill": "Tô gạch chéo",

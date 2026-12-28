@@ -25,6 +25,19 @@
     "routing_panel.include": "تضمين في G-code",
     "routing_panel.leave_out": "استبعاد من G-code"
   },
+  "de": {
+    "cmd.routing_list": "Werkzeugwege",
+    "routing_panel.attention_many": "{count} brauchen Aufmerksamkeit",
+    "routing_panel.attention_one": "{count} braucht Aufmerksamkeit",
+    "routing_panel.no_cutting_for": "Keine Schnittdaten für {material}: {tool}",
+    "routing_panel.no_job_setup": "Dieses Design hat keine Auftragseinrichtung: Richten Sie den Auftrag ein und exportieren Sie dann.",
+    "routing_panel.no_toolpaths": "Dieses Design hat keine Werkzeugwege zum Exportieren.",
+    "routing_panel.nothing_to_regenerate": "Nichts neu zu berechnen: Alle Werkzeugwege sind aktuell.",
+    "routing_panel.tool_changed": "Werkzeug geändert",
+    "routing_panel.turned_off": "Nicht im G-Code",
+    "routing_panel.include": "In den G-Code aufnehmen",
+    "routing_panel.leave_out": "Aus dem G-Code weglassen"
+  },
   "he": {
     "cmd.routing_list": "נתיבי חיתוך",
     "routing_panel.attention_many": "{count} דורשים תשומת לב",
@@ -50,6 +63,19 @@
     "routing_panel.turned_off": "G-code に含めない",
     "routing_panel.include": "G-code に含める",
     "routing_panel.leave_out": "G-code から除外"
+  },
+  "ko": {
+    "cmd.routing_list": "공구 경로",
+    "routing_panel.attention_many": "{count}개 주의 필요",
+    "routing_panel.attention_one": "{count}개 주의 필요",
+    "routing_panel.no_cutting_for": "{material}용 절삭 데이터 없음: {tool}",
+    "routing_panel.no_job_setup": "이 디자인에는 작업 설정이 없습니다: 작업을 설정한 뒤 내보내세요.",
+    "routing_panel.no_toolpaths": "이 디자인에는 내보낼 공구 경로가 없습니다.",
+    "routing_panel.nothing_to_regenerate": "다시 생성할 것이 없습니다: 모든 공구 경로가 최신입니다.",
+    "routing_panel.tool_changed": "공구 변경됨",
+    "routing_panel.turned_off": "G-code에 없음",
+    "routing_panel.include": "G-code에 포함",
+    "routing_panel.leave_out": "G-code에서 빼기"
   },
   "vi": {
     "cmd.routing_list": "Đường dao",
