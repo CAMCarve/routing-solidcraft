@@ -2114,6 +2114,44 @@ fn shown_height(kind: &mut Kind, ratio: f64) {
     }
 }
 
+/// How far [`grazed_height`] moves a ray the kernel refuses, in mm, smallest first: the kernel
+/// answers a ray 1e-5 mm (10 nm) off a sphere's widest line, and a larger move is tried only when
+/// every ray of the smaller one is refused. On a curved side a move across reads the height a
+/// little higher than the side's widest point (on a side of 18 mm radius: 0.00007 mm at 1e-5 mm,
+/// 0.06 mm at 1e-3 mm), never lower, so the tool only ever leaves material there.
+const GRAZE_NUDGES_MM: [f64; 3] = [1e-5, 1e-4, 1e-3];
+
+/// The height where a ray straight down from `from` meets `body`, for a ray
+/// [`fire_rays`](solidcraft_engine::kernel::Body::fire_rays) could not answer. First as one ray
+/// ([`ray_meeting`](solidcraft_engine::kernel::Body::ray_meeting) answers a point with no normal,
+/// such as a sphere's top). One the kernel refuses even so (a ray that grazes a curved side,
+/// touching it along the side's widest line) is read again moved each way across by the first of
+/// [`GRAZE_NUDGES_MM`] that the kernel answers, and the highest of those answers is the height, so
+/// the tool never cuts below the side. Only when every moved ray is refused too is the body
+/// unreadable there.
+fn grazed_height(body: &solidcraft_engine::kernel::Body, from: Vec3, down: Vec3) -> std::result::Result<Option<f64>, String> {
+    let refused = match body.ray_meeting(from, down) {
+        Ok(met) => return Ok(met.map(|(point, _)| point.z)),
+        Err(e) => e.to_string(),
+    };
+    for d in GRAZE_NUDGES_MM {
+        let mut answered = false;
+        let mut height: Option<f64> = None;
+        for (dx, dy) in [(d, 0.0), (-d, 0.0), (0.0, d), (0.0, -d)] {
+            if let Ok(met) = body.ray_meeting(Vec3::new(from.x + dx, from.y + dy, from.z), down) {
+                answered = true;
+                if let Some((point, _)) = met {
+                    height = Some(height.map_or(point.z, |h| h.max(point.z)));
+                }
+            }
+        }
+        if answered {
+            return Ok(height);
+        }
+    }
+    Err(refused)
+}
+
 /// A 3D toolpath's body, read where [`model_grid`] says: a ray straight down at each grid point,
 /// from above the body, and the first face it meets is the body's top there (the exact shape, no
 /// mesh). A ray that meets nothing leaves the point empty; one the kernel cannot answer refuses the
@@ -2151,10 +2189,7 @@ fn model_of(model: &ModelState, setup: &Setup, tp: &ToolpathDef, turn: Option<Tu
             // which is all that is read here.
             let height = match hit {
                 Ok(hit) => hit.map(|h| h.point.z),
-                Err(_) => {
-                    let met = body.body.ray_meeting(from, down).map_err(|e| bad(cmd, format!("body `{name}` could not be read: {e}")))?;
-                    met.map(|(point, _)| point.z)
-                }
+                Err(_) => grazed_height(&body.body, from, down).map_err(|e| bad(cmd, format!("body `{name}` could not be read: {e}")))?,
             };
             samples.push(height);
         }
