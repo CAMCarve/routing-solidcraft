@@ -1,0 +1,34 @@
+{
+  "en": {
+    "status.selected.toolpath_one": "{count} toolpath",
+    "status.selected.toolpath_other": "{count} toolpaths"
+  },
+  "ar": {
+    "status.selected.toolpath_one": "{count} مسار تشغيل",
+    "status.selected.toolpath_other": "{count} مسارات تشغيل"
+  },
+  "de": {
+    "status.selected.toolpath_one": "{count} Werkzeugweg",
+    "status.selected.toolpath_other": "{count} Werkzeugwege"
+  },
+  "he": {
+    "status.selected.toolpath_one": "{count} נתיב חיתוך",
+    "status.selected.toolpath_other": "{count} נתיבי חיתוך"
+  },
+  "ja": {
+    "status.selected.toolpath_one": "工具経路 {count}",
+    "status.selected.toolpath_other": "工具経路 {count}"
+  },
+  "ko": {
+    "status.selected.toolpath_one": "공구 경로 {count}개",
+    "status.selected.toolpath_other": "공구 경로 {count}개"
+  },
+  "vi": {
+    "status.selected.toolpath_one": "{count} đường dao",
+    "status.selected.toolpath_other": "{count} đường dao"
+  },
+  "zh": {
+    "status.selected.toolpath_one": "{count} 条刀具路径",
+    "status.selected.toolpath_other": "{count} 条刀具路径"
+  }
+}

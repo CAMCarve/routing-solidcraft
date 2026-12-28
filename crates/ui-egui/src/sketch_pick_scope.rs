@@ -61,6 +61,7 @@ pub(crate) fn inside(app: &SolveApp, hit: &Hit) -> bool {
         | Hit::Face { .. }
         | Hit::Plane { .. }
         | Hit::ConstructionPoint { .. }
+        | Hit::CutFace { .. }
         | Hit::PointCloudPoint { .. }
         // A drawn toolpath line is not the sketch's geometry: the scoped pick leaves it out.
         | Hit::Toolpath { .. } => false,

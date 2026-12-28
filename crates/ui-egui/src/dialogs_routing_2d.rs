@@ -3101,7 +3101,7 @@ mod tests {
         h.settle();
         assert_eq!(count(&mut h), 2, "Enter with nothing picked makes nothing");
         let refused = h.app.dialog.as_ref().and_then(|d| d.error.clone()).unwrap_or_default();
-        assert_eq!(crate::dialogs::shown_error(&refused), tr("routing.2d.pick_sources"), "{refused}");
+        assert_eq!(crate::dialogs::shown_error(&refused), tr!("routing.2d.pick_sources"), "{refused}");
         h.step(&json!({"key": "Escape"})).unwrap();
         h.settle();
         assert!(h.app.dialog.is_none());

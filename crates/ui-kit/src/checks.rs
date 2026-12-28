@@ -65,6 +65,7 @@ pub fn row_check(ui: &Ui, center: egui::Pos2, on: bool, hovered: bool) {
 }
 
 /// Checkboxes only via crate::checkbox. Labels, accessibility, keyboard and response stay native.
+#[crate::plugin]
 pub fn checkbox(ui: &mut Ui, label: &str, value: &mut bool) -> Response {
     checkbox_indeterminate(ui, label, value, false)
 }

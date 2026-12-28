@@ -1,8 +1,9 @@
 //! `cargo xtask cache-key`: the model cache's key names every crate the model is computed from. The
-//! digest `crates/io/build.rs` computes keys the cache by the source of the crates a design's model
-//! is computed from, so every workspace crate `doc` is built from must be in
-//! `crates/io/evaluation-crates.txt` — the file that build script reads — or an update that changed
-//! one would open designs with the model the code before it computed. The file may name none else:
+//! digest `apps/solidcraft-cli/evaluation_source.rs` computes keys the cache by the source of the
+//! crates a design's model is computed from, so every workspace crate `doc` is built from must be
+//! in its `EVALUATION_CRATES`, or an update that changed one would open designs with the model the
+//! code before it computed. The CLI's test `the_cache_key_covers_every_crate_the_model_is_computed_from`
+//! checks the same, but only once the CLI is built; this reads manifests alone. The file may name none else:
 //! a listed crate no manifest reaches (or a line listed twice) is a crate the cache keys for
 //! nothing.
 //!
@@ -18,13 +19,22 @@ use std::path::Path;
 /// kernel-encoded bodies and the placement shares, never a display plan.
 const DISPLAY: [&str; 2] = ["viewport", "render"];
 
-/// The list the build script keys, relative to the workspace root.
-const LIST: &str = "crates/io/evaluation-crates.txt";
+/// The file whose `EVALUATION_CRATES` the build script keys, relative to the workspace root.
+const LIST: &str = "apps/solidcraft-cli/evaluation_source.rs";
+
+/// The crates `EVALUATION_CRATES` names, in the file's order: each quoted name between the
+/// constant's `&[` and the `];` that ends it.
+fn listed(source: &str) -> Result<Vec<&str>, String> {
+    let start = source.find("EVALUATION_CRATES: &[&str] = &[").ok_or_else(|| format!("{LIST} has no EVALUATION_CRATES"))?;
+    let body = &source[start..];
+    let body = &body[body.find("&[").map_or(0, |at| at + 2)..body.find("];").unwrap_or(body.len())];
+    Ok(body.split('"').skip(1).step_by(2).collect())
+}
 
 pub fn run(root: &Path) -> Result<(), String> {
     let read = |path: std::path::PathBuf| std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()));
     let text = read(root.join(LIST))?;
-    let keyed: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#')).collect();
+    let keyed = listed(&text)?;
     let workspace = read(root.join("Cargo.toml"))?;
     // `solidcraft-geom = { path = "crates/geom" }`: a workspace crate's folder.
     let folder = |name: &str| {
@@ -40,7 +50,7 @@ pub fn run(root: &Path) -> Result<(), String> {
             continue;
         }
         if !keyed.contains(&krate.as_str()) {
-            return Err(format!("crates/{krate} computes models: add it to {LIST}"));
+            return Err(format!("crates/{krate} computes models: add it to EVALUATION_CRATES in {LIST}"));
         }
         let mut built_with = false;
         for line in read(root.join("crates").join(&krate).join("Cargo.toml"))?.lines() {
@@ -69,11 +79,14 @@ mod tests {
     fn workspace(name: &str, list: &str, geom: bool) -> PathBuf {
         let root = std::env::temp_dir().join(format!("xtask-cache-key-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root); // A failed run's leftovers, cleaned before the check.
-        fs::create_dir_all(root.join("crates").join("io")).unwrap();
+        fs::create_dir_all(root.join("apps").join("solidcraft-cli")).unwrap();
         fs::create_dir_all(root.join("crates").join("doc")).unwrap();
         fs::write(root.join("Cargo.toml"), "[workspace]\nsolidcraft-doc = { path = \"crates/doc\" }\nsolidcraft-geom = { path = \"crates/geom\" }\n")
             .unwrap();
-        fs::write(root.join("crates").join("io").join("evaluation-crates.txt"), list).unwrap();
+        let names: String = list.split_whitespace().map(|name| format!("    \"{name}\",\n")).collect();
+        let source =
+            format!("// why each crate is here\npub(crate) const EVALUATION_CRATES: &[&str] = &[\n{names}];\nconst OTHER: &[&str] = &[\"x\"];\n");
+        fs::write(root.join("apps").join("solidcraft-cli").join("evaluation_source.rs"), source).unwrap();
         let deps = if geom { "solidcraft-geom = { path = \"../geom\" }\n" } else { "" };
         fs::write(root.join("crates").join("doc").join("Cargo.toml"), format!("[package]\nname = \"solidcraft-doc\"\n\n[dependencies]\n{deps}"))
             .unwrap();
@@ -84,11 +97,11 @@ mod tests {
         root
     }
 
-    /// The list matching the workspace passes: comment lines and a blank one aside, `doc` and the
-    /// crate it is built with, and nothing else.
+    /// The list matching the workspace passes: `doc` and the crate it is built with, and nothing
+    /// else (the file's other constants are not the list).
     #[test]
     fn the_list_matching_the_workspace_passes() {
-        let root = workspace("passes", "# why each crate is here\n\ndoc\ngeom\n", true);
+        let root = workspace("passes", "doc geom", true);
         run(&root).unwrap();
         fs::remove_dir_all(&root).unwrap();
     }
@@ -97,8 +110,8 @@ mod tests {
     /// file — the walk reaches `geom` through doc's manifest, and the list holds neither.
     #[test]
     fn a_crate_the_walk_reaches_but_the_list_omits_is_refused() {
-        let root = workspace("missing", "doc\n", true);
-        assert_eq!(run(&root).unwrap_err(), "crates/geom computes models: add it to crates/io/evaluation-crates.txt");
+        let root = workspace("missing", "doc", true);
+        assert_eq!(run(&root).unwrap_err(), "crates/geom computes models: add it to EVALUATION_CRATES in apps/solidcraft-cli/evaluation_source.rs");
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -106,11 +119,11 @@ mod tests {
     /// disagreeing, and the error names both sets.
     #[test]
     fn a_crate_listed_with_nothing_to_reach_it_or_twice_is_refused() {
-        let root = workspace("extra", "doc\ngeom\nviewport\n", true);
+        let root = workspace("extra", "doc geom viewport", true);
         let why = run(&root).unwrap_err();
         assert!(why.contains("a listed crate nothing is built from has to go"), "{why}");
         fs::remove_dir_all(&root).unwrap();
-        let root = workspace("twice", "doc\ndoc\ngeom\n", true);
+        let root = workspace("twice", "doc doc geom", true);
         let why = run(&root).unwrap_err();
         assert!(why.contains("compute models"), "{why}");
         fs::remove_dir_all(&root).unwrap();

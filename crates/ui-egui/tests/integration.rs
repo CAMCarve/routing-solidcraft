@@ -54,6 +54,8 @@ mod popup_regressions;
 mod projection_preselection;
 #[path = "routing_forms_render.rs"]
 mod routing_forms_render;
+#[path = "snap_cycling.rs"]
+mod snap_cycling;
 #[path = "stand_up_offer.rs"]
 mod stand_up_offer;
 #[path = "ui_layout.rs"]
