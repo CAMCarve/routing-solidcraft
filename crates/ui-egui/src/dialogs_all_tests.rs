@@ -8312,7 +8312,15 @@ fn command_registry_requires_classified_tool_modes_and_inputs() {
     for id in &no_tool {
         assert!(!can_start_tool(&h.app, id), "{id} can open a tool: remove it from xtask/viewport-commands-in-review.txt and add its definition");
     }
-    let exempt = include_str!("../../../xtask/viewport-legacy.txt").lines().chain(in_review).chain(no_tool).collect::<Vec<_>>().join("\n");
+    // The Routing forms the fork exempts (`xtask/viewport-routing-forms.txt`), passed over like those.
+    let routing_forms = include_str!("../../../xtask/viewport-routing-forms.txt").lines().filter(landed);
+    let exempt = include_str!("../../../xtask/viewport-legacy.txt")
+        .lines()
+        .chain(in_review)
+        .chain(no_tool)
+        .chain(routing_forms)
+        .collect::<Vec<_>>()
+        .join("\n");
     let report = registration::audit(
         commands.iter().map(|spec| spec.id),
         &exempt,

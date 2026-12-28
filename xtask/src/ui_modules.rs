@@ -228,6 +228,10 @@ const TOOLS_IN_REVIEW_SEED: &str = "9fb2e299cbd69b94e304b1c64ab7379276e5b868c633
 /// gives its command a definition. Until then it does no harm: the test passes over an entry whose
 /// command isn't there (not landed yet, or its pull request was closed) or has a definition.
 const COMMANDS_IN_REVIEW: &str = "xtask/viewport-commands-in-review.txt";
+/// The Routing family's forms, which open a tool and have no form definition: the fork's own
+/// exemption, kept apart from the lists above so those still only shrink. Its owner chose to
+/// exempt them until SolidCraft registers its own tools; it names Routing commands only.
+const ROUTING_FORMS: &str = "xtask/viewport-routing-forms.txt";
 const COMMANDS_IN_REVIEW_SEED: &str = "378c0546b18ca2f33ba372604fd3d61d3131daa6f270ea7c22f7587fb4921039";
 
 // Only the introducing change lacks a committed inventory at its base. Pin
@@ -345,6 +349,10 @@ fn viewport_inventory(root: &Path, against: Option<&str>) -> Result<Vec<Value>, 
             check_seed(file, &source, seed)?;
             println!("{file}: initial snapshot, no list at {}", base.rev);
         }
+    }
+    let source = fs::read_to_string(root.join(ROUTING_FORMS)).map_err(|e| format!("{ROUTING_FORMS}: {e}"))?;
+    if let Some(id) = legacy_ids(ROUTING_FORMS, &source)?.into_iter().find(|id| !id.starts_with("routing.")) {
+        return Err(format!("{ROUTING_FORMS} names Routing's forms only: {id} needs its definition or a non-interactive reason"));
     }
     for rev in ["HEAD", base.rev.as_str()] {
         if let Some(previous) = previous_inventory(root, rev, VIEWPORT_INVENTORY)? {
