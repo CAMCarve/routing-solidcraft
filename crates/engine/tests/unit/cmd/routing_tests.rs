@@ -350,6 +350,8 @@ fn hostile_params_never_panic() {
         json!({"plunge_gap": 6.0}),
         json!({"model_position": "above"}),
         json!({"model_gap": -1}),
+        // The removed summary toggle: an older script that still sends it is told.
+        json!({"summary": true}),
         json!({"home_x": "10"}),
         json!({"home_y": "10"}),
         json!({"home_z": 0}),
