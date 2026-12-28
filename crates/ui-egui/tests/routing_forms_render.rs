@@ -204,7 +204,7 @@ fn routing_forms_render_for_review() {
     frames_for_the_times(&mut h);
     shoot_sized(&mut h, "105-toolpaths-folder", &[], WIDE);
     shoot_sized(&mut h, "105-toolpaths-folder-menu", &["right:row:toolpaths"], WIDE);
-    // The Routing tab's ribbon: Sketch, Job, Libraries, Toolpaths and Output, in a large window and
+    // The Routing tab's ribbon: Sketch, Job, Toolpaths, Output and Libraries, in a large window and
     // a small one.
     shoot_sized(&mut h, "105-routing-ribbon", &["tab:ROUTING"], WIDE);
     shoot_sized(&mut h, "106-routing-ribbon-small-window", &["tab:ROUTING"], egui::vec2(800.0, 600.0));

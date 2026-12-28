@@ -477,10 +477,10 @@ pub const SECTIONS: &[Section] = &[
     Section { tab: "WELDMENTS", panel: "MODIFY", promoted: 1, ids: &["frame.rotate_member", "frame.trim"] },
     Section { tab: "WELDMENTS", panel: "CONFIGURE", promoted: 2, ids: CONFIGURE },
     // CNC routing: the sketches a job cuts, the design's job (its material and machine), the
-    // user's libraries of tools, machines and materials, the toolpaths, and the G-code.
+    // toolpaths, the G-code, and last the least used: the user's libraries of tools, machines and
+    // materials.
     Section { tab: "ROUTING", panel: "SKETCH", promoted: 1, ids: &["sketch.create"] },
     Section { tab: "ROUTING", panel: "JOB", promoted: 2, ids: &["routing.job_setup", "routing.machine_setup"] },
-    Section { tab: "ROUTING", panel: "LIBRARIES", promoted: 3, ids: &["routing.library.list", "routing.machine.list", "routing.material.list"] },
     Section {
         tab: "ROUTING",
         panel: "TOOLPATHS",
@@ -514,6 +514,7 @@ pub const SECTIONS: &[Section] = &[
         ],
     },
     Section { tab: "ROUTING", panel: "OUTPUT", promoted: 2, ids: &["routing.toolpath.regenerate", "routing.export_gcode"] },
+    Section { tab: "ROUTING", panel: "LIBRARIES", promoted: 3, ids: &["routing.library.list", "routing.machine.list", "routing.material.list"] },
 ];
 
 const LEGACY_SURFACE_CREATE: Section =
