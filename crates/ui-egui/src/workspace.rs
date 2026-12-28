@@ -2739,8 +2739,9 @@ mod tests {
     #[test]
     fn routing_tab_holds_the_job_its_toolpaths_and_the_export() {
         let specs = solidcraft_engine_app::command_specs();
-        // The specialty tab's order: Sketch first, then the work, as Sheet Metal and Weldments.
-        assert_eq!(panels("ROUTING"), ["SKETCH", "JOB", "LIBRARIES", "TOOLPATHS", "OUTPUT"]);
+        // The specialty tab's order: Sketch first, then the work, as Sheet Metal and Weldments;
+        // the libraries, the least used, come last.
+        assert_eq!(panels("ROUTING"), ["SKETCH", "JOB", "TOOLPATHS", "OUTPUT", "LIBRARIES"]);
         let (sketch, n) = layout("ROUTING", "SKETCH", &specs).unwrap();
         assert_eq!(sketch.iter().take(n).map(|c| c.id).collect::<Vec<_>>(), ["sketch.create"]);
         let (job, n) = layout("ROUTING", "JOB", &specs).unwrap();
