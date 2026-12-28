@@ -317,6 +317,8 @@ mod tests {
     /// app's places.
     #[test]
     fn an_inch_tools_callouts_are_exact() {
+        // The flute callout is translated: the catalogs must be in, whichever test ran first.
+        crate::i18n::install();
         let at = |d: f64, unit: &'static str| callouts(&Spec { decimals: 2, ..end_mill(d, d * 4.0, unit) });
         assert_eq!(at(0.125, "in").0, "Ø 0.125 in");
         assert_eq!(at(0.0625, "in").0, "Ø 0.0625 in");
