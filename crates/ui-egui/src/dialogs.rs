@@ -8064,6 +8064,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         Kind::InsertDrawing(p) => {
             p.dpi == p.measured_dpi && (built.unwrap_or_else(|| apply_commands(app, &d).is_ok()) && app.preview.error.is_none())
         }
+        Kind::RoutingToolpath(s) if !s.has_sources(&d.inputs) => !has_ok,
         Kind::SketchModify(crate::sketch_modify_ui::Mod::Corner { .. }) | Kind::RoutingToolpath(_) => {
             // Corner and toolpath dialogs: preview errors are visual only; validation errors from
             // `apply_commands` go to `d.error`. OK stays enabled when the preview fails.
