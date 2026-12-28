@@ -26,6 +26,238 @@ pub const REGISTRATIONS: &[solidcraft_ui_intent::form::registration::Definition]
             command: "assembly.clash_review.set",
             reason: "takes both parts and the decision as parameters",
         })
+    }, // The Routing family's commands that open no tool.
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.export_gcode",
+            reason: "writes the toolpaths' G-code to the path given, or returns it; the window's export form asks first",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.library.import",
+            reason: "copies the tool library file at the path given into the tool library folder",
+        })
+    },
+    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "routing.library.list", reason: "lists records" }),
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.library.new",
+            reason: "takes the new tool library's name as a parameter",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.library.open",
+            reason: "takes the tool library's name as a parameter",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.library.save",
+            reason: "writes the design's tools to the library named, or the one it uses",
+        })
+    },
+    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "routing.list", reason: "lists records" }),
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.machine.add",
+            reason: "takes the machine's fields as parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.machine.copy",
+            reason: "takes the machine and the copy's name as parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.machine.delete",
+            reason: "takes the machine as a parameter",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.machine.edit",
+            reason: "takes the machine and the fields to write as parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.machine.export",
+            reason: "writes the machines to the path given",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.machine.import",
+            reason: "reads the machines file at the path given",
+        })
+    },
+    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "routing.machine.list", reason: "lists records" }),
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.machine.restore_starters",
+            reason: "adds the starter machines the library lacks, with no parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.material.add",
+            reason: "takes the material's fields as parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.material.copy",
+            reason: "takes the material and the copy's name as parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.material.delete",
+            reason: "takes the material as a parameter",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.material.edit",
+            reason: "takes the material and the fields to write as parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.material.import",
+            reason: "reads the material file at the path given",
+        })
+    },
+    || Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive { command: "routing.material.list", reason: "lists records" }),
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.material.restore_starters",
+            reason: "adds the starter materials the database lacks, with no parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.template.load",
+            reason: "takes the template and what its toolpaths cut as parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.template.save",
+            reason: "returns the chosen toolpaths' settings as a template",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.tool.add",
+            reason: "takes the tool's fields as parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.tool.copy",
+            reason: "takes the tool and the copy's name as parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.tool.delete",
+            reason: "takes the tool as a parameter",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.tool.edit",
+            reason: "takes the tool and the fields to write as parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.toolpath.adopt",
+            reason: "adopts the toolpaths a regeneration computed, with no input",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.toolpath.delete",
+            reason: "takes the toolpath as a parameter",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.toolpath.duplicate",
+            reason: "takes the toolpath as a parameter",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.toolpath.enable",
+            reason: "takes the toolpath and whether the export takes it as parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.toolpath.merge",
+            reason: "takes the merge and its toolpaths as parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.toolpath.move",
+            reason: "takes the toolpath and its new place in the cutting order as parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.toolpath.paths",
+            reason: "computes and returns a toolpath's moves; it changes nothing",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.toolpath.places",
+            reason: "lists the places a toolpath's shapes stand at; it changes nothing",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.toolpath.regenerate",
+            reason: "computes the toolpaths that are out of date, in the background",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.toolpath.rename",
+            reason: "takes the toolpath and its new name as parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.toolpath.reorder",
+            reason: "takes the job's cutting order as a parameter",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.toolpath.select",
+            reason: "selects the shapes a filter names; the filter is its parameters",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.toolpath.unmerge",
+            reason: "takes the merge as a parameter",
+        })
+    },
+    || {
+        Ok(solidcraft_ui_intent::form::registration::Registration::NonInteractive {
+            command: "routing.toolpath.update_tools",
+            reason: "copies the library's current tools into the toolpaths given",
+        })
     },
 ];
 
