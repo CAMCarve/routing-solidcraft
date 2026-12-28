@@ -5195,6 +5195,8 @@ fn repeatable(d: &Dialog) -> bool {
         Kind::Revolve { .. } | Kind::Fillet { .. } | Kind::Hole { .. } | Kind::Weld(_) => true,
         // A new section: Apply keeps it and leaves the dialog open, its plane cleared, for the next one.
         Kind::Section { add, .. } => *add,
+        // A new toolpath: Apply keeps it and leaves the form open, its settings kept, for the next.
+        Kind::RoutingToolpath(s) => s.id.is_none(),
         _ => false,
     }
 }
@@ -8062,6 +8064,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         Kind::InsertDrawing(p) => {
             p.dpi == p.measured_dpi && (built.unwrap_or_else(|| apply_commands(app, &d).is_ok()) && app.preview.error.is_none())
         }
+        Kind::RoutingToolpath(s) if !s.has_sources(&d.inputs) => !has_ok,
         Kind::SketchModify(crate::sketch_modify_ui::Mod::Corner { .. }) | Kind::RoutingToolpath(_) => {
             // Corner and toolpath dialogs: preview errors are visual only; validation errors from
             // `apply_commands` go to `d.error`. OK stays enabled when the preview fails.
@@ -8549,6 +8552,9 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         d.other_hole_placement = None;
         if let Kind::Weld(state) = &mut d.kind {
             crate::dialogs_weld::applied_again(app, state);
+        }
+        if let Kind::RoutingToolpath(state) = &mut d.kind {
+            state.applied_again();
         }
         for input in &mut d.inputs {
             input.items.clear();

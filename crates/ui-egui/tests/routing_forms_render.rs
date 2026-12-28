@@ -300,6 +300,18 @@ fn routing_forms_render_for_review() {
     h.frames(4);
     shoot_sized(&mut h, "111-toolpath-needs-attention-small-window", &[], egui::vec2(800.0, 600.0));
 
+    // A new Profile ends in Apply and Done: after one Apply the form stays open, emptied of its
+    // picks, and the toolpath it made is in the Browser.
+    let (mut h, part) = job();
+    run(&mut h, "select.set", json!({"items": [{"type": "profile", "sketch": part, "index": 0}]}));
+    h.app.start("routing.toolpath.profile");
+    h.frames(4);
+    shoot_sized(&mut h, "118-profile-form-apply", &[], WIDE);
+    h.step(&json!({"click": {"handle": "dialog:apply"}})).unwrap();
+    h.frames(8);
+    shoot_sized(&mut h, "118-profile-form-after-apply", &[], WIDE);
+    shoot_sized(&mut h, "118-profile-form-after-apply-small-window", &[], egui::vec2(800.0, 600.0));
+
     // German and Korean: the Routing ribbon and the new Profile form, to check the words fit.
     for lang in ["de", "ko"] {
         let (mut h, _) = job();
