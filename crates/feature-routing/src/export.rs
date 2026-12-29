@@ -124,8 +124,12 @@ pub fn file_plan<T: PartialEq>(
         let number = if numbered { format!("{:0width$} ", k + 1) } else { String::new() };
         let stem = match split {
             Split::Job => format!("{prefix}{}", file_safe(&base)),
-            _ => format!("{} - {prefix}{number}{}", file_safe(job_name), file_safe(&base)),
+            _ => {
+                let job: String = file_safe(job_name).chars().take(JOB_IN_NAME).collect();
+                format!("{} - {prefix}{number}{}", job.trim_end(), file_safe(&base))
+            }
         };
+        let stem = within_bytes(&stem, STEM_BYTES);
         let extension = if laser { LASER_EXTENSION } else { extension };
         let mut name = format!("{stem}.{extension}");
         let mut again = 2;
@@ -137,6 +141,21 @@ pub fn file_plan<T: PartialEq>(
         files.push((name, base, run));
     }
     files
+}
+
+/// The most characters of the job's name a toolpath or tool file's name starts with.
+const JOB_IN_NAME: usize = 60;
+/// The most bytes of a file's name before its " (2)", " copy N" and extension: file systems take
+/// 255, and those add at most about 30.
+const STEM_BYTES: usize = 200;
+
+/// `s` cut to at most `max` bytes, on a character's end, without a space or dot left at its end.
+fn within_bytes(s: &str, max: usize) -> String {
+    let mut end = s.len().min(max);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].trim_end_matches([' ', '.']).to_string()
 }
 
 /// A file name part: letters, digits, spaces and a few marks; anything else (such as the / in
@@ -912,6 +931,28 @@ mod tests {
     }
 
     #[test]
+    fn a_long_name_still_fits_a_file_system() {
+        // The longest parts: a 120-character design name, a side, a four-digit number, 120
+        // characters of toolpaths, in letters of two and three bytes.
+        for letter in ["x", "é", "木"] {
+            let long = letter.repeat(200);
+            let ops: Vec<(&str, String, bool)> = (0..1000).map(|i| (long.as_str(), i.to_string(), i == 0)).collect();
+            for split in [Split::Toolpath, Split::Tool] {
+                let p = file_plan(&ops, split, &long, true, Some(Side::Two), "gcode");
+                for (name, _, _) in &p {
+                    let copy = format!("{name} copy 10000");
+                    assert!(copy.len() <= 255, "{} bytes: {name}", copy.len());
+                }
+            }
+        }
+        // A short name is whole; the job's name is cut to its share first.
+        let keyed: Vec<(&str, String, bool)> = JOB.iter().map(|(n, t)| (*n, t.to_string(), false)).collect();
+        let job = "j".repeat(100);
+        let p = file_plan(&keyed[..1], Split::Toolpath, &job, true, None, "nc");
+        assert_eq!(names(&p), [format!("{} - Profile 1.nc", "j".repeat(60))]);
+    }
+
+    #[test]
     fn a_file_for_each_tool_is_named_after_its_toolpaths() {
         let p = plan(JOB, Split::Tool, true, None);
         assert_eq!(names(&p), ["Sign - 1 Profile 1 + Pocket 1 + V-carve 1.nc", "Sign - 2 V-carve 1.nc"]);
@@ -927,6 +968,8 @@ mod tests {
         assert_eq!(names(&p), ["Sign.nc"]);
         assert_eq!(p[0].2, [0, 1, 2, 3]);
         assert_eq!(names(&plan(JOB, Split::Toolpath, true, Some(Side::Two)))[0], "Sign - side 2 - 1 Profile 1.nc");
+        // One file for the job on a double-sided job: the side first, as before.
+        assert_eq!(names(&plan(JOB, Split::Job, true, Some(Side::Two))), ["side 2 - Sign.nc"]);
         assert!(plan(&[], Split::Toolpath, true, None).is_empty());
     }
 
