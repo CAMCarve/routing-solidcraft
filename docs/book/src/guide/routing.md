@@ -43,8 +43,12 @@ What the tab has:
   `up_to_date`, `stale`, `never_computed` or `needs_attention`, and why.
 - [**Export G-code…**](../reference/commands.md#command-routing.export_gcode) (File › Export ›
   Export G-code…, or the Toolpaths folder's right-click menu) writes the ticked rows to a folder you
-  pick: one file per toolpath, one per tool, or one for the whole job, each numbered after what it
-  holds. A tool with no cutting data for the job's material stops the export; one that uses the
+  pick: one file per toolpath, one per tool, or one for the whole job. A toolpath or tool file is
+  named for the design, then its number in cutting order and what it holds:
+  `Kitchen door - 1 Door Panel Pocket.nc`. The design's name keeps two designs' files apart in one
+  folder, even when a plugin gives their toolpaths the same names, once the design is named:
+  a new one is *Untitled* until it is saved. One file for the job is named
+  for the design alone: `Kitchen door.nc`. A tool with no cutting data for the job's material stops the export; one that uses the
   data of a material it cuts like is named in the warnings.
 
 ## The material database

@@ -23,7 +23,9 @@ Draw everything as seen **from above with side 1 up**, side 2's shapes too: a ho
 of a part comes out at the left of the part, whichever side it is cut from.
 
 Every toolpath form has a **Side**: *Side 1* or *Side 2*. The export writes separate files, named
-`side 1 - …` and `side 2 - …`.
+for the design and then the side: `Sign - side 1 - Profile 1.nc` and `Sign - side 2 - Pocket 1.nc`
+(numbered `Sign - side 1 - 1 Profile 1.nc`… when a side has more than one file).
+One file for the job is `side 1 - Sign.nc` and `side 2 - Sign.nc`.
 
 ## Keep the two sides lined up
 

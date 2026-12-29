@@ -4347,12 +4347,20 @@ fn export_gcode_splits_names_and_writes_files() {
     // A file per toolpath, numbered in cutting order.
     let r = run(&mut s, "routing.export_gcode", json!({}));
     let names: Vec<&str> = r["files"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["1 Outline.nc", "2 Hole.nc"]);
+    assert_eq!(names, ["Untitled - 1 Outline.nc", "Untitled - 2 Hole.nc"], "the design's name, then the number and the toolpath");
     let listed = run(&mut s, "routing.list", json!({}));
     let hole = listed["toolpaths"][1]["id"].as_u64().unwrap();
     let r = run(&mut s, "routing.export_gcode", json!({"numbered": false, "toolpaths": [hole, "outline"]}));
     let names: Vec<&str> = r["files"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["Outline.nc", "Hole.nc"], "cutting order, whatever order they were named in");
+    assert_eq!(names, ["Untitled - Outline.nc", "Untitled - Hole.nc"], "cutting order, whatever order they were named in");
+    // The job's name, given, starts every file's; so does the design's own name.
+    let r = run(&mut s, "routing.export_gcode", json!({"name": "Kitchen door"}));
+    let names: Vec<&str> = r["files"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["Kitchen door - 1 Outline.nc", "Kitchen door - 2 Hole.nc"]);
+    s.doc_mut().name = "Bath door".into();
+    let r = run(&mut s, "routing.export_gcode", json!({}));
+    assert_eq!(r["files"][0]["name"], "Bath door - 1 Outline.nc");
+    s.doc_mut().name = "Untitled".into();
     // Into a folder, and into a zip: the same programs as the reply's text.
     let text = run(&mut s, "routing.export_gcode", json!({}));
     let dir = tempfile::tempdir().unwrap();
@@ -4401,18 +4409,20 @@ fn a_pocket_is_cut_the_way_it_is_asked() {
 fn an_export_never_replaces_a_file() {
     let mut s = export_session();
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("2 Hole.nc"), "mine").unwrap();
+    std::fs::write(dir.path().join("Untitled - 2 Hole.nc"), "mine").unwrap();
     let p = json!({"path": dir.path().to_string_lossy()});
     for n in 1..=2 {
         let r = run(&mut s, "routing.export_gcode", p.clone());
         assert_eq!(r["copy"], n);
-        for (f, name) in r["files"].as_array().unwrap().iter().zip([format!("1 Outline copy {n}.nc"), format!("2 Hole copy {n}.nc")]) {
+        for (f, name) in
+            r["files"].as_array().unwrap().iter().zip([format!("Untitled - 1 Outline copy {n}.nc"), format!("Untitled - 2 Hole copy {n}.nc")])
+        {
             assert_eq!(f["name"], name);
             assert_eq!(std::fs::read(dir.path().join(&name)).unwrap().len(), f["bytes"].as_u64().unwrap() as usize);
         }
     }
-    assert!(!dir.path().join("1 Outline.nc").exists(), "the files of one export stay together");
-    assert_eq!(std::fs::read_to_string(dir.path().join("2 Hole.nc")).unwrap(), "mine");
+    assert!(!dir.path().join("Untitled - 1 Outline.nc").exists(), "the files of one export stay together");
+    assert_eq!(std::fs::read_to_string(dir.path().join("Untitled - 2 Hole.nc")).unwrap(), "mine");
     let zip = dir.path().join("job.zip");
     let first = run(&mut s, "routing.export_gcode", json!({"path": zip.to_string_lossy()}));
     assert!(first.get("copy").is_none());
@@ -4778,12 +4788,12 @@ fn merged_toolpaths_are_cut_in_one_go() {
     for (name, depth) in [("A", 3.0), ("B", 4.0), ("C", 5.0)] {
         run(&mut s, "routing.toolpath.profile", json!({"name": name, "tool": "Bit", "sources": all_profiles(sketch), "depth": depth}));
     }
-    assert_eq!(exported(&mut s, json!({})).0, ["1 A.nc", "2 B.nc", "3 C.nc"]);
+    assert_eq!(exported(&mut s, json!({})).0, ["Untitled - 1 A.nc", "Untitled - 2 B.nc", "Untitled - 3 C.nc"]);
     let r = run(&mut s, "routing.toolpath.merge", json!({"toolpaths": ["C", "A"], "name": "Both"}));
     assert_eq!((&r["merge"]["name"], &r["merge"]["order"], &r["merge"]["why"]), (&json!("Both"), &json!("listed"), &Value::Null));
     assert_eq!(order(&mut s), ["A", "C", "B"], "together, where the first is");
     let (files, program) = exported(&mut s, json!({}));
-    assert_eq!(files, ["1 Both.nc", "2 B.nc"]);
+    assert_eq!(files, ["Untitled - 1 Both.nc", "Untitled - 2 B.nc"]);
     // One tool load and one spindle start for the two, each under its own name.
     assert_eq!((program.matches("==== tool").count(), program.matches("M3 S").count()), (1, 1), "{program}");
     assert!(program.find("-- A --").unwrap() < program.find("-- C --").unwrap());
@@ -4793,7 +4803,7 @@ fn merged_toolpaths_are_cut_in_one_go() {
     refuse(&mut s, "routing.toolpath.merge", json!({"toolpaths": ["B", "C"]}));
     let r = run(&mut s, "routing.toolpath.merge", json!({"id": "both", "toolpaths": ["A", "B", "C"], "order": "shortest"}));
     assert_eq!((r["merge"]["id"].as_u64(), &r["merge"]["name"]), (Some(id), &json!("Both")));
-    assert_eq!(exported(&mut s, json!({})).0, ["Both.nc"]);
+    assert_eq!(exported(&mut s, json!({})).0, ["Untitled - Both.nc"]);
     // No toolpath takes its name.
     refuse(&mut s, "routing.toolpath.rename", json!({"toolpath": "A", "name": "both"}));
 
@@ -4801,7 +4811,7 @@ fn merged_toolpaths_are_cut_in_one_go() {
     for name in ["A", "B"] {
         run(&mut s, "routing.toolpath.enable", json!({"toolpath": name, "enabled": false}));
     }
-    assert_eq!(exported(&mut s, json!({})).0, ["C.nc"]);
+    assert_eq!(exported(&mut s, json!({})).0, ["Untitled - C.nc"]);
     for name in ["A", "B"] {
         run(&mut s, "routing.toolpath.enable", json!({"toolpath": name, "enabled": true}));
     }
@@ -4824,7 +4834,7 @@ fn merged_toolpaths_are_cut_in_one_go() {
     run(&mut s, "routing.toolpath.unmerge", json!({"merge": id}));
     assert_eq!(run(&mut s, "routing.list", json!({}))["merges"], Value::Null);
     // As the list has them since the first merge put C after A.
-    assert_eq!(exported(&mut s, json!({})).0, ["1 C.nc", "2 B.nc"]);
+    assert_eq!(exported(&mut s, json!({})).0, ["Untitled - 1 C.nc", "Untitled - 2 B.nc"]);
 }
 
 /// A row of twelve 5 mm holes and one of three, 32 mm apart, and one of 8 mm that would lengthen
@@ -6552,10 +6562,13 @@ fn arc_words(gcode: &str) -> Vec<&str> {
     gcode.lines().filter_map(|l| l.split_whitespace().next()).filter(|w| matches!(*w, "G2" | "G02" | "G3" | "G03")).collect()
 }
 
-/// The G-code of the exported file whose name starts with `prefix`.
+/// The G-code of the exported file whose name, after the design's ("Untitled - "), starts with `prefix`.
 fn file_gcode(r: &Value, prefix: &str) -> String {
     let files = r["files"].as_array().unwrap_or_else(|| panic!("files: {r}"));
-    let f = files.iter().find(|f| f["name"].as_str().is_some_and(|n| n.starts_with(prefix))).unwrap_or_else(|| panic!("no {prefix} file: {r}"));
+    let f = files
+        .iter()
+        .find(|f| f["name"].as_str().is_some_and(|n| n.strip_prefix("Untitled - ").is_some_and(|n| n.starts_with(prefix))))
+        .unwrap_or_else(|| panic!("no {prefix} file: {r}"));
     f["gcode"].as_str().unwrap().to_string()
 }
 
