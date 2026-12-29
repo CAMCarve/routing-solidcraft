@@ -934,7 +934,9 @@ mod tests {
     fn a_long_name_still_fits_a_file_system() {
         // The longest parts: a 120-character design name, a side, a four-digit number, 120
         // characters of toolpaths, in letters of two and three bytes.
-        for letter in ["x", "é", "木"] {
+        // A four-byte letter reaches the 200-byte cut inside the design's name: the files then
+        // differ only by their " (2)" marks, and still fit.
+        for letter in ["x", "é", "木", "𠀀"] {
             let long = letter.repeat(200);
             let ops: Vec<(&str, String, bool)> = (0..1000).map(|i| (long.as_str(), i.to_string(), i == 0)).collect();
             for split in [Split::Toolpath, Split::Tool] {
@@ -943,6 +945,10 @@ mod tests {
                     let copy = format!("{name} copy 10000");
                     assert!(copy.len() <= 255, "{} bytes: {name}", copy.len());
                 }
+                let mut all: Vec<&str> = names(&p);
+                all.sort_unstable();
+                all.dedup();
+                assert_eq!(all.len(), p.len(), "every file keeps a name of its own");
             }
         }
         // A short name is whole; the job's name is cut to its share first.

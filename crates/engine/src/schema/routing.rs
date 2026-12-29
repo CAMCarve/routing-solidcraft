@@ -4019,8 +4019,8 @@ pub struct ExportGcodeParams {
     #[serde(default)]
     pub numbered: Option<bool>,
     /// The job's name: the single job file's name, and the start of each toolpath or tool file's
-    /// ("<name> - 1 Profile.nc"), so two designs' files never share a name. Absent: the design's
-    /// name, or "Routing job" for a design with none.
+    /// ("<name> - 1 Profile.nc", its first 60 characters), so two designs' files never share a
+    /// name. Absent: the design's name, or "Routing job" for a design with none.
     #[serde(default)]
     pub name: Option<String>,
     /// True: when any warning is serious, write nothing and answer `held` with the warnings, so
