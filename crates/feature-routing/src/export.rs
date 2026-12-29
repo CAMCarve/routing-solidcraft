@@ -62,8 +62,11 @@ pub fn require_job(setup: &Setup) -> Result<(), RoutingError> {
 
 /// One side's files: each file's name, what it holds (its toolpaths' names, or the job's) and the
 /// operations in it, by index. `ops` holds each operation's toolpath name, a key equal for the
-/// operations one cutter does, and its laser-ness, in cutting order. Names sort in running order when `numbered` (and a side has more
-/// than one file), start "side 2 - " on a double-sided job's second side, and repeat only with
+/// operations one cutter does, and its laser-ness, in cutting order. A toolpath or tool file is
+/// named "<job> - <number> <toolpaths>": the job's name first, so two designs' files (a plugin
+/// names its toolpaths alike in each) never share a name in one folder. The number sorts them in
+/// running order when `numbered` (and a side has more than one file); a double-sided job's files
+/// say their side after the job's name ("<job> - side 2 - 1 Profile 1"). Names repeat only with
 /// " (2)" after them (a toolpath can use two tools). They end in `.extension`, the controller's,
 /// or [`LASER_EXTENSION`] for a laser's. Laser operations (the third of each op) never share a
 /// file with router ones, whatever the split: the whole job becomes a file for each run of one
@@ -119,7 +122,10 @@ pub fn file_plan<T: PartialEq>(
             }
         };
         let number = if numbered { format!("{:0width$} ", k + 1) } else { String::new() };
-        let stem = format!("{prefix}{number}{}", file_safe(&base));
+        let stem = match split {
+            Split::Job => format!("{prefix}{}", file_safe(&base)),
+            _ => format!("{} - {prefix}{number}{}", file_safe(job_name), file_safe(&base)),
+        };
         let extension = if laser { LASER_EXTENSION } else { extension };
         let mut name = format!("{stem}.{extension}");
         let mut again = 2;
@@ -594,7 +600,7 @@ mod tests {
         let setup = Setup { job: Some(job), ..Setup::default() };
         let program = |shortest: &[Range<usize>]| {
             let (files, _) = export_merged(ops(), shortest, &setup, Split::Toolpath, "Job", true).unwrap();
-            assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Both.nc"]);
+            assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Job - Both.nc"]);
             files[0].gcode.clone()
         };
         let cut = |g: &str| -> Vec<String> {
@@ -618,7 +624,7 @@ mod tests {
         let setup = Setup { job: Some(job), ..Setup::default() };
         let one = || vec![("A".to_string(), op_at("A", Vec3::new(5.0, 5.0, -1.0)), Side::One)];
         let (files, warnings) = export_files(one(), &setup, Split::Toolpath, "Job", true).unwrap();
-        assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["A.nc"]);
+        assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Job - A.nc"]);
         assert!(warnings.is_empty(), "{warnings:?}");
         assert!(export_files(Vec::new(), &setup, Split::Toolpath, "Job", true).is_err());
         assert!(export_files(one(), &Setup::default(), Split::Toolpath, "Job", true).is_err());
@@ -766,7 +772,7 @@ mod tests {
             ("Bottom".to_string(), op_at("Bottom", Vec3::new(5.0, 45.0, -2.0)), Side::Two),
         ];
         let (files, _) = export_files(ops, &setup, Split::Toolpath, "Job", true).unwrap();
-        assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["side 1 - Top.nc", "side 2 - Bottom.nc"]);
+        assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Job - side 1 - Top.nc", "Job - side 2 - Bottom.nc"]);
         // Comments lose their brackets: "side 2 (turned over)" reads "side 2 turned over".
         assert!(files[0].gcode.contains("Top, side 1") && files[1].gcode.contains("Bottom, side 2 turned over"), "{files:?}");
         assert!(files[0].gcode.contains("X5") && files[0].gcode.contains("Z-1"), "{}", files[0].gcode);
@@ -774,7 +780,7 @@ mod tests {
         // Only side 2 has toolpaths: only its file.
         let ops = vec![("Bottom".to_string(), op_at("Bottom", Vec3::new(5.0, 45.0, -2.0)), Side::Two)];
         let (files, _) = export_files(ops, &setup, Split::Toolpath, "Job", true).unwrap();
-        assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["side 2 - Bottom.nc"]);
+        assert_eq!(files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["Job - side 2 - Bottom.nc"]);
     }
 
     /// Every generated file ends with a return to the origin: a design with no CNC Setup saved
@@ -887,20 +893,32 @@ mod tests {
     #[test]
     fn a_file_for_each_toolpath_is_named_after_it() {
         let p = plan(JOB, Split::Toolpath, true, None);
-        assert_eq!(names(&p), ["1 Profile 1.nc", "2 Pocket 1.nc", "3 V-carve 1.nc"]);
+        assert_eq!(names(&p), ["Sign - 1 Profile 1.nc", "Sign - 2 Pocket 1.nc", "Sign - 3 V-carve 1.nc"]);
         assert_eq!(p[2].2, [2, 3], "a toolpath's two tools stay in its file");
-        assert_eq!(names(&plan(JOB, Split::Toolpath, false, None)), ["Profile 1.nc", "Pocket 1.nc", "V-carve 1.nc"]);
-        assert_eq!(names(&plan(&JOB[..1], Split::Toolpath, true, None)), ["Profile 1.nc"], "one file: no number");
+        assert_eq!(names(&plan(JOB, Split::Toolpath, false, None)), ["Sign - Profile 1.nc", "Sign - Pocket 1.nc", "Sign - V-carve 1.nc"]);
+        assert_eq!(names(&plan(&JOB[..1], Split::Toolpath, true, None)), ["Sign - Profile 1.nc"], "one file: no number");
+    }
+
+    #[test]
+    fn two_designs_toolpaths_named_alike_get_their_own_files() {
+        // A plugin names its toolpaths the same in every design: the job's name keeps them apart.
+        let keyed: Vec<(&str, String, bool)> = JOB.iter().map(|(n, t)| (*n, t.to_string(), false)).collect();
+        let a = file_plan(&keyed, Split::Toolpath, "Kitchen door", true, None, "nc");
+        let b = file_plan(&keyed, Split::Toolpath, "Bath door", true, None, "nc");
+        assert_eq!(names(&a)[0], "Kitchen door - 1 Profile 1.nc");
+        assert!(names(&a).iter().all(|n| !names(&b).contains(n)));
+        // A name with marks a file can't hold is made safe, as a toolpath's is.
+        assert_eq!(names(&file_plan(&keyed[..1], Split::Toolpath, "Door 1/2", true, None, "nc")), ["Door 1-2 - Profile 1.nc"]);
     }
 
     #[test]
     fn a_file_for_each_tool_is_named_after_its_toolpaths() {
         let p = plan(JOB, Split::Tool, true, None);
-        assert_eq!(names(&p), ["1 Profile 1 + Pocket 1 + V-carve 1.nc", "2 V-carve 1.nc"]);
+        assert_eq!(names(&p), ["Sign - 1 Profile 1 + Pocket 1 + V-carve 1.nc", "Sign - 2 V-carve 1.nc"]);
         assert_eq!(p[0].1, "Profile 1 + Pocket 1 + V-carve 1", "the file's title names its toolpaths, unnumbered");
         assert_eq!(p[0].2, [0, 1, 2]);
         // Unnumbered, the repeated name gets a mark.
-        assert_eq!(names(&plan(&JOB[2..], Split::Tool, false, None)), ["V-carve 1.nc", "V-carve 1 (2).nc"]);
+        assert_eq!(names(&plan(&JOB[2..], Split::Tool, false, None)), ["Sign - V-carve 1.nc", "Sign - V-carve 1 (2).nc"]);
     }
 
     #[test]
@@ -908,7 +926,7 @@ mod tests {
         let p = plan(JOB, Split::Job, true, None);
         assert_eq!(names(&p), ["Sign.nc"]);
         assert_eq!(p[0].2, [0, 1, 2, 3]);
-        assert_eq!(names(&plan(JOB, Split::Toolpath, true, Some(Side::Two)))[0], "side 2 - 1 Profile 1.nc");
+        assert_eq!(names(&plan(JOB, Split::Toolpath, true, Some(Side::Two)))[0], "Sign - side 2 - 1 Profile 1.nc");
         assert!(plan(&[], Split::Toolpath, true, None).is_empty());
     }
 
@@ -916,9 +934,9 @@ mod tests {
     fn files_take_the_controller_s_extension() {
         let keyed: Vec<(&str, String, bool)> = JOB.iter().map(|(n, t)| (*n, t.to_string(), false)).collect();
         let p = file_plan(&keyed[..2], Split::Toolpath, "Sign", true, None, "tap");
-        assert_eq!(names(&p), ["1 Profile 1.tap", "2 Pocket 1.tap"]);
+        assert_eq!(names(&p), ["Sign - 1 Profile 1.tap", "Sign - 2 Pocket 1.tap"]);
         let again = file_plan(&keyed[2..], Split::Tool, "Sign", false, None, "gcode");
-        assert_eq!(names(&again), ["V-carve 1.gcode", "V-carve 1 (2).gcode"]);
+        assert_eq!(names(&again), ["Sign - V-carve 1.gcode", "Sign - V-carve 1 (2).gcode"]);
     }
 
     // A routed pocket, a laser outline, then a routed profile. "L.." tools are lasers here.
@@ -930,8 +948,8 @@ mod tests {
         assert_eq!(names(&p), ["Sign.nc", "Sign laser.gcode", "Sign (2).nc"]);
         assert_eq!(p[1].2, [1]);
         // One tool run each, though the router's tool is the same either side of the laser.
-        assert_eq!(names(&plan(MIXED, Split::Tool, true, None)), ["1 Pocket 1.nc", "2 Laser Profile 1.gcode", "3 Profile 1.nc"]);
-        assert_eq!(names(&plan(MIXED, Split::Toolpath, false, None))[1], "Laser Profile 1.gcode");
+        assert_eq!(names(&plan(MIXED, Split::Tool, true, None)), ["Sign - 1 Pocket 1.nc", "Sign - 2 Laser Profile 1.gcode", "Sign - 3 Profile 1.nc"]);
+        assert_eq!(names(&plan(MIXED, Split::Toolpath, false, None))[1], "Sign - Laser Profile 1.gcode");
     }
 
     #[test]

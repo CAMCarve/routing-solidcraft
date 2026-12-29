@@ -25,5 +25,5 @@
  {"call": "engine.execute", "params": {"command": "routing.toolpath.regenerate", "params": {"wait": true}}},
  {"expect": {"toolpath_state": "up_to_date"}},
  {"call": "engine.execute", "params": {"command": "routing.export_gcode", "params": {"path": "$DIR"}}},
- {"expect": {"file": "Profile 1.nc", "file_contains": {"file": "Profile 1.nc", "text": "G1"}}}
+ {"expect": {"file": "Untitled - Profile 1.nc", "file_contains": {"file": "Untitled - Profile 1.nc", "text": "G1"}}}
 ]

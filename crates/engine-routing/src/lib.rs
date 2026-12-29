@@ -527,7 +527,9 @@ pub static COMMANDS: &[CommandSpec] = &[
              export is written as \"<name> copy <copy>\" beside it; each toolpath computed from its sources \
              as they are now (a result kept for those very inputs answers without computing), its tools at the job material's feeds (else those of the material it cuts like, with a warning; a \
              tool with neither is refused), placed at the Job Setup's X0 Y0 and Z0, written for the \
-             CNC Setup's controller; a double-sided job writes side 1's files, then side 2's (\"side 2 - \"); needs a Job \
+             CNC Setup's controller; a toolpath or tool file is named \"<job> - <number> <toolpaths>\" (the job's name: \
+             `name`, else the design's), one for the job \"<job>\"; a double-sided job writes side 1's files, then side \
+             2's (\"<job> - side 2 - …\"); needs a Job \
              Setup; the design is unchanged",
         ),
     CommandSpec::new(manage::RENAME, "Rename Toolpath", solidcraft_engine::checked!("routing.toolpath.rename", manage::run_rename))

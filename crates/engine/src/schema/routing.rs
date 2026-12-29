@@ -4014,11 +4014,13 @@ pub struct ExportGcodeParams {
     /// How the toolpaths split into files. Absent: a file for each toolpath.
     #[serde(default)]
     pub files: Option<RoutingExportSplit>,
-    /// Number the files in cutting order when there is more than one ("1 Profile.nc"). Absent:
-    /// true. A single file for the job is never numbered.
+    /// Number the files in cutting order when there is more than one ("Sign - 1 Profile.nc").
+    /// Absent: true. A single file for the job is never numbered.
     #[serde(default)]
     pub numbered: Option<bool>,
-    /// The job's name, for a single job file. Absent: the design's name.
+    /// The job's name: the single job file's name, and the start of each toolpath or tool file's
+    /// ("<name> - 1 Profile.nc"), so two designs' files never share a name. Absent: the design's
+    /// name, or "Routing job" for a design with none.
     #[serde(default)]
     pub name: Option<String>,
     /// True: when any warning is serious, write nothing and answer `held` with the warnings, so

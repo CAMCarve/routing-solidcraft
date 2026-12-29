@@ -606,7 +606,7 @@ mod tests {
             start(&mut h.app, s.clone(), path.clone());
             settle_export(&mut h);
         }
-        assert!(out.join("Cut.nc").is_file() && out.join("Cut copy 1.nc").is_file());
+        assert!(out.join("Untitled - Cut.nc").is_file() && out.join("Untitled - Cut copy 1.nc").is_file());
         let want =
             solidcraft_ui_text::format("routing_export.done_copy", &[("count", "1"), ("path", crate::display_user_path(&path)), ("copy", "1")]);
         assert!(statuses(&h).contains(&want), "{:?}", statuses(&h));
