@@ -119,6 +119,10 @@ const MACHINE_ROWS: &[Row] = &[
     row("units", "routing.setup.gcode_units", Input::Choice(GCODE_UNITS)),
     row("dialect", "routing.setup.dialect", Input::Choice(DIALECTS)),
     row("tool_change", "routing.setup.tool_change", Input::Choice(TOOL_CHANGES)),
+    // Where the tool is changed: over material nothing cuts, so the new tool is zeroed on it.
+    row("change_spot", "routing.setup.change_spot", Input::Toggle),
+    Row { shown: Shown::With("change_spot"), ..row("change_spot_x", "routing.setup.change_spot_x", Input::Positive) },
+    Row { shown: Shown::With("change_spot"), ..row("change_spot_y", "routing.setup.change_spot_y", Input::Positive) },
     row("spindle_start", "routing.setup.spindle_start", Input::Choice(SPINDLE_STARTS)),
     Row { shown: Shown::WhenIs("spindle_start", "wait"), ..row("spindle_delay_s", "routing.setup.spindle_delay", Input::Seconds) },
     // The laser's own settings, sent as `laser`.
@@ -130,7 +134,7 @@ const MACHINE_ROWS: &[Row] = &[
 ];
 
 /// The spindle's rows: hidden for a machine with no spindle.
-const SPINDLE_ROWS: &[&str] = &["tool_change", "spindle_start", "spindle_delay_s"];
+const SPINDLE_ROWS: &[&str] = &["tool_change", "change_spot", "change_spot_x", "change_spot_y", "spindle_start", "spindle_delay_s"];
 
 /// The laser's defaults, for a design with none saved: the model's own (`LaserSetup::default`),
 /// under the names the command takes, so the two cannot differ.
@@ -446,6 +450,7 @@ fn machine_defaults() -> Map<String, Value> {
     let v = json!({
         "safe_z": 5.0, "home_x": 0.0, "home_y": 0.0, "home_z": 20.0, "return_home": true, "units": "mm",
         "dialect": "grbl", "tool_change": "pause", "spindle_start": "pause", "spindle_delay_s": 0.0,
+        "change_spot": true, "change_spot_x": 25.4, "change_spot_y": 25.4,
     });
     v.as_object().cloned().unwrap_or_default()
 }

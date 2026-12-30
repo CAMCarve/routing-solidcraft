@@ -1,6 +1,9 @@
 {
   "en": {
     "routing.setup.centre": "Center",
+    "routing.setup.change_spot": "Change tools over uncut material",
+    "routing.setup.change_spot_x": "Tool change spot X (in from the front-left corner)",
+    "routing.setup.change_spot_y": "Tool change spot Y (in from the front-left corner)",
     "routing.setup.datum": "XY zero",
     "routing.setup.dialect": "Controller",
     "routing.setup.double_sided": "Double-sided",
@@ -48,6 +51,9 @@
   },
   "ar": {
     "routing.setup.centre": "المركز",
+    "routing.setup.change_spot": "تغيير الأدوات فوق مادة غير مقطوعة",
+    "routing.setup.change_spot_x": "موضع تغيير الأداة X (من الزاوية الأمامية اليسرى)",
+    "routing.setup.change_spot_y": "موضع تغيير الأداة Y (من الزاوية الأمامية اليسرى)",
     "routing.setup.datum": "صفر XY",
     "routing.setup.dialect": "وحدة التحكم",
     "routing.setup.double_sided": "وجهان",
@@ -95,6 +101,9 @@
   },
   "de": {
     "routing.setup.centre": "Mitte",
+    "routing.setup.change_spot": "Werkzeugwechsel über unbearbeitetem Material",
+    "routing.setup.change_spot_x": "Wechselpunkt X (ab der vorderen linken Ecke)",
+    "routing.setup.change_spot_y": "Wechselpunkt Y (ab der vorderen linken Ecke)",
     "routing.setup.datum": "XY-Nullpunkt",
     "routing.setup.dialect": "Steuerung",
     "routing.setup.double_sided": "Zweiseitig",
@@ -142,6 +151,9 @@
   },
   "he": {
     "routing.setup.centre": "מרכז",
+    "routing.setup.change_spot": "החלפת כלים מעל חומר שלא נחתך",
+    "routing.setup.change_spot_x": "נקודת החלפת כלי X (מהפינה השמאלית הקדמית)",
+    "routing.setup.change_spot_y": "נקודת החלפת כלי Y (מהפינה השמאלית הקדמית)",
     "routing.setup.datum": "אפס XY",
     "routing.setup.dialect": "בקר",
     "routing.setup.double_sided": "שני צדדים",
@@ -189,6 +201,9 @@
   },
   "ja": {
     "routing.setup.centre": "中心",
+    "routing.setup.change_spot": "未加工の材料の上で工具交換",
+    "routing.setup.change_spot_x": "工具交換位置 X(左手前の角から)",
+    "routing.setup.change_spot_y": "工具交換位置 Y(左手前の角から)",
     "routing.setup.datum": "XY ゼロ",
     "routing.setup.dialect": "コントローラー",
     "routing.setup.double_sided": "両面",
@@ -236,6 +251,9 @@
   },
   "ko": {
     "routing.setup.centre": "중앙",
+    "routing.setup.change_spot": "가공되지 않은 소재 위에서 공구 교환",
+    "routing.setup.change_spot_x": "공구 교환 위치 X (왼쪽 앞 모서리부터)",
+    "routing.setup.change_spot_y": "공구 교환 위치 Y (왼쪽 앞 모서리부터)",
     "routing.setup.datum": "XY 영점",
     "routing.setup.dialect": "컨트롤러",
     "routing.setup.double_sided": "양면",
@@ -283,6 +301,9 @@
   },
   "vi": {
     "routing.setup.centre": "Tâm",
+    "routing.setup.change_spot": "Thay dao trên phần vật liệu chưa cắt",
+    "routing.setup.change_spot_x": "Vị trí thay dao X (tính từ góc trước bên trái)",
+    "routing.setup.change_spot_y": "Vị trí thay dao Y (tính từ góc trước bên trái)",
     "routing.setup.datum": "Gốc XY",
     "routing.setup.dialect": "Bộ điều khiển",
     "routing.setup.double_sided": "Hai mặt",
@@ -330,6 +351,9 @@
   },
   "zh": {
     "routing.setup.centre": "中心",
+    "routing.setup.change_spot": "在未切削的材料上方换刀",
+    "routing.setup.change_spot_x": "换刀位置 X(自左前角起)",
+    "routing.setup.change_spot_y": "换刀位置 Y(自左前角起)",
     "routing.setup.datum": "XY 零点",
     "routing.setup.dialect": "控制器",
     "routing.setup.double_sided": "双面",

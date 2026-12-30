@@ -379,6 +379,18 @@ pub struct MachineSetupParams {
     /// End the program at the home position.
     #[serde(default)]
     pub return_home: Option<bool>,
+    /// Before a tool change, go to a spot on the material that nothing cuts, so the new tool is
+    /// zeroed on uncut stock (the export refuses a spot a cut passes over).
+    #[serde(default)]
+    pub change_spot: Option<bool>,
+    /// The tool change spot, in from the material's front-left corner, X (mm, 0 or more).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub change_spot_x: Option<f64>,
+    /// The tool change spot, in from the material's front-left corner, Y (mm, 0 or more).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub change_spot_y: Option<f64>,
     /// The units the program is written in (`mm` or `inch`).
     #[serde(default)]
     pub units: Option<RoutingGcodeUnits>,
@@ -496,6 +508,9 @@ pub enum MachineSetting {
     SpindleStart,
     /// The controller the G-code is written for.
     Dialect,
+    /// The tool change spot: whether it is on, and where (`change_spot`, `change_spot_x` and
+    /// `change_spot_y` together).
+    ChangeSpot,
     /// The laser's S value for full power.
     LaserSMax,
     /// The laser's M4 rather than M3.
@@ -697,6 +712,12 @@ pub struct MachineSetupState {
     pub home_z: f64,
     /// End the program at the home position.
     pub return_home: bool,
+    /// Before a tool change, go to the spot on the material that nothing cuts.
+    pub change_spot: bool,
+    /// The tool change spot, in from the material's front-left corner, X (mm).
+    pub change_spot_x: f64,
+    /// The tool change spot, in from the material's front-left corner, Y (mm).
+    pub change_spot_y: f64,
     /// The units the program is written in.
     pub units: RoutingGcodeUnits,
     /// How a tool change is written.
@@ -1606,6 +1627,18 @@ pub struct MachineAddParams {
     /// End the program at the home position.
     #[serde(default)]
     pub return_home: Option<bool>,
+    /// Before a tool change, go to a spot on the material that nothing cuts, so the new tool is
+    /// zeroed on uncut stock (the export refuses a spot a cut passes over).
+    #[serde(default)]
+    pub change_spot: Option<bool>,
+    /// The tool change spot, in from the material's front-left corner, X (mm, 0 or more).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub change_spot_x: Option<f64>,
+    /// The tool change spot, in from the material's front-left corner, Y (mm, 0 or more).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub change_spot_y: Option<f64>,
     /// The laser's output settings, each written only when given, over the defaults (the xTool D1
     /// Pro's); `null` puts the defaults back.
     #[serde(default)]
@@ -1719,6 +1752,18 @@ pub struct MachineEditParams {
     /// End the program at the home position.
     #[serde(default)]
     pub return_home: Option<bool>,
+    /// Before a tool change, go to a spot on the material that nothing cuts, so the new tool is
+    /// zeroed on uncut stock (the export refuses a spot a cut passes over).
+    #[serde(default)]
+    pub change_spot: Option<bool>,
+    /// The tool change spot, in from the material's front-left corner, X (mm, 0 or more).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub change_spot_x: Option<f64>,
+    /// The tool change spot, in from the material's front-left corner, Y (mm, 0 or more).
+    #[serde(default)]
+    #[schemars(schema_with = "optional_nonnegative_mm_schema")]
+    pub change_spot_y: Option<f64>,
     /// The laser's output settings, each written only when given, over what the machine holds;
     /// `null` puts the defaults (the xTool D1 Pro's) back.
     #[serde(default)]
@@ -1812,6 +1857,12 @@ pub struct MachineState {
     pub home_z: f64,
     /// End the program at the home position.
     pub return_home: bool,
+    /// Before a tool change, go to the spot on the material that nothing cuts.
+    pub change_spot: bool,
+    /// The tool change spot, in from the material's front-left corner, X (mm).
+    pub change_spot_x: f64,
+    /// The tool change spot, in from the material's front-left corner, Y (mm).
+    pub change_spot_y: f64,
     /// The laser's output settings.
     pub laser_setup: RoutingLaserSetupState,
     /// The machine's X travel (mm), or `null` when not known.

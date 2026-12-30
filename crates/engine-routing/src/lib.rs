@@ -162,6 +162,9 @@ pub static COMMANDS: &[CommandSpec] = &[
              fields: safe_z? (mm > 0), plunge_gap? (mm >= 0, not above the clearance), model_position? (gap_above|gap_below), \
              model_gap? (mm >= 0), home_x?/home_y? (mm), home_z? (mm > 0), return_home?, units? (mm|inch), \
              tool_change? (pause|m6), spindle_delay_s? (0..600), spindle_start? (pause|wait|none), \
+             change_spot? (before a tool change the head goes to a spot on the material that no toolpath cuts, so the new tool is \
+             zeroed on uncut stock; default on; an export whose cuts pass over it, or with it off the material, is refused), \
+             change_spot_x?/change_spot_y? (the spot, mm in from the material's front-left corner, 0 or more; default 25.4), \
              dialect? (grbl|mach|masso|linux_cnc|marlin), machine_name? (empty clears, and with it the design's copy of the machine; \
              a new name on a job already linked drops the copy the same way and links by name where the list has that machine — the \
              name is what the job's cutting data and tool numbers are looked up by, so it never sits on another machine's settings), \
@@ -172,7 +175,7 @@ pub static COMMANDS: &[CommandSpec] = &[
              own name or id, and a different one is refused; a machine that pins no units takes the job's units, and reset and update \
              reset puts them back — G-code units that differ from the job's read as an override, which update keeps like any other), \
              reset? (\"all\", or a list of the settings to put back to the machine's values: safe_z, plunge_gap, home_x, home_y, home_z, \
-             return_home, units, tool_change, spindle_delay_s, spindle_start, dialect, laser_s_max, laser_dynamic_power, \
+             return_home, units, tool_change, spindle_delay_s, spindle_start, dialect, change_spot (with its X and Y), laser_s_max, laser_dynamic_power, \
              laser_enable_steppers, laser_air_assist_codes, laser_return_home; needs the job on a machine in the list), \
              update? (bring the machine's current values for the settings the job does not override, and leave the overrides alone: \
              for a machine edited after the job picked it), \
@@ -808,13 +811,13 @@ pub static COMMANDS: &[CommandSpec] = &[
         .icon("routing_machine_list")
         .contract(&MACHINE_LIST_CONTRACT)
         .output(output_schema_for::<MachineListed>)
-        .params("no parameters -> file, machines: [{id, name, notes, spindle, laser, dialect, units, tool_change, spindle_start, spindle_delay_s, safe_z, plunge_gap, home_x, home_y, home_z, return_home, laser_setup: {s_max, dynamic_power, enable_steppers, air_assist_codes, return_home}, travel_x, travel_y, travel_z, max_rpm, max_feed, drill_bank: {spindles, spacing, direction, offset_x, offset_y} or null, rotary: {word, max_speed} or null, library}], design_machine, starter_error (why the file could not be made, or null); the first call makes the user's machine library with the starter machines in it")
+        .params("no parameters -> file, machines: [{id, name, notes, spindle, laser, dialect, units, tool_change, spindle_start, spindle_delay_s, safe_z, plunge_gap, home_x, home_y, home_z, return_home, change_spot, change_spot_x, change_spot_y, laser_setup: {s_max, dynamic_power, enable_steppers, air_assist_codes, return_home}, travel_x, travel_y, travel_z, max_rpm, max_feed, drill_bank: {spindles, spacing, direction, offset_x, offset_y} or null, rotary: {word, max_speed} or null, library}], design_machine, starter_error (why the file could not be made, or null); the first call makes the user's machine library with the starter machines in it")
         .read_only(),
     CommandSpec::new(machines::ADD, "New Machine", solidcraft_engine::checked!("routing.machine.add", machines::run_add))
         .icon("routing_machine_add")
         .contract(&MACHINE_ADD_CONTRACT)
         .output(output_schema_for::<MachineResult>)
-        .params("name (no other machine's), id? (keep a machine a design holds under the id it links by; refused when another machine has it; default a new one), notes?, spindle? (bool: it has a router's spindle), laser? (bool: it has a laser — a machine has one, the other or both), dialect? (grbl|mach|masso|linux_cnc|marlin), units? (mm|inch; null: the job's units), tool_change? (pause|m6), spindle_start? (pause|wait|none; null: follows the wait), spindle_delay_s? (0..600), safe_z? (the clearance Z1, mm > 0), plunge_gap? (the plunge Z2, mm >= 0, not above Z1; null: plunges from the clearance), home_x?, home_y?, home_z? (mm > 0), return_home?, laser_setup? (the laser's settings: s_max 1..100000, dynamic_power, enable_steppers, air_assist_codes, return_home; null: the defaults), travel_x?, travel_y?, travel_z? (mm > 0; null: no limit), max_rpm?, max_feed? (above 0; null: no limit), drill_bank? (a head of several drills that go down together: spindles 2..32, spacing mm, direction x_plus|x_minus|y_plus|y_minus: where the others stand from the first, offset_x, offset_y: the first from the router's spindle, mm; null: none), rotary? (an axis along X the work turns on: word a|b, max_speed degrees a minute, 0: not known; null: none), library? (a tool library's file name, which several machines may share; empty clears) -> machine (its id), machines; adds it to the user's machine library, not the design")
+        .params("name (no other machine's), id? (keep a machine a design holds under the id it links by; refused when another machine has it; default a new one), notes?, spindle? (bool: it has a router's spindle), laser? (bool: it has a laser — a machine has one, the other or both), dialect? (grbl|mach|masso|linux_cnc|marlin), units? (mm|inch; null: the job's units), tool_change? (pause|m6), spindle_start? (pause|wait|none; null: follows the wait), spindle_delay_s? (0..600), safe_z? (the clearance Z1, mm > 0), plunge_gap? (the plunge Z2, mm >= 0, not above Z1; null: plunges from the clearance), home_x?, home_y?, home_z? (mm > 0), return_home?, change_spot? (go to a spot on the material no toolpath cuts before a tool change; default on), change_spot_x?/change_spot_y? (mm in from the material's front-left corner, 0 or more; default 25.4), laser_setup? (the laser's settings: s_max 1..100000, dynamic_power, enable_steppers, air_assist_codes, return_home; null: the defaults), travel_x?, travel_y?, travel_z? (mm > 0; null: no limit), max_rpm?, max_feed? (above 0; null: no limit), drill_bank? (a head of several drills that go down together: spindles 2..32, spacing mm, direction x_plus|x_minus|y_plus|y_minus: where the others stand from the first, offset_x, offset_y: the first from the router's spindle, mm; null: none), rotary? (an axis along X the work turns on: word a|b, max_speed degrees a minute, 0: not known; null: none), library? (a tool library's file name, which several machines may share; empty clears) -> machine (its id), machines; adds it to the user's machine library, not the design")
         .noundo(),
     CommandSpec::new(machines::EDIT, "Edit Machine", solidcraft_engine::checked!("routing.machine.edit", machines::run_edit))
         .icon("routing_machine_edit")
@@ -1172,6 +1175,7 @@ const ALL_SETTINGS: &[MachineSetting] = &[
     MachineSetting::SpindleDelayS,
     MachineSetting::SpindleStart,
     MachineSetting::Dialect,
+    MachineSetting::ChangeSpot,
     MachineSetting::LaserSMax,
     MachineSetting::LaserDynamicPower,
     MachineSetting::LaserEnableSteppers,
@@ -1193,6 +1197,7 @@ fn setting_key(setting: MachineSetting) -> &'static str {
         MachineSetting::SpindleDelayS => "spindle_delay_s",
         MachineSetting::SpindleStart => "spindle_start",
         MachineSetting::Dialect => "dialect",
+        MachineSetting::ChangeSpot => "change_spot",
         MachineSetting::LaserSMax => "laser_s_max",
         MachineSetting::LaserDynamicPower => "laser_dynamic_power",
         MachineSetting::LaserEnableSteppers => "laser_enable_steppers",
@@ -1227,6 +1232,9 @@ fn copy_setting(machine: &mut MachineSetup, laser: &mut LaserSetup, live: &Machi
         MachineSetting::SpindleDelayS => machine.spindle_delay_s = live.spindle_delay_s,
         MachineSetting::SpindleStart => machine.spindle_start = live.spindle_start,
         MachineSetting::Dialect => machine.dialect = live.dialect,
+        MachineSetting::ChangeSpot => {
+            (machine.change_spot, machine.change_spot_x, machine.change_spot_y) = (live.change_spot, live.change_spot_x, live.change_spot_y);
+        }
         MachineSetting::LaserSMax => laser.s_max = live.laser_setup.s_max,
         MachineSetting::LaserDynamicPower => laser.dynamic_power = live.laser_setup.dynamic_power,
         MachineSetting::LaserEnableSteppers => laser.enable_steppers = live.laser_setup.enable_steppers,
@@ -1256,6 +1264,9 @@ fn overridden(setting: MachineSetting, machine: &MachineSetup, laser: &LaserSetu
         MachineSetting::SpindleDelayS => machine.spindle_delay_s != snap.spindle_delay_s,
         MachineSetting::SpindleStart => machine.spindle_start != snap.spindle_start,
         MachineSetting::Dialect => machine.dialect != snap.dialect,
+        MachineSetting::ChangeSpot => {
+            (machine.change_spot, machine.change_spot_x, machine.change_spot_y) != (snap.change_spot, snap.change_spot_x, snap.change_spot_y)
+        }
         MachineSetting::LaserSMax => laser.s_max != snap.laser_setup.s_max,
         MachineSetting::LaserDynamicPower => laser.dynamic_power != snap.laser_setup.dynamic_power,
         MachineSetting::LaserEnableSteppers => laser.enable_steppers != snap.laser_setup.enable_steppers,
@@ -1279,6 +1290,9 @@ fn patch_snapshot(snap: &mut Machine, live: &Machine, setting: MachineSetting) {
         MachineSetting::SpindleDelayS => snap.spindle_delay_s = live.spindle_delay_s,
         MachineSetting::SpindleStart => snap.spindle_start = live.spindle_start,
         MachineSetting::Dialect => snap.dialect = live.dialect,
+        MachineSetting::ChangeSpot => {
+            (snap.change_spot, snap.change_spot_x, snap.change_spot_y) = (live.change_spot, live.change_spot_x, live.change_spot_y)
+        }
         MachineSetting::LaserSMax => snap.laser_setup.s_max = live.laser_setup.s_max,
         MachineSetting::LaserDynamicPower => snap.laser_setup.dynamic_power = live.laser_setup.dynamic_power,
         MachineSetting::LaserEnableSteppers => snap.laser_setup.enable_steppers = live.laser_setup.enable_steppers,
@@ -1530,6 +1544,15 @@ pub fn machine_setup_at(s: &mut Session, p: &Value, dir: Option<&Path>, tools: O
         }
         if let Some(v) = opt_bool(p, "return_home", MACHINE_SETUP)? {
             machine.return_home = v;
+        }
+        if let Some(v) = opt_bool(p, "change_spot", MACHINE_SETUP)? {
+            machine.change_spot = v;
+        }
+        if let Some(v) = opt_num(p, "change_spot_x", MACHINE_SETUP)? {
+            machine.change_spot_x = v;
+        }
+        if let Some(v) = opt_num(p, "change_spot_y", MACHINE_SETUP)? {
+            machine.change_spot_y = v;
         }
         if let Some(v) = opt_enum(p, "model_position", MACHINE_SETUP)? {
             machine.model_position = model_position(v);
@@ -1797,6 +1820,9 @@ fn machine_setup_state(machine: &MachineSetup) -> MachineSetupState {
         spindle_delay_s: machine.spindle_delay_s,
         spindle_start: machine.spindle_start.map(spindle_start_out),
         dialect: dialect_out(machine.dialect),
+        change_spot: machine.change_spot,
+        change_spot_x: machine.change_spot_x,
+        change_spot_y: machine.change_spot_y,
     }
 }
 

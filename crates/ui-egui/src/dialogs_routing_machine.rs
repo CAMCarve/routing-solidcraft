@@ -41,6 +41,11 @@ struct Fields {
     /// The place in [`SPINDLE_STARTS`]: 0 unset.
     spindle_start: usize,
     spindle_delay_s: f64,
+    /// Before a tool change, go to the spot on uncut material, this far in from its front-left
+    /// corner.
+    change_spot: bool,
+    change_spot_x: f64,
+    change_spot_y: f64,
     safe_z: f64,
     /// Empty: the plunge starts from the clearance height.
     plunge_gap: String,
@@ -117,6 +122,9 @@ fn default_fields() -> Fields {
         tool_change: place(TOOL_CHANGES, &serde_id(&d.tool_change)),
         spindle_start: place(SPINDLE_STARTS, &serde_id(&d.spindle_start)),
         spindle_delay_s: d.spindle_delay_s,
+        change_spot: d.change_spot,
+        change_spot_x: d.change_spot_x,
+        change_spot_y: d.change_spot_y,
         safe_z: d.safe_z,
         plunge_gap: d.plunge_gap.map(|v| crate::routing_shared::number(v, 3)).unwrap_or_default(),
         home_x: d.home_x,
@@ -171,6 +179,9 @@ fn fields_of(m: &MachineState, libraries: &[String]) -> Fields {
         tool_change: place(TOOL_CHANGES, &serde_id(&m.tool_change)),
         spindle_start: place(SPINDLE_STARTS, &serde_id(&m.spindle_start)),
         spindle_delay_s: m.spindle_delay_s,
+        change_spot: m.change_spot,
+        change_spot_x: m.change_spot_x,
+        change_spot_y: m.change_spot_y,
         safe_z: m.safe_z,
         plunge_gap: m.plunge_gap.map(|v| crate::routing_shared::number(v, 3)).unwrap_or_default(),
         home_x: m.home_x,
@@ -239,6 +250,9 @@ impl MachineForm {
         let start = id_at(SPINDLE_STARTS, f.spindle_start);
         send(&mut p, "spindle_start", f.spindle_start != was.spindle_start, json!(if start.is_empty() { Value::Null } else { json!(start) }));
         send(&mut p, "spindle_delay_s", (f.spindle_delay_s - was.spindle_delay_s).abs() > f64::EPSILON, json!(f.spindle_delay_s));
+        send(&mut p, "change_spot", f.change_spot != was.change_spot, json!(f.change_spot));
+        send(&mut p, "change_spot_x", (f.change_spot_x - was.change_spot_x).abs() > f64::EPSILON, json!(f.change_spot_x));
+        send(&mut p, "change_spot_y", (f.change_spot_y - was.change_spot_y).abs() > f64::EPSILON, json!(f.change_spot_y));
         send(&mut p, "safe_z", (f.safe_z - was.safe_z).abs() > f64::EPSILON, json!(f.safe_z));
         if new || f.plunge_gap != was.plunge_gap {
             p.insert("plunge_gap".into(), json!(opt_length(&f.plunge_gap)?));
@@ -417,6 +431,8 @@ pub fn rows(app: &crate::SolveApp, host: &mut impl ToolBody, s: &mut MachineForm
             Field::hint("head_hint", tr!("routing_machine.head_hint")),
         ]);
     }
+    // Read before the rows borrow the fields: the spot's place shows only while it is on.
+    let spot = f.change_spot;
     let mut rows = vec![
         Field::text("name", tr!("routing_tool.name"), &mut f.name, "").target("dialog:routing_machine:name"),
         Field::text("notes", tr!("routing_tool.notes"), &mut f.notes, "").target("dialog:routing_machine:notes"),
@@ -429,6 +445,23 @@ pub fn rows(app: &crate::SolveApp, host: &mut impl ToolBody, s: &mut MachineForm
         rows.extend([
             Field::choice("tool_change", tr!("routing.setup.tool_change"), &mut f.tool_change, &tool_changes)
                 .target("dialog:routing_machine:tool_change"),
+            Field::toggle("change_spot", tr!("routing.setup.change_spot"), &mut f.change_spot).target("dialog:routing_machine:change_spot"),
+        ]);
+        if spot {
+            rows.extend([
+                Field::numeric(
+                    "change_spot_x",
+                    Numeric::BoundedLength(tr!("routing.setup.change_spot_x"), &mut f.change_spot_x, "mm", decimals, 0.0..=1e6, 0.5),
+                )
+                .target("dialog:routing_machine:change_spot_x"),
+                Field::numeric(
+                    "change_spot_y",
+                    Numeric::BoundedLength(tr!("routing.setup.change_spot_y"), &mut f.change_spot_y, "mm", decimals, 0.0..=1e6, 0.5),
+                )
+                .target("dialog:routing_machine:change_spot_y"),
+            ]);
+        }
+        rows.extend([
             Field::choice("spindle_start", tr!("routing.setup.spindle_start"), &mut f.spindle_start, &spindle_starts)
                 .target("dialog:routing_machine:spindle_start"),
             Field::numeric("spindle_delay_s", Numeric::Number(tr!("routing.setup.spindle_delay"), &mut f.spindle_delay_s, 0.0..=600.0, 0.5, " s"))
@@ -564,6 +597,9 @@ mod tests {
             "tool_change",
             "spindle_start",
             "spindle_delay_s",
+            "change_spot",
+            "change_spot_x",
+            "change_spot_y",
             "safe_z",
             "plunge_gap",
             "home_x",

@@ -16,8 +16,9 @@ A machine has:
 - a name and notes;
 - its kind: a spindle (a router), a laser, or both;
 - the G-code settings a job takes from it: the controller's dialect, the program's units (or none,
-  so that it follows the job's), the tool change, the spindle start and wait, the clearance (Z1)
-  and plunge (Z2) heights, home and return-home;
+  so that it follows the job's), the tool change and
+  [where tools are changed](routing.md#where-tools-are-changed), the spindle start and wait, the
+  clearance (Z1) and plunge (Z2) heights, home and return-home;
 - the laser's settings: the S value for full power (GRBL's `$30`), M4, steppers, air assist;
 - its limits, each one optional: the X, Y and Z travel, the fastest spindle speed and the fastest
   feed;

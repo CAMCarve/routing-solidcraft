@@ -144,6 +144,15 @@ fn apply_fields(m: &mut Machine, p: &Value, cmd: &str) -> Result<()> {
     if let Some(v) = opt_bool(p, "return_home", cmd)? {
         m.return_home = v;
     }
+    if let Some(v) = opt_bool(p, "change_spot", cmd)? {
+        m.change_spot = v;
+    }
+    if let Some(v) = opt_num(p, "change_spot_x", cmd)? {
+        m.change_spot_x = v;
+    }
+    if let Some(v) = opt_num(p, "change_spot_y", cmd)? {
+        m.change_spot_y = v;
+    }
     // The laser's settings: `null` puts the defaults back, the fields given go over what the
     // machine holds, as `routing.machine_setup` writes its laser.
     match p.get("laser_setup") {
@@ -578,6 +587,9 @@ pub(crate) fn state(m: &Machine) -> MachineState {
         home_y: m.home_y,
         home_z: m.home_z,
         return_home: m.return_home,
+        change_spot: m.change_spot,
+        change_spot_x: m.change_spot_x,
+        change_spot_y: m.change_spot_y,
         laser_setup: RoutingLaserSetupState {
             s_max: m.laser_setup.s_max,
             dynamic_power: m.laser_setup.dynamic_power,

@@ -39,7 +39,9 @@ G1 X10.0000 Y8.4125 Z-6.0000 F1000
 G1 X9.8535 Y8.4193 Z-6.0000 F1000
 G0 Z5.000
 M5
-( ==== change to the Drill3, re-zero Z on the stock top, then resume ==== )
+( to the tool change spot )
+G0 X25.4000 Y25.4000
+( ==== change to the Drill3, re-zero Z on the stock top under the head, then resume ==== )
 M0
 ( ==== tool 2: Drill3 ==== )
 M3 S18000

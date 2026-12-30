@@ -214,6 +214,9 @@ pub fn job_gcode_notes(ops: &[Op], title: &str, post: &Post, only_tool: Option<&
     if post.home.is_some_and(|h| !(h.x.is_finite() && h.y.is_finite() && h.z.is_finite())) {
         return err("the home position must be finite numbers");
     }
+    if post.change_spot.is_some_and(|at| !(at.x.is_finite() && at.y.is_finite())) {
+        return err("the tool change spot must be finite numbers");
+    }
     if !post.spindle_delay_s.is_finite() {
         return err("the spindle wait must be a finite number of seconds");
     }
@@ -266,8 +269,15 @@ pub fn job_gcode_notes(ops: &[Op], title: &str, post: &Post, only_tool: Option<&
             if current.is_some() {
                 out.line(&format!("G0 Z{safe}"));
                 out.line("M5");
+                // To the spot on uncut material (`Post::change_spot`): where the head stopped is
+                // over what was just cut, with nothing true to zero the new tool on.
+                if let Some(at) = post.change_spot {
+                    out.comment("to the tool change spot");
+                    out.line(&format!("G0 X{:.4} Y{:.4}", u(at.x), u(at.y)));
+                }
                 if post.tool_change == ToolChange::Pause {
-                    let msg = format!("change to the {name}, re-zero Z on the {rezero}, then resume");
+                    let under = if post.change_spot.is_some() && post.z_zero == ZZero::Surface { " under the head" } else { "" };
+                    let msg = format!("change to the {name}, re-zero Z on the {rezero}{under}, then resume");
                     match post.syntax.pause {
                         // The comment, as GRBL programs have always had it.
                         Pause::MsgM0 => {
