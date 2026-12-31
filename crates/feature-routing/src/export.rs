@@ -11,6 +11,7 @@
 //! lasers is written by [`laser_gcode`], with [`material_comment`], and [`lasers_within`] refuses a
 //! laser's cut that runs past the material, where a router's is only warned about.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use cad_geom::vec_geom::Vec2Geom;
@@ -150,35 +151,45 @@ pub fn file_plan<T: PartialEq>(
 /// (Finish)", numbered where a toolpath has several cutters in one role ("(Rough 1)", "(Rough 2)").
 /// A toolpath cut by one cutter keeps its name.
 fn with_roles(names: &[String], ops: &[Op], cutters: &[Option<usize>]) -> Vec<String> {
-    let rough = |op: &Op| op.name.rsplit_once(" (").is_some_and(|(_, role)| role.starts_with("clearing") || role.starts_with("roughing"));
+    let rough: Vec<bool> = names.iter().zip(ops).map(|(n, o)| roughs(n, &o.name)).collect();
+    // Each toolpath's distinct cutters in cutting order: all of them, its finishes and its roughs.
+    // A toolpath has a handful, so a list each is enough.
+    let mut found: BTreeMap<&str, [Vec<Option<usize>>; 3]> = BTreeMap::new();
+    for ((n, c), r) in names.iter().zip(cutters).zip(&rough) {
+        let lists = found.entry(n.as_str()).or_default();
+        for k in [0, 1 + usize::from(*r)] {
+            if let Some(list) = lists.get_mut(k)
+                && !list.contains(c)
+            {
+                list.push(*c);
+            }
+        }
+    }
     names
         .iter()
-        .zip(ops)
         .zip(cutters)
-        .map(|((name, op), cutter)| {
-            // The distinct cutters of this toolpath, in cutting order, all and in this role.
-            let mut all: Vec<&Option<usize>> = Vec::new();
-            let mut alike: Vec<&Option<usize>> = Vec::new();
-            for ((n, o), c) in names.iter().zip(ops).zip(cutters) {
-                if n == name {
-                    if !all.contains(&c) {
-                        all.push(c);
-                    }
-                    if rough(o) == rough(op) && !alike.contains(&c) {
-                        alike.push(c);
-                    }
-                }
-            }
+        .zip(&rough)
+        .map(|((name, cutter), r)| {
+            let Some([all, finishes, roughs]) = found.get(name.as_str()) else { return name.clone() };
             if all.len() < 2 {
                 return name.clone();
             }
-            let role = if rough(op) { "Rough" } else { "Finish" };
-            match alike.iter().position(|c| *c == cutter) {
+            let (role, alike) = if *r { ("Rough", roughs) } else { ("Finish", finishes) };
+            match alike.iter().position(|c| c == cutter) {
                 Some(k) if alike.len() > 1 => format!("{name} ({role} {})", k + 1),
                 _ => format!("{name} ({role})"),
             }
         })
         .collect()
+}
+
+/// Whether `compute` named operation `op` of toolpath `toolpath` as clearing or roughing for it:
+/// read after the toolpath's own name (and an inlay's part), so a toolpath the user named
+/// "Panel (roughing)" doesn't make its finish a rough.
+fn roughs(toolpath: &str, op: &str) -> bool {
+    let rest = op.strip_prefix(toolpath).unwrap_or(op);
+    let rest = rest.strip_prefix(" - pocket").or_else(|| rest.strip_prefix(" - plug")).unwrap_or(rest);
+    rest.starts_with(" (clearing") || rest == " (roughing)"
 }
 
 /// The most characters of the job's name a toolpath or tool file's name starts with.
@@ -834,6 +845,45 @@ mod tests {
         let one = ops(&[("Edge", "Edge (roughing)", &wide), ("Edge", "Edge (finishing)", &wide)]);
         let (files, _) = export_files(one, &setup, Split::Tool, "Job", true).unwrap();
         assert_eq!(names(&files), ["Job - Edge.nc"]);
+
+        // A 3D finish with three tools: every one finishes, the bigger ones first.
+        let relief = ops(&[("Relief", "Relief (finishing 1)", &wide), ("Relief", "Relief (finishing 2)", &narrow), ("Relief", "Relief", &v_bit)]);
+        let (files, _) = export_files(relief, &setup, Split::Tool, "Job", true).unwrap();
+        assert_eq!(names(&files), ["Job - 1 Relief (Finish 1).nc", "Job - 2 Relief (Finish 2).nc", "Job - 3 Relief (Finish 3).nc"]);
+
+        // The role is read after the toolpath's own name: a user's "(roughing)" in it is no role.
+        let named = ops(&[("Panel (roughing)", "Panel (roughing) (clearing)", &wide), ("Panel (roughing)", "Panel (roughing)", &narrow)]);
+        let (files, _) = export_files(named, &setup, Split::Tool, "Job", true).unwrap();
+        assert_eq!(names(&files), ["Job - 1 Panel (roughing) (Rough).nc", "Job - 2 Panel (roughing) (Finish).nc"]);
+
+        // An inlay's pocket and plug, each cleared by the wide end mill and finished by the narrow.
+        let inlay = ops(&[
+            ("Both", "Both - pocket (clearing)", &wide),
+            ("Both", "Both - pocket", &narrow),
+            ("Both", "Both - plug (clearing)", &wide),
+            ("Both", "Both - plug", &narrow),
+        ]);
+        let (files, _) = export_files(inlay, &setup, Split::Tool, "Job", true).unwrap();
+        assert_eq!(names(&files), ["Job - 1 Both (Rough).nc", "Job - 2 Both (Finish).nc", "Job - 3 Both (Rough).nc", "Job - 4 Both (Finish).nc"]);
+
+        // A double-sided job: each side's files are named on their own, by that side's cutters.
+        let two_sided = Setup {
+            job: Some(JobSetup {
+                job_type: JobType::DoubleSided,
+                width: 300.0,
+                height: 200.0,
+                thickness: 18.0,
+                zero_same_side: true,
+                ..JobSetup::default()
+            }),
+            ..Setup::default()
+        };
+        let mut both = ops(&[("Top", "Top (clearing)", &wide), ("Top", "Top", &narrow), ("Bottom", "Bottom", &wide)]);
+        if let Some(last) = both.last_mut() {
+            last.2 = Side::Two;
+        }
+        let (files, _) = export_files(both, &two_sided, Split::Tool, "Job", true).unwrap();
+        assert_eq!(names(&files), ["Job - side 1 - 1 Top (Rough).nc", "Job - side 1 - 2 Top (Finish).nc", "Job - side 2 - Bottom.nc"]);
     }
 
     #[test]

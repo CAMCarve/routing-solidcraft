@@ -1229,7 +1229,7 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
                 Err(_) if most > 1 => cut(&spec, &more)?,
                 Err(e) => return Err(e),
             };
-            from_depth(within(tool_ops(cuts, &kind.tools(), name))?, p.start_depth)
+            from_depth(within(tool_ops(cuts, &kind.tools(), name, "clearing"))?, p.start_depth)
         }
         Kind::Drill(p) => {
             let circles = geometry.circles(kind.label())?;
@@ -1482,7 +1482,7 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
             let (map, bounds) = relief_of(kind, geometry)?;
             let more: Vec<(Cutter, f64)> = p.more_tools.iter().map(|t| (cutter(t), t.stepover)).collect();
             let cuts = finishing_tools_until(&map, &more, &spec_finish(p, bounds), stop).map_err(|e| RoutingError(e.to_string()))?;
-            within(tool_ops(cuts, &kind.tools(), name))
+            within(tool_ops(cuts, &kind.tools(), name, "finishing"))
         }
         Kind::PhotoVcarve(p) => {
             let (gray, _, _) = geometry.image(kind.label())?;
@@ -1550,9 +1550,10 @@ fn in_order<'a, T: Clone>(all: &'a [T], order: CutOrder, put: impl Fn(&[T], soli
 }
 
 /// Several tools' cuts as operations, each with its tool, in running order: the last is the
-/// toolpath's own name, those before it clear for it. A tool that cuts nothing makes none, and
-/// says so on the last.
-fn tool_ops(cuts: Vec<Toolpath>, tools: &[&Tool], name: &str) -> Vec<Op> {
+/// toolpath's own name, those before it named for what they do (`role`: "clearing" for a pocket's,
+/// "finishing" for a 3D finish's bigger tools). A tool that cuts nothing makes none, and says so on
+/// the last.
+fn tool_ops(cuts: Vec<Toolpath>, tools: &[&Tool], name: &str, role: &str) -> Vec<Op> {
     let mut idle: Vec<String> = Vec::new();
     let mut ops: Vec<Op> = Vec::new();
     for (toolpath, tool) in cuts.into_iter().zip(tools) {
@@ -1564,7 +1565,7 @@ fn tool_ops(cuts: Vec<Toolpath>, tools: &[&Tool], name: &str) -> Vec<Op> {
     }
     let before = ops.len().saturating_sub(1);
     for (k, op) in ops.iter_mut().enumerate().take(before) {
-        op.name = clearing_name(name, k, before);
+        op.name = role_name(name, role, k, before);
     }
     if let Some(last) = ops.last_mut() {
         last.toolpath.notes.extend(idle);
@@ -1572,9 +1573,9 @@ fn tool_ops(cuts: Vec<Toolpath>, tools: &[&Tool], name: &str) -> Vec<Op> {
     ops
 }
 
-/// "<name> (clearing)", or with a number where several clear.
-fn clearing_name(name: &str, k: usize, all: usize) -> String {
-    if all == 1 { format!("{name} (clearing)") } else { format!("{name} (clearing {})", k + 1) }
+/// "<name> (<role>)", or with a number where several share the role.
+fn role_name(name: &str, role: &str, k: usize, all: usize) -> String {
+    if all == 1 { format!("{name} ({role})") } else { format!("{name} ({role} {})", k + 1) }
 }
 
 /// A 3D toolpath's height map and where its tool may go over it.
@@ -1847,7 +1848,7 @@ fn vcarve_ops(
     }
     let clearing = ops.len();
     for (k, op) in ops.iter_mut().enumerate() {
-        op.name = clearing_name(name, k, clearing);
+        op.name = role_name(name, "clearing", k, clearing);
     }
     if let (Some(clear), false) = (clear_tool, result.clearing.is_empty()) {
         let step = layer_step(depth, params.stepdown);
@@ -2554,6 +2555,14 @@ mod image_tests {
         let ops = compute(&kind, "Sign", &Geometry::Regions(&region)).unwrap();
         let names: Vec<&str> = ops.iter().map(|o| o.name.as_str()).collect();
         assert_eq!(names, ["Sign (clearing 1)", "Sign (clearing 2)", "Sign"]);
+        // A 3D finish's bigger tools finish too, and are named for it; one that cuts nothing makes none.
+        let cut =
+            || Toolpath { passes: vec![Pass { moves: vec![crate::Move { to: Vec3::new(1.0, 1.0, -1.0), rapid: false }] }], ..Toolpath::default() };
+        let tools = [tool(8.0), tool(6.0), tool(3.0), tool(1.0)];
+        let refs: Vec<&Tool> = tools.iter().collect();
+        let ops = tool_ops(vec![cut(), Toolpath::default(), cut(), cut()], &refs, "Relief", "finishing");
+        let names: Vec<(&str, f64)> = ops.iter().map(|o| (o.name.as_str(), o.tool.diameter)).collect();
+        assert_eq!(names, [("Relief (finishing 1)", 8.0), ("Relief (finishing 2)", 3.0), ("Relief", 1.0)]);
         assert!(check(&Kind::Vcarve { params, v_tool: v, clear_tool: None }).is_err(), "a second clearing tool with no first");
         assert!(check(&Kind::Pocket(PocketParams { more_tools: vec![tool(1.0); MAX_MORE_TOOLS + 1], ..p })).is_err());
     }
