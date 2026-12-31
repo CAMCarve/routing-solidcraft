@@ -144,6 +144,43 @@ pub fn file_plan<T: PartialEq>(
     files
 }
 
+/// Each operation's toolpath name (`names`), with its role after it where its toolpath cuts with
+/// more than one cutter (`cutters`, one key per cutter), for files written one per tool: an
+/// operation `compute` named as clearing or roughing is "<name> (Rough)", the rest "<name>
+/// (Finish)", numbered where a toolpath has several cutters in one role ("(Rough 1)", "(Rough 2)").
+/// A toolpath cut by one cutter keeps its name.
+fn with_roles(names: &[String], ops: &[Op], cutters: &[Option<usize>]) -> Vec<String> {
+    let rough = |op: &Op| op.name.rsplit_once(" (").is_some_and(|(_, role)| role.starts_with("clearing") || role.starts_with("roughing"));
+    names
+        .iter()
+        .zip(ops)
+        .zip(cutters)
+        .map(|((name, op), cutter)| {
+            // The distinct cutters of this toolpath, in cutting order, all and in this role.
+            let mut all: Vec<&Option<usize>> = Vec::new();
+            let mut alike: Vec<&Option<usize>> = Vec::new();
+            for ((n, o), c) in names.iter().zip(ops).zip(cutters) {
+                if n == name {
+                    if !all.contains(&c) {
+                        all.push(c);
+                    }
+                    if rough(o) == rough(op) && !alike.contains(&c) {
+                        alike.push(c);
+                    }
+                }
+            }
+            if all.len() < 2 {
+                return name.clone();
+            }
+            let role = if rough(op) { "Rough" } else { "Finish" };
+            match alike.iter().position(|c| *c == cutter) {
+                Some(k) if alike.len() > 1 => format!("{name} ({role} {})", k + 1),
+                _ => format!("{name} ({role})"),
+            }
+        })
+        .collect()
+}
+
 /// The most characters of the job's name a toolpath or tool file's name starts with.
 const JOB_IN_NAME: usize = 60;
 /// The most bytes of a file's name before its " (2)", " copy N" and extension: file systems take
@@ -291,7 +328,11 @@ pub fn export_merged(
             if side == Side::Two { ops.iter().filter(|(_, o, s)| *s == Side::One && !o.tool.is_laser()).collect() } else { Vec::new() };
         // Each operation's cutter is the first operation with the same one: a name can be shared.
         let cutter = |o: &Op| mine.iter().position(|first| first.tool.same_cutter(&o.tool));
-        let keyed: Vec<(&str, Option<usize>, bool)> = mine.iter().zip(&names).map(|(o, n)| (n.as_str(), cutter(o), o.tool.is_laser())).collect();
+        let cutters: Vec<Option<usize>> = mine.iter().map(cutter).collect();
+        // A file for each tool says which of a toolpath's tools it holds: its rough and its finish.
+        let in_files = if split == Split::Tool { with_roles(&names, &mine, &cutters) } else { names.clone() };
+        let keyed: Vec<(&str, Option<usize>, bool)> =
+            mine.iter().zip(&in_files).zip(&cutters).map(|((o, n), c)| (n.as_str(), *c, o.tool.is_laser())).collect();
         let plan = file_plan(&keyed, split, job_name, numbered && split != Split::Job, double.then_some(side), extension);
         let count = plan.len();
         let notes: Vec<String> = these.iter().map(|w| format!("{}: {}", if w.serious { "WARNING" } else { "NOTE" }, w.text)).collect();
@@ -744,6 +785,55 @@ mod tests {
             assert_eq!(shortest.matches(head).count(), 1, "{shortest}");
         }
         assert!(shortest.contains("deepest 1.000 mm") && shortest.contains("deepest 3.000 mm"), "{shortest}");
+    }
+
+    #[test]
+    fn a_file_for_each_tool_says_which_of_a_toolpath_s_tools_it_holds() {
+        let job = JobSetup { width: 300.0, height: 200.0, thickness: 18.0, ..JobSetup::default() };
+        let setup = Setup { job: Some(job), ..Setup::default() };
+        let end_mill = |d: f64| Tool { diameter: d, ..Tool::default() };
+        let v_bit = Tool { kind: ToolKind::VBit, angle_deg: 60.0, diameter: 12.0, ..Tool::default() };
+        // (toolpath, operation as compute names it, tool)
+        let ops = |cuts: &[(&str, &str, &Tool)]| -> Vec<(String, Op, Side)> {
+            cuts.iter()
+                .map(|(toolpath, op, tool)| {
+                    let mut o = op_at(op, Vec3::new(10.0, 10.0, -1.0));
+                    o.tool = (*tool).clone();
+                    (toolpath.to_string(), o, Side::One)
+                })
+                .collect()
+        };
+        let names = |files: &[ExportFile]| files.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
+        let (wide, narrow) = (end_mill(6.35), end_mill(3.175));
+
+        // A pocket cleared by one end mill and finished by a smaller one, then a profile with the first.
+        let door = ops(&[
+            ("Door Panel Pocket", "Door Panel Pocket (clearing)", &wide),
+            ("Door Panel Pocket", "Door Panel Pocket", &narrow),
+            ("Profile", "Profile", &wide),
+        ]);
+        let (files, _) = export_files(door.clone(), &setup, Split::Tool, "Door", true).unwrap();
+        assert_eq!(names(&files), ["Door - 1 Door Panel Pocket (Rough).nc", "Door - 2 Door Panel Pocket (Finish).nc", "Door - 3 Profile.nc"]);
+        assert_eq!(files[0].holds, "Door Panel Pocket (Rough)", "the file's title says it too");
+        // A file for each toolpath keeps the pocket's two tools in one file, under its own name.
+        let (files, _) = export_files(door, &setup, Split::Toolpath, "Door", true).unwrap();
+        assert_eq!(names(&files), ["Door - 1 Door Panel Pocket.nc", "Door - 2 Profile.nc"]);
+
+        // A V-carve with two clearing tools, the first shared with a profile cut just before it:
+        // the roughs are numbered, and the shared file names both toolpaths.
+        let sign = ops(&[
+            ("Profile 1", "Profile 1", &wide),
+            ("Sign", "Sign (clearing 1)", &wide),
+            ("Sign", "Sign (clearing 2)", &narrow),
+            ("Sign", "Sign", &v_bit),
+        ]);
+        let (files, _) = export_files(sign, &setup, Split::Tool, "Job", true).unwrap();
+        assert_eq!(names(&files), ["Job - 1 Profile 1 + Sign (Rough 1).nc", "Job - 2 Sign (Rough 2).nc", "Job - 3 Sign (Finish).nc"]);
+
+        // A molding roughed and finished by one tool: one cutter, so one file under its plain name.
+        let one = ops(&[("Edge", "Edge (roughing)", &wide), ("Edge", "Edge (finishing)", &wide)]);
+        let (files, _) = export_files(one, &setup, Split::Tool, "Job", true).unwrap();
+        assert_eq!(names(&files), ["Job - Edge.nc"]);
     }
 
     #[test]
