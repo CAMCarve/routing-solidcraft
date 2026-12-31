@@ -465,6 +465,37 @@ pub struct MachineSetup {
     /// The controller the G-code is written for. Setups from before it existed: GRBL.
     #[serde(default)]
     pub dialect: Dialect,
+    /// Before a tool change, go to a spot on the material that nothing cuts, so the new tool can be
+    /// zeroed on uncut stock (owner, 2026-12-30). Setups from before it existed: on, at the default
+    /// spot.
+    /// Each is written only when it is not the default, so files that never set it stay as they were.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub change_spot: bool,
+    /// The spot, in from the material's front-left corner (its lowest X and Y), mm.
+    #[serde(default = "default_spot", skip_serializing_if = "is_default_spot")]
+    pub change_spot_x: f64,
+    #[serde(default = "default_spot", skip_serializing_if = "is_default_spot")]
+    pub change_spot_y: f64,
+}
+
+/// The tool change spot's default distance in from the material's front-left corner: 1 in.
+pub const CHANGE_SPOT_IN: f64 = 25.4;
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_spot() -> f64 {
+    CHANGE_SPOT_IN
+}
+
+pub(crate) fn is_true(v: &bool) -> bool {
+    *v
+}
+
+#[allow(clippy::float_cmp)]
+pub(crate) fn is_default_spot(v: &f64) -> bool {
+    *v == CHANGE_SPOT_IN
 }
 
 impl Default for MachineSetup {
@@ -483,6 +514,9 @@ impl Default for MachineSetup {
             spindle_delay_s: 0.0,
             spindle_start: None,
             dialect: Dialect::Grbl,
+            change_spot: true,
+            change_spot_x: CHANGE_SPOT_IN,
+            change_spot_y: CHANGE_SPOT_IN,
         }
     }
 }
@@ -512,6 +546,9 @@ impl MachineSetup {
         }
         if !(self.home_x.is_finite() && self.home_y.is_finite()) {
             return err("the home position must be numbers");
+        }
+        if !(self.change_spot_x.is_finite() && self.change_spot_y.is_finite() && self.change_spot_x >= 0.0 && self.change_spot_y >= 0.0) {
+            return err("the tool change spot is measured in from the material's front-left corner: give it as 0 or more in X and Y");
         }
         if self.tool_change == ToolChange::M6 && !self.dialect.has_m6() {
             return err(format!("{} has no tool change command (M6): choose Pause for tool changes", self.dialect.name()));
@@ -654,6 +691,9 @@ pub struct Post {
     pub syntax: Syntax,
     /// The axis the work is turned on, for the toolpaths that turn it.
     pub rotary: crate::MachineRotary,
+    /// Where the head goes, at the safe height, before a tool change: machine X and Y, mm. `None`:
+    /// the change happens where the last cut ended.
+    pub change_spot: Option<Vec2>,
 }
 
 impl Post {
@@ -690,6 +730,7 @@ impl Post {
             arcs: true,
             syntax: Syntax::GRBL,
             rotary: crate::MachineRotary::default(),
+            change_spot: None,
         }
     }
 
@@ -699,6 +740,16 @@ impl Post {
         let dz = job.map_or(0.0, |j| j.z_shift());
         let z_zero = job.map_or(ZZero::Surface, |j| j.z_zero);
         let rotary = setup.machine_entry.as_ref().and_then(|m| m.rotary).unwrap_or_default();
+        // The spot in machine X and Y: in from the material's front-left corner, then moved as the
+        // operations are (`export::place_side`), from X0 Y0. Side 2's operations were computed
+        // turned over onto the same rectangle, so the spot is the same for both sides.
+        let change_spot = |m: &MachineSetup| {
+            let j = job.as_ref()?;
+            m.change_spot.then(|| {
+                let (corner, origin) = (j.rectangle().min, j.origin());
+                Vec2::new(corner.x + m.change_spot_x - origin.x, corner.y + m.change_spot_y - origin.y)
+            })
+        };
         match setup.machine {
             None => {
                 // A design with a Job Setup but no CNC Setup still cuts from the default
@@ -717,6 +768,7 @@ impl Post {
                     spindle_start: SpindleStart::Pause,
                     units: m.units,
                     rotary,
+                    change_spot: change_spot(&m),
                     ..Post::plain(fallback_safe_z)
                 }
             }
@@ -734,6 +786,7 @@ impl Post {
                 arcs: true,
                 syntax: m.dialect.syntax(),
                 rotary,
+                change_spot: change_spot(&m),
             },
         }
     }
@@ -743,6 +796,21 @@ impl Post {
 mod tests {
     #![allow(clippy::unwrap_used, clippy::float_cmp)]
     use super::*;
+
+    /// CAMCarve/routing#201: on, 1 in from the corner, also for a CNC Setup saved before it; a
+    /// spot outside the corner, or not a number, is refused.
+    #[test]
+    fn the_tool_change_spot_defaults_on_one_inch_in() {
+        let m = MachineSetup::default();
+        assert!(m.change_spot && m.change_spot_x == 25.4 && m.change_spot_y == 25.4);
+        let old: MachineSetup = serde_json::from_value(serde_json::json!({"safe_z": 6.0})).unwrap();
+        assert!(old.change_spot && old.change_spot_x == 25.4 && old.change_spot_y == 25.4);
+        for (x, y) in [(-1.0, 0.0), (0.0, f64::NAN), (f64::INFINITY, 1.0)] {
+            let e = MachineSetup { change_spot_x: x, change_spot_y: y, ..m }.check().unwrap_err();
+            assert!(e.0.contains("tool change spot"), "{}", e.0);
+        }
+        assert!(MachineSetup { change_spot_x: 0.0, change_spot_y: 0.0, ..m }.check().is_ok());
+    }
 
     #[test]
     fn job_setup_defaults() {

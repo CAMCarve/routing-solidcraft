@@ -40,6 +40,9 @@ fn schemas_and_the_key_check_agree() {
     assert_keys(
         input_schema_for::<MachineSetupParams>(),
         &[
+            "change_spot",
+            "change_spot_x",
+            "change_spot_y",
             "dialect",
             "home_x",
             "home_y",

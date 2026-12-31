@@ -4311,7 +4311,7 @@ fn export_gcode_writes_the_job_as_the_golden_program() {
     assert_eq!(files[0]["bytes"].as_u64().unwrap() as usize, gcode.len());
     // The whole program, against the file generated once from this design and checked by hand:
     // the profile's two 3 mm passes 1.5875 mm outside the 40 × 20 rectangle, then the tool change
-    // and the hole at X30 Y20 to Z-3. With no machine setup the job's default home (X0 Y0) applies:
+    // at the spot 1 in from the material's corner (X25.4 Y25.4) and the hole at X30 Y20 to Z-3. With no machine setup the job's default home (X0 Y0) applies:
     // the program moves there first and returns there at Z20 when it ends.
     let golden = include_str!("routing_export_panel.nc");
     if gcode != golden {
@@ -4461,6 +4461,9 @@ fn an_inlays_export_names_its_parts_after_a_rename() {
         );
     }
     run(&mut s, "routing.job_setup", json!({"thickness": 18.0}));
+    // Its cuts, or its small material, leave no room for the tool change spot
+    // (CAMCarve/routing#201), and the spot is not what it tests.
+    run(&mut s, "routing.machine_setup", json!({"change_spot": false}));
     let inlay = json!({"tool": "V", "clear_tool": "Flat3", "sources": all_profiles(rect), "pocket_depth": 2.0, "start_depth": 1.0, "male_depth": 2.0,
         "margin": 10.0, "part": "both", "name": "Star"});
     run(&mut s, "routing.toolpath.inlay", inlay);
@@ -4518,6 +4521,9 @@ fn export_gcode_refuses_what_it_cannot_write() {
 fn export_answers_from_the_kept_result_with_the_same_program() {
     let mut s = crate::session();
     run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0, "material_name": "MDF"}));
+    // Its cuts, or its small material, leave no room for the tool change spot
+    // (CAMCarve/routing#201), and the spot is not what it tests.
+    run(&mut s, "routing.machine_setup", json!({"change_spot": false}));
     run(
         &mut s,
         "routing.tool.add",
@@ -7091,6 +7097,9 @@ fn a_pocket_with_several_tools_exports_each_with_its_tool() {
     }
     run(&mut s, "routing.tool.add", json!({"name": "V", "kind": "v_bit", "diameter": 12.0, "angle_deg": 60.0}));
     run(&mut s, "routing.job_setup", json!({"thickness": 18.0}));
+    // Its cuts, or its small material, leave no room for the tool change spot
+    // (CAMCarve/routing#201), and the spot is not what it tests.
+    run(&mut s, "routing.machine_setup", json!({"change_spot": false}));
     let made = run(
         &mut s,
         "routing.toolpath.pocket",
@@ -7782,6 +7791,9 @@ fn a_renamed_tool_library_file_keeps_its_links() {
 #[test]
 fn a_reused_tool_name_still_changes_tools() {
     let mut s = export_session();
+    // Its cuts, or its small material, leave no room for the tool change spot
+    // (CAMCarve/routing#201), and the spot is not what it tests.
+    run(&mut s, "routing.machine_setup", json!({"change_spot": false}));
     run(&mut s, "routing.toolpath.delete", json!({"toolpath": "Hole"}));
     let sources = serde_json::to_value(&s.doc.routing.as_ref().unwrap().job.toolpaths[0].sources).unwrap();
     run(&mut s, "routing.tool.edit", json!({"tool": "Bit", "name": "Spiral"}));

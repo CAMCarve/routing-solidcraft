@@ -21,7 +21,8 @@ What the tab has:
 - [**CNC Setup**](../reference/commands.md#command-routing.machine_setup): safe Z, plunge gap,
   home and return-home, tool change (pause or M6), spindle start and delay, and the controller's
   dialect — `grbl`, `mach`, `masso`, `linux_cnc` or `marlin`. A job can pick one of your machines and take its
-  settings: see [Machines](routing-machines.md).
+  settings: see [Machines](routing-machines.md). See also
+  [where tools are changed](#where-tools-are-changed) below.
 - **Tools**: the Tools panel lists the design's tools and edits them (`routing.tool.add`,
   `.edit`, `.copy`, `.delete`); tool libraries keep sets of tools in your data folder
   (`routing.library.new`, `.open`, `.save`, `.import`) and copy them into the design.
@@ -50,6 +51,28 @@ What the tab has:
   a new one is *Untitled* until it is saved. One file for the job is named
   for the design alone: `Kitchen door.nc`. A tool with no cutting data for the job's material stops the export; one that uses the
   data of a material it cuts like is named in the warnings.
+
+## Where tools are changed
+
+Where the last cut ends there is no material left to zero the next tool on. So before each tool
+change the program lifts to the clearance height, stops the spindle and moves the head to the
+**tool change spot**: a place on the material that nothing before the change has cut. The spot is 1 in
+(25.4 mm) in from the material's front-left corner (its lowest X and Y), whichever corner is X0
+Y0. You can move it, or turn **Change tools over uncut material** off, in the CNC Setup or a
+machine. Then the program pauses (`M0`, "re-zero Z on the stock top under the head") or writes the
+machine's `T.. M6`. With M6, every tool is loaded at the spot, the first one too, so a
+controller's own tool change routine, such as a Buildbotics controller's Z probe, runs with the
+head over the spot. With Z0 on the bed, the message says to re-zero on the bed, as before.
+
+The export checks the spot first. Each tool change is checked against everything cut before it on
+that side, in the files before it too, counting the cutter's whole width. If one of those cuts
+passes over the spot, or the spot is off the material, nothing is written. The error names the
+toolpath, so you can move the spot or turn it off. What a tool cuts after its change doesn't matter,
+because the tool was zeroed first. On side 2 of a two-sided job, a side 1 cut that goes all the way
+through under the spot counts too. With pauses, a file with one tool has no change, so exporting one
+file per tool works as before. With M6, each file's tool is loaded at the spot, so it is checked
+against the files cut before it. A toolpath that turns the work on a rotary axis has no fixed place
+on top, so its changes happen where the cut ended.
 
 ## The material database
 

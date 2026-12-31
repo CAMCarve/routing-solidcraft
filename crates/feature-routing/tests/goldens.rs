@@ -132,7 +132,13 @@ fn job() -> Vec<Op> {
     vec![profile, pocket, drill, vcarve]
 }
 
+/// The goldens from before the tool change spot (CAMCarve/routing#201) are written without it, so
+/// they still pin everything else; `spot_post` has it.
 fn post(machine: MachineSetup, z_zero: ZZero) -> Post {
+    spot_post(MachineSetup { change_spot: false, ..machine }, z_zero)
+}
+
+fn spot_post(machine: MachineSetup, z_zero: ZZero) -> Post {
     let job = JobSetup { thickness: 12.0, z_zero, ..JobSetup::default() };
     Post::from_setup(&Setup { job: Some(job), machine: Some(machine), ..Setup::default() }, 5.0)
 }
@@ -232,6 +238,10 @@ fn programs() -> Vec<(&'static str, String)> {
         ("masso-inch", dialect_inch(Dialect::Masso)),
         ("linuxcnc-inch", dialect_inch(Dialect::LinuxCnc)),
         ("marlin-inch", dialect_inch(Dialect::Marlin)),
+        // Each change at the spot 1 in from the material's front-left corner.
+        ("change-spot", job_gcode_post(&ops, "Golden job", &spot_post(MachineSetup::default(), ZZero::Surface), None).unwrap()),
+        ("change-spot-inch-m6", job_gcode_post(&ops, "Golden job", &spot_post(m6_inch, ZZero::Surface), None).unwrap()),
+        ("change-spot-bed", job_gcode_post(&ops, "Golden job", &spot_post(pause_bed, ZZero::Bed), None).unwrap()),
     ]
 }
 

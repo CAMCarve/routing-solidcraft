@@ -214,6 +214,9 @@ pub fn job_gcode_notes(ops: &[Op], title: &str, post: &Post, only_tool: Option<&
     if post.home.is_some_and(|h| !(h.x.is_finite() && h.y.is_finite() && h.z.is_finite())) {
         return err("the home position must be finite numbers");
     }
+    if post.change_spot.is_some_and(|at| !(at.x.is_finite() && at.y.is_finite())) {
+        return err("the tool change spot must be finite numbers");
+    }
     if !post.spindle_delay_s.is_finite() {
         return err("the spindle wait must be a finite number of seconds");
     }
@@ -266,17 +269,27 @@ pub fn job_gcode_notes(ops: &[Op], title: &str, post: &Post, only_tool: Option<&
             if current.is_some() {
                 out.line(&format!("G0 Z{safe}"));
                 out.line("M5");
-                if post.tool_change == ToolChange::Pause {
-                    let msg = format!("change to the {name}, re-zero Z on the {rezero}, then resume");
-                    match post.syntax.pause {
-                        // The comment, as GRBL programs have always had it.
-                        Pause::MsgM0 => {
-                            out.comment(&format!("==== {msg} ===="));
-                            out.line("M0");
-                        }
-                        // Shown on the screen, where a comment wouldn't be.
-                        Pause::M117M0 => out.pause(&msg),
+            }
+            // To the spot on uncut material (`Post::change_spot`): where the head stopped is over
+            // what was just cut, with nothing true to zero the new tool on. Every M6 goes there,
+            // the first too: the controller's own routine, a Z probe say, runs at it.
+            if (current.is_some() || post.tool_change == ToolChange::M6)
+                && let Some(at) = post.change_spot
+            {
+                out.comment("to the tool change spot");
+                out.line(&format!("G0 X{:.4} Y{:.4}", u(at.x), u(at.y)));
+            }
+            if current.is_some() && post.tool_change == ToolChange::Pause {
+                let under = if post.change_spot.is_some() && post.z_zero == ZZero::Surface { " under the head" } else { "" };
+                let msg = format!("change to the {name}, re-zero Z on the {rezero}{under}, then resume");
+                match post.syntax.pause {
+                    // The comment, as GRBL programs have always had it.
+                    Pause::MsgM0 => {
+                        out.comment(&format!("==== {msg} ===="));
+                        out.line("M0");
                     }
+                    // Shown on the screen, where a comment wouldn't be.
+                    Pause::M117M0 => out.pause(&msg),
                 }
             }
             // The machine's tool number from the library. A tool not in the library has none: a
@@ -617,7 +630,13 @@ pub fn estimate_ops(ops: &[Op], setup: &crate::Setup) -> Result<Estimate, Routin
         let program = laser_gcode(&ops, "", &setup.laser_or_default(), &[])?;
         return Ok(estimate(&program, DwellWord::PSeconds, RAPID).unwrap_or_default());
     }
-    let post = Post::from_setup(setup, crate::setup::MachineSetup::default().safe_z);
+    let mut post = Post::from_setup(setup, crate::setup::MachineSetup::default().safe_z);
+    // The operations are not placed, so the tool change spot goes back where they are: in the
+    // design, X0 Y0 put back. Work that turns changes tools where the cut ended, as the export
+    // writes it.
+    let origin = setup.job.map_or(cad_values::Vec2::new(0.0, 0.0), |j| j.origin());
+    let turns = ops.iter().any(|o| o.toolpath.turning.is_some());
+    post.change_spot = post.change_spot.filter(|_| !turns).map(|at| at + origin);
     let program = job_gcode_notes(ops, "", &post, None, &[])?;
     Ok(estimate(&program, post.syntax.dwell, RAPID).unwrap_or_default())
 }

@@ -55,6 +55,16 @@ pub struct Machine {
     pub spindle_start: Option<SpindleStart>,
     /// Wait after starting the spindle, seconds.
     pub spindle_delay_s: f64,
+    /// Before a tool change, go to a spot on the material that nothing cuts (CNC Setup's
+    /// `change_spot`); machines from before it existed: on, at the default spot. Each is written
+    /// only when it is not the default, so a machine file that never set it stays as it was.
+    #[serde(skip_serializing_if = "crate::setup::is_true")]
+    pub change_spot: bool,
+    /// The spot, in from the material's front-left corner, mm.
+    #[serde(skip_serializing_if = "crate::setup::is_default_spot")]
+    pub change_spot_x: f64,
+    #[serde(skip_serializing_if = "crate::setup::is_default_spot")]
+    pub change_spot_y: f64,
     /// Clearance (Z1): rapid moves happen this far above the material top, mm.
     pub safe_z: f64,
     /// Plunge (Z2): rapid down to this far above the material, then plunge at the plunge feed,
@@ -118,6 +128,9 @@ impl Default for Machine {
             tool_change: m.tool_change,
             spindle_start: m.spindle_start,
             spindle_delay_s: m.spindle_delay_s,
+            change_spot: m.change_spot,
+            change_spot_x: m.change_spot_x,
+            change_spot_y: m.change_spot_y,
             safe_z: m.safe_z,
             plunge_gap: m.plunge_gap,
             home_x: m.home_x,
@@ -158,6 +171,9 @@ impl Machine {
             spindle_delay_s: self.spindle_delay_s,
             spindle_start: self.spindle_start,
             dialect: self.dialect,
+            change_spot: self.change_spot,
+            change_spot_x: self.change_spot_x,
+            change_spot_y: self.change_spot_y,
         }
     }
 
