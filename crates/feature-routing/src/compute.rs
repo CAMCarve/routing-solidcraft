@@ -792,14 +792,15 @@ pub fn model_grid(kind: &Kind, min: [f64; 3], max: [f64; 3], setup: &Setup) -> R
 }
 
 /// Operations computed while the toolpath had another name, under `name`: what each says after the
-/// toolpath's own name (clearing, an inlay's pocket or plug) is kept. The last is named after the
-/// toolpath alone, an inlay's after it and its part.
+/// toolpath's own name (clearing, an inlay's pocket or plug, a molding's roughing and finishing) is
+/// kept. The last is named after the toolpath alone, an inlay's after it and its part, a molding's
+/// after it and its finishing.
 pub fn renamed(kind: &Kind, ops: &[Op], name: &str) -> Vec<Op> {
     let last = ops.last().map_or("", |op| op.name.as_str());
-    let part = if matches!(kind, Kind::Inlay { .. } | Kind::StraightInlay { .. }) {
-        last.strip_suffix(" - plug").or_else(|| last.strip_suffix(" - pocket"))
-    } else {
-        None
+    let part = match kind {
+        Kind::Inlay { .. } | Kind::StraightInlay { .. } => last.strip_suffix(" - plug").or_else(|| last.strip_suffix(" - pocket")),
+        Kind::Moulding(_) => last.strip_suffix(" (finishing)"),
+        _ => None,
     };
     let was = part.unwrap_or(last);
     let named = |op: &Op| match op.name.strip_prefix(was) {
@@ -3171,6 +3172,9 @@ mod moulding_tests {
         let ops = cut(&moulding(Some(rough)), &[rectangle(0.0, 0.0, 60.0, 40.0)]).unwrap();
         assert_eq!(ops.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["Edge (roughing)", "Edge (finishing)"]);
         assert_eq!(ops[0].tool.kind, ToolKind::EndMill);
+        // The names follow a rename, the roughing's too.
+        let renamed = renamed(&moulding(None), &ops, "Crown");
+        assert_eq!(renamed.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["Crown (roughing)", "Crown (finishing)"]);
     }
 
     /// A flat finishing tool and a stepover out of range are refused, each saying why; no section
