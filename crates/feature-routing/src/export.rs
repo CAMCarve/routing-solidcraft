@@ -295,6 +295,9 @@ pub fn export_merged(
         let plan = file_plan(&keyed, split, job_name, numbered && split != Split::Job, double.then_some(side), extension);
         let count = plan.len();
         let notes: Vec<String> = these.iter().map(|w| format!("{}: {}", if w.serious { "WARNING" } else { "NOTE" }, w.text)).collect();
+        // What the side's files cut before this one, in the order they are cut: the material a
+        // tool change in a later file finds gone.
+        let mut cut_before: Vec<Op> = Vec::new();
         for (k, (name, holds, run)) in plan.into_iter().enumerate() {
             let part: Vec<Op> = run.iter().filter_map(|&i| mine.get(i).cloned()).collect();
             let mut title = holds.clone();
@@ -340,9 +343,10 @@ pub fn export_merged(
                 laser_notes.push(material_comment(job));
                 laser_gcode(&part, &title, &ls, &laser_notes)?
             } else {
-                let at = change_spot_for(&part, &post, job, head.map(|h| Vec2::new(h.offset_x, h.offset_y)), &through)?;
+                let at = change_spot_for(&part, &cut_before, &post, job, head.map(|h| Vec2::new(h.offset_x, h.offset_y)), &through)?;
                 job_gcode_notes(&part, &title, &Post { change_spot: at, ..post.clone() }, None, notes)?
             };
+            cut_before.extend(part.into_iter().filter(|o| !o.tool.is_laser()));
             files.push(ExportFile { name, holds, gcode });
         }
         warnings.extend(these);
@@ -350,16 +354,19 @@ pub fn export_merged(
     Ok((files, warnings))
 }
 
-/// Where a file's tool changes happen: the CNC Setup's spot (`Post::change_spot`) when nothing in
-/// the file cuts it, so the new tool is zeroed on the material's own top. A spot off the material,
-/// or one a cut passes over (the cutter's whole width), refuses the export, naming the toolpath. A
-/// file of one tool changes none by a pause, so its spot is never checked; with M6 every tool,
-/// the first too, is loaded at the spot. Work that turns has no fixed place on its top, so the
-/// change stays where the cut ended. `part` is placed (machine X and Y); a drill head's operations
-/// move its spindle, `head` from the first drill. `through`: on side 2, side 1's operations (in
-/// the design), whose cuts through the material leave a hole in side 2's top.
+/// Where a file's tool changes happen: the CNC Setup's spot (`Post::change_spot`) when nothing cut
+/// before the change has cut it, so the new tool is zeroed on the material's own top. A spot off
+/// the material, or one that a cut before the file's last change passes over (the cutter's whole
+/// width) — in this file or one cut before it on the side (`cut_before`) — refuses the export,
+/// naming the toolpath. What a tool cuts after its change is no matter: it was zeroed first. A
+/// file of one tool changes none by a pause; with M6 every tool, the first too, is loaded at the
+/// spot. Work that turns has no fixed place on its top, so the change stays where the cut ended.
+/// `part` and `cut_before` are placed (machine X and Y); a drill head's operations move its
+/// spindle, `head` from the first drill. `through`: on side 2, side 1's operations (in the
+/// design), whose cuts through the material leave a hole in side 2's top.
 fn change_spot_for(
     part: &[Op],
+    cut_before: &[Op],
     post: &Post,
     job: &JobSetup,
     head: Option<Vec2>,
@@ -367,10 +374,12 @@ fn change_spot_for(
 ) -> Result<Option<Vec2>, RoutingError> {
     let Some(spot) = post.change_spot else { return Ok(None) };
     let spindle: Vec<&Op> = part.iter().filter(|o| !o.tool.is_laser()).collect();
-    let changes = spindle.windows(2).any(|w| !w[0].tool.same_cutter(&w[1].tool)) || (post.tool_change == ToolChange::M6 && !spindle.is_empty());
-    if !changes {
-        return Ok(Some(spot));
-    }
+    // The file's last change: its first tool with M6, else each new cutter.
+    let last = (0..spindle.len()).rfind(|&k| match k.checked_sub(1).and_then(|j| spindle.get(j)) {
+        Some(prev) => !prev.tool.same_cutter(&spindle[k].tool),
+        None => post.tool_change == ToolChange::M6,
+    });
+    let Some(last) = last else { return Ok(Some(spot)) };
     if spindle.iter().any(|o| o.toolpath.turning.is_some()) {
         return Ok(None);
     }
@@ -386,7 +395,7 @@ fn change_spot_for(
             hi.y - lo.y
         ));
     }
-    for o in spindle {
+    for o in cut_before.iter().chain(spindle[..last].iter().copied()) {
         let shift = if o.by_head() { head.unwrap_or(Vec2::new(0.0, 0.0)) } else { Vec2::new(0.0, 0.0) };
         let near = std::iter::once(Vec2::new(0.0, 0.0))
             .chain(o.toolpath.also_at.iter().copied())
@@ -942,8 +951,9 @@ mod tests {
         assert!(!files[0].gcode.contains("tool change spot") && files[0].gcode.contains("re-zero Z on the stock top, then resume"));
     }
 
-    /// A cut over the spot, or a spot off the material, refuses the export and says how to put it
-    /// right; a run above the material over it is no cut, and a job of one tool is never refused.
+    /// A cut over the spot before a change, or a spot off the material, refuses the export and says
+    /// how to put it right. A cut after the last change is no matter (the tool was zeroed first), a
+    /// run above the material over it is no cut, and a job of one tool is never refused.
     #[test]
     fn a_spot_a_cut_reaches_is_refused() {
         // A 6 mm cutter's line 2.9 mm from the spot reaches it; 3.1 mm away it does not.
@@ -960,22 +970,27 @@ mod tests {
             },
             name: "Groove".into(),
         };
+        // The groove first: the changes to Big and then Small come after it.
         let groove = |y: f64| vec![("Groove".to_string(), line(y), Side::One)];
+        let first = |y: f64| -> Vec<(String, Op, Side)> { groove(y).into_iter().chain(two_tools(vec![])).collect() };
         let setup = spot_setup(MachineSetup::default());
-        let e = export_files(two_tools(groove(2.9)), &setup, Split::Job, "Job", true).unwrap_err();
+        let e = export_files(first(2.9), &setup, Split::Job, "Job", true).unwrap_err();
         assert!(e.0.starts_with("Groove cuts over the tool change spot (25.4 mm, 25.4 mm in from the material's front-left corner)"), "{}", e.0);
         assert!(e.0.contains("move the spot in CNC Setup") && e.0.contains("turn the tool change spot off"), "{}", e.0);
-        assert!(export_files(two_tools(groove(3.1)), &setup, Split::Job, "Job", true).is_ok());
+        assert!(export_files(first(3.1), &setup, Split::Job, "Job", true).is_ok());
+        // Cut last, after the last change: the tools were zeroed before it.
+        assert!(export_files(two_tools(groove(0.0)), &setup, Split::Job, "Job", true).is_ok());
         // Above the material it is a move, not a cut.
         let mut over = line(0.0);
         for m in &mut over.toolpath.passes[0].moves {
             m.to.z = 1.0;
         }
-        assert!(export_files(two_tools(vec![("Over".into(), over, Side::One)]), &setup, Split::Job, "Job", true).is_ok());
-        // The groove's own file has one tool: no change, so the spot is not in its way.
-        assert!(export_files(two_tools(groove(0.0)), &setup, Split::Tool, "Job", true).is_ok());
+        let over = vec![("Over".to_string(), over, Side::One)].into_iter().chain(two_tools(vec![])).collect();
+        assert!(export_files(over, &setup, Split::Job, "Job", true).is_ok());
+        // A file for each tool: none has a change for a pause, so the spot is not in their way.
+        assert!(export_files(first(0.0), &setup, Split::Tool, "Job", true).is_ok());
         let off = MachineSetup { change_spot: false, ..MachineSetup::default() };
-        assert!(export_files(two_tools(groove(0.0)), &spot_setup(off), Split::Job, "Job", true).is_ok());
+        assert!(export_files(first(0.0), &spot_setup(off), Split::Job, "Job", true).is_ok());
         // Off the material: 100 mm in, on 50 mm stock.
         let far = MachineSetup { change_spot_y: 100.0, ..MachineSetup::default() };
         let e = export_files(two_tools(vec![]), &spot_setup(far), Split::Job, "Job", true).unwrap_err();
@@ -998,9 +1013,13 @@ mod tests {
             assert_eq!(g[load - 2..load], ["G0 X-24.6000 Y0.4000", g[load - 1]], "{}", f.gcode);
             assert!(g[..load].contains(&"G0 X-24.6000 Y0.4000"), "the tool is loaded at the spot: {}", f.gcode);
         }
-        // So a file of one tool is checked: a cut over the spot refuses it.
+        // Each load is checked against what was cut before it, in the files before too: a first
+        // file's cut over the spot refuses the second's M6; its own load, before anything was cut,
+        // is fine.
         let groove = Op { tool: Tool { diameter: 6.0, ..Tool::default() }, ..op_at("Groove", Vec3::new(35.4, 45.4, -1.0)) };
-        let ops = numbered(vec![("Groove".to_string(), groove, Side::One)]);
+        let alone = numbered(vec![("Groove".to_string(), groove.clone(), Side::One)]);
+        assert!(export_files(alone, &spot_setup(m6), Split::Tool, "Job", true).is_ok());
+        let ops = numbered(vec![("Groove".to_string(), groove, Side::One)].into_iter().chain(two_tools(vec![])).collect());
         let e = export_files(ops, &spot_setup(m6), Split::Tool, "Job", true).unwrap_err();
         assert!(e.0.starts_with("Groove cuts over the tool change spot"), "{}", e.0);
     }
