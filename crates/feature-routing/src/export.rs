@@ -286,6 +286,9 @@ pub fn export_merged(
         // default machine's home and return (`Post::from_setup`, owner 2026-12-16), the same post
         // the panel's estimate is built from, so the file's head estimate and the panel agree.
         let post = Post::for_side(setup, MachineSetup::default().safe_z, side);
+        // Side 2's top is side 1's underside: what side 1 cut through to it is gone there too.
+        let through: Vec<&(String, Op, Side)> =
+            if side == Side::Two { ops.iter().filter(|(_, o, s)| *s == Side::One && !o.tool.is_laser()).collect() } else { Vec::new() };
         // Each operation's cutter is the first operation with the same one: a name can be shared.
         let cutter = |o: &Op| mine.iter().position(|first| first.tool.same_cutter(&o.tool));
         let keyed: Vec<(&str, Option<usize>, bool)> = mine.iter().zip(&names).map(|(o, n)| (n.as_str(), cutter(o), o.tool.is_laser())).collect();
@@ -337,7 +340,7 @@ pub fn export_merged(
                 laser_notes.push(material_comment(job));
                 laser_gcode(&part, &title, &ls, &laser_notes)?
             } else {
-                let at = change_spot_for(&part, &post, job, head.map(|h| Vec2::new(h.offset_x, h.offset_y)))?;
+                let at = change_spot_for(&part, &post, job, head.map(|h| Vec2::new(h.offset_x, h.offset_y)), &through)?;
                 job_gcode_notes(&part, &title, &Post { change_spot: at, ..post.clone() }, None, notes)?
             };
             files.push(ExportFile { name, holds, gcode });
@@ -350,13 +353,21 @@ pub fn export_merged(
 /// Where a file's tool changes happen: the CNC Setup's spot (`Post::change_spot`) when nothing in
 /// the file cuts it, so the new tool is zeroed on the material's own top. A spot off the material,
 /// or one a cut passes over (the cutter's whole width), refuses the export, naming the toolpath. A
-/// file of one tool has no change, so its spot is never checked. Work that turns has no fixed place
-/// on its top, so the change stays where the cut ended. `part` is placed (machine X and Y); a drill
-/// head's operations move its spindle, `head` from the first drill.
-fn change_spot_for(part: &[Op], post: &Post, job: &JobSetup, head: Option<Vec2>) -> Result<Option<Vec2>, RoutingError> {
+/// file of one tool changes none by a pause, so its spot is never checked; with M6 every tool,
+/// the first too, is loaded at the spot. Work that turns has no fixed place on its top, so the
+/// change stays where the cut ended. `part` is placed (machine X and Y); a drill head's operations
+/// move its spindle, `head` from the first drill. `through`: on side 2, side 1's operations (in
+/// the design), whose cuts through the material leave a hole in side 2's top.
+fn change_spot_for(
+    part: &[Op],
+    post: &Post,
+    job: &JobSetup,
+    head: Option<Vec2>,
+    through: &[&(String, Op, Side)],
+) -> Result<Option<Vec2>, RoutingError> {
     let Some(spot) = post.change_spot else { return Ok(None) };
     let spindle: Vec<&Op> = part.iter().filter(|o| !o.tool.is_laser()).collect();
-    let changes = spindle.windows(2).any(|w| !w[0].tool.same_cutter(&w[1].tool));
+    let changes = spindle.windows(2).any(|w| !w[0].tool.same_cutter(&w[1].tool)) || (post.tool_change == ToolChange::M6 && !spindle.is_empty());
     if !changes {
         return Ok(Some(spot));
     }
@@ -385,6 +396,22 @@ fn change_spot_for(part: &[Op], post: &Post, job: &JobSetup, head: Option<Vec2>)
                 "{} cuts over {said}, so the new tool would be zeroed on material already cut away: move the spot in CNC Setup to a place no toolpath cuts, or turn the tool change spot off",
                 o.name
             ));
+        }
+    }
+    // Side 1's cuts in the design, the spot turned over onto side 1's frame: a cut through the
+    // whole thickness under it is a hole in side 2's top.
+    if let Some(turn) = job.turn_for(Side::Two).filter(|_| !through.is_empty()) {
+        let at = turn.point(spot + origin);
+        let bottom = -job.thickness + 2e-6;
+        for (name, o, _) in through {
+            let near = std::iter::once(Vec2::new(0.0, 0.0))
+                .chain(o.toolpath.also_at.iter().copied())
+                .any(|by| cuts_within(&o.toolpath, at - by, o.tool.radius(), bottom));
+            if near {
+                return err(format!(
+                    "{name} cuts through on side 1 under {said} of side 2, so the new tool would be zeroed over a hole: move the spot in CNC Setup to a place no toolpath cuts, or turn the tool change spot off"
+                ));
+            }
         }
     }
     Ok(Some(spot))
@@ -953,6 +980,58 @@ mod tests {
         let far = MachineSetup { change_spot_y: 100.0, ..MachineSetup::default() };
         let e = export_files(two_tools(vec![]), &spot_setup(far), Split::Job, "Job", true).unwrap_err();
         assert!(e.0.contains("is off the material (100.0 x 50.0 mm)"), "{}", e.0);
+    }
+
+    /// With M6 the controller's own routine (a Buildbotics Z probe) runs at each `M6`, the first
+    /// too and in a file of one tool: each goes to the spot first, and is checked against it.
+    #[test]
+    fn every_m6_loads_its_tool_at_the_spot() {
+        let numbered = |ops: Vec<(String, Op, Side)>| -> Vec<(String, Op, Side)> {
+            ops.into_iter().enumerate().map(|(i, (n, o, side))| (n, Op { tool: Tool { number: Some(i as u32 + 1), ..o.tool }, ..o }, side)).collect()
+        };
+        let m6 = MachineSetup { tool_change: ToolChange::M6, ..MachineSetup::default() };
+        let (files, _) = export_files(numbered(two_tools(vec![])), &spot_setup(m6), Split::Tool, "Job", true).unwrap();
+        assert_eq!(files.len(), 2);
+        for f in &files {
+            let g: Vec<&str> = f.gcode.lines().collect();
+            let load = g.iter().position(|l| l.ends_with(" M6")).unwrap_or_else(|| panic!("{}", f.gcode));
+            assert_eq!(g[load - 2..load], ["G0 X-24.6000 Y0.4000", g[load - 1]], "{}", f.gcode);
+            assert!(g[..load].contains(&"G0 X-24.6000 Y0.4000"), "the tool is loaded at the spot: {}", f.gcode);
+        }
+        // So a file of one tool is checked: a cut over the spot refuses it.
+        let groove = Op { tool: Tool { diameter: 6.0, ..Tool::default() }, ..op_at("Groove", Vec3::new(35.4, 45.4, -1.0)) };
+        let ops = numbered(vec![("Groove".to_string(), groove, Side::One)]);
+        let e = export_files(ops, &spot_setup(m6), Split::Tool, "Job", true).unwrap_err();
+        assert!(e.0.starts_with("Groove cuts over the tool change spot"), "{}", e.0);
+    }
+
+    /// Side 2's top is side 1's underside: a side-1 cut through the material under where the spot
+    /// lies once the stock is turned over leaves a hole there, and refuses side 2's changes; one
+    /// that stops short of the bottom does not.
+    #[test]
+    fn side_one_s_holes_are_under_side_two_s_spot() {
+        // 100 x 50 from (10, 20), 18 thick, turned end over end about Y 45: side 2's spot at the
+        // design's (35.4, 45.4) is side 1's (35.4, 44.6).
+        let job = JobSetup {
+            job_type: JobType::DoubleSided,
+            x: 10.0,
+            y: 20.0,
+            width: 100.0,
+            height: 50.0,
+            thickness: 18.0,
+            datum: Datum::Center,
+            ..JobSetup::default()
+        };
+        let setup = Setup { job: Some(job), machine: Some(MachineSetup::default()), ..Setup::default() };
+        let hole = |depth: f64| Op { tool: Tool { diameter: 6.0, ..Tool::default() }, ..op_at("Hole", Vec3::new(35.4, 44.6, -depth)) };
+        let ops = |depth: f64| {
+            let mut ops: Vec<(String, Op, Side)> = two_tools(vec![]).into_iter().map(|(n, o, _)| (n, o, Side::Two)).collect();
+            ops.push(("Hole".to_string(), hole(depth), Side::One));
+            ops
+        };
+        let e = export_files(ops(18.5), &setup, Split::Job, "Job", true).unwrap_err();
+        assert!(e.0.starts_with("Hole cuts through on side 1 under the tool change spot"), "{}", e.0);
+        assert!(export_files(ops(10.0), &setup, Split::Job, "Job", true).is_ok(), "not through: side 2's top is whole");
     }
 
     /// Every generated file ends with a return to the origin: a design with no CNC Setup saved

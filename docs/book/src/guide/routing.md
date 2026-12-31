@@ -60,14 +60,17 @@ change the program lifts to the clearance height, stops the spindle and moves th
 (25.4 mm) in from the material's front-left corner (its lowest X and Y), whichever corner is X0
 Y0. You can move it, or turn **Change tools over uncut material** off, in the CNC Setup or a
 machine. Then the program pauses (`M0`, "re-zero Z on the stock top under the head") or writes the
-machine's `T.. M6`. With M6, a controller's own tool change routine, such as a Buildbotics
-controller's Z probe, runs with the head over the spot. With Z0 on the bed, the message says to
+machine's `T.. M6`. With M6, every tool is loaded at the spot, the first one too, so a
+controller's own tool change routine, such as a Buildbotics controller's Z probe, runs with the
+head over the spot. With Z0 on the bed, the message says to
 re-zero on the bed, as before.
 
 The export checks the spot first. If a cut passes over it, counting the cutter's whole width, or the
 spot is off the material, nothing is written. The error names the toolpath, so you can move the
-spot or turn it off. A file with one tool has no change, so its spot is never checked: exporting
-one file per tool works as before. A toolpath that turns the work on a rotary axis has no fixed
+spot or turn it off. On side 2 of a two-sided job, a side 1 cut that goes all the way through
+under the spot counts too. With pauses, a file with one tool has no change, so its spot is never
+checked: exporting one file per tool works as before. With M6, it is checked, as its tool is
+loaded there. A toolpath that turns the work on a rotary axis has no fixed
 place on top, so its changes happen where the cut ended.
 
 ## The material database

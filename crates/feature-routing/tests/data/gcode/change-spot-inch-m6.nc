@@ -8,6 +8,8 @@
 G20 G90 G17
 G0 Z0.1969
 G0 X0.3937 Y0.7874
+( to the tool change spot )
+G0 X1.0000 Y1.0000
 ( ==== tool 1: 6 mm end mill ==== )
 T1 M6
 M3 S18000
