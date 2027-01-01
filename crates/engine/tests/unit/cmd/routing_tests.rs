@@ -7878,3 +7878,160 @@ fn two_tools_under_one_number_are_refused_with_m6() {
     let msg = refuse(&mut s, "routing.export_gcode", json!({"files": "job"}));
     assert!(msg.contains("Bit") && msg.contains("Drill3") && msg.contains("tool 1"), "{msg}");
 }
+
+/// A 100 x 50 pocket roughed with a 12 mm end mill that leaves 0.5 mm on the walls, and the
+/// finishing pocket after it with the Ø 3.175 bit: the session, the sketch and the two toolpaths'
+/// ids.
+fn roughed_and_finished() -> (Session, u64, u64, u64) {
+    let (mut s, sketch) = routed_session();
+    run(&mut s, "routing.tool.add", json!({"name": "Big", "diameter": 12.0, "pass_depth": 3.0}));
+    let rough = run(
+        &mut s,
+        "routing.toolpath.pocket",
+        json!({"name": "Panel (roughing)", "tool": "Big", "sources": all_profiles(sketch), "depth": 6.0, "start_depth": 1.0, "allowance": 0.5, "ramp_angle_deg": 0.0}),
+    );
+    let rough = rough["toolpath"]["id"].as_u64().unwrap();
+    let finish = run(
+        &mut s,
+        "routing.toolpath.pocket",
+        json!({"name": "Panel (finishing)", "tool": "Bit", "rest_from": "Panel (roughing)", "ramp_angle_deg": 0.0}),
+    );
+    assert_eq!(finish["toolpath"]["kind"]["rest_from"], rough, "saved by the rough pocket's id: {finish}");
+    assert_eq!(finish["toolpath"]["sources"], 0, "it holds no shapes of its own");
+    (s, sketch, rough, finish["toolpath"]["id"].as_u64().unwrap())
+}
+
+fn states(s: &mut Session) -> Vec<String> {
+    let list = run(s, "routing.list", json!({}));
+    list["toolpaths"].as_array().unwrap().iter().map(|t| t["state"].as_str().unwrap().to_string()).collect()
+}
+
+#[test]
+fn a_finishing_pocket_cuts_only_the_corners_and_walls_the_rough_pocket_left_at_its_depth() {
+    let (mut s, _, _, finish) = roughed_and_finished();
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": finish}));
+    assert_eq!(paths["ops"].as_array().unwrap().len(), 1, "one tool: {paths}");
+    // The rough pocket's 6 mm, from its 1 mm start depth: the finishing pocket's own are not read.
+    assert!((paths["deepest"].as_f64().unwrap() - 7.0).abs() < 1e-9, "{}", paths["deepest"]);
+    let (xmin, xmax, ymin, ymax, _, _) = extents(&paths["ops"][0]);
+    // The walls to their drawn size: the bit's centre its radius from them.
+    for (got, want) in [(xmin, 1.5875), (xmax, 98.4125), (ymin, 1.5875), (ymax, 48.4125)] {
+        assert!((got - want).abs() < 1e-6, "{got} for {want}");
+    }
+    let mut cutting = 0;
+    for pass in paths["ops"][0]["passes"].as_array().unwrap() {
+        for m in pass["moves"].as_array().unwrap() {
+            let (x, y, z) = (m["to"][0].as_f64().unwrap(), m["to"][1].as_f64().unwrap(), m["to"][2].as_f64().unwrap());
+            if z >= -1.0 {
+                continue;
+            }
+            cutting += 1;
+            // No floor: only in the band the 12 mm tool left beside the walls, and its corners.
+            let wall = x.min(100.0 - x).min(y).min(50.0 - y);
+            assert!(wall < 6.0 + 0.5 + 1.5875 + 0.1, "({x}, {y}, {z}) is on the floor the rough pocket cleared");
+        }
+    }
+    assert!(cutting > 0);
+    // The rough pocket alone never came nearer the walls than its radius and allowance.
+    let rough = run(&mut s, "routing.toolpath.paths", json!({"toolpath": "Panel (roughing)"}));
+    let (rx, _, _, _, _, _) = extents(&rough["ops"][0]);
+    assert!((rx - 6.5).abs() < 1e-6, "{rx}");
+}
+
+#[test]
+fn a_finishing_pocket_goes_out_of_date_with_the_pocket_it_finishes() {
+    let (mut s, _, rough, _) = roughed_and_finished();
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    assert_eq!(states(&mut s), ["up_to_date", "up_to_date"]);
+    for change in [json!({"allowance": 0.3}), json!({"depth": 5.0}), json!({"tool": "Bit"})] {
+        let mut p = change.clone();
+        p["id"] = json!(rough);
+        run(&mut s, "routing.toolpath.pocket", p);
+        assert_eq!(states(&mut s), ["stale", "stale"], "after {change}");
+        run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+        assert_eq!(states(&mut s), ["up_to_date", "up_to_date"], "after {change}");
+    }
+    // And with its shapes.
+    let (mut s, _, rough, _) = roughed_and_finished();
+    run(&mut s, "routing.toolpath.regenerate", json!({"wait": true}));
+    let made = run(&mut s, "sketch.create", json!({"plane": "XY", "name": "Other"}));
+    let other = made["sketch"].as_u64().unwrap();
+    run(&mut s, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [80, 40]}));
+    run(&mut s, "sketch.finish", json!({}));
+    run(&mut s, "routing.toolpath.pocket", json!({"id": rough, "sources": all_profiles(other)}));
+    assert_eq!(states(&mut s), ["stale", "stale"]);
+}
+
+#[test]
+fn a_pocket_a_finishing_pocket_needs_is_not_deleted_or_moved_after_it() {
+    let (mut s, _, rough, finish) = roughed_and_finished();
+    let why = refuse(&mut s, "routing.toolpath.delete", json!({"toolpath": rough}));
+    assert!(why.contains("Panel (roughing) is finished by Panel (finishing)") && why.contains("delete that first"), "{why}");
+    let why = refuse(&mut s, "routing.toolpath.move", json!({"toolpath": finish, "to": 0}));
+    assert!(why.contains("can't be cut") && why.contains("move it after"), "{why}");
+    let why = refuse(&mut s, "routing.toolpath.reorder", json!({"toolpaths": [rough]}));
+    assert!(why.contains("can't be cut"), "{why}");
+    assert_eq!(run(&mut s, "routing.list", json!({}))["toolpaths"].as_array().unwrap().len(), 2, "nothing changed");
+    // The finishing pocket itself goes, and then the rough one may.
+    run(&mut s, "routing.toolpath.delete", json!({"toolpath": finish}));
+    run(&mut s, "routing.toolpath.delete", json!({"toolpath": rough}));
+}
+
+#[test]
+fn a_finishing_pocket_is_refused_what_it_cannot_cut() {
+    let (mut s, sketch) = routed_session();
+    let profile = run(&mut s, "routing.toolpath.profile", json!({"tool": "Bit", "sources": all_profiles(sketch), "depth": 2.0}));
+    let why = refuse(&mut s, "routing.toolpath.pocket", json!({"tool": "Bit", "rest_from": profile["toolpath"]["id"]}));
+    assert!(why.contains("a finishing pocket finishes a pocket"), "{why}");
+    let why = refuse(&mut s, "routing.toolpath.pocket", json!({"tool": "Bit", "rest_from": "Nothing"}));
+    assert!(why.contains("Nothing"), "{why}");
+    let (mut s, sketch, rough, finish) = roughed_and_finished();
+    for (extra, says) in [
+        (json!({"sources": all_profiles(sketch)}), "takes no `sources`"),
+        (json!({"material_side": 2}), "takes no `material_side`"),
+        (json!({"copies": {"columns": 2}}), "takes no `copies`"),
+        (json!({"more_tools": ["Big"]}), "one tool"),
+    ] {
+        let mut p = extra.clone();
+        p["tool"] = json!("Bit");
+        p["rest_from"] = json!(rough);
+        let why = refuse(&mut s, "routing.toolpath.pocket", p);
+        assert!(why.contains(says), "{extra}: {why}");
+    }
+    // A pocket can't finish one cut after it, nor itself.
+    let why = refuse(&mut s, "routing.toolpath.pocket", json!({"id": rough, "rest_from": finish}));
+    assert!(why.contains("move it after"), "{why}");
+    // Made an ordinary pocket again, it needs shapes of its own.
+    let why = refuse(&mut s, "routing.toolpath.pocket", json!({"id": finish, "rest_from": null}));
+    assert!(why.contains("`sources` is required"), "{why}");
+}
+
+#[test]
+fn a_finishing_pocket_is_its_own_file_with_its_own_tool() {
+    let (mut s, _, _, _) = roughed_and_finished();
+    run(&mut s, "routing.job_setup", json!({"width": 100.0, "height": 50.0, "thickness": 18.0}));
+    let files = run(&mut s, "routing.export_gcode", json!({}))["files"].as_array().unwrap().clone();
+    assert_eq!(files.len(), 2, "a file for each toolpath: {files:?}");
+    for (file, tool) in files.iter().zip([": Big ====", ": Bit ===="]) {
+        let gcode = file["gcode"].as_str().unwrap();
+        assert_eq!(gcode.matches("==== tool").count(), 1, "one tool in {}:\n{gcode}", file["name"]);
+        assert!(gcode.contains(tool), "{tool} in {}:\n{gcode}", file["name"]);
+    }
+}
+
+#[test]
+fn a_template_keeps_which_pocket_a_finishing_pocket_finishes() {
+    let (mut s, sketch, rough, finish) = roughed_and_finished();
+    let why = refuse(&mut s, "routing.template.save", json!({"toolpaths": [finish]}));
+    assert!(why.contains("finishes Panel (roughing)"), "{why}");
+    let template = run(&mut s, "routing.template.save", json!({}))["template"].clone();
+    assert_eq!(template["toolpaths"][1]["finishes"], 0, "{template}");
+    let loaded = run(&mut s, "routing.template.load", json!({"template": template, "sources": all_profiles(sketch)}));
+    let made = loaded["toolpaths"].as_array().unwrap();
+    let (new_rough, new_finish) = (&made[0], &made[1]);
+    assert_ne!(new_rough["id"], rough);
+    assert_eq!(new_finish["kind"]["rest_from"], new_rough["id"], "{loaded}");
+    assert_eq!(new_finish["sources"], 0);
+    let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": new_finish["id"]}));
+    assert!((paths["deepest"].as_f64().unwrap() - 7.0).abs() < 1e-9);
+}

@@ -230,7 +230,7 @@ fn unready(app: &SolveApp, ids: &[u64]) -> Vec<u64> {
         .copied()
         .filter(|id| {
             routing.job.toolpaths.iter().find(|t| t.id.0 == *id).is_some_and(|tp| {
-                fingerprint(&model, &app.session.doc.canvases, &placed, &routing.tools.for_job(tp, &routing.setup))
+                fingerprint(&model, &app.session.doc.canvases, &placed, &routing.cut_of(tp, &routing.setup))
                     .ok()
                     .and_then(|inputs| app.session.routing_paths.get(tp.id, &inputs))
                     .is_none()

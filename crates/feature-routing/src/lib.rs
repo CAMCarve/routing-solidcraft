@@ -59,7 +59,7 @@ pub use material::{
 pub use merge::{Merge, MergeOrder, Run, cannot_merge};
 pub use moulding::{MouldingParams, MouldingSide};
 pub use ops::{
-    ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DragKnifeParams, DrillParams, EdgePass, EngraveParams, Fill, FluteParams,
+    After, ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DragKnifeParams, DrillParams, EdgePass, EngraveParams, Fill, FluteParams,
     FluteRamp, INLAY_PLUG_GAP, InlayParams, KeyholeParams, Lead, OpenSide, PassesBy, PocketParams, PocketStyle, PrismParams, ProfileParams, RampBy,
     RampStyle, Side, SketchHatch, SketchParams, StartAt, StraightInlayParams, TabShape, TextureParams, ThreadParams, VCarveParams,
 };

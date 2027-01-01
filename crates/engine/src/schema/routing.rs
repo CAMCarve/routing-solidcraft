@@ -2935,9 +2935,18 @@ pub struct ToolpathPocketParams {
     #[serde(default)]
     #[schemars(schema_with = "optional_nonnegative_mm_schema")]
     pub start_depth: Option<f64>,
-    /// Smaller tools that clear, in turn, what the one before could not reach: design tools' ids, names or numbers on the job's machine; an empty list: none. Each is its own operation with its tool change.
+    /// Smaller tools that clear, in turn, what the one before could not reach: design tools' ids, names or numbers on the job's machine; an empty list: none. Each is its own operation with its tool change. Kept for pockets saved with them: a new pocket cuts with one tool, and a finishing pocket (`rest_from`) after it cuts what it leaves.
     #[serde(default)]
     pub more_tools: Option<Vec<String>>,
+    /// A finishing pocket: the earlier pocket of the job it finishes, by id or name; null: an
+    /// ordinary pocket again, which needs `sources`. It cuts that pocket's shapes to its depth, with
+    /// its own tool, and only what that pocket's tools could not reach (corners, narrow places) and
+    /// the material they left on the walls, to this pocket's `allowance`; never the floor. It takes
+    /// no `sources`, `material_side` or `copies` and reads no `depth` or `start_depth`: all are that
+    /// pocket's. Saved by the pocket's id, so a rename keeps it.
+    #[serde(default)]
+    #[schemars(schema_with = "optional_toolpath_key_schema")]
+    pub rest_from: Option<serde_json::Value>,
     /// When a raster goes round the edge.
     #[serde(default)]
     pub edge_pass: Option<RoutingEdgePass>,

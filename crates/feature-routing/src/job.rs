@@ -22,7 +22,7 @@ use crate::laser::{LaserParams, LaserPictureParams};
 use crate::merge::Merge;
 use crate::moulding::MouldingParams;
 use crate::ops::{
-    ChamferParams, ChamferSize, DragKnifeParams, DrillParams, EngraveParams, FluteParams, InlayParams, KeyholeParams, PassesBy, PocketParams,
+    After, ChamferParams, ChamferSize, DragKnifeParams, DrillParams, EngraveParams, FluteParams, InlayParams, KeyholeParams, PassesBy, PocketParams,
     PrismParams, ProfileParams, SketchHatch, SketchParams, StartAt, StraightInlayParams, TextureParams, ThreadParams, VCarveParams,
 };
 use crate::relief::{Boundary, FinishParams, ReliefSource, RoughParams};
@@ -182,6 +182,14 @@ const LATER_SETTINGS: &[(&str, &str, Before)] = &[
 ];
 
 impl Kind {
+    /// A finishing pocket's earlier pocket ([`PocketParams::rest_from`]); none for any other.
+    pub fn rest_from(&self) -> Option<ToolpathId> {
+        match self {
+            Kind::Pocket(p) => p.rest_from,
+            _ => None,
+        }
+    }
+
     /// The toolpath's main tool (V-carve and inlay: the V-bit).
     pub fn tool(&self) -> &Tool {
         match self {
@@ -647,6 +655,80 @@ pub struct Job {
 }
 
 impl Job {
+    /// `cut` (a toolpath of this job, as it is cut) with what it finishes after read in: a
+    /// finishing pocket ([`PocketParams::rest_from`]) takes the shapes, side, copies, depth and start
+    /// depth of the pocket it finishes, and the pockets before it ([`After`]), each as `prepare`
+    /// makes it for cutting. Any other toolpath comes back as it is. One that cannot be read (the
+    /// pocket is gone, is not a pocket, or is not ahead of it) carries why, and computing it says so.
+    pub fn resolved(&self, mut cut: ToolpathDef, prepare: impl Fn(&ToolpathDef) -> ToolpathDef) -> ToolpathDef {
+        let Kind::Pocket(p) = &cut.kind else { return cut };
+        let Some(first) = p.rest_from else { return cut };
+        let chain = match self.finishes_after(cut.id, first) {
+            Ok(chain) => chain,
+            Err(why) => {
+                if let Kind::Pocket(p) = &mut cut.kind {
+                    p.after = Some(After::Refused(format!("{}: {why}", cut.name)));
+                }
+                return cut;
+            }
+        };
+        let earlier: Vec<PocketParams> = chain
+            .iter()
+            .filter_map(|d| match prepare(d).kind {
+                Kind::Pocket(e) => Some(PocketParams { rest_from: None, after: None, ..e }),
+                _ => None,
+            })
+            .collect();
+        let (Some(root), Some(base)) = (chain.first(), earlier.first()) else { return cut };
+        cut.sources = root.sources.clone();
+        cut.side = root.side;
+        cut.copies = root.copies;
+        if let Kind::Pocket(p) = &mut cut.kind {
+            (p.depth, p.start_depth) = (base.depth, base.start_depth);
+            p.after = Some(After::Pockets(earlier));
+        }
+        cut
+    }
+
+    /// The pockets toolpath `id` finishes after, starting from `first`, the one that runs first
+    /// first; or why not.
+    pub fn finishes_after(&self, id: ToolpathId, first: ToolpathId) -> Result<Vec<&ToolpathDef>, String> {
+        let at = |id: ToolpathId| self.toolpaths.iter().position(|t| t.id == id);
+        let mut place = at(id).unwrap_or(self.toolpaths.len());
+        let mut next = Some(first);
+        let mut chain = Vec::new();
+        while let Some(id) = next {
+            let Some(k) = at(id) else {
+                return Err("the pocket it finishes after is gone: pick the one it finishes".into());
+            };
+            let def = &self.toolpaths[k];
+            let Kind::Pocket(p) = &def.kind else {
+                return Err(format!("it finishes after {}, which is not a pocket", def.name));
+            };
+            // Each runs before the one that finishes it, so no chain comes round again.
+            if k >= place {
+                return Err(format!("it is cut before {}, the pocket it finishes after: move it after that one", def.name));
+            }
+            chain.push(def);
+            (place, next) = (k, p.rest_from);
+        }
+        chain.reverse();
+        Ok(chain)
+    }
+
+    /// Why the job's finishing pockets can't be cut as the list stands, each as its name and why.
+    pub fn finishing_problems(&self) -> Vec<String> {
+        self.toolpaths
+            .iter()
+            .filter_map(|t| t.kind.rest_from().and_then(|first| self.finishes_after(t.id, first).err()).map(|why| format!("{}: {why}", t.name)))
+            .collect()
+    }
+
+    /// The toolpaths that finish after toolpath `id`: those whose [`PocketParams::rest_from`] names it.
+    pub fn finished_by(&self, id: ToolpathId) -> Vec<&ToolpathDef> {
+        self.toolpaths.iter().filter(|t| t.kind.rest_from() == Some(id)).collect()
+    }
+
     /// Add or replace (by id, keeping its place in the list).
     pub fn upsert(&mut self, def: ToolpathDef) {
         match self.toolpaths.iter_mut().find(|t| t.id == def.id) {
@@ -1126,6 +1208,75 @@ mod tests {
             let json = serde_json::to_string(&*kind).unwrap();
             assert!(!json.contains("\"curve\""), "{json}");
             assert!(!json.contains("\"picked\""), "{json}");
+        }
+    }
+
+    fn sketch(id: u64) -> SourceRef {
+        SourceRef::Profiles { sketch: id, loops: vec![], sides: vec![] }
+    }
+
+    fn finishing(tool: f64, after: u64) -> Kind {
+        Kind::Pocket(PocketParams { tool: Tool { diameter: tool, ..Tool::default() }, rest_from: Some(ToolpathId(after)), ..PocketParams::default() })
+    }
+
+    fn after_of(def: &ToolpathDef) -> &After {
+        match &def.kind {
+            Kind::Pocket(PocketParams { after: Some(after), .. }) => after,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_finishing_pocket_takes_the_shapes_depths_and_tools_of_the_pockets_it_finishes() {
+        let rough =
+            PocketParams { tool: Tool { diameter: 8.0, ..Tool::default() }, depth: 6.0, start_depth: 1.0, allowance: 0.5, ..PocketParams::default() };
+        let mut first = def(1, "Rough", Kind::Pocket(rough.clone()));
+        first.sources = vec![sketch(7)];
+        first.side = Side::Two;
+        let job = Job { toolpaths: vec![first, def(2, "Finish", finishing(3.0, 1)), def(3, "Corners", finishing(1.5, 2))], merges: vec![] };
+        // The tools as the job cuts them: a feed the job's material gives.
+        let prepare = |d: &ToolpathDef| {
+            let mut d = d.clone();
+            d.kind.tools_mut().into_iter().for_each(|t| t.feed = 1234.0);
+            d
+        };
+        let corners = job.resolved(prepare(&job.toolpaths[2]), prepare);
+        assert_eq!(corners.sources, vec![sketch(7)]);
+        assert_eq!(corners.side, Side::Two);
+        let Kind::Pocket(p) = &corners.kind else { panic!() };
+        assert_eq!((p.depth, p.start_depth, p.tool.diameter), (6.0, 1.0, 1.5));
+        let After::Pockets(earlier) = after_of(&corners) else { panic!("{:?}", after_of(&corners)) };
+        let tools: Vec<(f64, f64, f64)> = earlier.iter().map(|e| (e.tool.diameter, e.allowance, e.tool.feed)).collect();
+        assert_eq!(tools, vec![(8.0, 0.5, 1234.0), (3.0, 0.0, 1234.0)]);
+        assert!(earlier.iter().all(|e| e.rest_from.is_none() && e.after.is_none()));
+        // It is read for cutting only: saved, a finishing pocket names the one it finishes and no more.
+        let saved = serde_json::to_value(&job.toolpaths[2]).unwrap();
+        assert_eq!(saved["rest_from"], 2);
+        assert!(saved.get("after").is_none());
+        let read: ToolpathDef = serde_json::from_value(serde_json::to_value(&corners).unwrap()).unwrap();
+        assert!(matches!(&read.kind, Kind::Pocket(p) if p.after.is_none()), "never read back");
+        // An ordinary pocket saves as before, and comes back as it is.
+        assert!(serde_json::to_value(&job.toolpaths[0]).unwrap().get("rest_from").is_none());
+        assert_eq!(job.resolved(job.toolpaths[0].clone(), Clone::clone), job.toolpaths[0]);
+        assert_eq!(job.finished_by(ToolpathId(1)).iter().map(|d| d.id).collect::<Vec<_>>(), vec![ToolpathId(2)]);
+    }
+
+    #[test]
+    fn a_finishing_pocket_says_why_when_what_it_finishes_is_gone_is_not_a_pocket_or_comes_after_it() {
+        let profile = def(4, "Outline", Kind::Profile(ProfileParams::default()));
+        let cases = [
+            (vec![def(2, "Finish", finishing(3.0, 1))], "is gone"),
+            (vec![profile, def(2, "Finish", finishing(3.0, 4))], "Outline, which is not a pocket"),
+            (vec![def(2, "Finish", finishing(3.0, 1)), def(1, "Rough", Kind::Pocket(PocketParams::default()))], "move it after"),
+            (vec![def(2, "Finish", finishing(3.0, 2))], "move it after"),
+        ];
+        for (toolpaths, says) in cases {
+            let job = Job { toolpaths, merges: vec![] };
+            let finish = job.toolpaths.iter().find(|t| t.id == ToolpathId(2)).unwrap();
+            match after_of(&job.resolved(finish.clone(), Clone::clone)) {
+                After::Refused(why) => assert!(why.starts_with("Finish: ") && why.contains(says), "{why}"),
+                other => panic!("{other:?}"),
+            }
         }
     }
 }

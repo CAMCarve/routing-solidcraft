@@ -318,6 +318,28 @@ pub struct PocketParams {
     /// How far along the cut the tool goes down in each pass, mm (0: at `ramp_angle_deg`).
     pub ramp_distance: f64,
     pub order: CutOrder,
+    /// A finishing pocket: the earlier pocket of the job whose cut it finishes, by id. It cuts that
+    /// pocket's shapes to its depth, and only what its tool could not reach (corners and narrow
+    /// places) and the material it left on the walls; not the floor. Its own depth and start depth
+    /// are not read. None: an ordinary pocket. Saved only when set, so other pockets save the same
+    /// bytes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rest_from: Option<crate::job::ToolpathId>,
+    /// What the job holds for `rest_from`, read by [`crate::Job::resolved`] before computing: never
+    /// saved or read from a file or a command, and written into the inputs' fingerprint, so a
+    /// change to the earlier pocket makes this one out of date.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub after: Option<After>,
+}
+
+/// What a finishing pocket cuts after, as its job holds it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum After {
+    /// The pockets it finishes, in the order they run, the first the one the others finish.
+    Pockets(Vec<PocketParams>),
+    /// Why it cannot be cut: the earlier pocket is gone, or is not ahead of it.
+    Refused(String),
 }
 
 impl Default for PocketParams {
@@ -341,6 +363,8 @@ impl Default for PocketParams {
             edge_pass: EdgePass::Last,
             ramp_distance: 0.0,
             order: CutOrder::AsSelected,
+            rest_from: None,
+            after: None,
         }
     }
 }

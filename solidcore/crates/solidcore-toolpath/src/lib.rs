@@ -148,8 +148,8 @@ pub use on_top::{boxes_overlap, OnTop};
 pub use order::{cutting_order, order_circles, order_paths, order_regions, CutOrder, Stop};
 pub use passes::{joined_by_travel, ticks_along, with_direction_ticks, Tick};
 pub use pocket::{
-    link_stays_in, pocket, pocket_tools, raster_paths, region_loops_contain, start_nearest,
-    stay_down, EdgePass, Piece, PocketError, PocketSpec, PocketStyle,
+    link_stays_in, pocket, pocket_after, pocket_tools, raster_paths, region_loops_contain,
+    start_nearest, stay_down, EdgePass, Piece, PocketError, PocketSpec, PocketStyle,
 };
 pub use prism::{prism, PrismError, PrismSpec};
 pub use profile::{
