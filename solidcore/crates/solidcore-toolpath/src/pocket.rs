@@ -269,11 +269,15 @@ pub fn pocket_after(
         e.validate()?;
     }
     let order = cut_order(regions, p.order);
-    // Each went round its walls, at its allowance, with its final pass or as its clearing's
-    // outermost way round.
+    // Each went round its walls at its allowance, with its final pass or as its clearing's
+    // outermost way round, but only in a region its clearing fitted, short of the walls by its
+    // final pass too: where that did not fit it cut nothing, final pass included.
     let before: Vec<Earlier> = earlier
         .iter()
-        .map(|e| Earlier::of(&e.tool, e, e.allowance))
+        .map(|e| Earlier {
+            fits: e.allowance + e.final_pass,
+            ..Earlier::of(&e.tool, e, e.allowance)
+        })
         .collect();
     let mut passes = Vec::new();
     for region in order.iter().filter_map(|&i| regions.get(i)) {
@@ -317,6 +321,9 @@ struct Earlier<'a> {
     tool: &'a ToolSpec,
     /// What it left on the walls, mm.
     left: f64,
+    /// How far short of the walls its clearing stayed, mm: a region it did not fit at this
+    /// distance it did not cut at all.
+    fits: f64,
     /// Its raster's angle when it ran in lines and never round their ends.
     lines_at: Option<f64>,
     /// Its offset's flattening step, mm.
@@ -330,6 +337,7 @@ impl<'a> Earlier<'a> {
         Earlier {
             tool,
             left,
+            fits: left,
             lines_at: lines.then_some(p.raster_angle_deg),
             step: p.step,
         }
@@ -393,10 +401,18 @@ fn clear_region(
             .iter()
             .filter_map(|b| {
                 let big = b.tool.radius();
+                if b.fits > b.left
+                    && inset(&region.outer, &region.holes, big + b.fits, b.step).is_empty()
+                {
+                    return None;
+                }
                 let way = inset(&region.outer, &region.holes, big + b.left, b.step);
                 if way.is_empty() {
                     return None;
                 }
+                // A raster that never went round its ends is read as its lines alone; with a
+                // final pass it also lapped the walls, which this leaves for the later tool to
+                // go over again: more cutting, never less.
                 if let Some(angle) = b.lines_at {
                     let lines = raster_paths(&way, angle, b.tool.stepover_width);
                     return Some(Cleared::by_lines(&lines, big, r));
@@ -2143,6 +2159,45 @@ mod tests {
                         done.cut_length(),
                         alone.cut_length()
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_finish_cuts_all_of_a_region_the_rough_pocket_did_not_fit_with_its_final_pass() {
+        // A 13.5 mm strip: a 12 mm tool's centre fits 6 + 0.5 from both walls (13 < 13.5) but
+        // not 6 + 0.5 + 0.5 (14 > 13.5), so the rough pocket cuts nothing there, final pass
+        // included, and the finish has it all to cut.
+        let regions = vec![Region {
+            outer: rect(0.0, 0.0, 13.5, 40.0),
+            holes: vec![],
+        }];
+        for style in [PocketStyle::Offset, PocketStyle::Raster] {
+            let rough = PocketSpec {
+                tool: end_mill(12.0),
+                allowance: 0.5,
+                final_pass: 0.5,
+                style,
+                ..PocketSpec::default()
+            };
+            assert!(
+                matches!(pocket(&regions, &rough), Err(PocketError::ToolTooLarge)),
+                "the rough tool cuts nothing"
+            );
+            let finish = PocketSpec {
+                tool: end_mill(3.0),
+                style,
+                ..PocketSpec::default()
+            };
+            let done = pocket_after(&regions, std::slice::from_ref(&rough), &finish).unwrap();
+            for i in 0..27 {
+                for j in 0..80 {
+                    let q = v2(f64::from(i) * 0.5 + 0.1, f64::from(j) * 0.5 + 0.1);
+                    if regions[0].edge_distance(q) <= 1.5 + 0.25 {
+                        continue;
+                    }
+                    assert!(covered(&done, q, 1.52, -3.0), "{style:?}: {q:?} is left");
                 }
             }
         }

@@ -1793,7 +1793,7 @@ fn spec_pocket(p: &PocketParams) -> PocketSpec {
 }
 
 /// What an earlier pocket cut, one spec for each of its tools: all but its last short of the walls
-/// by its final pass too, the last going round them at its allowance.
+/// by its final pass too, the last going round them at its allowance with its final pass.
 fn earlier_specs(e: &PocketParams) -> Vec<PocketSpec> {
     let tools: Vec<&Tool> = std::iter::once(&e.tool).chain(&e.more_tools).collect();
     let last = tools.len() - 1;
@@ -1804,7 +1804,7 @@ fn earlier_specs(e: &PocketParams) -> Vec<PocketSpec> {
         .map(|(k, t)| PocketSpec {
             tool: tool_spec(t),
             allowance: if k == last { e.allowance } else { e.allowance + e.final_pass },
-            final_pass: 0.0,
+            final_pass: if k == last { e.final_pass } else { 0.0 },
             ..spec.clone()
         })
         .collect()

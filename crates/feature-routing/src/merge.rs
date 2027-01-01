@@ -90,6 +90,11 @@ impl Job {
 /// side. Names the toolpath at fault.
 pub fn cannot_merge(toolpaths: &[&ToolpathDef]) -> Option<String> {
     let (first, rest) = toolpaths.split_first()?;
+    // A merge is cut where its first toolpath is, which could be ahead of the pocket a finishing
+    // pocket finishes, and a shortest-travel merge mixes its pieces with the others'.
+    if let Some(tp) = toolpaths.iter().find(|tp| tp.kind.rest_from().is_some()) {
+        return Some(format!("{} finishes another pocket, and is cut on its own, after it", tp.name));
+    }
     if let Some(tp) = toolpaths.iter().find(|tp| tp.kind.tools().len() > 1) {
         return Some(format!("{} cuts with more than one tool, and merged toolpaths share one", tp.name));
     }

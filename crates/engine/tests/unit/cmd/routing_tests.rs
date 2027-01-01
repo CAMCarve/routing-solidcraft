@@ -8035,3 +8035,40 @@ fn a_template_keeps_which_pocket_a_finishing_pocket_finishes() {
     let paths = run(&mut s, "routing.toolpath.paths", json!({"toolpath": new_finish["id"]}));
     assert!((paths["deepest"].as_f64().unwrap() - 7.0).abs() < 1e-9);
 }
+
+#[test]
+fn a_finishing_pocket_is_never_merged() {
+    let (mut s, sketch, rough, finish) = roughed_and_finished();
+    // Another toolpath with the finishing pocket's bit, and the finish merged with it: cut where the
+    // first of them is, it could come ahead of the rough pocket.
+    let other = run(&mut s, "routing.toolpath.pocket", json!({"name": "Other", "tool": "Bit", "sources": all_profiles(sketch), "depth": 1.0}));
+    let other = other["toolpath"]["id"].as_u64().unwrap();
+    for order in ["listed", "shortest"] {
+        let why = refuse(&mut s, "routing.toolpath.merge", json!({"toolpaths": [other, finish], "order": order}));
+        assert!(why.contains("Panel (finishing) finishes another pocket"), "{why}");
+    }
+    // A merged toolpath is not made a finishing pocket either, even one after the rough pocket.
+    let second = run(&mut s, "routing.toolpath.pocket", json!({"name": "Second", "tool": "Bit", "sources": all_profiles(sketch), "depth": 1.0}));
+    let second = second["toolpath"]["id"].as_u64().unwrap();
+    run(&mut s, "routing.toolpath.merge", json!({"toolpaths": [other, second]}));
+    let why = refuse(&mut s, "routing.toolpath.pocket", json!({"id": second, "rest_from": rough}));
+    assert!(why.contains("is merged"), "{why}");
+}
+
+#[test]
+fn a_template_that_finishes_nothing_it_has_is_refused() {
+    let (mut s, sketch, _, _) = roughed_and_finished();
+    let template = run(&mut s, "routing.template.save", json!({}))["template"].clone();
+    for (finishes, at) in [(json!(u64::MAX), 1), (json!(1), 1), (json!(-1), 1), (json!("0"), 1), (json!(0), 0)] {
+        let mut bad = template.clone();
+        bad["toolpaths"][at]["finishes"] = finishes.clone();
+        let why = refuse(&mut s, "routing.template.load", json!({"template": bad, "sources": all_profiles(sketch)}));
+        assert!(why.contains("finishes a toolpath that is not a pocket ahead of it"), "{finishes}: {why}");
+    }
+    // Finishing a profile.
+    run(&mut s, "routing.toolpath.profile", json!({"name": "Edge", "tool": "Bit", "sources": all_profiles(sketch), "depth": 1.0}));
+    let mut bad = run(&mut s, "routing.template.save", json!({"toolpaths": ["Edge", "Panel (roughing)"]}))["template"].clone();
+    bad["toolpaths"][1]["finishes"] = json!(0);
+    let why = refuse(&mut s, "routing.template.load", json!({"template": bad, "sources": all_profiles(sketch)}));
+    assert!(why.contains("not a pocket ahead of it"), "{why}");
+}

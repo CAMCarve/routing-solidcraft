@@ -1256,6 +1256,15 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
     job.upsert(def.clone());
     if let Some(first) = def.kind.rest_from() {
         job.finishes_after(def.id, first).map_err(|why| bad(cmd, format!("{}: {why}", def.name)))?;
+        if let Some(m) = job.merge_of(def.id) {
+            return Err(bad(
+                cmd,
+                format!(
+                    "{} is merged, in {}: take it out first (routing.toolpath.unmerge), as a finishing pocket is cut on its own",
+                    def.name, m.name
+                ),
+            ));
+        }
     }
 
     // The write: one undo step, the id from the design's shared counter.
@@ -1494,8 +1503,9 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
     let mut made = Vec::new();
     let mut missing: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
-    // Each entry's new id, for a finishing pocket's `finishes`, which names an earlier entry.
-    let mut ids: Vec<ToolpathId> = Vec::new();
+    // Each entry's new id and whether it is a pocket, for a finishing pocket's `finishes`, which
+    // names an earlier pocket entry.
+    let mut ids: Vec<(ToolpathId, bool)> = Vec::new();
     for entry in entries {
         let name = entry.get("name").and_then(Value::as_str).unwrap_or_default().trim().to_string();
         let mut kind: Kind = serde_json::from_value(entry.get("kind").cloned().unwrap_or(Value::Null))
@@ -1503,15 +1513,17 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
         kind.drop_places();
         let id = ToolpathId(next);
         next = next.checked_add(1).ok_or_else(|| bad(cmd, "the design's identifier space is exhausted"))?;
-        ids.push(id);
+        let ahead = ids.len();
+        ids.push((id, matches!(kind, Kind::Pocket(_))));
         match (entry.get("finishes"), &mut kind) {
             (None | Some(Value::Null), Kind::Pocket(p)) => p.rest_from = None,
             (None | Some(Value::Null), _) => {}
             (Some(j), Kind::Pocket(p)) => {
-                let earlier = j.as_u64().and_then(|j| usize::try_from(j).ok()).filter(|j| *j + 1 < ids.len()).and_then(|j| ids.get(j));
-                let earlier =
-                    earlier.ok_or_else(|| bad(cmd, format!("the template's toolpath `{name}` finishes a toolpath that is not ahead of it")))?;
-                p.rest_from = Some(*earlier);
+                let earlier = j.as_u64().and_then(|j| usize::try_from(j).ok()).filter(|j| *j < ahead).and_then(|j| ids.get(j));
+                let Some((earlier, true)) = earlier.copied() else {
+                    return Err(bad(cmd, format!("the template's toolpath `{name}` finishes a toolpath that is not a pocket ahead of it")));
+                };
+                p.rest_from = Some(earlier);
             }
             (Some(_), _) => return Err(bad(cmd, format!("the template's toolpath `{name}` finishes another, and only a pocket does"))),
         }
