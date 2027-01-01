@@ -292,7 +292,7 @@ pub(crate) fn preview_lines(s: &Session, p: &Preview, cmds: &[(String, Value)]) 
     let id = reply.get("toolpath").and_then(Value::as_u64)?;
     let routing = p.doc.routing.as_ref()?;
     let tp = routing.job.toolpaths.iter().find(|t| t.id.0 == id)?;
-    let cut = routing.tools.for_job(tp, &routing.setup);
+    let cut = routing.cut_of(tp, &routing.setup);
     let model = p.model.state();
     let placed = shown_setup(&model, &p.doc.canvases, &routing.setup, &routing.job, &s.hidden_body_names());
     let inputs = fingerprint(&model, &p.doc.canvases, &placed, &cut).ok()?;

@@ -124,7 +124,29 @@ pub(crate) fn run_laser_profile(s: &mut Session, p: &Value) -> Result<Value> {
 pub(crate) fn run_pocket(s: &mut Session, p: &Value) -> Result<Value> {
     reject_unknown_fields(p, POCKET)?;
     let more = more_tools_given(s, p, "more_tools", POCKET, CLEARING_TOOLS)?;
-    toolpath_write(s, p, POCKET, Kind::Pocket(Default::default()), |kind, p, cmd| pocket_fields(kind, p, cmd, more))
+    let rest_from = rest_from_given(s, p, POCKET)?;
+    toolpath_write(s, p, POCKET, Kind::Pocket(Default::default()), |kind, p, cmd| {
+        if let (Some(rest_from), Kind::Pocket(params)) = (rest_from, &mut *kind) {
+            params.rest_from = rest_from;
+        }
+        pocket_fields(kind, p, cmd, more)
+    })
+}
+
+/// A pocket's `rest_from`: absent, unchanged; null, none; else the job's toolpath it names, by id.
+fn rest_from_given(s: &Session, p: &Value, cmd: &str) -> Result<Option<Option<ToolpathId>>> {
+    match p.get("rest_from") {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(key) => {
+            let all = s.doc.routing.as_ref().map(|r| r.job.toolpaths.as_slice()).unwrap_or_default();
+            let found = find_toolpath(all, key, cmd)?;
+            if !matches!(found.kind, Kind::Pocket(_)) {
+                return Err(bad(cmd, format!("`rest_from`: {} is a {}; a finishing pocket finishes a pocket", found.name, found.kind.label())));
+            }
+            Ok(Some(Some(found.id)))
+        }
+    }
 }
 
 pub(crate) fn run_drill(s: &mut Session, p: &Value) -> Result<Value> {
@@ -1091,12 +1113,7 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
     // The sources: given, they replace the toolpath's; required on create.
     let sources: Option<Vec<SourceRef>> = match p.get("sources") {
         None | Some(Value::Null) if needs(&fresh) == Needs::Blank => Some(Vec::new()),
-        None | Some(Value::Null) => {
-            if !updating {
-                return Err(bad(cmd, "`sources` is required: what the toolpath cuts, by persistent reference"));
-            }
-            None
-        }
+        None | Some(Value::Null) => None,
         Some(v) => {
             // Parsed through the contract's source type, which refuses fields the model would
             // silently drop: a typo (`loop` for `loops`) is a refusal, not a source that cuts
@@ -1138,7 +1155,25 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
         }
     };
     fields(&mut kind, p, cmd)?;
+    // A finishing pocket cuts the shapes of the pocket it finishes, on its side, with its copies:
+    // it holds none of its own. One made an ordinary pocket again needs its own.
+    let finishing = matches!(&kind, Kind::Pocket(params) if params.rest_from.is_some());
     let held_sources = existing.as_ref().map(|t| t.sources.as_slice()).unwrap_or_default();
+    let sources = if finishing {
+        for key in ["sources", "material_side", "copies"] {
+            if p.get(key).is_some_and(|v| !v.is_null()) {
+                return Err(bad(
+                    cmd,
+                    format!("a finishing pocket takes no `{key}`: it cuts the shapes of the pocket it finishes (`rest_from`), as that one does"),
+                ));
+            }
+        }
+        Some(Vec::new())
+    } else if sources.is_none() && held_sources.is_empty() && needs(&kind) != Needs::Blank {
+        return Err(bad(cmd, "`sources` is required: what the toolpath cuts, by persistent reference"));
+    } else {
+        sources
+    };
     image_fit(&mut kind, sources.as_deref().unwrap_or(held_sources), p.get("image").is_some(), cmd)?;
     if let Some(tool) = picked {
         if !kind.accepts().contains(&tool.kind) {
@@ -1177,7 +1212,7 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
 
     // The sources' statuses: every one found, the way the list's rule is — a lost or ambiguous
     // source is refused here, never computed from a guess — and of the kind the toolpath cuts.
-    if let Some(sources) = &sources {
+    if let Some(sources) = sources.as_ref().filter(|_| !finishing) {
         sources_fit(&kind, sources, cmd)?;
         check_found(s, sources, cmd)?;
     } else if p.get("boundary").is_some() && kind.boundary() == Some(Boundary::Shape) {
@@ -1200,20 +1235,14 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
         }
     };
 
-    // The write: one undo step, the id from the design's shared counter.
-    let doc = Arc::make_mut(&mut s.doc);
-    let routing = doc.routing.get_or_insert_with(RoutingJob::default);
-    if !updating {
-        doc.next_id = next_id;
-    }
     let existing_name = existing.as_ref().map(|t| t.name.clone());
     let existing_sources = existing.as_ref().map(|t| t.sources.clone());
     let existing_inputs = existing.as_ref().and_then(|t| t.inputs.clone());
     let def = ToolpathDef {
         // An update keeps whether the toolpath is on; a create is on.
         enabled: existing.as_ref().is_none_or(|t| t.enabled),
-        side: side.or(existing.as_ref().map(|t| t.side)).unwrap_or_default(),
-        copies,
+        side: if finishing { JobSide::One } else { side.or(existing.as_ref().map(|t| t.side)).unwrap_or_default() },
+        copies: if finishing { None } else { copies },
         id: new_id,
         name: name.or(existing_name).unwrap_or_default(),
         sources: sources.or(existing_sources).unwrap_or_default(),
@@ -1222,7 +1251,29 @@ fn toolpath_write(s: &mut Session, p: &Value, cmd: &str, fresh: Kind, fields: im
         inputs: existing_inputs,
         kind,
     };
-    routing.job.upsert(def.clone());
+    // The pockets it finishes are ahead of it, and those that finish it stay after it.
+    let mut job = routing.job.clone();
+    job.upsert(def.clone());
+    if let Some(first) = def.kind.rest_from() {
+        job.finishes_after(def.id, first).map_err(|why| bad(cmd, format!("{}: {why}", def.name)))?;
+        if let Some(m) = job.merge_of(def.id) {
+            return Err(bad(
+                cmd,
+                format!(
+                    "{} is merged, in {}: take it out first (routing.toolpath.unmerge), as a finishing pocket is cut on its own",
+                    def.name, m.name
+                ),
+            ));
+        }
+    }
+
+    // The write: one undo step, the id from the design's shared counter.
+    let doc = Arc::make_mut(&mut s.doc);
+    let routing = doc.routing.get_or_insert_with(RoutingJob::default);
+    if !updating {
+        doc.next_id = next_id;
+    }
+    routing.job = job;
     let entry = entry_of(s, &def, cmd)?;
     value_of(&ToolpathSaved { toolpath: entry }, cmd)
 }
@@ -1382,12 +1433,30 @@ pub(crate) fn run_template_save(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(TEMPLATE_SAVE, "the job has no toolpaths to save"));
     }
     let mut toolpaths = Vec::new();
-    for tp in picked {
+    for (k, tp) in picked.iter().enumerate() {
         let mut kind = tp.kind.clone();
         kind.drop_places();
+        // A finishing pocket names the pocket it finishes by its place among the template's
+        // toolpaths: the ids are this design's, and a loaded template's are new.
+        let finishes = match kind.rest_from() {
+            None => None,
+            Some(first) => match picked[..k].iter().position(|t| t.id == first) {
+                Some(j) => Some(j),
+                None => {
+                    let name = all.iter().find(|t| t.id == first).map_or("a pocket that is gone", |t| t.name.as_str());
+                    return Err(bad(TEMPLATE_SAVE, format!("{} finishes {name}: save that in the template too, ahead of it", tp.name)));
+                }
+            },
+        };
+        if let Kind::Pocket(p) = &mut kind {
+            p.rest_from = None;
+        }
         let kind = serde_json::to_value(&kind).map_err(|e| bad(TEMPLATE_SAVE, format!("{}: {e}", tp.name)))?;
         let side = if tp.side == JobSide::Two { 2 } else { 1 };
         let mut entry = json!({"name": tp.name, "material_side": side, "kind": kind});
+        if let Some(j) = finishes {
+            entry["finishes"] = json!(j);
+        }
         if let Some(copies) = &tp.copies {
             entry["copies"] = json!(copies);
         }
@@ -1434,11 +1503,31 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
     let mut made = Vec::new();
     let mut missing: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
+    // Each entry's new id and whether it is a pocket, for a finishing pocket's `finishes`, which
+    // names an earlier pocket entry.
+    let mut ids: Vec<(ToolpathId, bool)> = Vec::new();
     for entry in entries {
         let name = entry.get("name").and_then(Value::as_str).unwrap_or_default().trim().to_string();
         let mut kind: Kind = serde_json::from_value(entry.get("kind").cloned().unwrap_or(Value::Null))
             .map_err(|e| bad(cmd, format!("the template's toolpath `{name}`: {e}")))?;
         kind.drop_places();
+        let id = ToolpathId(next);
+        next = next.checked_add(1).ok_or_else(|| bad(cmd, "the design's identifier space is exhausted"))?;
+        let ahead = ids.len();
+        ids.push((id, matches!(kind, Kind::Pocket(_))));
+        match (entry.get("finishes"), &mut kind) {
+            (None | Some(Value::Null), Kind::Pocket(p)) => p.rest_from = None,
+            (None | Some(Value::Null), _) => {}
+            (Some(j), Kind::Pocket(p)) => {
+                let earlier = j.as_u64().and_then(|j| usize::try_from(j).ok()).filter(|j| *j < ahead).and_then(|j| ids.get(j));
+                let Some((earlier, true)) = earlier.copied() else {
+                    return Err(bad(cmd, format!("the template's toolpath `{name}` finishes a toolpath that is not a pocket ahead of it")));
+                };
+                p.rest_from = Some(earlier);
+            }
+            (Some(_), _) => return Err(bad(cmd, format!("the template's toolpath `{name}` finishes another, and only a pocket does"))),
+        }
+        let finishing = kind.rest_from().is_some();
         for tool in kind.tools_mut() {
             // By the tool's id first: in the design the template came from, a tool renamed since is
             // still that tool, and another given its old name is not. Another design's tools have
@@ -1463,18 +1552,22 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
             continue;
         }
         tools_fit(&kind).map_err(|e| bad(cmd, format!("the template's toolpath `{name}`: {e}")))?;
-        // One that cuts the job's material takes none of the picks.
-        let sources = if needs(&kind) == Needs::Blank { Vec::new() } else { sources.clone() };
-        if sources.is_empty() && needs(&kind) != Needs::Blank {
+        // One that cuts the job's material takes none of the picks, and a finishing pocket cuts
+        // those of the pocket it finishes, on its side, with its copies.
+        let sources = if needs(&kind) == Needs::Blank || finishing { Vec::new() } else { sources.clone() };
+        if sources.is_empty() && needs(&kind) != Needs::Blank && !finishing {
             return Err(bad(cmd, "`sources` is required: name at least one source for the template's toolpaths to cut"));
         }
-        sources_fit(&kind, &sources, cmd)?;
+        if !finishing {
+            sources_fit(&kind, &sources, cmd)?;
+        }
         let side = match entry.get("material_side").and_then(Value::as_u64) {
+            _ if finishing => JobSide::One,
             None | Some(1) => JobSide::One,
             Some(2) => JobSide::Two,
             Some(_) => return Err(bad(cmd, format!("the template's toolpath `{name}`: its side is 1 or 2"))),
         };
-        let copies = copies_given(entry, None, cmd)?;
+        let copies = if finishing { None } else { copies_given(entry, None, cmd)? };
         if let Some(copies) = &copies {
             copies.check(&kind).map_err(|e| bad(cmd, format!("the template's toolpath `{name}`: {}", e.0)))?;
         }
@@ -1486,8 +1579,6 @@ pub(crate) fn run_template_load(s: &mut Session, p: &Value) -> Result<Value> {
         } else {
             checked_name(&name, &job, None, cmd)?
         };
-        let id = ToolpathId(next);
-        next = next.checked_add(1).ok_or_else(|| bad(cmd, "the design's identifier space is exhausted"))?;
         let def = ToolpathDef { enabled: true, side, copies, id, name, sources, inputs: None, kind };
         job.upsert(def.clone());
         made.push(def);
@@ -1513,7 +1604,7 @@ pub(crate) fn run_paths(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad(PATHS, "the design has no routing job yet: no toolpath to compute"));
     };
     let key = p.get("toolpath").cloned().unwrap_or(Value::Null);
-    let tp = &routing.tools.for_job(find_toolpath(&routing.job.toolpaths, &key, PATHS)?, &routing.setup);
+    let tp = &routing.cut_of(find_toolpath(&routing.job.toolpaths, &key, PATHS)?, &routing.setup);
 
     check_found(s, &tp.sources, PATHS)?;
     // A kept result from these very inputs answers without computing (an undo back to it, a

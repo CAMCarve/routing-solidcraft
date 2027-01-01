@@ -42,6 +42,14 @@ fn key_of(p: &Value, cmd: &str) -> Result<Value> {
     }
 }
 
+/// Refuses a change of the cutting order that would leave a finishing pocket ahead of the pocket it
+/// finishes: one that could be cut before stays so.
+fn finishes_kept(before: &Job, after: &Job, cmd: &str) -> Result<()> {
+    let was = before.finishing_problems();
+    let now: Vec<String> = after.finishing_problems().into_iter().filter(|why| !was.contains(why)).collect();
+    if now.is_empty() { Ok(()) } else { Err(bad(cmd, format!("that order can't be cut: {}", now.join("; ")))) }
+}
+
 pub(crate) fn run_rename(s: &mut Session, p: &Value) -> Result<Value> {
     reject_unknown_fields(p, RENAME)?;
     let routing = job_of(s, RENAME)?;
@@ -70,8 +78,11 @@ pub(crate) fn run_move(s: &mut Session, p: &Value) -> Result<Value> {
     let Some(to) = opt_count(p, "to", MOVE, 0, last_u32)? else {
         return Err(bad(MOVE, format!("`to` is required: the toolpath's new place in the cutting order, 0 (first) to {last}")));
     };
+    let mut moved = routing.job.clone();
+    moved.move_to(id, to as usize);
+    finishes_kept(&routing.job, &moved, MOVE)?;
     let doc = Arc::make_mut(&mut s.doc);
-    doc.routing.get_or_insert_with(RoutingJob::default).job.move_to(id, to as usize);
+    doc.routing.get_or_insert_with(RoutingJob::default).job = moved;
     listed(s, MOVE)
 }
 
@@ -98,8 +109,11 @@ pub(crate) fn run_reorder(s: &mut Session, p: &Value) -> Result<Value> {
     }
     let order: Vec<ToolpathId> = toolpaths.iter().map(|t| t.id).collect();
     if solidcraft_feature_routing::moved_before(&order, &ids, before) != order {
+        let mut moved = routing.job.clone();
+        moved.move_before(&ids, before);
+        finishes_kept(&routing.job, &moved, REORDER)?;
         let doc = Arc::make_mut(&mut s.doc);
-        doc.routing.get_or_insert_with(RoutingJob::default).job.move_before(&ids, before);
+        doc.routing.get_or_insert_with(RoutingJob::default).job = moved;
     }
     listed(s, REORDER)
 }
@@ -108,7 +122,21 @@ pub(crate) fn run_delete(s: &mut Session, p: &Value) -> Result<Value> {
     reject_unknown_fields(p, DELETE)?;
     let routing = job_of(s, DELETE)?;
     let key = key_of(p, DELETE)?;
-    let id = find_toolpath(&routing.job.toolpaths, &key, DELETE)?.id;
+    let tp = find_toolpath(&routing.job.toolpaths, &key, DELETE)?;
+    let id = tp.id;
+    let finishing: Vec<&str> = routing.job.finished_by(id).iter().map(|t| t.name.as_str()).collect();
+    if !finishing.is_empty() {
+        return Err(bad(
+            DELETE,
+            format!(
+                "{} is finished by {}, which cut what it leaves: delete {} first, or have {} finish after another pocket",
+                tp.name,
+                finishing.join(" and "),
+                if finishing.len() == 1 { "that" } else { "those" },
+                if finishing.len() == 1 { "it" } else { "them" },
+            ),
+        ));
+    }
     let doc = Arc::make_mut(&mut s.doc);
     let job = &mut doc.routing.get_or_insert_with(RoutingJob::default).job;
     job.remove(id);
@@ -192,7 +220,7 @@ pub(crate) fn run_duplicate(s: &mut Session, p: &Value) -> Result<Value> {
 pub(crate) fn run_merge(s: &mut Session, p: &Value) -> Result<Value> {
     reject_unknown_fields(p, MERGE)?;
     let routing = job_of(s, MERGE)?;
-    let mut job = routing.job;
+    let mut job = routing.job.clone();
     let old = match p.get("id") {
         None | Some(Value::Null) => None,
         Some(key) => Some(find_merge(&job, key, "id", MERGE)?.clone()),
@@ -239,6 +267,7 @@ pub(crate) fn run_merge(s: &mut Session, p: &Value) -> Result<Value> {
     let (together, rest): (Vec<_>, Vec<_>) = job.toolpaths.drain(..).partition(|t| merge.toolpaths.contains(&t.id));
     job.toolpaths = rest;
     job.toolpaths.splice(first..first, together);
+    finishes_kept(&routing.job, &job, MERGE)?;
     job.merges.push(merge.clone());
     let doc = Arc::make_mut(&mut s.doc);
     if old.is_none() {

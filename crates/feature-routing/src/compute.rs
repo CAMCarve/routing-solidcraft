@@ -11,7 +11,8 @@ use solidcore_toolpath::{
     LeadSpec, LineAt, Pass, Passes, Path, PocketSpec, PrismSpec, ProfileSpec, Region, SketchSpec, StraightInlaySpec, TextureSpec, ThreadSpec,
     ToolSpec, Toolpath, VBitSpec, VCarveResult, VCarveSpec, ball_chamfer, chamfer, chamfer_depth, depths_of, drag_knife, drill, drill_bank, flute,
     inlay, inlay_plug_shift, inlay_sheet_gap, keyhole, laser_profile, layer_step, order_circles, order_paths, order_regions, outline_of,
-    pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, rounding, sketch_carve, straight_inlay, texture, thread_mill, vcarve_regions,
+    pocket_after, pocket_tools, prism, profile_lines, quick_engrave, ramp_loop, rounding, sketch_carve, straight_inlay, texture, thread_mill,
+    vcarve_regions,
 };
 
 use solidcore_toolpath::{
@@ -26,7 +27,7 @@ use crate::job::InlayPart;
 use crate::laser::{LaserFill, LaserParams, PassOrder};
 use crate::moulding::{MouldingParams, MouldingSide};
 use crate::ops::{
-    ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DragKnifeParams, DrillParams, EdgePass, EngraveParams, Fill, FluteParams,
+    After, ChamferLine, ChamferParams, ChamferSize, CutOrder, Direction, DragKnifeParams, DrillParams, EdgePass, EngraveParams, Fill, FluteParams,
     FluteRamp, InlayParams, KeyholeParams, Lead, OpenSide, PocketParams, PocketStyle, PrismParams, ProfileParams, RampStyle, Side, SketchHatch,
     SketchParams, StartAt, StraightInlayParams, TabShape, TextureParams, ThreadParams, VCarveParams,
 };
@@ -317,6 +318,9 @@ pub fn check(kind: &Kind) -> Result<(), RoutingError> {
             bounded(p.depth, p.tool.pass_depth, p.ramp_angle_deg, p.allowance)?;
             distances(&[("start_depth", p.start_depth), ("ramp_distance", p.ramp_distance)])?;
             more_tools_within(&p.more_tools)?;
+            if p.rest_from.is_some() && !p.more_tools.is_empty() {
+                return err("a finishing pocket cuts with one tool: make another finishing pocket after it for the next");
+            }
             for t in &p.more_tools {
                 t.validate("pocket")?;
                 PocketSpec { tool: tool_spec(t), ..spec_pocket(p) }.validate().map_err(|e| RoutingError(e.to_string()))?;
@@ -1206,6 +1210,18 @@ pub fn compute_until(kind: &Kind, name: &str, geometry: &Geometry, stop: &dyn Fn
             }
             from_depth(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }], p.start_depth)
         }
+        Kind::Pocket(p) if p.rest_from.is_some() => {
+            let regions = geometry.regions(kind.label())?;
+            let earlier = match &p.after {
+                Some(After::Pockets(earlier)) => earlier,
+                Some(After::Refused(why)) => return Err(RoutingError(why.clone())),
+                None => return err("a finishing pocket is computed in its job, which says what it finishes after"),
+            };
+            let before: Vec<PocketSpec> = earlier.iter().flat_map(earlier_specs).collect();
+            let toolpath = pocket_after(regions, &before, &spec_pocket(p)).map_err(|e| RoutingError(e.to_string()))?;
+            result_within(&toolpath)?;
+            from_depth(within(vec![Op { name: name.to_string(), tool: p.tool.clone(), toolpath }])?, p.start_depth)
+        }
         Kind::Pocket(p) => {
             let regions = geometry.regions(kind.label())?;
             let spec = spec_pocket(p);
@@ -1774,6 +1790,24 @@ fn spec_pocket(p: &PocketParams) -> PocketSpec {
         ramp_distance: p.ramp_distance,
         order: order_spec(p.order),
     }
+}
+
+/// What an earlier pocket cut, one spec for each of its tools: all but its last short of the walls
+/// by its final pass too, the last going round them at its allowance with its final pass.
+fn earlier_specs(e: &PocketParams) -> Vec<PocketSpec> {
+    let tools: Vec<&Tool> = std::iter::once(&e.tool).chain(&e.more_tools).collect();
+    let last = tools.len() - 1;
+    let spec = spec_pocket(e);
+    tools
+        .iter()
+        .enumerate()
+        .map(|(k, t)| PocketSpec {
+            tool: tool_spec(t),
+            allowance: if k == last { e.allowance } else { e.allowance + e.final_pass },
+            final_pass: if k == last { e.final_pass } else { 0.0 },
+            ..spec.clone()
+        })
+        .collect()
 }
 
 fn style_spec(style: PocketStyle) -> solidcore_toolpath::PocketStyle {
@@ -3192,5 +3226,97 @@ mod moulding_tests {
         assert!(check(&flat).unwrap_err().0.contains("ball nose"));
         let wide = Kind::Moulding(MouldingParams { section_sketch: Some(1), stepover: 1.5, ..MouldingParams::default() });
         assert!(check(&wide).unwrap_err().0.contains("stepover"));
+    }
+}
+
+#[cfg(test)]
+mod finishing {
+    use super::*;
+    use crate::{Job, ToolpathDef, ToolpathId};
+
+    fn end_mill(d: f64) -> Tool {
+        Tool { diameter: d, pass_depth: 2.0, ..Tool::default() }
+    }
+
+    fn def(id: u64, name: &str, p: PocketParams) -> ToolpathDef {
+        ToolpathDef {
+            copies: None,
+            enabled: true,
+            side: Default::default(),
+            id: ToolpathId(id),
+            name: name.into(),
+            sources: vec![],
+            inputs: None,
+            kind: Kind::Pocket(p),
+        }
+    }
+
+    /// A 60 × 40 mm area with a 5 mm slot off one side: the 8 mm tool fits the area only.
+    fn area() -> Vec<Region> {
+        vec![Region {
+            outer: cad_geom::ring::Ring::new(
+                [[0.0, 0.0], [60.0, 0.0], [60.0, 18.0], [80.0, 18.0], [80.0, 23.0], [60.0, 23.0], [60.0, 40.0], [0.0, 40.0]]
+                    .iter()
+                    .map(|&[x, y]| Vec2::new(x, y))
+                    .collect(),
+            ),
+            holes: vec![],
+        }]
+    }
+
+    #[test]
+    fn a_finishing_pocket_cuts_the_rough_pockets_corners_slot_and_walls_at_its_depth_and_no_floor() {
+        let rough = PocketParams { tool: end_mill(8.0), depth: 5.0, start_depth: 1.0, allowance: 0.5, ..PocketParams::default() };
+        // Its own depth is not read: it cuts to the rough pocket's.
+        let finish = PocketParams { tool: end_mill(3.0), depth: 2.0, rest_from: Some(ToolpathId(1)), ..PocketParams::default() };
+        let job = Job { toolpaths: vec![def(1, "Panel (roughing)", rough), def(2, "Panel (finishing)", finish.clone())], merges: vec![] };
+        let cut = job.resolved(job.toolpaths[1].clone(), Clone::clone);
+        let regions = area();
+        let ops = compute(&cut.kind, &cut.name, &Geometry::Regions(&regions)).unwrap();
+        assert_eq!(ops.len(), 1, "one tool, one toolpath");
+        assert_eq!((ops[0].name.as_str(), ops[0].tool.diameter), ("Panel (finishing)", 3.0));
+        let mut deepest = 0.0_f64;
+        let (mut slot, mut walls) = (false, false);
+        for w in ops[0].toolpath.passes.iter().flat_map(|p| p.moves.windows(2)) {
+            let (a, b) = (w[0].to, w[1].to);
+            for k in 0..=8 {
+                let q = a + (b - a) * (f64::from(k) / 8.0);
+                if q.z >= -1.0 {
+                    continue; // above the start depth: not cutting
+                }
+                let d = regions[0].edge_distance(Vec2::new(q.x, q.y));
+                assert!(d > 1.5 - 0.03, "{q:?} is in the part");
+                assert!(d < 4.0 + 0.5 + 1.5 + 0.1, "{q:?} is on the floor the rough pocket cleared");
+                deepest = deepest.min(q.z);
+                slot |= q.x > 62.0;
+                walls |= q.x < 30.0 && (d - 1.5).abs() < 0.05;
+            }
+        }
+        assert!((deepest + 6.0).abs() < 1e-9, "down to the rough pocket's 5 mm from its 1 mm start: {deepest}");
+        assert!(slot && walls, "the slot the rough tool can't enter, and the walls to size");
+        // Alone, without the job, it cannot be computed.
+        let alone = compute(&Kind::Pocket(finish), "F", &Geometry::Regions(&regions)).unwrap_err();
+        assert!(alone.0.contains("computed in its job"), "{}", alone.0);
+        let more = PocketParams { more_tools: vec![end_mill(1.5)], ..PocketParams::default() };
+        let job = Job {
+            toolpaths: vec![def(1, "R", PocketParams::default()), def(2, "F", PocketParams { rest_from: Some(ToolpathId(1)), ..more })],
+            merges: vec![],
+        };
+        let cut = job.resolved(job.toolpaths[1].clone(), Clone::clone);
+        assert!(compute(&cut.kind, "F", &Geometry::Regions(&regions)).unwrap_err().0.contains("one tool"));
+    }
+
+    #[test]
+    fn a_finishing_pocket_after_a_two_tool_pocket_cuts_what_both_left() {
+        let both = PocketParams { tool: end_mill(8.0), more_tools: vec![end_mill(3.0)], depth: 5.0, allowance: 0.3, ..PocketParams::default() };
+        let one = PocketParams { more_tools: vec![], ..both.clone() };
+        let finish = PocketParams { tool: end_mill(1.5), rest_from: Some(ToolpathId(1)), ..PocketParams::default() };
+        let regions = area();
+        let length = |rough: PocketParams| {
+            let job = Job { toolpaths: vec![def(1, "R", rough), def(2, "F", finish.clone())], merges: vec![] };
+            let cut = job.resolved(job.toolpaths[1].clone(), Clone::clone);
+            compute(&cut.kind, "F", &Geometry::Regions(&regions)).unwrap()[0].toolpath.cut_length()
+        };
+        assert!(length(both) < length(one));
     }
 }

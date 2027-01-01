@@ -86,7 +86,7 @@ pub(crate) fn run_regenerate(s: &mut Session, p: &Value) -> Result<Value> {
             ToolpathState::NeedsAttention(why) => reply.skipped.push(entry(Some(why))),
             ToolpathState::Stale | ToolpathState::NeverComputed if missing => {}
             state => {
-                let cut = doc.routing.as_ref().map_or_else(|| tp.clone(), |r| r.tools.for_job(tp, &setup));
+                let cut = doc.routing.as_ref().map_or_else(|| tp.clone(), |r| r.cut_of(tp, &setup));
                 let Ok(inputs) = fingerprint(&model, &doc.canvases, &setup, &cut) else {
                     reply.skipped.push(entry(Some("its inputs could not be read".into())));
                     continue;
@@ -219,5 +219,5 @@ fn write_inputs(s: &mut Session, writes: Vec<(ToolpathId, Fingerprint)>) {
 /// The toolpath's inputs' fingerprint now.
 fn current(model: &ModelState, canvases: &[Canvas], routing: &RoutingJob, tp: &ToolpathDef, hidden: &BTreeSet<String>) -> Option<Fingerprint> {
     let placed = shown_setup(model, canvases, &routing.setup, &routing.job, hidden);
-    fingerprint(model, canvases, &placed, &routing.tools.for_job(tp, &routing.setup)).ok()
+    fingerprint(model, canvases, &placed, &routing.cut_of(tp, &routing.setup)).ok()
 }

@@ -79,7 +79,7 @@ pub(crate) fn run_export_gcode(s: &mut Session, p: &Value) -> Result<Value> {
                     def.name
                 )));
             }
-            let def = &routing.tools.for_job(def, &routing.setup);
+            let def = &routing.cut_of(def, &routing.setup);
             check_found(s, &def.sources, cmd)?;
             for mut op in kept_or_computed(s, &model, &routing, def, cmd)? {
                 routing.tools.name_and_number(&mut op.tool, &routing.setup);

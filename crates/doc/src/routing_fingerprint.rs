@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use solidcraft_feature_routing::setup::Side;
-use solidcraft_feature_routing::{Boundary, Fingerprint, JobSetup, Kind, Setup, SourceRef, ToolpathDef};
+use solidcraft_feature_routing::{After, Boundary, Fingerprint, JobSetup, Kind, PocketParams, Setup, SourceRef, ToolpathDef};
 
 use crate::canvas::{Canvas, canvas_object_id};
 use crate::routing_follow::{SourceStatus, source_statuses};
@@ -150,13 +150,18 @@ pub fn fingerprint(state: &ModelState, canvases: &[Canvas], setup: &Setup, toolp
 /// fingerprint against the inputs as they are now: none, never computed; the same, up to date;
 /// different, stale.
 pub fn toolpath_state(doc: &Document, state: &ModelState, setup: &Setup, toolpath: &ToolpathDef) -> ToolpathState {
-    for status in source_statuses(doc, state, toolpath) {
+    // A finishing pocket cuts the shapes of the pocket it finishes, and needs that pocket ahead of it.
+    let cut = doc.routing.as_ref().map(|r| r.cut_of(toolpath, setup));
+    let cut = cut.as_ref().unwrap_or(toolpath);
+    if let Kind::Pocket(PocketParams { after: Some(After::Refused(why)), .. }) = &cut.kind {
+        return ToolpathState::NeedsAttention(why.clone());
+    }
+    for status in source_statuses(doc, state, cut) {
         if !matches!(status, SourceStatus::Found) {
             return ToolpathState::NeedsAttention(attention(&status));
         }
     }
-    let cut = doc.routing.as_ref().map(|r| r.tools.for_job(toolpath, setup));
-    match fingerprint(state, &doc.canvases, setup, cut.as_ref().unwrap_or(toolpath)) {
+    match fingerprint(state, &doc.canvases, setup, cut) {
         Err(why) => ToolpathState::NeedsAttention(why),
         Ok(now) => match &toolpath.inputs {
             None => ToolpathState::NeverComputed,

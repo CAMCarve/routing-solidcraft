@@ -254,7 +254,9 @@ pub static COMMANDS: &[CommandSpec] = &[
              raster's lines run both ways, its lap of the edge this way), raster_angle_deg? (degrees), allowance? (mm), ramp_angle_deg? (degrees; 0: plunge), final_pass? (mm >= 0), passes? (tool|count|last|each: equal passes by the tool, pass_count? equal ones, the tool's then a last_pass? mm thick, or \
              the depths pass_depths? [mm] lists), step? (mm > 0), \
              start_depth? (mm >= 0), more_tools? ([design tools]: smaller ones that clear, in turn, what the tool before could not \
-             reach), edge_pass? (first|last|none: a raster's lap of the edge), ramp_distance? (mm; 0: by ramp_angle_deg), order? \
+             reach; kept for pockets saved with them, a new one cuts with one tool), rest_from? (an earlier pocket's id or name, or \
+             null: a finishing pocket, cutting that pocket's shapes to its depth with its own tool, only its corners, narrow places \
+             and walls, no floor; it takes no sources, material_side or copies), edge_pass? (first|last|none: a raster's lap of the edge), ramp_distance? (mm; 0: by ramp_angle_deg), order? \
              (as routing.toolpath.profile's)",
         ),
     CommandSpec::new(toolpaths::DRILL_BANK, "Drill Bank", solidcraft_engine::checked!("routing.toolpath.drill_bank", toolpaths::run_drill_bank))

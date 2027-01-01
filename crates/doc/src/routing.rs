@@ -13,7 +13,7 @@
 //! date, stale, or in need of attention.
 
 use serde::{Deserialize, Serialize};
-use solidcraft_feature_routing::{Job, Setup, ToolSnapshot};
+use solidcraft_feature_routing::{Job, Setup, ToolSnapshot, ToolpathDef};
 
 use crate::{DocError, Document, Result};
 
@@ -33,6 +33,16 @@ pub struct RoutingJob {
     pub tools: ToolSnapshot,
     /// The toolpath definitions, in cutting order, each under its stable id.
     pub job: Job,
+}
+
+impl RoutingJob {
+    /// `toolpath` as the job cuts it with `setup`: its tools with the cutting data for the job's
+    /// material and machine ([`ToolSnapshot::for_job`]), and a finishing pocket with the pockets it
+    /// finishes read in ([`Job::resolved`]). What computing, fingerprinting and exporting read.
+    pub fn cut_of(&self, toolpath: &ToolpathDef, setup: &Setup) -> ToolpathDef {
+        let prepare = |d: &ToolpathDef| self.tools.for_job(d, setup);
+        self.job.resolved(prepare(toolpath), prepare)
+    }
 }
 
 /// What opening a design does for its routing section: refuse a toolpath list past its ceiling,
